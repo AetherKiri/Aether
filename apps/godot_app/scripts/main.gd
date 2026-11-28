@@ -6452,9 +6452,11 @@ func _sync_home_subtitle_text() -> void:
     if not is_instance_valid(home_subtitle_label):
         return
     var searching := not _current_home_search_query().is_empty()
-    var total := known_games.size() + archive_import.entries.size()
+    var total := known_games.size()
     if home_library_mode != "game":
         total = _active_file_library().search_entries().size() if searching else _active_file_library().entries.size()
+    elif is_instance_valid(archive_import):
+        total += archive_import.entries.size()
     var visible := home_filtered_video_count if home_library_mode != "game" else home_filtered_game_count
     var target := visible if searching else total
     var key := "video.item_count" if home_library_mode != "game" else "home.game_count"
@@ -11429,7 +11431,7 @@ func _show_import_picker() -> void:
         _dismiss_modal(func(): _open_import_dialog())
     )
     box.add_child(dir_button)
-    if archive_import.available():
+    if is_instance_valid(archive_import) and archive_import.available():
         var file_button := _detail_action(ICON_PAGE, _t("archive.import"))
         file_button.pressed.connect(func(): _dismiss_modal(func(): _open_import_dialog(true)))
         box.add_child(file_button)
@@ -11754,7 +11756,7 @@ func _archive_choices(choice: OptionButton, values: Dictionary, current: String)
     choice.select(values.keys().find(current))
 
 func _open_classic_archive(path: String) -> void:
-    if archive_import.state.phase == "importing":
+    if not is_instance_valid(archive_import) or archive_import.state.phase == "importing":
         return
     var dialog := ConfirmationDialog.new()
     dialog.title = _t("archive.extract")
@@ -11867,7 +11869,8 @@ func _game_library_is_loading() -> bool:
     return game_library_loading and known_games.is_empty()
 
 func _refresh_games() -> void:
-    archive_import.refresh()
+    if is_instance_valid(archive_import):
+        archive_import.refresh()
     var initial_refresh := game_library_loading
     var initial_games := known_games.duplicate(true) if initial_refresh else []
     var loaded_games := _load_game_list()

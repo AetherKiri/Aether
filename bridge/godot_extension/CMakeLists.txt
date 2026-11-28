@@ -447,7 +447,7 @@ if(IOS)
         "$<TARGET_FILE:aether_kiri_godot_swift>")
     # Static archives do not include their dependencies. The settings loader
     # is shared by game hooks and standalone providers and must be bundled too.
-    foreach(_support_target IN ITEMS aether_game_hooks aether_game_text_settings aether_archive_import aetherunzip)
+    foreach(_support_target IN ITEMS aether_game_hooks aether_game_text_settings aether_archive_import aetherunzip aether_openal_device_follower)
         if(TARGET ${_support_target})
             target_link_libraries(aether_kiri_godot PRIVATE ${_support_target})
             list(APPEND AETHERKIRI_IOS_ARCHIVES "$<TARGET_FILE:${_support_target}>")

@@ -274,6 +274,17 @@ func advance(frames: int) -> bool:
     return true
 
 func measure_frame_pacing(action: Dictionary, label: String) -> bool:
+    # A static title can stop submitting frames entirely in low processor mode.
+    # Continuous-presentation probes request every VSync. Restore the normal
+    # policy for subsequent idle measurements and on every failure path.
+    var passive := OS.low_processor_usage_mode
+    if action.get("continuous_presentation", false) and action.get("presented", false):
+        OS.low_processor_usage_mode = false
+    var passed := await _sample_frame_pacing(action, label)
+    OS.low_processor_usage_mode = passive
+    return passed
+
+func _sample_frame_pacing(action: Dictionary, label: String) -> bool:
     var frames := int(action.get("frames", 180))
     var target := float(action.get("minimum_fps", 30))
     if not app.game_running or frames < 2 or frames > 3600 or not is_finite(target) or target <= 0:
@@ -373,6 +384,7 @@ func measure_frame_pacing(action: Dictionary, label: String) -> bool:
     var ended := Time.get_unix_time_from_system()
     var metrics := FrameMetrics.summarize(intervals, target)
     metrics["continuous_presentation"] = continuous
+    metrics["focused_at_sample_end"] = app.get_window().has_focus()
     metrics["presented_frames"] = Engine.get_frames_drawn() - presented_before
     metrics["over_budget_samples"] = overruns
     var final_state := state()

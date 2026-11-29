@@ -13,8 +13,8 @@
 
 extern "C" {
 struct MajiroGame;
-void *majiro_cell_open(const uint8_t *, size_t, uint32_t, int, int, bool);
-int majiro_cell_render(void *, uint32_t, uint8_t *, size_t);
+void *majiro_cell_open(const uint8_t *, size_t, uint32_t, int, int, bool, bool, void *);
+int majiro_cell_render(void *, uint32_t, int, uint8_t *, size_t);
 void majiro_cell_close(void *);
 void mj_install_cells(decltype(&majiro_cell_open), decltype(&majiro_cell_render), decltype(&majiro_cell_close));
 bool mj_probe(const char *);

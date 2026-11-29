@@ -9,8 +9,8 @@ namespace {
     struct Face {
         FT_Library library{};
         FT_Face face{};
-        int height{}, baseline{};
-        bool heavy{};
+        int height{}, baseline{}, ppem{};
+        bool heavy{}, proportional{};
         ~Face() {
             if(face)
                 FT_Done_Face(face);
@@ -22,7 +22,7 @@ namespace {
 
 extern "C" void *majiro_cell_open(const uint8_t *font, size_t length,
                                   uint32_t index, int width, int height,
-                                  bool heavy) {
+                                  bool heavy, bool proportional, void *metrics) {
     if(!font || !length || length > 128U * 1024 * 1024 || width <= 0 ||
        width > 4096 || height < 4 || height > 4096)
         return nullptr;
@@ -45,7 +45,9 @@ extern "C" void *majiro_cell_open(const uint8_t *font, size_t length,
     }
     const int em = face->units_per_EM;
     const int cell_units = os2->usWinAscent + os2->usWinDescent;
-    const int ppem = std::max(1, height * em / cell_units);
+    const auto *primary = static_cast<const Face *>(metrics);
+    const int ppem = primary ? primary->ppem :
+        std::max(1, proportional ? height * 96 / 100 : height * em / cell_units);
     const int average = static_cast<int>(std::max<int64_t>(
         1, (int64_t(ppem) * os2->xAvgCharWidth + em / 2) / em));
     const int logical_width = width + ((height / 4) % 2 ? 2 : 0);
@@ -56,14 +58,18 @@ extern "C" void *majiro_cell_open(const uint8_t *font, size_t length,
     FT_Matrix stretch = { static_cast<FT_Fixed>((int64_t(logical_width) << 16) /
                                                 average),
                           0, 0, 65536 };
-    FT_Set_Transform(face, &stretch, nullptr);
-    cell->baseline = (ppem * int(os2->usWinAscent) + em / 2) / em;
+    if(!proportional)
+        FT_Set_Transform(face, &stretch, nullptr);
+    cell->ppem = ppem;
+    cell->baseline = primary ? primary->baseline :
+        (ppem * int(os2->usWinAscent) + (proportional ? 0 : em / 2)) / em;
+    cell->proportional = proportional;
     cell->height = height / 4;
     cell->heavy = heavy;
     return cell;
 }
 
-extern "C" int majiro_cell_render(void *handle, uint32_t codepoint,
+extern "C" int majiro_cell_render(void *handle, uint32_t codepoint, int source_width,
                                   uint8_t *out, size_t capacity) {
     auto *cell = static_cast<Face *>(handle);
     if(!cell || !out || !FT_Get_Char_Index(cell->face, codepoint) ||
@@ -72,8 +78,13 @@ extern "C" int majiro_cell_render(void *handle, uint32_t codepoint,
        FT_Render_Glyph(cell->face->glyph, FT_RENDER_MODE_MONO))
         return 0;
     const FT_GlyphSlot g = cell->face->glyph;
-    const int advance = int((g->advance.x + 32) / 64);
-    const int w = (advance + 3) / 4, h = cell->height;
+    // The proportional GDI mapper centers text with the design advance.
+    // Monochrome hinting can change the bitmap and its hinted advance.
+    const int advance = cell->proportional ? int((g->linearHoriAdvance + 32768) >> 16) :
+                                            int((g->advance.x + 32) / 64);
+    const int minimum = source_width == 2 ? (cell->ppem + 3) / 4 : 1;
+    const int w = std::max(minimum, (advance + 3) / 4 - int(source_width == 1));
+    const int h = cell->height;
     if(w <= 0 || size_t(w) * h > capacity)
         return 0;
     const int left = 2 * w - advance / 2 + g->bitmap_left;

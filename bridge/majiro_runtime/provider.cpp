@@ -1,5 +1,6 @@
 #include "majiro_provider.h"
 #include "media.h"
+#include "font_archive.h"
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -13,7 +14,7 @@ extern "C" {
 struct MajiroGame;
 bool mj_probe(const char *);
 MajiroGame *mj_open(const char *, const char *, const char *, const char *,
-                    const char *, char *, size_t);
+                    const char *, MajiroFontArchive, char *, size_t);
 bool mj_close(MajiroGame *, char *, size_t);
 bool mj_tick(MajiroGame *, char *, size_t);
 void mj_frame(const MajiroGame *, uint32_t *, uint32_t *, uint64_t *);
@@ -160,9 +161,14 @@ namespace {
                 i.checked(mj_close(i.game, i.error.data(), i.error.size()));
                 i.game = nullptr;
             }
+#if defined(AETHER_MAJIRO_FONT_ARCHIVE)
+            constexpr MajiroFontArchive read_fonts = ReadMajiroFontArchive;
+#else
+            constexpr MajiroFontArchive read_fonts = nullptr;
+#endif
             i.game =
                 mj_open(root, start, i.bank.c_str(), i.font.c_str(),
-                        i.encoding.c_str(), i.error.data(), i.error.size());
+                        i.encoding.c_str(), read_fonts, i.error.data(), i.error.size());
             i.last_frame = UINT64_MAX;
             i.rendered = false;
             if(i.game) {

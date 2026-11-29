@@ -169,7 +169,17 @@ static func requested_profile() -> String:
         requested = String(value).strip_edges().to_lower()
     return requested if PROFILE_MASK.has(requested) else "baseline"
 
+static func disabled_by_environment() -> bool:
+    return OS.get_environment("AETHERKIRI_DIAGNOSTICS").strip_edges().to_lower() in ["0", "off", "false", "no"]
+
+static func effective_profile(preference: String) -> String:
+    if disabled_by_environment():
+        return "off"
+    return requested_profile() if external_request_present() else preference
+
 static func external_request_present() -> bool:
+    if disabled_by_environment():
+        return false
     for name in [
         "AETHERKIRI_DIAGNOSTICS",
         "AETHERKIRI_DIAGNOSTIC_PROFILE",
@@ -255,10 +265,10 @@ func start(runtime_player, renderer: String) -> bool:
     if active or runtime_player == null:
         return active
     external_request = external_request_present()
-    if not external_request and preferred_profile == "off":
+    profile = effective_profile(preferred_profile)
+    if profile == "off":
         return false
     player = runtime_player
-    profile = requested_profile() if external_request else preferred_profile
     session_id = requested_session_id()
     var diagnostic_root := diagnostic_root_dir()
     if diagnostic_root.is_empty():

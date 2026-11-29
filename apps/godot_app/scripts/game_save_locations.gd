@@ -270,6 +270,8 @@ static func resolve(root: String, engine: String, game: Dictionary, user_root: S
             banks.main = _migrated_bank(local.path_join("tyranoscript"), tyrano_legacy_directory(root, base), for_write, ["local_storage.json"])
         "yuris":
             banks.main = _bank(_existing(local, base.path_join("yuris").path_join(root.sha256_text())))
+        "kaguya":
+            banks.main = _bank(base.path_join("kaguya").path_join(root.sha256_text()))
         "systemc":
             var legacy := base.path_join("systemc_games").path_join(root.sha256_text().left(24)).path_join("systemc")
             banks.main = _bank(_existing(local, legacy))

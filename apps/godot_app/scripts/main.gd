@@ -2797,6 +2797,7 @@ const RUNTIME_MAGES := "mages"
 const RUNTIME_N2SYSTEM := "n2system"
 const RUNTIME_YURIS := "yuris"
 const RUNTIME_SYSTEMC := "systemc"
+const RUNTIME_KAGUYA := "kaguya"
 const RUNTIME_EXHIBIT := "exhibit"
 const RUNTIME_PLAYER_CLASS := "AetherRuntimePlayer"
 const GAME_DETECTION_OVERRIDES := ["auto", "native", "legacy"]
@@ -3142,6 +3143,7 @@ var game_running := false
 var game_storage_busy := false
 var runtime_dialog_input: LineEdit = null
 var runtime_form_dialog: RefCounted = null
+var runtime_popup_menu: PopupMenu = null
 var softpal_name_input_layer: Control = null
 var softpal_name_input: LineEdit = null
 var softpal_original_window_title := ""
@@ -4894,9 +4896,7 @@ func _load_shell_settings() -> void:
     skipped_update_version = String(cfg.get_value("update", "skipped_version", ""))
 
 func _configure_runtime_diagnostics() -> void:
-    diagnostics_enabled = _runtime_flag("AETHERKIRI_DIAGNOSTICS")
-    diagnostics_enabled = diagnostics_enabled or diagnostic_profile != "off"
-    diagnostics_enabled = diagnostics_enabled or DiagnosticSession.external_request_present()
+    diagnostics_enabled = _runtime_flag("AETHERKIRI_DIAGNOSTICS") or DiagnosticSession.effective_profile(diagnostic_profile) != "off"
     diagnostics_enabled = diagnostics_enabled or device_probe_enabled
     diagnostics_enabled = diagnostics_enabled or verbose_render_log
     diagnostics_enabled = diagnostics_enabled or trace_log
@@ -5288,7 +5288,7 @@ func _apply_engine_options() -> void:
     var effective_plugin_load_mode := _runtime_string("AETHERKIRI_PLUGIN_LOAD_MODE", plugin_load_mode)
     if not effective_plugin_load_mode in ["krkrsdl3", "aether_all"]:
         effective_plugin_load_mode = "krkrsdl3"
-    var effective_diagnostic_profile := DiagnosticSession.requested_profile() if DiagnosticSession.external_request_present() else diagnostic_profile
+    var effective_diagnostic_profile := DiagnosticSession.effective_profile(diagnostic_profile)
     _apply_diagnostic_profile_environment(effective_diagnostic_profile)
     var effective_plugin_trace := plugin_trace or effective_diagnostic_profile in ["plugin", "full"] or _runtime_flag("AETHERKIRI_PLUGIN_TRACE", false)
     var effective_trace_log := trace_log or effective_diagnostic_profile == "full" or _runtime_flag("AETHERKIRI_TRACE_LOG", false)
@@ -5303,6 +5303,8 @@ func _apply_engine_options() -> void:
     player.set_engine_option("mock_enabled", "1" if mock_enabled else "0")
     # Preserve the VM's complete effect pass on normal GUI launches. An
     # undersized host override breaks WA(1) ordering and animation cadence.
+    if current_player_runtime_kind == RUNTIME_KAGUYA:
+        player.set_engine_option("kaguya.encoding", _game_text_encoding(selected_game, "kaguya"))
     if current_player_runtime_kind == RUNTIME_SYSTEMC:
         player.set_engine_option("SYSTEMC_SCRIPT_ENCODING",
             preload("res://scripts/systemc_engine_options.gd").script_encoding(
@@ -12581,6 +12583,8 @@ func _probe_game_runtime_kind(root: String, runtime_kind: String) -> String:
             return RUNTIME_EXHIBIT
         if int(player.probe_runtime(RUNTIME_SYSTEMC, root)) > 0:
             return RUNTIME_SYSTEMC
+        if int(player.probe_runtime(RUNTIME_KAGUYA, root)) >= 90:
+            return RUNTIME_KAGUYA
         if int(player.probe_runtime(RUNTIME_ESCUDE, root)) >= 90:
             return RUNTIME_ESCUDE
         if int(player.probe_runtime(RUNTIME_ENTISGLS, root)) >= 90:
@@ -13611,6 +13615,9 @@ func _is_runtime_exit_error(message: String) -> bool:
     return lower.contains("runtime requested termination") or lower.contains("runtime has been terminated")
 
 func _return_to_library_after_runtime_exit() -> void:
+    if is_instance_valid(runtime_popup_menu):
+        runtime_popup_menu.queue_free()
+        runtime_popup_menu = null
     if runtime_exit_cleanup_pending:
         return
     runtime_exit_cleanup_pending = true
@@ -14095,6 +14102,7 @@ func _switch_runtime_player(runtime_kind: String) -> bool:
         RUNTIME_XSYSTEM35,
         RUNTIME_SYSTEM3,
         RUNTIME_SYSTEMC,
+        RUNTIME_KAGUYA,
         RUNTIME_EXHIBIT,
         RUNTIME_YURIS,
         RUNTIME_ADVHD,
@@ -14146,6 +14154,7 @@ func _switch_runtime_player(runtime_kind: String) -> bool:
         if normalized == RUNTIME_XSYSTEM4
         else "ExHIBIT"
         if normalized == RUNTIME_EXHIBIT
+        else "KaGuYa" if normalized == RUNTIME_KAGUYA
         else "SystemC"
         if normalized == RUNTIME_SYSTEMC
         else "YU-RIS"
@@ -14346,6 +14355,13 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
         return
     if operation == "dialog":
         _show_runtime_dialog(_parse_platform_form(argument))
+        return
+    if operation == "runtime_popup_menu":
+        var entries: Variant = JSON.parse_string(argument)
+        if entries is Array and not entries.is_empty():
+            _show_runtime_popup_menu(entries)
+        else:
+            player.submit_platform_response("runtime_popup_menu", "")
         return
     if operation == "runtime_form":
         var specification: Variant = JSON.parse_string(argument)
@@ -14724,6 +14740,63 @@ func _choose_exhibit_shortcut_file(importing: bool) -> void:
     picker.canceled.connect(finish.bind(""))
     picker.popup_centered_ratio(0.8)
 
+func _show_runtime_popup_menu(entries: Array) -> void:
+    if is_instance_valid(runtime_popup_menu):
+        runtime_popup_menu.queue_free()
+    var root_menu := PopupMenu.new()
+    root_menu.prefer_native_menu = true
+    runtime_popup_menu = root_menu
+    add_child(root_menu)
+    _fill_runtime_popup_menu(root_menu, root_menu, entries)
+    var popup_id := root_menu.get_instance_id()
+    root_menu.popup_hide.connect(func() -> void:
+        # AppKit closes the menu before the display server delivers its choice.
+        # Give that event queue a full iteration before reporting cancellation.
+        await get_tree().process_frame
+        await get_tree().process_frame
+        _finish_runtime_popup_menu(popup_id, "")
+    )
+    root_menu.position = Vector2i(get_viewport().get_mouse_position()) if root_menu.is_embedded() else DisplayServer.mouse_get_position()
+    root_menu.popup()
+
+func _fill_runtime_popup_menu(root_menu: PopupMenu, menu: PopupMenu, entries: Array) -> void:
+    for entry in entries:
+        var label := String(entry.get("label", ""))
+        if label.is_empty():
+            menu.add_separator()
+            continue
+        var fields := label.split("\t", false, 1)
+        label = fields[0]
+        var accelerator := label.find("(&")
+        if accelerator >= 0 and label.substr(accelerator + 3, 1) == ")":
+            label = label.erase(accelerator, 4)
+        if entry.has("children"):
+            var child := PopupMenu.new()
+            menu.add_submenu_node_item(label, child)
+            _fill_runtime_popup_menu(root_menu, child, entry.children)
+        else:
+            var index := menu.item_count
+            menu.add_item(label, index)
+            menu.set_item_metadata(index, String(entry.get("id", "")))
+            if entry.has("checked"):
+                menu.set_item_as_checkable(index, true)
+                menu.set_item_checked(index, bool(entry.checked))
+            menu.set_item_disabled(index, not bool(entry.get("enabled", true)))
+            if fields.size() == 2:
+                menu.set_item_accelerator(index, OS.find_keycode_from_string(fields[1]))
+    menu.id_pressed.connect(func(id: int) -> void:
+        _finish_runtime_popup_menu(root_menu.get_instance_id(), String(menu.get_item_metadata(menu.get_item_index(id))))
+    )
+
+func _finish_runtime_popup_menu(popup_id: int, command: String) -> void:
+    if not is_instance_valid(runtime_popup_menu) or runtime_popup_menu.get_instance_id() != popup_id:
+        return
+    runtime_popup_menu.queue_free()
+    runtime_popup_menu = null
+    if game_running and player != null:
+        _trace_runtime_platform_request("response", "runtime_popup_menu", command)
+        player.submit_platform_response("runtime_popup_menu", command)
+
 func _show_runtime_form(specification: Dictionary) -> void:
     if modal_layer == null or player == null:
         return
@@ -14961,6 +15034,8 @@ func _ensure_player_initialized(launch_root: String = "") -> bool:
             _show_message(message)
             return false
         wa2_flags = String(flags.path)
+    elif current_player_runtime_kind == RUNTIME_KAGUYA:
+        user_dir = user_dir.path_join("kaguya").path_join(launch_root.sha256_text())
     elif current_player_runtime_kind == RUNTIME_SYSTEMC:
         var library_path := String(selected_game.get("path", ""))
         if not library_path.is_empty():
@@ -15027,6 +15102,7 @@ func _ensure_player_initialized(launch_root: String = "") -> bool:
         RUNTIME_XSYSTEM35,
         RUNTIME_SYSTEM3,
         RUNTIME_SYSTEMC,
+        RUNTIME_KAGUYA,
         RUNTIME_EXHIBIT,
         RUNTIME_YURIS,
         RUNTIME_ADVHD,
@@ -15064,6 +15140,7 @@ func _ensure_player_initialized(launch_root: String = "") -> bool:
         else "AliceSoft System 4"
         if current_player_runtime_kind == RUNTIME_XSYSTEM4
         else "ExHIBIT" if current_player_runtime_kind == RUNTIME_EXHIBIT
+        else "KaGuYa" if current_player_runtime_kind == RUNTIME_KAGUYA
         else "SystemC" if current_player_runtime_kind == RUNTIME_SYSTEMC
         else "YU-RIS" if current_player_runtime_kind == RUNTIME_YURIS
         else "OnscripterYuri"
@@ -17149,7 +17226,7 @@ func _process(delta: float) -> void:
                 last_update_ms = update_ms
                 _flush_artemis_input_trace_samples()
                 _update_touch_busy_gate(maxf(delta * 1000.0, tick_ms + update_ms))
-                if diagnostic_session != null:
+                if diagnostic_session != null and diagnostic_session.active:
                     diagnostic_session.sample_frame(
                         delta,
                         tick_ms,

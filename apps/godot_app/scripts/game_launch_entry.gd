@@ -11,6 +11,7 @@ const DIRECTORY_RUNTIME_KINDS := [
     "exhibit",
     "bgi",
     "escude",
+    "kaguya",
     "entisgls",
     "catsystem2",
     "mages",

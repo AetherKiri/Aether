@@ -269,7 +269,9 @@ ENGINE_API_EXPORT engine_result_t engine_destroy(engine_handle_t handle);
  * Retrieves one platform operation emitted by a runtime provider. Requests
  * are queued across asynchronous startup and must be consumed on the host UI
  * thread. If no request is pending, out_available is set to zero and the
- * function returns OK. A too-small output buffer leaves the request queued.
+ * function returns OK. A too-small output buffer leaves the request queued,
+ * returns INVALID_ARGUMENT, and sets out_available to the larger required
+ * buffer capacity including its trailing zero when it fits in uint32_t.
  */
 ENGINE_API_EXPORT engine_result_t engine_poll_platform_request(
     engine_handle_t handle, char* operation_buffer,

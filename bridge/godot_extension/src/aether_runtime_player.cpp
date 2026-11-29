@@ -13323,19 +13323,27 @@ protected:
 
 private:
     void drain_platform_requests() {
-        std::array<char, 64> operation{};
-        std::array<char, 8192> argument{};
+        std::array<char, 64> operation;
+        std::array<char, 8192> argument;
         for (size_t count = 0; count < 256; ++count) {
             uint32_t available = 0;
-            const engine_result_t result = engine_poll_platform_request(
+            engine_result_t result = engine_poll_platform_request(
                 handle_, operation.data(), static_cast<uint32_t>(operation.size()),
                 argument.data(), static_cast<uint32_t>(argument.size()),
                 &available);
+            std::vector<char> long_operation, long_argument;
+            if (result == ENGINE_RESULT_INVALID_ARGUMENT && available > 1) {
+                const auto capacity = available;
+                long_operation.resize(capacity);
+                long_argument.resize(capacity);
+                result = engine_poll_platform_request(handle_, long_operation.data(), capacity,
+                    long_argument.data(), capacity, &available);
+            }
             if (result != ENGINE_RESULT_OK || available == 0) {
                 return;
             }
-            const String name = String::utf8(operation.data());
-            const String value = String::utf8(argument.data());
+            const String name = String::utf8(long_operation.empty() ? operation.data() : long_operation.data());
+            const String value = String::utf8(long_argument.empty() ? argument.data() : long_argument.data());
             if (name == "open_browser") {
                 OS::get_singleton()->shell_open(value);
             } else if (name == "call_native") {

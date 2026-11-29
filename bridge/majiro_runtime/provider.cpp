@@ -2,10 +2,12 @@
 #include "media.h"
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 extern "C" {
 struct MajiroGame;
@@ -20,7 +22,7 @@ bool mj_read(const MajiroGame *, uint8_t *, size_t, char *, size_t);
 bool mj_input(MajiroGame *, uint32_t, int32_t, int32_t, int32_t, char *,
               size_t);
 bool mj_pause(MajiroGame *, bool, char *, size_t);
-bool mj_take_request(MajiroGame *, char *, size_t, char *, size_t);
+size_t mj_take_request(MajiroGame *, char *, size_t, char *, size_t);
 bool mj_answer_form(MajiroGame *, const char *, char *, size_t);
 bool mj_answer_message(MajiroGame *, bool, char *, size_t);
 bool mj_answer_export(MajiroGame *, const char *, char *, size_t);
@@ -180,13 +182,27 @@ namespace {
                 i.last_frame = serial;
                 std::array<char, 64> operation;
                 std::array<char, 8192> argument;
-                while(mj_take_request(i.game, operation.data(),
-                                      operation.size(), argument.data(),
-                                      argument.size())) {
-                    if(i.host.platform_request)
+                for(;;) {
+                    const auto result = mj_take_request(i.game, operation.data(), operation.size(),
+                                                        argument.data(), argument.size());
+                    if(result == 0)
+                        break;
+                    if(result == 1 && i.host.platform_request)
                         i.host.platform_request(i.host.user_data,
                                                 operation.data(),
                                                 argument.data());
+                    if(result > 1) {
+                        try {
+                            std::vector<char> name(result), payload(result);
+                            if(mj_take_request(i.game, name.data(), name.size(), payload.data(), payload.size()) != 1)
+                                return false;
+                            if(i.host.platform_request)
+                                i.host.platform_request(i.host.user_data, name.data(), payload.data());
+                        } catch(const std::bad_alloc &) {
+                            std::snprintf(i.error.data(), i.error.size(), "Insufficient memory for Majiro platform request");
+                            return false;
+                        }
+                    }
                 }
                 return true;
             });

@@ -1,6 +1,7 @@
 #include "majiro_provider.h"
 #include "media.h"
 #include "font_archive.h"
+#include <charconv>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -12,6 +13,10 @@
 
 extern "C" {
 struct MajiroGame;
+void *majiro_cell_open(const uint8_t *, size_t, uint32_t, int, int, bool);
+int majiro_cell_render(void *, uint32_t, uint8_t *, size_t);
+void majiro_cell_close(void *);
+void mj_install_cells(decltype(&majiro_cell_open), decltype(&majiro_cell_render), decltype(&majiro_cell_close));
 bool mj_probe(const char *);
 MajiroGame *mj_open(const char *, const char *, const char *, const char *,
                     const char *, MajiroFontArchive, char *, size_t);
@@ -24,6 +29,7 @@ bool mj_input(MajiroGame *, uint32_t, int32_t, int32_t, int32_t, char *,
               size_t);
 bool mj_pause(MajiroGame *, bool, char *, size_t);
 size_t mj_take_request(MajiroGame *, char *, size_t, char *, size_t);
+bool mj_window_command(MajiroGame *, uint32_t, char *, size_t);
 bool mj_answer_form(MajiroGame *, const char *, char *, size_t);
 bool mj_answer_message(MajiroGame *, bool, char *, size_t);
 bool mj_answer_export(MajiroGame *, const char *, char *, size_t);
@@ -166,6 +172,7 @@ namespace {
 #else
             constexpr MajiroFontArchive read_fonts = nullptr;
 #endif
+            mj_install_cells(majiro_cell_open, majiro_cell_render, majiro_cell_close);
             i.game =
                 mj_open(root, start, i.bank.c_str(), i.font.c_str(),
                         i.encoding.c_str(), read_fonts, i.error.data(), i.error.size());
@@ -217,6 +224,16 @@ namespace {
                                         const char *arg) {
             if(!o || !op || !arg)
                 return ENGINE_RESULT_INVALID_ARGUMENT;
+            if(std::strcmp(op, "majiro_window_menu") == 0) {
+                uint32_t id = 0;
+                const char *end = arg + std::strlen(arg);
+                const auto parsed = std::from_chars(arg, end, id);
+                if(parsed.ec != std::errc{} || parsed.ptr != end)
+                    return ENGINE_RESULT_INVALID_ARGUMENT;
+                return run(o, [&](Instance &i) {
+                    return mj_window_command(i.game, id, i.error.data(), i.error.size());
+                });
+            }
             if(std::strcmp(op, "runtime_form") == 0)
                 return run(o, [&](Instance &i) {
                     return mj_answer_form(i.game, arg, i.error.data(), i.error.size());

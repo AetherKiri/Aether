@@ -3401,6 +3401,8 @@ var game_running := false
 var game_storage_busy := false
 var runtime_dialog_input: LineEdit = null
 var runtime_form_dialog: RefCounted = null
+const MajiroWindowMenu = preload("res://scripts/majiro_window_menu.gd")
+var majiro_window_menu: MajiroWindowMenu
 var runtime_popup_menu: PopupMenu = null
 var softpal_name_input_layer: Control = null
 var softpal_name_input: LineEdit = null
@@ -14058,6 +14060,9 @@ func _is_runtime_exit_error(message: String) -> bool:
     return lower.contains("runtime requested termination") or lower.contains("runtime has been terminated")
 
 func _return_to_library_after_runtime_exit() -> void:
+    if is_instance_valid(majiro_window_menu):
+        majiro_window_menu.queue_free()
+        majiro_window_menu = null
     if is_instance_valid(runtime_popup_menu):
         runtime_popup_menu.queue_free()
         runtime_popup_menu = null
@@ -14712,6 +14717,42 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
             runtime_cursor_state.request(String(fields.get("visible", "1")) == "1")
             _sync_runtime_cursor()
         return
+    if operation == "majiro_window_menu" and active_runtime_kind == RUNTIME_MAJIRO:
+        var entries: Variant = JSON.parse_string(argument)
+        if entries is Array and not entries.is_empty():
+            if not is_instance_valid(majiro_window_menu):
+                majiro_window_menu = MajiroWindowMenu.new()
+                add_child(majiro_window_menu)
+                majiro_window_menu.command_selected.connect(func(id: String) -> void:
+                    if game_running and active_runtime_kind == RUNTIME_MAJIRO and player != null:
+                        player.submit_platform_response("majiro_window_menu", id)
+                )
+            majiro_window_menu.install(entries)
+        return
+    if operation == "majiro_capture_picture" and active_runtime_kind == RUNTIME_MAJIRO:
+        var texture: Texture2D = player.update_frame_texture()
+        if texture != null:
+            var image := texture.get_image()
+            if image != null:
+                var dialog := FileDialog.new()
+                dialog.use_native_dialog = true
+                dialog.access = FileDialog.ACCESS_FILESYSTEM
+                dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+                dialog.filters = PackedStringArray(["*.png ; PNG"])
+                dialog.current_file = "capture.png"
+                add_child(dialog)
+                dialog.file_selected.connect(func(path: String) -> void:
+                    image.save_png(path)
+                    dialog.queue_free()
+                )
+                dialog.canceled.connect(dialog.queue_free)
+                dialog.popup_centered_ratio(0.65)
+        return
+    if operation == "majiro_save_preview" and active_runtime_kind == RUNTIME_MAJIRO:
+        var image: Variant = JSON.parse_string(argument)
+        if runtime_form_dialog != null and image is Dictionary and image.get("png") is String:
+            runtime_form_dialog.update_preview(int(image.get("slot", -1)), String(image.png))
+        return
     if operation == "majiro_cursor_image":
         if not _is_touch_platform() and active_runtime_kind == RUNTIME_MAJIRO:
             var cursor := MajiroCursor.load_cursor(argument)
@@ -15326,6 +15367,10 @@ func _show_runtime_form(specification: Dictionary) -> void:
     active_modal_scrim = dim
     active_modal_dialog = dialog
     runtime_form_dialog = RuntimeFormDialog.new()
+    runtime_form_dialog.preview_requested.connect(func(slot: int) -> void:
+        if player != null and active_runtime_kind == RUNTIME_MAJIRO:
+            player.submit_platform_response("runtime_form", JSON.stringify({"preview": slot}))
+    )
     runtime_form_dialog.build(dialog, specification, func(response: Dictionary) -> void:
         modal_layer.set_meta("runtime_platform_dialog", false)
         modal_layer.visible = false

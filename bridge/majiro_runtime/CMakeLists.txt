@@ -28,15 +28,20 @@ else()
 endif()
 set(majiro_archive "${majiro_target}/${majiro_triple}/${majiro_profile}/${majiro_archive_name}")
 file(GLOB_RECURSE majiro_sources CONFIGURE_DEPENDS
-    "${majiro_root}/crates/*.rs" "${majiro_root}/crates/*.wgsl" "${majiro_root}/crates/*/Cargo.toml")
+    "${majiro_root}/crates/*.m" "${majiro_root}/crates/*.rs" "${majiro_root}/crates/*.wgsl" "${majiro_root}/crates/*/Cargo.toml")
+set(majiro_build_env "CARGO_TARGET_DIR=${majiro_target}")
+if(APPLE AND CMAKE_OSX_DEPLOYMENT_TARGET)
+    list(APPEND majiro_build_env "MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+endif()
 add_custom_command(OUTPUT "${majiro_archive}"
-    COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${majiro_target}"
+    COMMAND "${CMAKE_COMMAND}" -E env ${majiro_build_env}
         "${MAJIRO_CARGO}" build --locked --manifest-path "${majiro_root}/Cargo.toml"
         -p aether-majiro --profile "${majiro_profile}" --target "${majiro_triple}"
     DEPENDS ${majiro_sources} "${majiro_root}/Cargo.toml" "${majiro_root}/Cargo.lock"
     WORKING_DIRECTORY "${majiro_root}" VERBATIM)
 add_custom_target(aether_majiro_cargo DEPENDS "${majiro_archive}")
-add_library(aether_majiro_runtime SHARED provider.cpp media.cpp)
+find_package(Freetype REQUIRED)
+add_library(aether_majiro_runtime SHARED native_cell.cpp provider.cpp media.cpp)
 add_dependencies(aether_majiro_runtime aether_majiro_cargo)
 if(BUILD_GODOT_EXTENSION AND (APPLE OR ANDROID))
     target_sources(aether_majiro_runtime PRIVATE font_archive.cpp)
@@ -46,11 +51,11 @@ endif()
 target_compile_features(aether_majiro_runtime PRIVATE cxx_std_17)
 target_compile_definitions(aether_majiro_runtime PRIVATE AETHER_MAJIRO_EXPORTS)
 target_include_directories(aether_majiro_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/abi/include")
-target_link_libraries(aether_majiro_runtime PRIVATE "${majiro_archive}")
+target_link_libraries(aether_majiro_runtime PRIVATE Freetype::Freetype "${majiro_archive}")
 set_target_properties(aether_majiro_runtime PROPERTIES CXX_VISIBILITY_PRESET hidden)
 if(APPLE)
     set_target_properties(aether_majiro_runtime PROPERTIES INSTALL_NAME_DIR "@rpath" BUILD_WITH_INSTALL_NAME_DIR TRUE)
-    foreach(fw AppKit AudioToolbox AudioUnit Carbon CoreAudio CoreFoundation CoreGraphics CoreServices
+    foreach(fw AppKit ApplicationServices AudioToolbox AudioUnit Carbon CoreAudio CoreFoundation CoreGraphics CoreServices
                CoreVideo Foundation IOKit IOSurface Metal QuartzCore Security)
         target_link_libraries(aether_majiro_runtime PRIVATE "-framework ${fw}")
     endforeach()

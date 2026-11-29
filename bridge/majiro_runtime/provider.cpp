@@ -1,0 +1,273 @@
+#include "majiro_provider.h"
+#include "media.h"
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <memory>
+#include <string>
+
+extern "C" {
+struct MajiroGame;
+bool mj_probe(const char *);
+MajiroGame *mj_open(const char *, const char *, const char *, const char *,
+                    const char *, char *, size_t);
+bool mj_close(MajiroGame *, char *, size_t);
+bool mj_tick(MajiroGame *, char *, size_t);
+void mj_frame(const MajiroGame *, uint32_t *, uint32_t *, uint64_t *);
+bool mj_read(const MajiroGame *, uint8_t *, size_t, char *, size_t);
+bool mj_input(MajiroGame *, uint32_t, int32_t, int32_t, int32_t, char *,
+              size_t);
+bool mj_pause(MajiroGame *, bool, char *, size_t);
+bool mj_take_request(MajiroGame *, char *, size_t, char *, size_t);
+bool mj_answer_message(MajiroGame *, bool, char *, size_t);
+bool mj_answer_dialog(MajiroGame *, const char *, char *, size_t);
+size_t mj_debug(const MajiroGame *, char *, size_t);
+}
+
+namespace {
+    struct Instance {
+        engine_runtime_host_v1_t host{};
+        std::string bank, font, encoding;
+        std::array<char, 1024> error{};
+        MajiroGame *game = nullptr;
+        ~Instance() {
+            if(game)
+                checked(mj_close(game, error.data(), error.size()));
+        }
+        engine_result_t checked(bool ok) {
+            if(ok)
+                return ENGINE_RESULT_OK;
+            if(host.log)
+                host.log(host.user_data, ENGINE_RUNTIME_LOG_ERROR, "majiro",
+                         error.data());
+            return ENGINE_RESULT_INVALID_STATE;
+        }
+    };
+    template <class Work>
+    engine_result_t run(void *opaque, Work work) {
+        auto *i = static_cast<Instance *>(opaque);
+        return i && i->game ? i->checked(work(*i))
+                            : ENGINE_RESULT_INVALID_STATE;
+    }
+    int vk(int key) {
+        if(key > 0 && key <= 255)
+            return key;
+        switch(key) {
+            case 4194305:
+                return 27;
+            case 4194306:
+                return 9;
+            case 4194308:
+                return 8;
+            case 4194309:
+            case 4194310:
+                return 13;
+            case 4194311:
+                return 45;
+            case 4194312:
+                return 46;
+            case 4194313:
+                return 19;
+            case 4194317:
+                return 36;
+            case 4194318:
+                return 35;
+            case 4194319:
+                return 37;
+            case 4194320:
+                return 38;
+            case 4194321:
+                return 39;
+            case 4194322:
+                return 40;
+            case 4194323:
+                return 33;
+            case 4194324:
+                return 34;
+            case 4194325:
+                return 16;
+            case 4194326:
+                return 17;
+            case 4194328:
+                return 18;
+            default:
+                return key >= 4194332 && key <= 4194355 ? 112 + (key - 4194332)
+                                                        : 0;
+        }
+    }
+    engine_runtime_provider_v1_t descriptor() {
+        engine_runtime_provider_v1_t p{};
+        p.struct_size = sizeof(p);
+        p.api_version = ENGINE_RUNTIME_PROVIDER_API_VERSION;
+        p.runtime_id_utf8 = "majiro";
+        p.display_name_utf8 = "Majiro";
+        p.priority = 90;
+        p.probe = [](void *, const char *path) -> int32_t {
+            return path && mj_probe(path) ? 100 : 0;
+        };
+        p.create = [](void *, const engine_runtime_host_v1_t *host,
+                      const engine_create_desc_t *d, void **out) {
+            if(!out)
+                return ENGINE_RESULT_INVALID_ARGUMENT;
+            *out = nullptr;
+            if(!d || d->struct_size < sizeof(*d) || !host ||
+               host->struct_size < sizeof(*host) || !d->writable_path_utf8 ||
+               !*d->writable_path_utf8)
+                return ENGINE_RESULT_INVALID_ARGUMENT;
+            if(host->api_version != ENGINE_RUNTIME_PROVIDER_API_VERSION ||
+               d->api_version != ENGINE_API_VERSION)
+                return ENGINE_RESULT_NOT_SUPPORTED;
+            try {
+                auto i = std::make_unique<Instance>();
+                i->host = *host;
+                i->bank = (std::filesystem::u8path(d->writable_path_utf8) /
+                           "savedata")
+                              .u8string();
+                *out = i.release();
+                return ENGINE_RESULT_OK;
+            } catch(...) {
+                return ENGINE_RESULT_INTERNAL_ERROR;
+            }
+        };
+        p.destroy = [](void *o) { delete static_cast<Instance *>(o); };
+        p.set_option = [](void *o, const engine_option_t *opt) {
+            if(!o || !opt || !opt->key_utf8 || !opt->value_utf8)
+                return ENGINE_RESULT_INVALID_ARGUMENT;
+            try {
+                if(!std::strcmp(opt->key_utf8, "majiro.font"))
+                    static_cast<Instance *>(o)->font = opt->value_utf8;
+                if(!std::strcmp(opt->key_utf8, "majiro.encoding"))
+                    static_cast<Instance *>(o)->encoding = opt->value_utf8;
+                return ENGINE_RESULT_OK;
+            } catch(...) {
+                return ENGINE_RESULT_INTERNAL_ERROR;
+            }
+        };
+        p.open_game = [](void *o, const char *root, const char *start) {
+            if(!root || !o)
+                return ENGINE_RESULT_INVALID_ARGUMENT;
+            auto &i = *static_cast<Instance *>(o);
+            if(i.game) {
+                i.checked(mj_close(i.game, i.error.data(), i.error.size()));
+                i.game = nullptr;
+            }
+            i.game =
+                mj_open(root, start, i.bank.c_str(), i.font.c_str(),
+                        i.encoding.c_str(), i.error.data(), i.error.size());
+            if(i.game)
+                InstallMajiroMedia(i.game, i.host);
+            return i.checked(i.game != nullptr);
+        };
+        p.tick = [](void *o, uint32_t) {
+            return run(o, [](Instance &i) {
+                if(!mj_tick(i.game, i.error.data(), i.error.size()))
+                    return false;
+                std::array<char, 64> operation;
+                std::array<char, 8192> argument;
+                while(mj_take_request(i.game, operation.data(),
+                                      operation.size(), argument.data(),
+                                      argument.size())) {
+                    if(i.host.platform_request)
+                        i.host.platform_request(i.host.user_data,
+                                                operation.data(),
+                                                argument.data());
+                }
+                return true;
+            });
+        };
+        p.submit_platform_response = [](void *o, const char *op,
+                                        const char *arg) {
+            if(!o || !op || !arg)
+                return ENGINE_RESULT_INVALID_ARGUMENT;
+            if(std::strcmp(op, "majiro_message") == 0)
+                return run(o, [&](Instance &i) {
+                    return mj_answer_message(i.game, std::strcmp(arg, "1") == 0,
+                                             i.error.data(), i.error.size());
+                });
+            if(std::strcmp(op, "text_input"))
+                return ENGINE_RESULT_NOT_SUPPORTED;
+            const char *text =
+                std::strncmp(arg, "result=ok\t", 10) == 0 ? arg + 10 : "";
+            return run(o, [&](Instance &i) {
+                return mj_answer_dialog(i.game, text, i.error.data(),
+                                        i.error.size());
+            });
+        };
+        p.pause = [](void *o) {
+            return run(o, [](Instance &i) {
+                return mj_pause(i.game, true, i.error.data(), i.error.size());
+            });
+        };
+        p.resume = [](void *o) {
+            return run(o, [](Instance &i) {
+                return mj_pause(i.game, false, i.error.data(), i.error.size());
+            });
+        };
+        p.set_surface_size = [](void *o, uint32_t w, uint32_t h) {
+            return o && w && h ? ENGINE_RESULT_OK
+                               : ENGINE_RESULT_INVALID_ARGUMENT;
+        };
+        p.get_frame_desc = [](void *o, engine_frame_desc_t *d) {
+            if(!d || d->struct_size < sizeof(*d))
+                return ENGINE_RESULT_INVALID_ARGUMENT;
+            return run(o, [&](Instance &i) {
+                mj_frame(i.game, &d->width, &d->height, &d->frame_serial);
+                d->stride_bytes = d->width * 4;
+                d->pixel_format = ENGINE_PIXEL_FORMAT_RGBA8888;
+                return true;
+            });
+        };
+        p.read_frame_rgba = [](void *o, void *dst, size_t size) {
+            if(!dst)
+                return ENGINE_RESULT_INVALID_ARGUMENT;
+            return run(o, [&](Instance &i) {
+                return mj_read(i.game, static_cast<uint8_t *>(dst), size,
+                               i.error.data(), i.error.size());
+            });
+        };
+        p.send_input = [](void *o, const engine_input_event_t *e) {
+            if(!e || e->struct_size < sizeof(*e) || !std::isfinite(e->x) ||
+               !std::isfinite(e->y) || e->x < INT32_MIN || e->x > INT32_MAX ||
+               e->y < INT32_MIN || e->y > INT32_MAX)
+                return ENGINE_RESULT_INVALID_ARGUMENT;
+            int value = e->button;
+            if(e->type == ENGINE_INPUT_EVENT_KEY_DOWN ||
+               e->type == ENGINE_INPUT_EVENT_KEY_UP)
+                value = vk(e->key_code);
+            if(e->type == ENGINE_INPUT_EVENT_POINTER_SCROLL)
+                value = e->delta_y > 0 ? 1 : -1;
+            return run(o, [&](Instance &i) {
+                return mj_input(i.game, e->type, int32_t(e->x), int32_t(e->y),
+                                value, i.error.data(), i.error.size());
+            });
+        };
+        p.get_plugin_debug_info = [](void *o, char *out, uint32_t n,
+                                     uint32_t *written) {
+            auto *i = static_cast<Instance *>(o);
+            if(!i || !i->game)
+                return ENGINE_RESULT_INVALID_STATE;
+            auto length = mj_debug(i->game, out, n);
+            if(written)
+                *written = static_cast<uint32_t>(length);
+            return out && n > length ? ENGINE_RESULT_OK
+                                     : ENGINE_RESULT_INVALID_ARGUMENT;
+        };
+        p.get_renderer_info = [](void *, char *out, uint32_t n) {
+            static constexpr char name[] = "Majiro wgpu RGBA8888";
+            if(!out || n < sizeof(name))
+                return ENGINE_RESULT_INVALID_ARGUMENT;
+            std::memcpy(out, name, sizeof(name));
+            return ENGINE_RESULT_OK;
+        };
+        p.get_last_error = [](void *o) -> const char * {
+            return o ? static_cast<Instance *>(o)->error.data()
+                     : "invalid Majiro instance";
+        };
+        return p;
+    }
+} // namespace
+extern "C" const engine_runtime_provider_v1_t *AetherMajiroProvider() {
+    static const auto provider = descriptor();
+    return &provider;
+}

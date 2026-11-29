@@ -44,6 +44,9 @@ extern "C" void AetherInternalRegisterWa2Runtime(void);
 #include "RuntimeTickPacer.h"
 #include "presentation/RuntimePresentationSprite.h"
 #include "frame_effect_host.h"
+#if defined(AETHERKIRI_WITH_MAJIRO)
+#include "majiro_provider.h"
+#endif
 #if defined(AETHERKIRI_WITH_ONSCRIPTER)
 #include "onscripter_runtime.h"
 #endif
@@ -14596,6 +14599,11 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
 #endif
 #if defined(AETHERKIRI_INTERNAL_RUNTIME_PROVIDERS)
     RegisterAetherInternalRuntimeProviders();
+#endif
+#if defined(AETHERKIRI_WITH_MAJIRO)
+    if (engine_register_runtime_provider(AetherMajiroProvider()) != ENGINE_RESULT_OK) {
+        UtilityFunctions::printerr("Failed to register Majiro runtime provider");
+    }
 #endif
 #if defined(AETHERKIRI_WITH_RFVP)
     aetherkiri::rfvp::RegisterRuntimeProvider();

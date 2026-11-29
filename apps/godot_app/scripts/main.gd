@@ -2798,6 +2798,7 @@ const RUNTIME_N2SYSTEM := "n2system"
 const RUNTIME_YURIS := "yuris"
 const RUNTIME_SYSTEMC := "systemc"
 const RUNTIME_KAGUYA := "kaguya"
+const RUNTIME_MAJIRO := "majiro"
 const RUNTIME_EXHIBIT := "exhibit"
 const RUNTIME_PLAYER_CLASS := "AetherRuntimePlayer"
 const GAME_DETECTION_OVERRIDES := ["auto", "native", "legacy"]
@@ -5305,6 +5306,12 @@ func _apply_engine_options() -> void:
     # undersized host override breaks WA(1) ordering and animation cadence.
     if current_player_runtime_kind == RUNTIME_KAGUYA:
         player.set_engine_option("kaguya.encoding", _game_text_encoding(selected_game, "kaguya"))
+    if current_player_runtime_kind == RUNTIME_MAJIRO:
+        var majiro_root := game_render_root if not game_render_root.is_empty() else _game_runtime_root(String(selected_game.get("path", "")))
+        var majiro_text := GameTextConfig.read(majiro_root, "majiro", selected_game)
+        if majiro_text.error == OK:
+            player.set_engine_option("majiro.encoding", String(majiro_text.text.encoding))
+            player.set_engine_option("majiro.font", GameTextConfig.font_path(majiro_root, String(majiro_text.text.font_file)))
     if current_player_runtime_kind == RUNTIME_SYSTEMC:
         player.set_engine_option("SYSTEMC_SCRIPT_ENCODING",
             preload("res://scripts/systemc_engine_options.gd").script_encoding(
@@ -12583,6 +12590,8 @@ func _probe_game_runtime_kind(root: String, runtime_kind: String) -> String:
             return RUNTIME_EXHIBIT
         if int(player.probe_runtime(RUNTIME_SYSTEMC, root)) > 0:
             return RUNTIME_SYSTEMC
+        if int(player.probe_runtime(RUNTIME_MAJIRO, root)) >= 90:
+            return RUNTIME_MAJIRO
         if int(player.probe_runtime(RUNTIME_KAGUYA, root)) >= 90:
             return RUNTIME_KAGUYA
         if int(player.probe_runtime(RUNTIME_ESCUDE, root)) >= 90:
@@ -14103,6 +14112,7 @@ func _switch_runtime_player(runtime_kind: String) -> bool:
         RUNTIME_SYSTEM3,
         RUNTIME_SYSTEMC,
         RUNTIME_KAGUYA,
+        RUNTIME_MAJIRO,
         RUNTIME_EXHIBIT,
         RUNTIME_YURIS,
         RUNTIME_ADVHD,
@@ -14155,6 +14165,7 @@ func _switch_runtime_player(runtime_kind: String) -> bool:
         else "ExHIBIT"
         if normalized == RUNTIME_EXHIBIT
         else "KaGuYa" if normalized == RUNTIME_KAGUYA
+        else "Majiro" if normalized == RUNTIME_MAJIRO
         else "SystemC"
         if normalized == RUNTIME_SYSTEMC
         else "YU-RIS"
@@ -14353,6 +14364,11 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
     if operation == "minori_select":
         _show_minori_select(argument)
         return
+    if operation == "majiro_message":
+        var request: Variant = JSON.parse_string(argument)
+        if request is Dictionary:
+            _show_majiro_message(request)
+        return
     if operation == "dialog":
         _show_runtime_dialog(_parse_platform_form(argument))
         return
@@ -14383,6 +14399,26 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
         )
         return
     _append_log("Unhandled platform request: %s %s" % [operation, argument])
+
+func _show_majiro_message(request: Dictionary) -> void:
+    var labels := PackedStringArray([tr("OK")])
+    match int(request.get("style", 0)) & 15:
+        1:
+            labels = PackedStringArray([tr("OK"), tr("Cancel")])
+        4:
+            labels = PackedStringArray([tr("Yes"), tr("No")])
+        5:
+            labels = PackedStringArray([tr("Retry"), tr("Cancel")])
+    var game_path := active_game_path
+    var response := func(index: int) -> void:
+        if game_running and active_runtime_kind == RUNTIME_MAJIRO and game_path == active_game_path:
+            player.submit_platform_response("majiro_message", "1" if index == 0 else "0")
+    var error := DisplayServer.dialog_show(
+        str(request.get("title", "")), str(request.get("message", "")), labels, response
+    )
+    if error != OK:
+        _append_log("System message dialog failed (%d)" % error)
+        response.call(-1)
 
 func _softpal_name_character_width(character: String) -> int:
     var codepoint := character.unicode_at(0)
@@ -15036,6 +15072,8 @@ func _ensure_player_initialized(launch_root: String = "") -> bool:
         wa2_flags = String(flags.path)
     elif current_player_runtime_kind == RUNTIME_KAGUYA:
         user_dir = user_dir.path_join("kaguya").path_join(launch_root.sha256_text())
+    elif current_player_runtime_kind == RUNTIME_MAJIRO:
+        user_dir = user_dir.path_join("majiro").path_join(launch_root.sha256_text())
     elif current_player_runtime_kind == RUNTIME_SYSTEMC:
         var library_path := String(selected_game.get("path", ""))
         if not library_path.is_empty():
@@ -15103,6 +15141,7 @@ func _ensure_player_initialized(launch_root: String = "") -> bool:
         RUNTIME_SYSTEM3,
         RUNTIME_SYSTEMC,
         RUNTIME_KAGUYA,
+        RUNTIME_MAJIRO,
         RUNTIME_EXHIBIT,
         RUNTIME_YURIS,
         RUNTIME_ADVHD,
@@ -15141,6 +15180,7 @@ func _ensure_player_initialized(launch_root: String = "") -> bool:
         if current_player_runtime_kind == RUNTIME_XSYSTEM4
         else "ExHIBIT" if current_player_runtime_kind == RUNTIME_EXHIBIT
         else "KaGuYa" if current_player_runtime_kind == RUNTIME_KAGUYA
+        else "Majiro" if current_player_runtime_kind == RUNTIME_MAJIRO
         else "SystemC" if current_player_runtime_kind == RUNTIME_SYSTEMC
         else "YU-RIS" if current_player_runtime_kind == RUNTIME_YURIS
         else "OnscripterYuri"

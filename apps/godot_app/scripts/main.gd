@@ -14674,6 +14674,11 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
         if argument.begins_with("https://") or argument.begins_with("http://"):
             OS.shell_open(argument)
         return
+    if operation == "majiro_open_manual" and active_runtime_kind == RUNTIME_MAJIRO:
+        if argument.is_absolute_path() and FileAccess.file_exists(argument):
+            if argument.get_extension().to_lower() in ["txt", "htm", "html", "pdf", "rtf", "hlp", "chm"]:
+                OS.shell_open(argument)
+        return
     if operation == "runtime_display_settings":
         var shortcuts := Callable()
         if active_runtime_kind == RUNTIME_EXHIBIT:

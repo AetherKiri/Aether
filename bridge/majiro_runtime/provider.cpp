@@ -15,12 +15,14 @@ MajiroGame *mj_open(const char *, const char *, const char *, const char *,
 bool mj_close(MajiroGame *, char *, size_t);
 bool mj_tick(MajiroGame *, char *, size_t);
 void mj_frame(const MajiroGame *, uint32_t *, uint32_t *, uint64_t *);
+void mj_set_client_size(MajiroGame *, uint32_t, uint32_t);
 bool mj_read(const MajiroGame *, uint8_t *, size_t, char *, size_t);
 bool mj_input(MajiroGame *, uint32_t, int32_t, int32_t, int32_t, char *,
               size_t);
 bool mj_pause(MajiroGame *, bool, char *, size_t);
 bool mj_take_request(MajiroGame *, char *, size_t, char *, size_t);
 bool mj_answer_message(MajiroGame *, bool, char *, size_t);
+bool mj_answer_export(MajiroGame *, const char *, char *, size_t);
 bool mj_answer_dialog(MajiroGame *, const char *, char *, size_t);
 size_t mj_debug(const MajiroGame *, char *, size_t);
 }
@@ -31,6 +33,9 @@ namespace {
         std::string bank, font, encoding;
         std::array<char, 1024> error{};
         MajiroGame *game = nullptr;
+        uint64_t last_frame = UINT64_MAX;
+        bool rendered = false;
+        uint32_t client_width = 0, client_height = 0;
         ~Instance() {
             if(game)
                 checked(mj_close(game, error.data(), error.size()));
@@ -155,14 +160,23 @@ namespace {
             i.game =
                 mj_open(root, start, i.bank.c_str(), i.font.c_str(),
                         i.encoding.c_str(), i.error.data(), i.error.size());
-            if(i.game)
+            i.last_frame = UINT64_MAX;
+            i.rendered = false;
+            if(i.game) {
+                mj_set_client_size(i.game, i.client_width, i.client_height);
                 InstallMajiroMedia(i.game, i.host);
+            }
             return i.checked(i.game != nullptr);
         };
         p.tick = [](void *o, uint32_t) {
             return run(o, [](Instance &i) {
                 if(!mj_tick(i.game, i.error.data(), i.error.size()))
                     return false;
+                uint32_t width, height;
+                uint64_t serial;
+                mj_frame(i.game, &width, &height, &serial);
+                i.rendered = serial != i.last_frame;
+                i.last_frame = serial;
                 std::array<char, 64> operation;
                 std::array<char, 8192> argument;
                 while(mj_take_request(i.game, operation.data(),
@@ -180,6 +194,13 @@ namespace {
                                         const char *arg) {
             if(!o || !op || !arg)
                 return ENGINE_RESULT_INVALID_ARGUMENT;
+            if(std::strcmp(op, "majiro_export_text") == 0 ||
+               std::strcmp(op, "majiro_external_save") == 0 ||
+               std::strcmp(op, "majiro_external_load") == 0)
+                return run(o, [&](Instance &i) {
+                    return mj_answer_export(i.game, arg, i.error.data(),
+                                            i.error.size());
+                });
             if(std::strcmp(op, "majiro_message") == 0)
                 return run(o, [&](Instance &i) {
                     return mj_answer_message(i.game, std::strcmp(arg, "1") == 0,
@@ -205,8 +226,22 @@ namespace {
             });
         };
         p.set_surface_size = [](void *o, uint32_t w, uint32_t h) {
-            return o && w && h ? ENGINE_RESULT_OK
-                               : ENGINE_RESULT_INVALID_ARGUMENT;
+            if(!o || !w || !h)
+                return ENGINE_RESULT_INVALID_ARGUMENT;
+            auto &i = *static_cast<Instance *>(o);
+            i.client_width = w;
+            i.client_height = h;
+            if(i.game)
+                mj_set_client_size(i.game, w, h);
+            return ENGINE_RESULT_OK;
+        };
+        p.get_frame_rendered_flag = [](void *o, uint32_t *out) {
+            if(!out)
+                return ENGINE_RESULT_INVALID_ARGUMENT;
+            return run(o, [&](Instance &i) {
+                *out = i.rendered;
+                return true;
+            });
         };
         p.get_frame_desc = [](void *o, engine_frame_desc_t *d) {
             if(!d || d->struct_size < sizeof(*d))

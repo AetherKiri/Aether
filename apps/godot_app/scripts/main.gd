@@ -17,6 +17,7 @@ const RenpyPlayerView = preload("res://scripts/renpy_player_view.gd")
 const RuntimeDisplayState = preload("res://scripts/runtime_display_state.gd")
 const RuntimeDisplaySettings = preload("res://scripts/runtime_display_settings.gd")
 const RuntimeCursorState = preload("res://scripts/runtime_cursor_state.gd")
+const MajiroCursor = preload("res://scripts/majiro_cursor.gd")
 const GameLibraryStorage = preload("res://scripts/game_library_storage.gd")
 const VIDEO_LIST_FILE := "user://aetherkiri_videos.json"
 const VIDEO_PROGRESS_FILE := "user://aetherkiri_video_progress.json"
@@ -2877,6 +2878,8 @@ var softpal_aspect_mode := 1
 var runtime_display_state = RuntimeDisplayState.new()
 var runtime_display_settings = RuntimeDisplaySettings.new()
 var runtime_cursor_state = RuntimeCursorState.new()
+var majiro_cursor: Dictionary = {}
+var majiro_cursor_active := false
 var runtime_pointer_in_window := true
 var perf: Label
 var perf_layer: CanvasLayer
@@ -14269,6 +14272,19 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
             runtime_cursor_state.request(String(fields.get("visible", "1")) == "1")
             _sync_runtime_cursor()
         return
+    if operation == "majiro_window_focus":
+        if game_running and active_runtime_kind == RUNTIME_MAJIRO:
+            get_window().grab_focus()
+        return
+    if operation == "majiro_cursor_image":
+        if not _is_touch_platform() and active_runtime_kind == RUNTIME_MAJIRO:
+            var cursor := MajiroCursor.load_cursor(argument)
+            if not cursor.is_empty():
+                majiro_cursor = cursor
+                if majiro_cursor_active:
+                    Input.set_custom_mouse_cursor(cursor.texture, Input.CURSOR_ARROW, cursor.hotspot)
+                _sync_runtime_cursor()
+        return
     if operation == "softpal_open_target":
         var target := String(_parse_platform_form(argument).get("target", ""))
         if not target.is_empty():
@@ -14363,6 +14379,22 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
         return
     if operation == "minori_select":
         _show_minori_select(argument)
+        return
+    if operation in ["majiro_export_text", "majiro_external_save", "majiro_external_load"]:
+        var opening := operation == "majiro_external_load"
+        var dialog := _create_file_dialog(tr("Load") if opening else tr("Save"),
+            FileDialog.FILE_MODE_OPEN_FILE if opening else FileDialog.FILE_MODE_SAVE_FILE,
+            PackedStringArray(["*.txt ; Text" if operation == "majiro_export_text" else "*.sav ; Majiro"]))
+        if not argument.is_empty():
+            dialog.current_file = argument.replace("\\", "/").get_file()
+        var current_game := active_game_path
+        var complete := func(path: String) -> void:
+            if player != null and game_running and active_runtime_kind == RUNTIME_MAJIRO and current_game == active_game_path:
+                player.submit_platform_response(operation, path)
+        dialog.file_selected.connect(complete)
+        dialog.canceled.connect(complete.bind(""))
+        add_child(dialog)
+        dialog.popup_centered(Vector2i(900, 640))
         return
     if operation == "majiro_message":
         var request: Variant = JSON.parse_string(argument)
@@ -19535,14 +19567,25 @@ func _can_forward_game_input() -> bool:
     )
 
 func _sync_runtime_cursor() -> void:
-    if runtime_cursor_state == null or not runtime_cursor_state.active or video_playing:
+    if runtime_cursor_state == null:
+        return
+    if not game_running or active_runtime_kind != RUNTIME_MAJIRO:
+        majiro_cursor.clear()
+    if not runtime_cursor_state.active and majiro_cursor.is_empty() and not majiro_cursor_active:
         return
     var owns_pointer := false
-    if game_running and viewport != null and _can_forward_game_input() and runtime_pointer_in_window and get_window().has_focus():
+    if game_running and not video_playing and viewport != null and _can_forward_game_input() and runtime_pointer_in_window and get_window().has_focus():
         var position := get_viewport().get_mouse_position()
         var mapped := _map_viewport_point(position)
         var hovered := get_viewport().gui_get_hovered_control()
         owns_pointer = mapped.x >= 0.0 and mapped.y >= 0.0 and (hovered == null or hovered == viewport)
+    var show_custom := owns_pointer and not majiro_cursor.is_empty()
+    if show_custom != majiro_cursor_active:
+        majiro_cursor_active = show_custom
+        Input.set_custom_mouse_cursor(majiro_cursor.texture if show_custom else null,
+            Input.CURSOR_ARROW, majiro_cursor.hotspot if show_custom else Vector2.ZERO)
+    if not runtime_cursor_state.active or video_playing:
+        return
     var mode: int = runtime_cursor_state.mouse_mode(owns_pointer)
     if Input.mouse_mode != mode:
         Input.mouse_mode = mode

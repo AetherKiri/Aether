@@ -17616,8 +17616,15 @@ func _exit_tree() -> void:
     _stop_wa2_audio()
 
 func _process(delta: float) -> void:
+    # Majiro can animate an entire title screen while the macOS window is hidden.
+    # AppKit's drawable state also covers minimization and full occlusion.
+    var majiro_occluded := game_running and active_runtime_kind == RUNTIME_MAJIRO \
+        and OS.get_name() == "macOS" and DisplayServer.get_name() != "headless" \
+        and not DisplayServer.window_can_draw(get_window().get_window_id())
     if OS.low_processor_usage_mode:
         var delay := game_frame_pacing.polling_delay_usec(Engine.get_frames_drawn(), active_poll_usec)
+        if majiro_occluded:
+            delay = maxi(delay, 100000)
         if delay != OS.low_processor_usage_mode_sleep_usec:
             OS.low_processor_usage_mode_sleep_usec = delay
     _process_active_game_session(delta)
@@ -17657,7 +17664,7 @@ func _process(delta: float) -> void:
             log_drain_accum = 0.0
             _drain_logs()
 
-        if app_lifecycle_paused:
+        if app_lifecycle_paused or majiro_occluded:
             return
 
         startup_poll_accum += delta

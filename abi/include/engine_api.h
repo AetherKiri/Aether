@@ -215,7 +215,7 @@ typedef struct engine_input_event_t {
   double delta_x;
   double delta_y;  /* Pointer scroll: positive=up, negative=down. */
   int32_t pointer_id;
-  int32_t button;
+  int32_t button;  /* Pointer buttons: 0=primary, 1=secondary, 2=middle. */
   int32_t key_code;
   int32_t modifiers;
   uint32_t unicode_codepoint;

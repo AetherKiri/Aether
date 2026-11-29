@@ -21,6 +21,7 @@ bool mj_input(MajiroGame *, uint32_t, int32_t, int32_t, int32_t, char *,
               size_t);
 bool mj_pause(MajiroGame *, bool, char *, size_t);
 bool mj_take_request(MajiroGame *, char *, size_t, char *, size_t);
+bool mj_answer_form(MajiroGame *, const char *, char *, size_t);
 bool mj_answer_message(MajiroGame *, bool, char *, size_t);
 bool mj_answer_export(MajiroGame *, const char *, char *, size_t);
 bool mj_answer_dialog(MajiroGame *, const char *, char *, size_t);
@@ -194,6 +195,10 @@ namespace {
                                         const char *arg) {
             if(!o || !op || !arg)
                 return ENGINE_RESULT_INVALID_ARGUMENT;
+            if(std::strcmp(op, "runtime_form") == 0)
+                return run(o, [&](Instance &i) {
+                    return mj_answer_form(i.game, arg, i.error.data(), i.error.size());
+                });
             if(std::strcmp(op, "majiro_export_text") == 0 ||
                std::strcmp(op, "majiro_external_save") == 0 ||
                std::strcmp(op, "majiro_external_load") == 0)
@@ -271,7 +276,7 @@ namespace {
                e->type == ENGINE_INPUT_EVENT_KEY_UP)
                 value = vk(e->key_code);
             if(e->type == ENGINE_INPUT_EVENT_POINTER_SCROLL)
-                value = e->delta_y > 0 ? 1 : -1;
+                value = (e->delta_y > 0) - (e->delta_y < 0);
             return run(o, [&](Instance &i) {
                 return mj_input(i.game, e->type, int32_t(e->x), int32_t(e->y),
                                 value, i.error.data(), i.error.size());

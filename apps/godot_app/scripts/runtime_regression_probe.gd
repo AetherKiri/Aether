@@ -302,6 +302,19 @@ func measure_frame_pacing(action: Dictionary, label: String) -> bool:
         if not inputs.has(frame):
             inputs[frame] = []
         inputs[frame].append(event)
+    var surface: Vector2i = app.player.get_frame_source_size()
+    for event in action.get("pointer_events", []):
+        if not event is Dictionary or not event.has_all(["frame", "x", "y", "pressed"]):
+            record({"event": "failed", "label": label, "reason": "invalid frame pacing pointer event"})
+            return false
+        var frame := int(event.frame)
+        var pos := Vector2(float(event.x), float(event.y))
+        if frame < 0 or frame >= frames or not Rect2(Vector2.ZERO, surface).has_point(pos) or int(event.get("button_index", 0)) not in [0, 1, 2]:
+            record({"event": "failed", "label": label, "reason": "frame pacing pointer outside sample"})
+            return false
+        if not inputs.has(frame):
+            inputs[frame] = []
+        inputs[frame].append(event)
     var initial_state := state()
     var source_serial: Variant = initial_state.get("frame_serial", initial_state.get("serial"))
     var intervals := []
@@ -323,6 +336,12 @@ func measure_frame_pacing(action: Dictionary, label: String) -> bool:
     for i in range(frames):
         if inputs.has(i):
             for event in inputs[i]:
+                if event.has("x"):
+                    var kind: int = app.POINTER_DOWN if event.pressed else app.POINTER_UP
+                    if app.player.send_pointer_event(kind, 0, event.x, event.y, 0, 0, int(event.get("button_index", 0))) != app.ENGINE_RESULT_OK:
+                        record({"event": "failed", "label": label, "reason": "frame pacing pointer rejected"})
+                        return false
+                    continue
                 if event.has("control"):
                     var hit := false
                     for control in state().get("controls", []):

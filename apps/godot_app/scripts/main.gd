@@ -14272,10 +14272,6 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
             runtime_cursor_state.request(String(fields.get("visible", "1")) == "1")
             _sync_runtime_cursor()
         return
-    if operation == "majiro_window_focus":
-        if game_running and active_runtime_kind == RUNTIME_MAJIRO:
-            get_window().grab_focus()
-        return
     if operation == "majiro_cursor_image":
         if not _is_touch_platform() and active_runtime_kind == RUNTIME_MAJIRO:
             var cursor := MajiroCursor.load_cursor(argument)
@@ -14879,7 +14875,11 @@ func _show_runtime_form(specification: Dictionary) -> void:
     var dialog := PanelContainer.new()
     dialog.name = "RuntimeNativeForm"
     dialog.clip_contents = true
-    _mark_centered_safe_dialog(dialog, Vector2(900, 430))
+    var preferred_size := Vector2(900, 430)
+    if active_runtime_kind == RUNTIME_MAJIRO and specification.get("dialog_units", false):
+        var point_size := clampf(float(specification.get("point_size", 9)), 6.0, 24.0)
+        preferred_size = Vector2(float(specification.width), float(specification.height)) * (point_size / 4.0) + Vector2(56, 86)
+    _mark_centered_safe_dialog(dialog, preferred_size)
     _layout_safe_dialog(dialog, _ui_safe_rect(get_viewport_rect().size))
     dialog.add_theme_stylebox_override("panel", _dialog_style(true))
     modal_layer.add_child(dialog)
@@ -19329,6 +19329,19 @@ func _input(event: InputEvent) -> void:
         return
     _trace_ios_raw_pointer_event(event)
     _note_backdrop_touch(event)
+    # A native form can open on pointer-down. Return the matching release to
+    # the game so its button latch clears before the script resumes.
+    if runtime_form_dialog != null and game_running:
+        var captured_release: bool = (
+            event is InputEventMouseButton and not event.pressed
+            and active_mouse_buttons.has(event.button_index)
+        ) or (
+            event is InputEventScreenTouch and not event.pressed
+            and active_touch_points.has(event.index)
+        )
+        if captured_release and _handle_game_pointer_event(event):
+            get_viewport().set_input_as_handled()
+            return
     if event is InputEventKey:
         var shell_key := event as InputEventKey
         if shell_key.pressed and not shell_key.echo and shell_key.keycode == KEY_ESCAPE and modal_layer != null and modal_layer.visible:

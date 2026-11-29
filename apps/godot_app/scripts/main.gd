@@ -18143,7 +18143,7 @@ func _on_open_game() -> void:
 
     var async_open := OS.get_environment("AETHERKIRI_SYNC_OPEN") != "1"
     var startup_script := String(selected_game.get("startupScript", "")).strip_edges()
-    if startup_script.is_empty() and detected_runtime == RUNTIME_ENTISGLS:
+    if startup_script.is_empty() and detected_runtime in [RUNTIME_ENTISGLS, RUNTIME_MAJIRO]:
         startup_script = GameLaunchEntry.configured_relative_path(selected_game)
     if not startup_script.is_empty() and not startup_script.begins_with("/"):
         startup_script = path.path_join(startup_script)

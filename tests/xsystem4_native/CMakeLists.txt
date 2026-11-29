@@ -7,6 +7,7 @@ add_subdirectory("${AETHER_ROOT}/bridge/xsystem4_runtime" "${CMAKE_CURRENT_BINAR
 find_package(SDL2_image CONFIG REQUIRED)
 add_executable(aether_xsystem4_native_probe probe.cpp)
 target_compile_features(aether_xsystem4_native_probe PRIVATE cxx_std_17)
+target_compile_definitions(aether_xsystem4_native_probe PRIVATE SDL_MAIN_HANDLED)
 target_include_directories(aether_xsystem4_native_probe PRIVATE
     "${AETHER_ROOT}/abi/include" "${AETHER_ROOT}/packages/AetherSystem4/include")
 target_link_libraries(aether_xsystem4_native_probe PRIVATE aether_xsystem4_runtime

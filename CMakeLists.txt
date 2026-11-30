@@ -379,7 +379,7 @@ add_subdirectory(bridge/game_hooks)
 # The krkr2 engine repository defines the engine targets (external/, core/,
 # plugins/); its integration glue stays in bridge/krkr2_runtime.
 if(AETHERKIRI_ENABLE_KRKR2)
-    add_subdirectory(${AETHERKIRI_KRKR_DIR})
+    add_subdirectory("${AETHERKIRI_KRKR_DIR}" "${CMAKE_BINARY_DIR}/packages/AetherKrkr")
     # PSD's vendored parser uses multicharacter literals for its FourCC tags.
     foreach(psd_target psdparse psdfile)
         if(TARGET ${psd_target})

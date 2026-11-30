@@ -67,6 +67,8 @@ def arguments():
     parser.add_argument("--pointer-input", choices=("mouse", "touch", "virtual_mouse"),
         help="Click through direct player input, ScreenTouch, or the virtual Mouse-mode trackpad")
     parser.add_argument("--timeout", type=int, default=180)
+    parser.add_argument("--no-diagnostics", action="store_true",
+        help="Measure playback without enabling the diagnostic session or performance overlay")
     parser.add_argument("--device")
     parser.add_argument("--bundle", help="Installed development app bundle ID")
     parser.add_argument("--prepare-only", action="store_true",
@@ -114,7 +116,10 @@ def main():
     if args.platform == "macos":
         env["AETHERKIRI_CLI_PROBE_SCRIPT"] = PROBE
         env["AETHERKIRI_TEST_CONFIG_JSON"] = json.dumps(config, ensure_ascii=False)
-    env["AETHERKIRI_DIAGNOSTICS"] = "1"
+    probe_environment = {"AETHERKIRI_DIAGNOSTICS": "0" if args.no_diagnostics else "1"}
+    if args.no_diagnostics:
+        probe_environment["AETHERKIRI_PERF_OVERLAY"] = "off"
+    env.update(probe_environment)
 
     def device(*command, name, check=True):
         with (output / (name + ".log")).open("w") as log:
@@ -149,10 +154,9 @@ def main():
             (output / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2))
             print(json.dumps(summary, ensure_ascii=False), flush=True)
             return 0
-        launch_env = {"AETHERKIRI_DIAGNOSTICS": "1"}
         result_path = output / "regression-result.json"
         device("device", "process", "launch", "--device", args.device,
-            "--terminate-existing", "--environment-variables", json.dumps(launch_env),
+            "--terminate-existing", "--environment-variables", json.dumps(probe_environment),
             args.bundle, name="launch")
         launched = json.loads((output / "launch.json").read_text())["result"]["process"]
         launch_pid = int(launched["processIdentifier"])

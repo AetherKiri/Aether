@@ -1,6 +1,8 @@
 [
   {"name":"ExHIBIT", "scores":{"exhibit":1}, "engine":"exhibit", "score":1},
   {"name":"SystemC", "scores":{"systemc":1}, "engine":"systemc", "score":1},
+  {"name":"Majiro", "scores":{"majiro":100}, "engine":"majiro", "score":100},
+  {"name":"KaGuYa", "scores":{"kaguya":90}, "engine":"kaguya", "score":90},
   {"name":"Escu:de", "scores":{"escude":90}, "engine":"escude", "score":90},
   {"name":"EntisGLS", "scores":{"entisgls":90}, "engine":"entisgls", "score":90},
   {"name":"ADVHD", "scores":{"advhd":90}, "engine":"advhd", "score":90},
@@ -14,7 +16,7 @@
   {"name":"N2System", "scores":{"n2system":1}, "engine":"n2system", "score":1},
   {"name":"All optional Providers absent", "scores":{}, "engine":"kirikiri", "score":0},
   {"name":"No Provider claims", "scores":{"exhibit":0,"systemc":0,"n2system":0}, "engine":"kirikiri", "score":0},
-  {"name":"Threshold misses", "scores":{"escude":89,"entisgls":89,"advhd":89,"bgi":89}, "engine":"kirikiri", "score":0},
+  {"name":"Threshold misses", "scores":{"kaguya":89,"majiro":89,"escude":89,"entisgls":89,"advhd":89,"bgi":89}, "engine":"kirikiri", "score":0},
   {"name":"First eligible Provider wins", "scores":{"exhibit":1,"systemc":100,"n2system":100}, "engine":"exhibit", "score":1},
   {"name":"Rejected score allows later probe", "scores":{"escude":89,"entisgls":90,"advhd":100}, "engine":"entisgls", "score":90},
   {"name":"File marker takes precedence", "direct":"onscripter", "scores":{"exhibit":100}, "engine":"onscripter", "score":0}

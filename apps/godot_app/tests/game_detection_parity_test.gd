@@ -163,7 +163,7 @@ func _initialize() -> void:
         var result: String = app._probe_game_runtime_kind(fixture.get_current_dir(), direct)
         _expect(result == test.engine, "%s legacy probe expected=%s actual=%s" % [test.name, test.engine, result])
         if direct != "kirikiri":
-            _expect(mock.calls == 0, "legacy does not probe a recognized runtime")
+            _expect(mock.calls == 1, "legacy checks verified QLIE before a recognized runtime")
     app.player = null
     _check_detection_settings(app)
     app.ui_motion.free()

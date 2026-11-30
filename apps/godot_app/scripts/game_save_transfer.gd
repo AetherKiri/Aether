@@ -84,9 +84,7 @@ func start(action: String, game: Dictionary) -> void:
     snapshot = game.duplicate(true)
     game_name = host._game_display_title(snapshot)
     var root: String = host._game_runtime_root(String(snapshot.get("path", "")))
-    game_engine = String(snapshot.get("engine", ""))
-    if game_engine.is_empty():
-        game_engine = host._game_runtime_kind(String(snapshot.get("path", "")))
+    game_engine = Locations.save_engine(host, snapshot)
     if action == "download":
         var preparation := Locations.prepare_import(root, game_engine, snapshot, OS.get_user_data_dir())
         if preparation == "launch_required":

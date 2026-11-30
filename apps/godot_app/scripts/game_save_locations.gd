@@ -89,6 +89,44 @@ static func _mages_profile(root: String) -> String:
                 return profile[0]
     return ""
 
+static func save_engine(host: Node, game: Dictionary) -> String:
+    var engine := String(game.get("engine", ""))
+    var startup_script := String(game.get("startupScript", ""))
+    var has_startup_override := not startup_script.strip_edges().is_empty()
+    if engine != "qlie" and (engine.is_empty() or engine == "kirikiri" or has_startup_override):
+        # Older QLIE entries can have the generic KiriKiri engine label.
+        # An alternate startup can also be required to recognize the game.
+        var path := String(game.get("path", ""))
+        var detected: String
+        if has_startup_override and host.has_method("_game_runtime_kind_for_launch"):
+            detected = host._game_runtime_kind_for_launch(path, startup_script)
+        else:
+            detected = host._game_runtime_kind(path)
+        if engine.is_empty() or detected == "qlie":
+            return detected
+    return engine
+
+static func game_root_save_dir(root: String, engine: String) -> String:
+    return root.path_join("SaveData" if engine == "qlie" else "savedata")
+
+static func qlie_legacy_directory(root: String, base: String) -> String:
+    var identity := root.simplify_path().trim_suffix("/")
+    if identity.begins_with(base + "/"):
+        identity = "user://" + identity.substr(base.length() + 1)
+    return base.path_join("qlie_saves").path_join(identity.sha256_text()).path_join("SaveData")
+
+static func prepare_qlie(root: String, user_root: String = "") -> Dictionary:
+    root = ProjectSettings.globalize_path(root).simplify_path().trim_suffix("/")
+    var base := ProjectSettings.globalize_path("user://").trim_suffix("/") if user_root.is_empty() else user_root
+    var legacy := qlie_legacy_directory(root, base)
+    var fallback_was_active := FileAccess.file_exists(legacy.get_base_dir().path_join(".aether-save-bank"))
+    if fallback_was_active and not FileAccess.file_exists(root.path_join("SaveData").path_join(SaveStorage.LOCAL_BANK_MARKER)) and not DirAccess.dir_exists_absolute(legacy):
+        return {"path": "", "error": "QLIE legacy save bank is unavailable: " + legacy}
+    return SaveStorage.require_local_bank(root, "SaveData", legacy, {}, [], false, fallback_was_active)
+
+static func qlie_save_dir(root: String, user_root: String = "") -> String:
+    return String(prepare_qlie(root, user_root).path)
+
 static func _native_bank(root: String, engine: String, base: String) -> Dictionary:
     match engine:
         "system3", "xsystem35", "xsystem4":
@@ -243,6 +281,8 @@ static func prepare_import(root: String, engine: String, game: Dictionary, base:
     if engine in LOCAL_WRITABLE_RUNTIMES:
         return String(prepare_native_writable_root(root, engine, base).error)
     match engine:
+        "qlie":
+            return String(prepare_qlie(root, base).error)
         "tyranoscript":
             return String(prepare_tyrano(root, base).error)
         "wa2":
@@ -260,9 +300,16 @@ static func prepare_import(root: String, engine: String, game: Dictionary, base:
 static func resolve(root: String, engine: String, game: Dictionary, user_root: String = "", for_write: bool = false) -> Dictionary:
     root = ProjectSettings.globalize_path(root).simplify_path().trim_suffix("/")
     var base := ProjectSettings.globalize_path("user://").trim_suffix("/") if user_root.is_empty() else user_root
-    var local := root.path_join("savedata")
+    var local := game_root_save_dir(root, engine)
     var banks := {"main": _bank(local)}
     match engine:
+        "qlie":
+            var legacy := qlie_legacy_directory(root, base)
+            var fallback_was_active := FileAccess.file_exists(legacy.get_base_dir().path_join(".aether-save-bank"))
+            if not for_write and fallback_was_active and not FileAccess.file_exists(local.path_join(SaveStorage.LOCAL_BANK_MARKER)):
+                banks.main = _bank(legacy)
+            else:
+                banks.main = _migrated_bank(local, legacy, for_write)
         "renpy":
             var legacy: String = preload("res://scripts/renpy_save_storage.gd").legacy_storage_path(root)
             banks.main = _bank(_existing(local, legacy))

@@ -63,7 +63,7 @@ TEST_CASE("Native detection matches the legacy provider routing matrix") {
         CHECK(result.provider_score == test["score"]);
         CHECK(result.launch_file == "recorded.xp3");
         if (test.contains("direct")) {
-            CHECK(calls == 0);
+            CHECK(calls == 1);
         }
     }
 }

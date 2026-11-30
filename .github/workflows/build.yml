@@ -163,7 +163,7 @@ jobs:
           git submodule update --init --depth 1 packages/AetherSiglus
           git submodule update --init --depth 1 packages/AetherMinori
           git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS
-          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip
+          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN
           git submodule update --init --depth 1 packages/AetherKrkr
           git submodule update --init --depth 1 packages/AetherMAGES
           git submodule update --init --recursive --depth 1 packages/AetherN2System
@@ -446,9 +446,11 @@ jobs:
           release_apk=out/godot/android/release/Aether-release.apk
           test -f "$release_apk"
           test -f out/godot/android/debug/Aether-debug.apk
-          grep -Fq -- '-DAETHERKIRI_WITH_ONS_NATIVE_HOST=1' \
-            out/android/arm64-v8a/release/compile_commands.json
+          compile_commands=out/android/arm64-v8a/release/compile_commands.json
+          grep -Fq -- '-DAETHERKIRI_WITH_NATIVE_HOST=1' "$compile_commands"
+          grep -Fq -- '-DAETHER_NATIVE_HOST_WITH_ONSCRIPTER' "$compile_commands"
           unzip -p "$release_apk" lib/arm64-v8a/libaether_kiri_godot.so > /dev/null
+          unzip -p "$release_apk" lib/arm64-v8a/libsystemnnn.so > /dev/null
 
       - name: Upload Release APK
         if: success()
@@ -578,7 +580,7 @@ jobs:
           git submodule update --init --depth 1 packages/AetherSiglus
           git submodule update --init --depth 1 packages/AetherMinori
           git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS
-          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip
+          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN
           git submodule update --init --depth 1 packages/AetherKrkr
           git submodule update --init --depth 1 packages/AetherMAGES
           git submodule update --init --recursive --depth 1 packages/AetherN2System
@@ -971,7 +973,7 @@ jobs:
           git submodule update --init --depth 1 packages/AetherSiglus
           git submodule update --init --depth 1 packages/AetherMinori
           git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS packages/ReMajiro
-          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip
+          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN
           git submodule update --init --depth 1 packages/AetherKrkr
           git submodule update --init --depth 1 packages/AetherMAGES
           git submodule update --init --recursive --depth 1 packages/AetherN2System
@@ -1440,7 +1442,7 @@ jobs:
           git submodule update --init --depth 1 packages/AetherSiglus
           git submodule update --init --depth 1 packages/AetherMinori
           git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS
-          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip
+          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN
           git submodule update --init --depth 1 packages/AetherKrkr
           git submodule update --init --depth 1 packages/AetherMAGES
           git submodule update --init --recursive --depth 1 packages/AetherN2System

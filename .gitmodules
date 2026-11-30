@@ -82,3 +82,7 @@
 	path = packages/AetherUnzip
 	url = https://github.com/AetherKiri/AetherUnzip.git
 	branch = main
+[submodule "packages/systemnnn"]
+	path = packages/AetherSystemNNN
+	url = https://github.com/AetherKiri/AetherSystemNNN.git
+	branch = aether

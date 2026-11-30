@@ -32,6 +32,7 @@ func _run() -> void:
     var partial := games.path_join("Alternate only")
     var other_engine := games.path_join("Other engine")
     var mixed := games.path_join("Mixed startup")
+    var standalone_archive := games.path_join("Standalone.XP3")
     var game_data_only := games.path_join("GameData only")
     var in_progress := games.path_join("Import with marker")
     var delayed := games.path_join("近月延迟到齐")
@@ -41,6 +42,7 @@ func _run() -> void:
         _write_game(path, "startup.s")
     _write_game(partial.path_join("Child"), "Script/alternate.s")
     _write_game(mixed.path_join("Partial"), "Script/alternate.s")
+    _write_file(standalone_archive, PackedByteArray([0x58, 0x50, 0x33]))
     DirAccess.make_dir_recursive_absolute(game_data_only)
     _write_pack(game_data_only.path_join("data0.pack"), "startup.s")
     _write_file(other_engine.path_join("0.txt"), PackedByteArray())
@@ -62,6 +64,8 @@ func _run() -> void:
         _expect(by_entry.get(untouched.get_file(), {}).get("path") == untouched, "Preserve unresolved root: " + untouched.get_file())
     _expect(by_entry.get(other_engine.get_file(), {}).get("engine") == "onscripter", "A recognized top-level engine retains its library entry")
     _expect(not by_entry.has(in_progress.get_file()), "An in-progress import stays out of the library")
+    _expect(by_entry.get(standalone_archive.get_file(), {}).get("path") == standalone_archive,
+        "An existing standalone XP3 remains in the library after iOS rescan")
     var fresh_by_entry: Dictionary = app._games_by_library_entry(app._scan_ios_games_dir([], games), games)
     _expect(fresh_by_entry.get(wrapper.get_file(), {}).get("path") == child, "A new import resolves the same wrapper")
 
@@ -91,7 +95,8 @@ func _run() -> void:
     var startup := String(imported.get("startupScript", ""))
     var runtime: String = app._game_runtime_kind_for_launch(String(imported.get("path", "")), startup)
     var launch_path := LaunchEntry.resolve_for_runtime(imported, runtime)
-    _expect(runtime == "qlie" and launch_path == child, "The normal launch resolver uses the verified child")
+    _expect(runtime == "qlie" and launch_path == child,
+        "The normal launch resolver uses the verified child: runtime=%s path=%s game=%s" % [runtime, launch_path, imported])
     if runtime == "qlie" and launch_path == child:
         _expect(app.player.initialize_engine(test_root, test_root.path_join("cache")), "Initialize native player")
         _expect(app.player.set_engine_option("runtime", runtime) == OK, "Select the real QLIE provider")

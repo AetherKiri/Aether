@@ -12751,7 +12751,7 @@ func _scan_ios_games_dir(existing: Array[Dictionary], games_root: String = "user
     while not entry.is_empty():
         if not entry.begins_with("."):
             var path := root.path_join(entry)
-            if dir.current_is_dir() and (not archive_parents.has(entry) or by_entry.has(entry)) and not FileAccess.file_exists(path.path_join("aether-import-in-progress.json")):
+            if (dir.current_is_dir() or entry.to_lower().ends_with(".xp3")) and (not archive_parents.has(entry) or by_entry.has(entry)) and not FileAccess.file_exists(path.path_join("aether-import-in-progress.json")):
                 var game: Dictionary = by_entry.get(entry, {})
                 var stored_path := String(game.get("path", "")).simplify_path()
                 var stored_engine := String(game.get("engine", ""))
@@ -13165,6 +13165,8 @@ func _probe_game_runtime_kind(root: String, runtime_kind: String, startup_script
     var qlie_score := int(player.probe_runtime(RUNTIME_QLIE, root))
     if qlie_score >= QLIE_VERIFIED_STARTUP_SCORE:
         return RUNTIME_QLIE
+    if runtime_kind != RUNTIME_KIRIKIRI:
+        return runtime_kind
     # Format detection stays in the optional private provider.
     if int(player.probe_runtime(RUNTIME_EXHIBIT, root)) > 0:
         return RUNTIME_EXHIBIT

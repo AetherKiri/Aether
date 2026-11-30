@@ -41,5 +41,26 @@ func run() -> void:
     assert(responses.size() == 1)
     assert(responses[0] == {"result": "1", "values": {"name": 1, "body": "第一行\nSecond & <third>"}})
     panel.free()
+    panel = PanelContainer.new()
+    root.add_child(panel)
+    form = Form.new()
+    form.build(panel, {"width": 250, "height": 100, "items": [
+        {"id": "tabs", "kind": "tabs", "options": ["Volume", "Text"], "selected": 0, "rect": [0, 0, 200, 16]},
+        {"id": "volume", "kind": "slider", "value": 12, "max": 100, "default": 65, "page": 0, "rect": [5, 20, 80, 15]},
+        {"id": "outline", "kind": "check", "value": false, "default": true, "page": 1, "rect": [5, 20, 80, 12]},
+        {"id": "reset", "kind": "button", "action": "defaults", "rect": [75, 75, 50, 15]},
+        {"id": "2", "kind": "button", "rect": [130, 75, 50, 15]}]},
+        func(value: Dictionary) -> void: responses.append(value))
+    form.buttons.reset.pressed.emit()
+    assert(form.values().volume == 65 and not form.values().outline)
+    assert(not form.controls.outline.visible)
+    assert(form.set_values({"tabs": 1, "volume": 31}))
+    form.buttons.reset.pressed.emit()
+    assert(form.controls.outline.visible and not form.controls.volume.visible)
+    assert(form.values().outline and form.values().volume == 31)
+    assert(not form.set_values({"volume": 101}))
+    form.cancel()
+    assert(responses.size() == 2 and responses[1].result == "2")
+    panel.free()
     print("runtime_form_dialog_test: PASS")
     quit(0)

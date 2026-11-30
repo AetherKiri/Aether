@@ -19,6 +19,12 @@ unset(_aetherkiri_n2system_default)
 
 # These providers were opt-in before runtime selection was introduced.
 option(AETHERKIRI_ENABLE_RFVP "Enable the experimental RFVP runtime" OFF)
+set(_majiro_default OFF)
+if(APPLE AND NOT IOS AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(_majiro_default ${AETHERKIRI_RUNTIMES_DEFAULT})
+endif()
+option(AETHERKIRI_ENABLE_MAJIRO "Enable the native Majiro runtime" ${_majiro_default})
+unset(_majiro_default)
 option(AETHERKIRI_ENABLE_SOFTPAL_RUNTIME "Enable the SoftPal runtime" OFF)
 
 # WA2 has an independent provider target and does not require KiriKiri.
@@ -33,7 +39,7 @@ set(_aetherkiri_enabled_runtimes "")
 foreach(_aetherkiri_runtime IN ITEMS
         KRKR2 ARTEMIS_RUNTIME CATSYSTEM2 WA2 ONSCRIPTER SYSTEM3 XSYSTEM35
         XSYSTEM4 SIGLUS MAGES CMVS MINORI ENTISGLS BGI SYSTEMC KAGUYA ESCUDE YURIS ADVHD
-        EXHIBIT FLASH TYRANO RENPY N2SYSTEM RFVP SOFTPAL_RUNTIME)
+        EXHIBIT FLASH TYRANO RENPY N2SYSTEM RFVP SOFTPAL_RUNTIME MAJIRO)
     if(AETHERKIRI_ENABLE_${_aetherkiri_runtime})
         list(APPEND _aetherkiri_enabled_runtimes ${_aetherkiri_runtime})
     endif()

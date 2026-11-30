@@ -274,6 +274,17 @@ func advance(frames: int) -> bool:
     return true
 
 func measure_frame_pacing(action: Dictionary, label: String) -> bool:
+    # A static title can stop submitting frames entirely in low processor mode.
+    # Continuous-presentation probes request every VSync. Restore the normal
+    # policy for subsequent idle measurements and on every failure path.
+    var passive := OS.low_processor_usage_mode
+    if action.get("continuous_presentation", false) and action.get("presented", false):
+        OS.low_processor_usage_mode = false
+    var passed := await _sample_frame_pacing(action, label)
+    OS.low_processor_usage_mode = passive
+    return passed
+
+func _sample_frame_pacing(action: Dictionary, label: String) -> bool:
     var frames := int(action.get("frames", 180))
     var target := float(action.get("minimum_fps", 30))
     if not app.game_running or frames < 2 or frames > 3600 or not is_finite(target) or target <= 0:
@@ -302,6 +313,19 @@ func measure_frame_pacing(action: Dictionary, label: String) -> bool:
         if not inputs.has(frame):
             inputs[frame] = []
         inputs[frame].append(event)
+    var surface: Vector2i = app.player.get_frame_source_size()
+    for event in action.get("pointer_events", []):
+        if not event is Dictionary or not event.has_all(["frame", "x", "y", "pressed"]):
+            record({"event": "failed", "label": label, "reason": "invalid frame pacing pointer event"})
+            return false
+        var frame := int(event.frame)
+        var pos := Vector2(float(event.x), float(event.y))
+        if frame < 0 or frame >= frames or not Rect2(Vector2.ZERO, surface).has_point(pos) or int(event.get("button_index", 0)) not in [0, 1, 2]:
+            record({"event": "failed", "label": label, "reason": "frame pacing pointer outside sample"})
+            return false
+        if not inputs.has(frame):
+            inputs[frame] = []
+        inputs[frame].append(event)
     var initial_state := state()
     var source_serial: Variant = initial_state.get("frame_serial", initial_state.get("serial"))
     var intervals := []
@@ -323,6 +347,12 @@ func measure_frame_pacing(action: Dictionary, label: String) -> bool:
     for i in range(frames):
         if inputs.has(i):
             for event in inputs[i]:
+                if event.has("x"):
+                    var kind: int = app.POINTER_DOWN if event.pressed else app.POINTER_UP
+                    if app.player.send_pointer_event(kind, 0, event.x, event.y, 0, 0, int(event.get("button_index", 0))) != app.ENGINE_RESULT_OK:
+                        record({"event": "failed", "label": label, "reason": "frame pacing pointer rejected"})
+                        return false
+                    continue
                 if event.has("control"):
                     var hit := false
                     for control in state().get("controls", []):
@@ -354,6 +384,7 @@ func measure_frame_pacing(action: Dictionary, label: String) -> bool:
     var ended := Time.get_unix_time_from_system()
     var metrics := FrameMetrics.summarize(intervals, target)
     metrics["continuous_presentation"] = continuous
+    metrics["focused_at_sample_end"] = app.get_window().has_focus()
     metrics["presented_frames"] = Engine.get_frames_drawn() - presented_before
     metrics["over_budget_samples"] = overruns
     var final_state := state()

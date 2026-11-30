@@ -58,6 +58,16 @@ func _run() -> void:
     root.add_child(fake)
     var diagnostics = DiagnosticSession.new()
     root.add_child(diagnostics)
+    var previous_flag := OS.get_environment("AETHERKIRI_DIAGNOSTICS")
+    OS.set_environment("AETHERKIRI_DIAGNOSTICS", "0")
+    diagnostics.configure_preference("baseline")
+    if DiagnosticSession.external_request_present() or diagnostics.start(fake, "test-renderer"):
+        _fail("explicit diagnostic opt-out started a session")
+        return
+    if previous_flag.is_empty():
+        OS.unset_environment("AETHERKIRI_DIAGNOSTICS")
+    else:
+        OS.set_environment("AETHERKIRI_DIAGNOSTICS", previous_flag)
     diagnostics.set_translator(func(key: String):
         return {"debug.action.mark": "Mark issue", "debug.result.marked": "Marked %s", "debug.result.marker_limit": "Marker limit %s", "debug.result.unavailable": "Unavailable"}.get(key, key)
     )
@@ -73,11 +83,11 @@ func _run() -> void:
         _fail("session did not start")
         return
     if DiagnosticSession.diagnostic_root_for_platform("Android", "/ignored") != \
-            "/storage/emulated/0/Documents/AetherKiri/Diagnostics":
+            "/storage/emulated/0/Documents/Aether/Diagnostics":
         _fail("Android diagnostics are not rooted in public Documents")
         return
     if DiagnosticSession.diagnostic_root_for_platform("iOS", "/App/Documents") != \
-            "/App/Documents/AetherKiri/Diagnostics":
+            "/App/Documents/Aether/Diagnostics":
         _fail("iOS diagnostics are not rooted in app Documents")
         return
 

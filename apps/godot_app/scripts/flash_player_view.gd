@@ -77,10 +77,8 @@ func setup(app) -> void:
         if DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD):
             DisplayServer.virtual_keyboard_show("")
     )
-    controls.w_button.text = "↑"
-    controls.a_button.text = "←"
-    controls.s_button.text = "↓"
-    controls.d_button.text = "→"
+    # Flash movies traditionally use arrows until the user saves a layout.
+    controls.set_layout_profiles(host._virtual_button_layouts("", "arrows"))
     resized.connect(_layout)
     _layout()
 
@@ -116,7 +114,11 @@ func open_entry(value: Dictionary) -> String:
     if not native.is_supported():
         return host._t("flash.unavailable")
     native.playback_error.connect(_playback_error)
-    if not native.open(String(entry.path), ProjectSettings.globalize_path("user://flash_saves")):
+    var path := ProjectSettings.globalize_path(String(entry.path))
+    var bank := preload("res://scripts/game_save_storage.gd").require_local_bank(path.get_base_dir(), "savedata/flash")
+    if not String(bank.error).is_empty():
+        return host._t("flash.open_failed", [bank.error])
+    if not native.open(path, String(bank.path), ProjectSettings.globalize_path("user://flash_saves")):
         return host._t("flash.open_failed", [native.get_error()])
     if host.runtime_default_font_path.is_empty():
         host._stage_runtime_fonts()
@@ -138,11 +140,7 @@ func _restart() -> void:
         _playback_error(error)
 
 func _virtual_key(pressed: bool, code: int, modifiers: int) -> void:
-    var arrows := {87: 38, 65: 37, 83: 40, 68: 39}
-    if arrows.has(code):
-        _send(1 if pressed else 2, Vector2.ZERO, int(arrows[code]))
-    else:
-        _send(1 if pressed else 2, Vector2.ZERO, code, host._virtual_key_unicode(pressed, code, modifiers))
+    _send(1 if pressed else 2, Vector2.ZERO, code, host._virtual_key_unicode(pressed, code, modifiers))
 
 func set_paused(value: bool) -> void:
     if value:
@@ -212,6 +210,8 @@ func _input(event: InputEvent) -> void:
     if not visible or native == null:
         return
     if controls.routes_pointer(event):
+        if controls.cap_input_handled:
+            get_viewport().set_input_as_handled()
         return
     if event is InputEventKey:
         var unicode: int = event.unicode if event.pressed and not event.ctrl_pressed and not event.meta_pressed else 0

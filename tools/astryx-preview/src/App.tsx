@@ -8,6 +8,13 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { VirtualButtonEditor, VirtualButtonGamePreview } from "./VirtualButtonEditor";
+import { ArchiveDialog, useArchivePreview } from "./ArchiveDialog";
+import {
+  emptyProfiles,
+  loadProfileBooks,
+  type Profiles,
+} from "./virtualButtons";
 import appIcon from "../../../apps/godot_app/assets/icons/astryx/icon.png";
 import darkAppIcon from "../../../apps/godot_app/assets/icons/astryx/dark/icon.png";
 import { Theme } from "@astryxdesign/core/theme";
@@ -61,6 +68,7 @@ import {
   BoltIcon,
   Cog6ToothIcon,
   FolderIcon,
+  ArchiveBoxIcon,
   PhotoIcon,
   ChevronRightIcon,
   ArrowLeftIcon,
@@ -139,7 +147,7 @@ const navigation: [Route, string, typeof BookOpenIcon][] = [
   ["flash", "Flash", BoltIcon],
   ["settings", "设置", Cog6ToothIcon],
 ];
-const groups = ["界面", "画面", "兼容性", "诊断", "关于"];
+const groups = ["界面", "画面", "兼容性", "解压", "诊断", "关于"];
 // The same stable values written by the Godot game settings presenter.
 const renderChoices = {
   upscale_algorithm: [
@@ -194,8 +202,17 @@ function textEncodings(runtime: string) {
   return runtime === "EntisGLS"
     ? [""]
     : ["ONScripter Yuri", "RFVP"].includes(runtime)
-      ? ["", "CP932", "GBK", "UTF-8"]
-      : ["", "CP932", "GBK", "GB18030", "BIG5", "UTF-8"];
+      ? ["", "CP932", "GBK", "BIG5", "CP949", "UTF-8"]
+      : ["", "CP932", "GBK", "GB18030", "BIG5", "CP949", "UTF-8"];
+}
+function textEncodingLabel(value: string) {
+  switch (value) {
+    case "": return "自动（游戏默认）";
+    case "CP932": return "CP932 / Shift-JIS";
+    case "BIG5": return "繁体中文（Big5 / CP950）";
+    case "CP949": return "韩语（CP949）";
+    default: return value;
+  }
 }
 type GameRendering = Record<keyof typeof renderChoices, string> & {
   customChain: string[];
@@ -229,6 +246,7 @@ const groupIcons = [
   SwatchIcon,
   ComputerDesktopIcon,
   ShieldCheckIcon,
+  ArchiveBoxIcon,
   WrenchScrewdriverIcon,
   InformationCircleIcon,
 ];
@@ -448,6 +466,7 @@ function SaveFeedback({ feedback }: { feedback: { body: string } | null }) {
 }
 
 export function App() {
+  const archive = useArchivePreview();
   const phone = useMediaQuery("(max-width: 699px)");
   const [bottomNav, setBottomNav] = useState<HTMLDivElement | null>(null);
   const [bottomNavHeight, setBottomNavHeight] = useState(0);
@@ -498,6 +517,32 @@ export function App() {
     }
   });
   const [selected, setSelected] = useState(games[0]);
+  const [gameplayPreview, setGameplayPreview] = useState(false);
+  const [buttonScope, setButtonScope] = useState<string | null>(null);
+  const [buttonBooks, setButtonBooks] = useState<Record<string, Profiles>>(() => {
+    try {
+      return loadProfileBooks(localStorage.getItem("aether-virtual-buttons") || "{}");
+    } catch {
+      return {};
+    }
+  });
+  const globalButtons = buttonBooks[""] ?? emptyProfiles(false);
+  function buttonRow(scope: string) {
+    return actionRow(
+      "虚拟按钮布局",
+      "",
+      <Link
+        href="#"
+        onClick={(event) => {
+          event.preventDefault();
+          setButtonScope(scope);
+        }}
+      >
+        编辑布局
+      </Link>,
+      scope === "",
+    );
+  }
   const [gameRendering, setGameRendering] = useState<
     Record<string, GameRendering>
   >({});
@@ -737,7 +782,8 @@ export function App() {
     setCoverFiles((current) => ({ ...current, [selected.name]: "" }));
     setThumb(0);
   }
-  function coverPlaceholder(thumbnail = false) {
+  function coverPlaceholder(thumbnail = false, isArchive = false) {
+    const archiveIconSize = thumbnail ? 22 : phone ? 48 : 56;
     return (
       <Card
         variant="muted"
@@ -751,8 +797,18 @@ export function App() {
           vAlign="center"
           style={{ height: "100%" }}
         >
-          <Icon icon={BookOpenIcon} />
-          {!thumbnail && <Text color="secondary">未设置封面</Text>}
+          {isArchive ? (
+            <Icon
+              icon={ArchiveBoxIcon}
+              color="secondary"
+              style={{ width: archiveIconSize, height: archiveIconSize }}
+            />
+          ) : (
+            <>
+              <Icon icon={BookOpenIcon} />
+              {!thumbnail && <Text color="secondary">未设置封面</Text>}
+            </>
+          )}
         </VStack>
       </Card>
     );
@@ -865,21 +921,28 @@ export function App() {
       </VStack>
     );
   }
-  function aboutRow(label: string, description: string, control: ReactNode) {
+  function actionRow(
+    label: string,
+    description: string,
+    control: ReactNode,
+    divider = true,
+  ) {
     return (
       <VStack gap={0}>
         <HStack gap={4} vAlign="center" style={settingsRowPadding}>
           <StackItem size="fill">
             <VStack gap={1}>
               <Text weight="semibold">{label}</Text>
-              <Text type="supporting" color="secondary">
-                {description}
-              </Text>
+              {description && (
+                <Text type="supporting" color="secondary">
+                  {description}
+                </Text>
+              )}
             </VStack>
           </StackItem>
           <StackItem size="static">{control}</StackItem>
         </HStack>
-        <Divider />
+        {divider && <Divider />}
       </VStack>
     );
   }
@@ -889,7 +952,7 @@ export function App() {
     action: string,
     message: string,
   ) {
-    return aboutRow(
+    return actionRow(
       label,
       description,
       <Link
@@ -1141,7 +1204,7 @@ export function App() {
           detailField(
             "encoding",
             "文本编码",
-            saved.encoding || "自动（游戏默认）",
+            textEncodingLabel(saved.encoding),
             <Selector
               label="文本编码"
               isLabelHidden
@@ -1149,10 +1212,7 @@ export function App() {
               value={draft.encoding}
               options={textEncodings(selected.runtime).map((value) => ({
                 value,
-                label:
-                  value === "CP932"
-                    ? "CP932 / Shift-JIS"
-                    : value || "自动（游戏默认）",
+                label: textEncodingLabel(value),
               }))}
               onChange={(encoding) =>
                 setDetailEdit((edit) =>
@@ -1464,6 +1524,7 @@ export function App() {
                           "keyboard",
                           "在游戏中显示快捷菜单与键盘入口。",
                         )}
+                        {buttonRow("")}
                         {settingRow(
                           "opacity",
                           "虚拟键盘不透明度",
@@ -1556,6 +1617,14 @@ export function App() {
                       )}
                     </SettingSection>
                   )}
+                  {group === "解压" && (
+                    <div style={settingsRowPadding}>
+                      <Switch label="隐藏已解压的压缩包"
+                        description="解压成功后从游戏库隐藏，原文件保留在原位置。"
+                        labelPosition="start" labelSpacing="spread" value={archive.hideExtracted}
+                        onChange={archive.setHideExtracted} />
+                    </div>
+                  )}
                   {group === "诊断" && (
                     <SettingSection
                       title="诊断与日志"
@@ -1592,7 +1661,7 @@ export function App() {
                         title="Aether"
                         description="让故事，再次抵达你。"
                       >
-                        {aboutRow(
+                        {actionRow(
                           "版本",
                           "当前安装的应用版本",
                           <Text color="secondary">1.1.1</Text>,
@@ -1641,13 +1710,45 @@ export function App() {
   }
 
   function library() {
-    const shown = games.filter(
-      (g) =>
-        !removedGames.includes(g.name) &&
-        titleFor(g).toLowerCase().includes(query.toLowerCase()) &&
-        (filter !== "recent" || g.lastPlayed > 0),
-    );
-    if (filter === "recent") shown.sort((a, b) => b.lastPlayed - a.lastPlayed);
+    const needle = query.trim().toLowerCase();
+    const archives = filter === "recent"
+      ? []
+      : archive.entries.filter((file) => file.name.toLowerCase().includes(needle));
+    const items = [
+      ...games
+        .filter((game) =>
+          !removedGames.includes(game.name) &&
+          titleFor(game).toLowerCase().includes(needle) &&
+          (filter !== "recent" || game.lastPlayed > 0),
+        )
+        .map((game) => ({
+          key: "game:" + game.name,
+          title: titleFor(game),
+          cover: coversFor(game)[0],
+          lastPlayed: game.lastPlayed,
+          archive: false,
+          description: gameHistory(game),
+          open: () => openGame(game),
+        })),
+      ...archives.map((file) => ({
+        key: "archive:" + file.name,
+        title: file.name,
+        cover: undefined,
+        lastPlayed: 0,
+        archive: true,
+        description: (
+          <VStack gap={0.5}>
+            <Text type="supporting" color="secondary">压缩包</Text>
+            <Text type="supporting" color="secondary">{file.size}</Text>
+          </VStack>
+        ),
+        open: () => archive.inspect(file),
+      })),
+    ].sort((a, b) => {
+      if (a.lastPlayed !== b.lastPlayed) return b.lastPlayed - a.lastPlayed;
+      if (a.title === b.title) return 0;
+      return a.title < b.title ? -1 : 1;
+    });
     return (
       <Layout
         height="fill"
@@ -1711,65 +1812,67 @@ export function App() {
                   </TabList>
                 </StackItem>
                 <Text type="supporting" color="secondary">
-                  {shown.length} 部游戏
+                  {items.length} {archives.length ? "项" : "部游戏"}
                 </Text>
               </HStack>
-              {filter === "recent" && shown.length === 0 && !query ? (
+              {filter === "recent" && items.length === 0 && !needle ? (
                 <Text color="secondary">开始一个游戏后，会在这里找到它。</Text>
-              ) : shown.length === 0 ? (
+              ) : items.length === 0 ? (
                 <Text color="secondary">没有找到相关游戏。</Text>
               ) : libraryDisplay === "list" ? (
                 <List density="balanced">
-                  {shown.map((g) => (
+                  {items.map((item) => (
                     <ListItem
-                      key={g.name}
+                      key={item.key}
                       label={
-                        <Text weight="semibold" maxLines={2}>
-                          {titleFor(g)}
+                        <Text weight="semibold" maxLines={2} wordBreak="break-word">
+                          {item.title}
                         </Text>
                       }
-                      description={gameHistory(g)}
+                      description={item.description}
                       startContent={
-                        coversFor(g).length > 0 ? (
+                        item.cover ? (
                           <img
                             className="library-thumbnail"
-                            src={coversFor(g)[0]}
+                            src={item.cover}
                             alt=""
                           />
                         ) : (
-                          coverPlaceholder(true)
+                          coverPlaceholder(true, item.archive)
                         )
                       }
                       endContent={<Icon icon={ChevronRightIcon} size="sm" />}
-                      onClick={() => openGame(g)}
+                      onClick={item.open}
                     />
                   ))}
                 </List>
               ) : (
                 <Grid columns={phone ? 2 : 3} gap={phone ? 4 : 6}>
-                  {shown.map((g) => (
+                  {items.map((item) => (
                     <ClickableCard
-                      key={g.name}
-                      label={titleFor(g)}
+                      key={item.key}
+                      label={item.title}
                       variant="transparent"
                       padding={0}
-                      onClick={() => openGame(g)}
+                      onClick={item.open}
                     >
                       <VStack gap={3}>
                         <AspectRatio ratio={phone ? 3 / 4 : 4 / 3}>
-                          {coversFor(g).length > 0 ? (
+                          {item.cover ? (
                             <img
                               className="poster"
-                              src={coversFor(g)[0]}
-                              alt={titleFor(g)}
+                              src={item.cover}
+                              alt=""
                             />
                           ) : (
-                            coverPlaceholder()
+                            coverPlaceholder(false, item.archive)
                           )}
                         </AspectRatio>
                         <VStack gap={1}>
-                          <Heading level={3}>{titleFor(g)}</Heading>
-                          {gameHistory(g)}
+                          <Heading level={3} maxLines={2} wordBreak="break-word">
+                            {item.title}
+                          </Heading>
+                          {item.description}
                         </VStack>
                       </VStack>
                     </ClickableCard>
@@ -1889,9 +1992,7 @@ export function App() {
                     variant="primary"
                     size="lg"
                     icon={<Icon icon={PlayIcon} />}
-                    onClick={() =>
-                      setNotice("Godot 中会通过游戏原有运行时启动。")
-                    }
+                    onClick={() => setGameplayPreview(true)}
                   />
                 </VStack>
                 <CollapsibleGroup
@@ -1982,6 +2083,12 @@ export function App() {
                     trigger={<Heading level={3}>画面与渲染</Heading>}
                   >
                     {gameRenderSettings()}
+                  </Collapsible>
+                  <Divider />
+                  <Collapsible value="virtual_buttons" trigger={<Heading level={3}>游戏控制</Heading>}>
+                    <VStack gap={0} style={detailSectionPadding}>
+                      {buttonRow(selected.name)}
+                    </VStack>
                   </Collapsible>
                   <Divider />
                   <Collapsible
@@ -2317,6 +2424,33 @@ export function App() {
               )
             }
           />
+          <ArchiveDialog archive={archive} />
+          {gameplayPreview && (
+            <VirtualButtonGamePreview
+              initial={buttonBooks[selected.name] ?? emptyProfiles(true)}
+              global={globalButtons}
+              backdrop={coversFor(selected)[0]}
+              opacity={saved.opacity / 100}
+              onClose={() => setGameplayPreview(false)}
+            />
+          )}
+          {buttonScope !== null && (
+            <VirtualButtonEditor
+              scope={buttonScope ? titleFor(selected) : "全局布局"}
+              backdrop={buttonScope ? coversFor(selected)[0] : undefined}
+              initial={buttonBooks[buttonScope] ?? emptyProfiles(!!buttonScope)}
+              global={buttonScope ? globalButtons : undefined}
+              dark={draft.theme === "dark"}
+              opacity={saved.opacity / 100}
+              onClose={() => setButtonScope(null)}
+              onSave={(book) => {
+                const books = { ...buttonBooks, [buttonScope]: book };
+                localStorage.setItem("aether-virtual-buttons", JSON.stringify(books));
+                setButtonBooks(books);
+                setButtonScope(null);
+              }}
+            />
+          )}
           <Dialog
             isOpen={pending !== null}
             onOpenChange={(open) => !open && setPending(null)}

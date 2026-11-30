@@ -4,6 +4,7 @@ project(aether_onscripter_runtime LANGUAGES CXX)
 
 find_package(BZip2 REQUIRED)
 find_package(JPEG REQUIRED)
+find_package(Iconv REQUIRED)
 find_package(Lua REQUIRED)
 find_package(SDL2 CONFIG REQUIRED)
 find_package(SDL2_image CONFIG REQUIRED)
@@ -29,7 +30,8 @@ aetherkiri_prepare_onscripter_yuri_sources(
     ONSCRIPTER_YURI_COMMAND_SOURCE
     ONSCRIPTER_YURI_EVENT_SOURCE
     ONSCRIPTER_YURI_PARSER_SOURCE
-    ONSCRIPTER_YURI_PARALLEL_SOURCE)
+    ONSCRIPTER_YURI_PARALLEL_SOURCE
+    ONSCRIPTER_YURI_SCRIPT_HANDLER_SOURCE)
 
 set(ONSCRIPTER_YURI_SOURCES
     "${ONSCRIPTER_YURI_SOURCE_DIR}/AnimationInfo.cpp"
@@ -56,7 +58,7 @@ set(ONSCRIPTER_YURI_SOURCES
     "${ONSCRIPTER_YURI_PARALLEL_SOURCE}"
     "${ONSCRIPTER_YURI_SOURCE_DIR}/resize_image.cpp"
     "${ONSCRIPTER_YURI_SOURCE_DIR}/SarReader.cpp"
-    "${ONSCRIPTER_YURI_SOURCE_DIR}/ScriptHandler.cpp"
+    "${ONSCRIPTER_YURI_SCRIPT_HANDLER_SOURCE}"
     "${ONSCRIPTER_YURI_PARSER_SOURCE}"
     "${ONSCRIPTER_YURI_SOURCE_DIR}/ScriptParser_command.cpp"
     "${ONSCRIPTER_YURI_SOURCE_DIR}/sjis2utf16.cpp"
@@ -67,6 +69,7 @@ set(ONSCRIPTER_YURI_SOURCES
 )
 
 add_library(aether_onscripter_runtime STATIC
+    src/onscripter_encoding.cpp
     src/onscripter_runtime.cpp
     src/onscripter_runtime_provider.cpp
     src/onscripter_save_storage.cpp
@@ -129,6 +132,7 @@ target_link_libraries(aether_onscripter_runtime
         $<IF:$<TARGET_EXISTS:SDL2_ttf::SDL2_ttf>,SDL2_ttf::SDL2_ttf,SDL2_ttf::SDL2_ttf-static>
         BZip2::BZip2
         JPEG::JPEG
+        Iconv::Iconv
         ${LUA_LIBRARIES}
 )
 

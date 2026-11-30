@@ -1,10 +1,12 @@
 extends Control
 ## Native presenter for the React/Astryx reference. Runtime operations stay in the host.
+const BUTTON_EDITOR := preload("res://scripts/ui/astryx/virtual_button_editor.gd")
 const DESIGN := preload("res://scripts/ui/astryx/astryx_theme.gd")
 const SWITCH := preload("res://scripts/ui/astryx/astryx_switch.gd")
 const SCROLL := preload("res://scripts/ui/astryx/astryx_scroll.gd")
 const SHADERS := preload("res://scripts/ui/aether_shaders.gd")
 const COVER_PICKER := preload("res://scripts/ui/astryx/cover_picker.gd")
+const ARCHIVE_DIALOG := preload("res://scripts/ui/astryx/archive_dialog.gd")
 const BACKGROUND := preload("res://scripts/ui/astryx/astryx_background.gd")
 const SIDEBAR_EXPANDED_WIDTH := 260.0
 const NAV := [
@@ -12,7 +14,7 @@ const NAV := [
     ["videos", "video", "nav.videos"], ["flash", "flash", "nav.flash"],
     ["settings", "settings", "settings.title"],
 ]
-const GROUPS := ["interface", "render", "compatibility", "diagnostics", "about"]
+const GROUPS := ["interface", "render", "compatibility", "storage", "archive", "diagnostics", "about"]
 var controller
 var host
 var design
@@ -55,7 +57,7 @@ var notice: PanelContainer
 var notice_layer: MarginContainer
 var notice_tween: Tween
 var external_modal_id := 0
-var expanded_details := {"information": true, "rendering": false, "saves": true, "cache": true, "cover": false}
+var expanded_details := {"information": true, "rendering": false, "virtual_buttons": false, "saves": true, "cache": true, "cover": false}
 var layout_root: Control
 var library_content_key := ""
 var cached_library: Dictionary = {}
@@ -67,12 +69,43 @@ var outgoing_page: Control
 var outgoing_stage: Control
 var transition_blocker: Control
 var refresh_tween: Tween
+var archive_import: Node
+var archive_entries_hash := 0
+var archive_dialog: ARCHIVE_DIALOG
+var archive_toggle: Button
 
 func setup(owner_node: Node) -> void:
     controller = owner_node
     host = controller.host
     design = DESIGN.new(controller.draft_theme)
     sidebar_width = design.metric("rail_width")
+    archive_import = host.archive_import
+    if is_instance_valid(archive_import):
+        archive_entries_hash = archive_import.entries.hash()
+        archive_import.entries_changed.connect(_archives_changed)
+        archive_import.changed.connect(_sync_archive_toggle)
+
+func open_archive(path: String) -> void:
+    if path.is_empty() or not is_instance_valid(archive_import):
+        return
+    if archive_import.state.phase == "importing":
+        return
+    if is_instance_valid(archive_dialog) and not archive_dialog.is_queued_for_deletion() and archive_dialog.is_visible_in_tree() and not archive_dialog.closing:
+        archive_dialog.select_archive(path)
+        return
+    archive_dialog = ARCHIVE_DIALOG.new()
+    archive_dialog.open(self, archive_import, path)
+
+func _sync_archive_toggle() -> void:
+    if is_instance_valid(archive_toggle):
+        archive_toggle.button_pressed = archive_import.hide_extracted
+
+func _archives_changed() -> void:
+    var next_hash: int = archive_import.entries.hash()
+    if next_hash != archive_entries_hash:
+        archive_entries_hash = next_hash
+        if route == "library" and is_instance_valid(content):
+            refresh_content(true)
 
 func _ready() -> void:
     set_process(false)
@@ -369,7 +402,7 @@ func _discard_library_cache() -> void:
     cached_library = {}
 
 func _library_key() -> String:
-    return str([host.known_games.hash(), controller.library_revision, language,
+    return str([host.known_games.hash(), archive_entries_hash, controller.library_revision, language,
         controller.draft_theme, controller.library_display, size, sidebar_width, query, recent_only,
         host._game_library_is_loading()])
 
@@ -939,6 +972,8 @@ func _group_label(id: String) -> String:
         "render": return _text("画面", "Display", "画面", "畫面", "Pantalla")
         "compatibility": return _text("兼容性", "Compatibility", "互換性", "相容性", "Compatibilidad")
         "diagnostics": return _text("诊断", "Diagnostics", "診断", "診斷", "Diagnóstico")
+        "storage": return _t("cache.storage")
+        "archive": return _text("解压", "Extraction", "展開", "解壓", "Extracción")
         _: return _text("关于", "About", "情報", "關於", "Acerca de")
 
 func _build_settings() -> void:
@@ -968,11 +1003,13 @@ func _build_settings() -> void:
         var items := _vbox(8)
         navigation.add_child(items)
         for id in GROUPS:
+            if id == "archive" and (not is_instance_valid(archive_import) or not archive_import.available()):
+                continue
             if id == "about":
                 var separator := _margin(0, 8, 0, 8)
                 items.add_child(separator)
                 separator.add_child(_divider())
-            var button := _settings_menu_item(_group_label(id), id, func():
+            var button := _settings_menu_item(_group_label(id), "folder" if id == "storage" else id, func():
                 section = id
                 settings_detail = true
                 editing_setting = ""
@@ -1076,6 +1113,8 @@ func _settings_content() -> void:
         "render": _render_settings()
         "compatibility": _compatibility_settings()
         "diagnostics": _diagnostic_settings()
+        "storage": _storage_settings()
+        "archive": _archive_settings()
         "about": _about_settings()
 
 func _section(title: String, description: String) -> VBoxContainer:
@@ -1200,7 +1239,8 @@ func _option(node_name: String, options: Array, labels: Array, current, changed:
         select.set_item_metadata(index, options[index])
         if options[index] == current:
             selected = index
-    select.select(selected)
+    if select.item_count > 0:
+        select.select(selected)
     select.item_selected.connect(func(index: int): changed.call(select.get_item_metadata(index)))
     return select
 
@@ -1226,6 +1266,38 @@ func _switch_row(parent: Control, title: String, description: String, toggle: Bu
     toggle.size_flags_horizontal = Control.SIZE_SHRINK_END
     toggle.size_flags_vertical = Control.SIZE_SHRINK_CENTER
     row.add_child(toggle)
+
+func _archive_settings() -> void:
+    var caption := _text("隐藏已解压的压缩包", "Hide extracted archives", "展開済みのアーカイブを非表示", "隱藏已解壓的壓縮檔", "Ocultar los archivos ya extraídos")
+    var description := _text("解压成功后从游戏库隐藏，原文件保留在原位置。", "Hide the archive from your library after extraction. The original file stays in its current location.", "展開後はライブラリで非表示になります。元のファイルは元の場所に残ります。", "解壓成功後從遊戲庫隱藏，原檔保留在原來的位置。", "Al extraer el archivo se oculta de la biblioteca. El original se conserva en su ubicación actual.")
+    var row := _button("", func():
+        if is_instance_valid(archive_import):
+            archive_import.set_hide_extracted(not archive_import.hide_extracted)
+    , "quiet", "AstryxArchiveVisibility")
+    content.add_child(row)
+    row.accessibility_name = caption
+    row.accessibility_description = description
+    row.disabled = not is_instance_valid(archive_import)
+    row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    row.toggle_mode = true
+    row.button_pressed = archive_import.hide_extracted if not row.disabled else true
+    row.add_theme_stylebox_override("pressed", row.get_theme_stylebox("normal"))
+    row.add_theme_stylebox_override("hover_pressed", row.get_theme_stylebox("hover"))
+    archive_toggle = SWITCH.new()
+    archive_toggle.configure(row.button_pressed, design, _reduced_motion())
+    archive_toggle.toggled.connect(row.set_pressed_no_signal)
+    archive_toggle.focus_mode = Control.FOCUS_NONE
+    _switch_row(row, caption, description, archive_toggle)
+    var inset := row.get_child(0) as MarginContainer
+    inset.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    inset.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
+    inset.minimum_size_changed.connect(func(): row.custom_minimum_size.y = maxf(56, inset.get_combined_minimum_size().y))
+
+func _virtual_button_row(parent: Control, game: Dictionary = {}) -> void:
+    var edit := _setting_link(BUTTON_EDITOR.caption(self, "edit"),
+        func(): BUTTON_EDITOR.new().open(self, game.duplicate(true)),
+        "AstryxEditVirtualButtons")
+    _action_row(parent, BUTTON_EDITOR.caption(self, "layout"), "", edit, "AstryxVirtualButtonRow", game.is_empty())
 
 func _interface_settings() -> void:
     var fields := _section(_text("外观", "Appearance", "外観", "外觀", "Apariencia"), _text("选择适合你的界面，让每一段故事都有舒适的开始。", "Make every story feel at home with an interface that suits you.", "あなたに合った外観で、心地よく物語を始めましょう。", "選擇適合你的介面，讓每一段故事都有舒適的開始。", "Elige una interfaz a tu gusto para que cada historia empiece con comodidad."))
@@ -1254,6 +1326,7 @@ func _interface_settings() -> void:
         _field(fields, _t("settings.ui_scale"), _select("ios_ui_scale_mode", ["compact", "comfortable", "standard"], [_t("ui_scale.compact"), _t("ui_scale.comfortable"), _t("ui_scale.standard")]))
     var controls := _section(_text("游戏控制", "Game controls", "ゲーム操作", "遊戲控制", "Controles del juego"), _text("按你的习惯调整游戏内的触控操作。", "Adjust touch controls to the way you play.", "プレイスタイルに合わせてタッチ操作を調整します。", "依照你的習慣調整遊戲內的觸控操作。", "Ajusta los controles táctiles a tu forma de jugar."))
     _toggle(controls, _t("settings.virtual_control_menu"), _t("settings.virtual_control_menu_desc"), "game_virtual_menu_enabled")
+    _virtual_button_row(controls)
     _field(controls, _text("虚拟键盘不透明度", "Virtual keyboard opacity", "仮想キーボードの不透明度", "虛擬鍵盤不透明度", "Opacidad del teclado virtual"), _opacity_slider())
     if host._mobile_runtime():
         _toggle(controls, _t("settings.picture_in_picture"), _t("settings.picture_in_picture_desc"), "picture_in_picture_enabled")
@@ -1306,7 +1379,13 @@ func _opacity_slider() -> Control:
 
 func _render_settings() -> void:
     var fields := _section(_text("画面与渲染", "Graphics & rendering", "画面とレンダリング", "畫面與渲染", "Gráficos y renderizado"), _text("调整渲染方式、图像缩放和输出分辨率。", "Choose rendering, scaling and output resolution.", "描画方法、拡大処理、出力解像度を調整します。", "調整渲染方式、影像縮放與輸出解析度。", "Elige el renderizado, el escalado y la resolución de salida."))
-    _field(fields, _t("settings.render_backend"), _select("backend", host.BACKENDS))
+    var backend_labels: Array = []
+    for backend: String in host.BACKENDS:
+        backend_labels.append(host.PlaybackBackend.label(backend))
+    _field(
+        fields, _t("settings.render_backend"), _select("backend", host.BACKENDS, backend_labels),
+        _t("settings.render_backend_desc")
+    )
     _field(fields, _t("settings.surface_mode"), _select("surface_mode", ["game", "display"], ["Game Native", "Display Fit"]))
     var algorithms: Array = ["smooth", "linear", "nearest", "bicubic", "lanczos"]
     var algorithm_labels: Array = ["Smooth", "Linear", "Nearest", "Bicubic", "Lanczos"]
@@ -1415,7 +1494,7 @@ func _begin_detail_edit(key: String) -> void:
     detail_edit_error = ""
     detail_edit_draft = {"name": host._game_display_title(host.selected_game)} if key == "name" else host._read_game_render_config(host.selected_game).rendering.duplicate(true)
     if key in ["encoding", "font_file"]:
-        var loaded: Dictionary = host._read_game_text_config(host.selected_game)
+        var loaded: Dictionary = host._read_game_text_config(host.selected_game, _detail_runtime(host.selected_game))
         detail_edit_draft = loaded.text.duplicate(true)
         if loaded.error != OK:
             detail_edit_error = error_string(loaded.error)
@@ -1452,7 +1531,7 @@ func _save_detail_edit() -> void:
         _reset_detail_edit()
         host._update_game(path, {"title": value})
     elif detail_edit_key in ["encoding", "font_file"]:
-        var runtime: String = host._game_runtime_kind(detail_edit_path)
+        var runtime := _detail_runtime(host.selected_game)
         var root: String = host._game_runtime_root(detail_edit_path)
         var error: Error = host.GameTextConfig.save(root, runtime, host.selected_game,
             {detail_edit_key: detail_edit_draft[detail_edit_key]}, detail_font_import)
@@ -1546,13 +1625,13 @@ func _detail_text_settings(parent: Control, game: Dictionary, runtime: String) -
         var values: Array = host.GameTextConfig.encodings(runtime)
         var labels: Array = []
         for value in values:
-            labels.append(automatic if String(value).is_empty() else "CP932 / Shift-JIS" if value == "CP932" else value)
+            labels.append(automatic if String(value).is_empty() else host._game_encoding_label(value))
         var selected: String = detail_edit_draft.get("encoding", "") if detail_edit_key == "encoding" else loaded.text.encoding
         var picker := _option("AstryxSetting_game_encoding", values, labels, selected, func(value):
             detail_edit_draft.encoding = value
             detail_edit_error = ""
         )
-        var summary: String = automatic if loaded.text.encoding.is_empty() else loaded.text.encoding
+        var summary: String = automatic if loaded.text.encoding.is_empty() else host._game_encoding_label(loaded.text.encoding)
         _detail_field(fields, "encoding", _text("文本编码", "Text encoding", "文字コード", "文字編碼", "Codificación de texto"), summary, picker)
     var editor := _vbox(16)
     editor.name = "AstryxGameFontEditor"
@@ -1633,6 +1712,11 @@ func _game_render_settings(parent: Control, game: Dictionary) -> void:
 
 func _compatibility_settings() -> void:
     var fields := _section(_text("运行时兼容性", "Runtime compatibility", "ランタイムの互換性", "執行階段相容性", "Compatibilidad del entorno de ejecución"), _t("settings.plugin_load_mode_desc"))
+    if host.player != null and host.player.has_method("inspect_game"):
+        var game_detection := _select(
+            "game_detection_override", host.GAME_DETECTION_OVERRIDES, host._game_detection_labels()
+        )
+        _field(fields, _t("settings.game_detection"), game_detection, _t("settings.game_detection_desc"))
     _field(fields, _t("settings.plugin_load_mode"), _select("plugin_load_mode", ["krkrsdl3", "aether_all"], [_t("settings.plugin_load.core"), _t("settings.plugin_load.all")]))
     _toggle(fields, _t("settings.mock"), _t("settings.mock_desc"), "mock_enabled")
     if host.player != null and host.player.has_method("is_text_translation_available") and host.player.is_text_translation_available():
@@ -1670,8 +1754,12 @@ func _diagnostic_settings() -> void:
         advanced.add_child(_divider())
 
 func _about_row(parent: Control, id: String, title: String, description: String, control: Control) -> void:
+    control.name = "AstryxAbout_" + id
+    _action_row(parent, title, description, control, "AstryxAboutRow_" + id)
+
+func _action_row(parent: Control, title: String, description: String, control: Control, row_name: String, divider: bool = true) -> void:
     var pad := _margin(0, 16, 0, 16)
-    pad.name = "AstryxAboutRow_" + id
+    pad.name = row_name
     parent.add_child(pad)
     var row := _hbox(16)
     pad.add_child(row)
@@ -1682,11 +1770,11 @@ func _about_row(parent: Control, id: String, title: String, description: String,
     copy.add_child(_label(title, 16, false, true))
     if not description.is_empty():
         copy.add_child(_label(description, 14, true))
-    control.name = "AstryxAbout_" + id
     control.size_flags_horizontal = Control.SIZE_SHRINK_END
     control.size_flags_vertical = Control.SIZE_SHRINK_CENTER
     row.add_child(control)
-    parent.add_child(_divider())
+    if divider:
+        parent.add_child(_divider())
 
 func _about_purchase(parent: Control, id: String, source: Control, title: String, description: String, status: String) -> void:
     # Retain the host's purchase state, price and callbacks, only replace its row.
@@ -1840,18 +1928,22 @@ func _library_content() -> void:
         recent_only = true
         refresh_content()
     , recent_only, "AstryxRecentGames"))
-    var games: Array = []
+    var games: Array[Dictionary] = []
     for game in host.known_games:
         if host._game_matches_home_search(game, query) and (not recent_only or int(game.get("lastPlayed", 0)) > 0):
             games.append(game)
     if recent_only:
         games.sort_custom(func(a, b): return int(a.get("lastPlayed", 0)) > int(b.get("lastPlayed", 0)))
+    var items: Array[Dictionary] = games if recent_only else host._library_with_archives(games, query)
     var loading: bool = host._game_library_is_loading()
-    var count := _label(_t("home.loading_title") if loading else _text("%d 部游戏", "%d games", "%d 本", "%d 部遊戲", "%d juegos") % games.size(), 12, true)
+    var summary := _text("%d 部游戏", "%d games", "%d 本", "%d 部遊戲", "%d juegos") % games.size()
+    if items.size() != games.size():
+        summary = _text("%d 项", "%d items", "%d 件", "%d 項", "%d elementos") % items.size()
+    var count := _label(_t("home.loading_title") if loading else summary, 12, true)
     count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
     count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
     bar.add_child(count)
-    if games.is_empty():
+    if items.is_empty():
         if loading:
             _empty(_t("home.loading_title"), "", "library")
         elif not query.is_empty():
@@ -1865,20 +1957,24 @@ func _library_content() -> void:
         var list := _vbox(4)
         list.name = "AstryxGameList"
         content.add_child(list)
-        for game in games:
-            list.add_child(_game_row(game))
+        for item in items:
+            list.add_child(_game_row(item, bool(item.get("archive_source", false))))
         _enter(list)
         return
     var grid := _grid()
     content.add_child(grid)
     var width := _card_width(grid.columns)
-    for game in games:
-        grid.add_child(_game_card(game, width))
+    for item in items:
+        grid.add_child(_game_card(item, width, bool(item.get("archive_source", false))))
     _enter(grid)
 
-func _game_row(game: Dictionary) -> Button:
-    var title: String = host._game_display_title(game)
-    var button := _button("", func(): host._open_game_detail_with_iap(game), "quiet", "AstryxGameRow")
+func _library_button(item: Dictionary, archive: bool, node_name: String) -> Button:
+    var action := open_archive.bind(String(item.path)) if archive else func(): host._open_game_detail_with_iap(item)
+    return _button("", action, "quiet", node_name)
+
+func _game_row(game: Dictionary, archive: bool = false) -> Button:
+    var title: String = game.name if archive else host._game_display_title(game)
+    var button := _library_button(game, archive, "AstryxArchiveRow" if archive else "AstryxGameRow")
     button.accessibility_name = title
     button.tooltip_text = title
     button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1890,7 +1986,7 @@ func _game_row(game: Dictionary) -> Button:
     var row := _hbox(16)
     row.mouse_filter = Control.MOUSE_FILTER_IGNORE
     pad.add_child(row)
-    var cover := _cover(game, 72, true)
+    var cover := _cover(game, 72, true, archive)
     cover.custom_minimum_size.x = 54
     cover.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
     row.add_child(cover)
@@ -1902,10 +1998,18 @@ func _game_row(game: Dictionary) -> Button:
     heading.max_lines_visible = 2
     heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
     labels.add_child(heading)
-    labels.add_child(_game_history(game))
+    labels.add_child(_archive_info(game) if archive else _game_history(game))
     row.add_child(_icon("chevron_right", 18, "secondary"))
     pad.minimum_size_changed.connect(func(): button.custom_minimum_size.y = maxf(88, pad.get_combined_minimum_size().y))
     return button
+
+func _archive_info(entry: Dictionary) -> VBoxContainer:
+    var info := _vbox(2)
+    info.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    info.add_child(_label(_t("archive.kind"), 12, true))
+    if int(entry.get("size", -1)) >= 0:
+        info.add_child(_label(String.humanize_size(int(entry.size)), 12, true))
+    return info
 
 func _game_history(game: Dictionary) -> VBoxContainer:
     var history := _vbox(2)
@@ -1946,10 +2050,9 @@ func _content_width() -> float:
 func _card_width(columns: int) -> float:
     return maxf(96, (_content_width() - (16 if phone else 24) * (columns - 1)) / columns)
 
-func _game_card(game: Dictionary, width: float) -> Button:
-    var title: String = host._game_display_title(game)
-    var button := _button("", func(): host._open_game_detail_with_iap(game), "quiet")
-    button.name = "AstryxGameCard"
+func _game_card(game: Dictionary, width: float, archive: bool = false) -> Button:
+    var title: String = game.name if archive else host._game_display_title(game)
+    var button := _library_button(game, archive, "AstryxArchiveCard" if archive else "AstryxGameCard")
     button.accessibility_name = title
     button.tooltip_text = title
     button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1962,7 +2065,7 @@ func _game_card(game: Dictionary, width: float) -> Button:
     stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
     button.add_child(stack)
     var height := width * (4.0 / 3.0 if phone else 0.75)
-    var cover := _cover(game, height)
+    var cover := _cover(game, height, false, archive)
     cover.name = "AstryxCardCover"
     stack.add_child(cover)
     button.resized.connect(func():
@@ -1979,7 +2082,7 @@ func _game_card(game: Dictionary, width: float) -> Button:
     label.max_lines_visible = 2
     label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
     text_stack.add_child(label)
-    text_stack.add_child(_game_history(game))
+    text_stack.add_child(_archive_info(game) if archive else _game_history(game))
     var feedback := preload("res://scripts/ui/astryx/astryx_card_feedback.gd").new()
     feedback.name = "AstryxCardFeedback"
     feedback.configure(button, design, _reduced_motion(), host._is_touch_platform())
@@ -1988,12 +2091,16 @@ func _game_card(game: Dictionary, width: float) -> Button:
     button.custom_minimum_size.y = stack.get_combined_minimum_size().y
     return button
 
-func _cover(game: Dictionary, height: float, thumbnail: bool = false) -> Control:
+func _cover(game: Dictionary, height: float, thumbnail: bool = false, archive: bool = false) -> Control:
     var cover := PanelContainer.new()
     cover.custom_minimum_size.y = height
     cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
     cover.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     cover.add_theme_stylebox_override("panel", design.box("subtle", 12))
+    if archive:
+        var mark := _icon("archive", 24 if thumbnail else 48, "secondary")
+        cover.add_child(mark)
+        return cover
     var texture: Texture2D = host._load_cover_texture(game)
     if texture != null:
         var image: TextureRect = host._rounded_cover_rect(texture, 12)
@@ -2185,7 +2292,8 @@ func _build_detail() -> void:
     detail_backdrop.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
     var material := SHADERS.material(SHADERS.image())
     material.set_shader_parameter("radius", 0.0 if phone else 28.0)
-    material.set_shader_parameter("blur", 4.5)
+    # A 120px backdrop at level 2.5 has the same blur footprint as 480px at 4.5.
+    material.set_shader_parameter("blur", 2.5)
     material.set_shader_parameter("zoom", 1.25)
     material.set_shader_parameter("fade_bottom", 0.85)
     material.set_shader_parameter("fade_color", design.color("surface"))
@@ -2212,17 +2320,24 @@ func _build_detail() -> void:
     _scroll_into(page, 20 if phone else 24)
     _detail_content()
 
+func _detail_runtime(game: Dictionary) -> String:
+    # Older library entries can carry the generic KiriKiri fallback for a game
+    # that only a native provider can identify.
+    var engine := String(game.get("engine", ""))
+    if engine.is_empty() or engine == host.RUNTIME_KIRIKIRI:
+        return host._game_runtime_kind(String(game.get("path", "")))
+    return engine
+
 func _detail_content() -> void:
     var game: Dictionary = host.selected_game
     if not detail_edit_path.is_empty() and detail_edit_path != String(game.get("path", "")):
         _reset_detail_edit()
-    var texture: Texture2D = host._load_cover_texture(game, Vector2i(480, 480), 0) if not game.is_empty() else null
-    detail_backdrop.texture = host._mipmapped_texture(texture) if texture != null else null
+    var texture: Texture2D = host._load_cover_texture(game, Vector2i(120, 120), 0, true) if not game.is_empty() else null
+    detail_backdrop.texture = texture
     detail_backdrop.visible = texture != null
     if game.is_empty():
         return
-    # Share the archive probe across text, launch and legacy-cache fields.
-    var runtime: String = host._game_runtime_kind(String(game.get("path", "")))
+    var runtime := _detail_runtime(game)
     var narrow := _content_width() < 660
     detail_layout = _vbox(20) if narrow else _hbox(20)
     detail_layout.set_meta("narrow", narrow)
@@ -2252,52 +2367,56 @@ func _detail_content() -> void:
     var actions := _vbox(8)
     info.add_child(actions)
     var launch := _button(_text("开始游戏", "Start game", "ゲームを開始", "開始遊戲", "Iniciar juego"), host._start_selected_game, "primary", "AstryxLaunchGame")
+    var mod_service = host.get_node_or_null("XSystemTools")
+    launch.disabled = mod_service != null and mod_service.busy
     launch.icon = load("res://assets/ui/astryx/play.svg")
     launch.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
     launch.expand_icon = true
     launch.add_theme_constant_override("icon_max_width", 20)
     launch.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     actions.add_child(launch)
-    var rows := _collapsible(info, "information", _text("游戏信息", "Game information", "ゲーム情報", "遊戲資訊", "Información del juego"))
-    if rows.visible:
-        _detail_information(rows, game, runtime)
-    var rendering := _collapsible(info, "rendering", _text("画面与渲染", "Graphics & rendering", "画面とレンダリング", "畫面與渲染", "Gráficos y renderizado"))
-    if rendering.visible:
-        _game_render_settings(rendering, game)
-    var saves := _collapsible(info, "saves", _text("存档", "Saves", "セーブデータ", "存檔", "Partidas guardadas"))
-    if saves.visible:
-        _detail_save_actions(saves, game)
-    var cache_section := _collapsible(info, "cache", _text("缓存", "Cache", "キャッシュ", "快取", "Caché"))
-    if cache_section.visible:
-        _detail_cache_actions(cache_section, game, runtime)
-    var cover_section := _collapsible(info, "cover", _text("封面", "Cover", "カバー", "封面", "Portada"))
-    if cover_section.visible:
-        _detail_cover_actions(cover_section, game)
+    _collapsible(info, "information", _text("游戏信息", "Game information", "ゲーム情報", "遊戲資訊", "Información del juego"), _detail_information.bind(game, runtime))
+    _collapsible(info, "rendering", _text("画面与渲染", "Graphics & rendering", "画面とレンダリング", "畫面與渲染", "Gráficos y renderizado"), _game_render_settings.bind(game))
+    _collapsible(info, "virtual_buttons", _text("游戏控制", "Game controls", "ゲーム操作", "遊戲控制", "Controles del juego"), _detail_game_controls.bind(game, runtime))
+    _collapsible(info, "saves", _text("存档", "Saves", "セーブデータ", "存檔", "Partidas guardadas"), _detail_save_actions.bind(game, runtime))
+    _collapsible(info, "cache", _text("缓存", "Cache", "キャッシュ", "快取", "Caché"), _detail_cache_actions.bind(game, runtime))
+    _collapsible(info, "cover", _text("封面", "Cover", "カバー", "封面", "Portada"), _detail_cover_actions.bind(game))
     info.add_child(_divider())
 
+func _detail_game_controls(section: Control, game: Dictionary, runtime: String) -> void:
+    _virtual_button_row(section, game)
+    if runtime in ["xsystem4", "xsystem35"]:
+        section.add_child(_divider())
+        var mods := preload("res://scripts/ui/xsystem_mod_list.gd").new()
+        section.add_child(mods)
+        mods.setup(host, host._game_runtime_root(String(game.get("path", ""))))
+
 func _detail_cache_actions(section: Control, game: Dictionary, runtime: String) -> void:
-    var usage := _label(_text("正在计算…", "Calculating…", "計算中…", "正在計算…", "Calculando…"), 14, true)
-    var usage_ref: WeakRef = weakref(usage)
-    var locations: PackedStringArray = host._game_cache_paths(game, runtime)
-    var clear_button := _button(_text("清除", "Clear", "消去", "清除", "Borrar"), func():
-        if host.game_storage_busy or host.game_running:
-            return
-        usage.text = _text("正在清除…", "Clearing…", "消去中…", "正在清除…", "Borrando…")
-        host._clear_game_cache(game, func(result: Dictionary):
-            var label = usage_ref.get_ref()
-            if label != null:
-                label.text = "0 B" if int(result.error) == OK else error_string(int(result.error))
-        )
-    , "secondary", "AstryxClearGameCache")
-    clear_button.disabled = host.game_running or host.game_storage_busy
-    _field(section, _text("缓存占用", "Cache storage", "キャッシュ使用量", "快取用量", "Espacio de la caché"), clear_button,
-        _text("可安全清除，运行时会重新生成；不影响存档。", "Can be regenerated. Clearing it does not delete saves.", "再生成できます。セーブデータは削除しません。", "可安全清除，執行時會重新產生；不影響存檔。", "Se puede regenerar. Borrarla no elimina las partidas guardadas."))
-    section.add_child(usage)
-    host._game_cache_jobs().submit(preload("res://scripts/game_cache.gd").measure.bind(locations), func(result: Dictionary):
-        var label = usage_ref.get_ref()
-        if label != null:
-            label.text = String.humanize_size(int(result.bytes)) if int(result.error) == OK else error_string(int(result.error))
-    )
+    _cache_actions(section, host._game_cache_paths(game, runtime), func(done: Callable): host._clear_game_cache(game, done), false)
+
+func _storage_settings() -> void:
+    var fields := _section(_t("cache.title"), _t("cache.description"))
+    _cache_actions(fields, host._all_cache_paths(), host._clear_all_cache, true)
+
+func _cache_actions(section: Control, locations: PackedStringArray, clear_action: Callable, all_games: bool) -> void:
+    var pad := _margin(0, 16, 0, 16)
+    section.add_child(pad)
+    var row := _hbox(16)
+    pad.add_child(row)
+    var copy := _vbox(4)
+    copy.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    row.add_child(copy)
+    copy.add_child(_label(_t("cache.title"), 16, false, true))
+    var usage := _label("", 14, true)
+    usage.name = "AstryxCacheUsage"
+    copy.add_child(usage)
+    if not all_games:
+        copy.add_child(_label(_text("可重新生成，不影响存档。", "Can be regenerated. Saves are kept.", "再生成できます。セーブは保持します。", "可重新產生，不影響存檔。", "Se puede regenerar. Se conservan las partidas."), 12, true))
+    var button := _button(_t("cache.clear_all" if all_games else "cache.clear"), Callable(), "secondary", "AstryxClearAllCache" if all_games else "AstryxClearGameCache")
+    button.size_flags_horizontal = Control.SIZE_SHRINK_END
+    button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    row.add_child(button)
+    host._bind_cache_controls(usage, button, locations, clear_action)
 
 func _save_transfer():
     var transfer = host.get_node_or_null("GameSaveTransfer")
@@ -2307,8 +2426,13 @@ func _save_transfer():
         host.add_child(transfer)
     return transfer
 
-func _detail_save_actions(section: Control, game: Dictionary) -> void:
+func _detail_save_actions(section: Control, game: Dictionary, runtime: String) -> void:
     var transfer = _save_transfer()
+    if runtime == "minori" and preload("res://scripts/game_save_locations.gd").has_minori_legacy():
+        var recover := _button(_text("恢复旧版存档", "Recover Legacy Saves", "旧セーブを復元", "復原舊版存檔", "Recuperar partidas antiguas"), func(): _confirm_minori_recovery(game.duplicate(true)), "secondary", "AstryxRecoverMinoriSaves")
+        recover.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        recover.disabled = transfer.busy
+        section.add_child(recover)
     section.add_child(_label(_text("仅处理当前游戏的存档。", "Only this game's saves are included.", "このゲームのセーブデータのみを扱います。", "僅處理目前遊戲的存檔。", "Solo se incluyen las partidas guardadas de este juego."), 14, true))
     var snapshot := game.duplicate(true)
     var export_button := _button(_text("导出存档", "Export saves", "セーブを書き出す", "匯出存檔", "Exportar partidas guardadas"), func(): transfer.start("share", snapshot), "secondary", "AstryxExportSaves")
@@ -2339,6 +2463,17 @@ func _detail_save_actions(section: Control, game: Dictionary) -> void:
         section.add_child(_label(_text("首次使用时，选择 iCloud Drive 中的同一个存档文件夹。不同游戏按名字分开保存。", "On each device, select the same iCloud Drive saves folder on first use. Games are stored separately by name.", "初回に各端末で同じ iCloud Drive フォルダーを選びます。ゲーム名ごとに保存します。", "首次使用時，選擇 iCloud Drive 中的同一個存檔資料夾。不同遊戲依名稱分開儲存。", "En cada dispositivo, elige la misma carpeta de partidas guardadas de iCloud Drive la primera vez. Los juegos se guardan por separado según su nombre."), 12, true))
     if transfer.busy:
         section.add_child(_label(_text("正在处理存档…", "Working on saves…", "セーブデータを処理しています…", "正在處理存檔…", "Procesando partidas guardadas…"), 14, true))
+
+func _confirm_minori_recovery(game: Dictionary) -> void:
+    var stack := _dialog(_text("恢复旧版存档？", "Recover legacy saves?", "旧セーブを復元しますか？", "復原舊版存檔？", "¿Recuperar partidas antiguas?"),
+        _text("旧版 Minori 存档没有游戏标识。请仅在确认旧档（包括全局进度）都属于「%s」时继续。已有本地存档不会被覆盖。", "Older Minori saves do not identify their game. Continue only if the old saves, including global progress, all belong to “%s”. Existing local saves will not be replaced.", "旧版の Minori セーブにはゲーム識別情報がありません。共通進行データも含め、すべて「%s」のデータであることを確認してください。既存のセーブは上書きしません。", "舊版 Minori 存檔沒有遊戲標識。請只在確認舊檔（含全域進度）都屬於「%s」時繼續。現有本機存檔不會被覆蓋。", "Las partidas antiguas de Minori no identifican el juego. Continúa solo si todas pertenecen a «%s», incluido el progreso global. No se sustituirán las partidas locales.") % host._game_display_title(game))
+    var actions := _hbox(12)
+    actions.alignment = BoxContainer.ALIGNMENT_END
+    stack.add_child(actions)
+    var cancel := _button(_t("dialog.cancel"), func(): host._dismiss_modal(), "secondary", "AstryxCancelMinoriRecovery")
+    actions.add_child(cancel)
+    actions.add_child(_button(_text("确认恢复", "Recover", "復元する", "確認復原", "Recuperar"), func(): _dismiss_then(func(): _save_transfer().recover_minori_legacy(game)), "primary", "AstryxConfirmMinoriRecovery"))
+    cancel.grab_focus()
 
 func _confirm_save_sync(game: Dictionary) -> void:
     var stack := _dialog(_text("同步当前游戏的存档？", "Sync this game's saves?", "このゲームのセーブを同期しますか？", "同步目前遊戲的存檔？", "¿Sincronizar las partidas guardadas de este juego?"),
@@ -2473,18 +2608,11 @@ func _confirm_clear_cover() -> void:
 func _show_cover_sources() -> void:
     COVER_PICKER.new().show_for(self)
 
-func _collapsible(parent: Control, id: String, title: String) -> VBoxContainer:
+func _collapsible(parent: Control, id: String, title: String, populate: Callable) -> void:
     var group := _vbox(12)
     parent.add_child(group)
     group.add_child(_divider())
-    var expanded: bool = expanded_details[id]
-    var trigger := _button(title, func():
-        expanded_details[id] = not expanded_details[id]
-        if not expanded_details[id] and ((id == "information" and detail_edit_key in ["name", "encoding", "font_file"]) or (id == "rendering" and detail_edit_key in ["upscale_algorithm", "output_resolution", "frame_enhancement_kind"])):
-            _reset_detail_edit()
-        refresh_content(true)
-    , "quiet", "AstryxDetailSection_" + id)
-    trigger.icon = load("res://assets/ui/astryx/chevron_%s.svg" % ("up" if expanded else "down"))
+    var trigger := _button(title, Callable(), "quiet", "AstryxDetailSection_" + id)
     trigger.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
     trigger.expand_icon = true
     trigger.add_theme_constant_override("icon_max_width", 18)
@@ -2499,10 +2627,22 @@ func _collapsible(parent: Control, id: String, title: String) -> VBoxContainer:
         trigger.add_theme_stylebox_override(state, style)
     trigger.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     trigger.accessibility_name = title
-    trigger.accessibility_description = _text("折叠", "Collapse", "折りたたむ", "摺疊", "Contraer") if expanded else _text("展开", "Expand", "展開", "展開", "Expandir")
     group.add_child(trigger)
     var body := _vbox(12)
     body.name = "AstryxDetailBody_" + id
-    body.visible = expanded
     group.add_child(body)
-    return body
+    var set_expanded := func(expanded: bool):
+        body.visible = expanded
+        trigger.icon = load("res://assets/ui/astryx/chevron_%s.svg" % ("up" if expanded else "down"))
+        trigger.accessibility_description = _text("折叠", "Collapse", "折りたたむ", "摺疊", "Contraer") if expanded else _text("展开", "Expand", "展開", "展開", "Expandir")
+        if expanded:
+            populate.call(body)
+        else:
+            _clear(body)
+    set_expanded.call(expanded_details[id])
+    trigger.pressed.connect(func():
+        expanded_details[id] = not body.visible
+        if not expanded_details[id] and ((id == "information" and detail_edit_key in ["name", "encoding", "font_file"]) or (id == "rendering" and detail_edit_key in ["upscale_algorithm", "output_resolution", "frame_enhancement_kind"])):
+            _reset_detail_edit()
+        set_expanded.call(expanded_details[id])
+    )

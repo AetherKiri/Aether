@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://riaj6uwsdyym"
-path="res://.godot/imported/master.png-d66dffd1a18483e9d1dca68013e317ef.ctex"
+uid="uid://ce6g8t0hh2y1b"
+path="res://.godot/imported/mouse_right.svg-acc0039e0877425446072243563c0401.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/icons/astryx/dark/master.png"
-dest_files=["res://.godot/imported/master.png-d66dffd1a18483e9d1dca68013e317ef.ctex"]
+source_file="res://assets/ui/virtual_controls/mouse_right.svg"
+dest_files=["res://.godot/imported/mouse_right.svg-acc0039e0877425446072243563c0401.ctex"]
 
 [params]
 
@@ -38,3 +38,6 @@ process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
 detect_3d/compress_to=1
+svg/scale=1.0
+editor/scale_with_editor_scale=false
+editor/convert_colors_with_editor_theme=false

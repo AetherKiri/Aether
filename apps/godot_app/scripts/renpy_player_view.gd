@@ -51,8 +51,9 @@ func open_entry(value: Dictionary) -> String:
     controls_viewport.set_enabled(false)
     overlay_event_sequence = 0
     entry = value.duplicate(true)
+    controls.set_layout_profiles(host._virtual_button_layouts(String(entry.get("path", ""))))
     var root := ProjectSettings.globalize_path(host._game_runtime_root(String(entry.get("path", ""))))
-    var relative := Metadata.renpy_game_directory(root)
+    var relative := String(host._renpy_game_directory(root))
     if relative.is_empty():
         return host._t("renpy.invalid_project")
     if not ClassDB.class_exists("AetherRenpyNativePlayer"):
@@ -70,9 +71,15 @@ func open_entry(value: Dictionary) -> String:
         greenlet = sdk.path_join("lib/python3.12/site-packages")
     if sdk.is_empty() or not FileAccess.file_exists(sdk.path_join("renpy.py")) or not FileAccess.file_exists(greenlet.path_join("greenlet/__init__.py")):
         return host._t("renpy.runtime_missing")
-    session_directory = ProjectSettings.globalize_path("user://renpy_sessions").path_join("%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
+    var prepared: Dictionary = host._prepare_game_cache(entry, "renpy")
+    if int(prepared.error) != OK:
+        return host._t("renpy.session_failed")
+    session_directory = String(prepared.path).path_join("renpy/session")
     if DirAccess.make_dir_recursive_absolute(session_directory) != OK:
         return host._t("renpy.session_failed")
+    for stale in ["state.json", "command.json", "command.tmp"]:
+        if FileAccess.file_exists(session_directory.path_join(stale)):
+            DirAccess.remove_absolute(session_directory.path_join(stale))
     for file_name in ["host.py", "overlay.rpy", "embedded.py"]:
         var file := FileAccess.open(session_directory.path_join(file_name), FileAccess.WRITE)
         if file == null:
@@ -113,10 +120,13 @@ func _send_engine_input(value: Dictionary) -> void:
     if native == null or not ready_received or closing or lifecycle_paused:
         return
     if value.type == "key":
-        var names := {13: "enter", 17: "ctrl", 27: "esc", 32: "space",
-            33: "pgup", 34: "pgdn", 37: "left", 38: "up", 39: "right", 40: "down"}
-        value.key = names.get(int(value.code), String.chr(int(value.code)).to_lower())
-        value.mod = 192 if int(value.get("modifiers", 0)) & 4 else 0
+        var code := int(value.code)
+        var modifiers := int(value.get("modifiers", 0))
+        value.key = controls.Layouts.key_name(code).to_lower()
+        value.mod = (3 if modifiers & 1 else 0) | (768 if modifiers & 2 else 0) | (192 if modifiers & 4 else 0)
+        var character: int = host._virtual_key_unicode(value.pressed, code, modifiers)
+        if character > 0:
+            value.text = String.chr(character)
     elif value.type == "scroll":
         value.type = "button"
         value.button = 4 if float(value.delta) > 0 else 5

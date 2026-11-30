@@ -24,9 +24,11 @@ target_link_libraries(onscripter-runtime-save-storage
 
 catch_discover_tests(onscripter-runtime-save-storage)
 
-add_executable(onscripter-runtime-provider provider.cpp)
+add_executable(onscripter-runtime-provider provider.cpp encoding.cpp)
 target_compile_features(onscripter-runtime-provider PRIVATE cxx_std_17)
 target_include_directories(onscripter-runtime-provider PRIVATE
+    ${AETHERKIRI_ONSCRIPTERYURI_DIR}/src/onsyuri
+    ${CMAKE_SOURCE_DIR}/bridge/onscripter_runtime/src
     ${CMAKE_SOURCE_DIR}/abi/include
     ${CMAKE_SOURCE_DIR}/bridge/onscripter_runtime/include
 )
@@ -37,3 +39,13 @@ target_link_libraries(onscripter-runtime-provider PRIVATE
 )
 
 catch_discover_tests(onscripter-runtime-provider)
+
+if(TARGET aether_native_host)
+    add_executable(aether-native-host-onscripter native_host.cpp)
+    target_compile_definitions(aether-native-host-onscripter PRIVATE
+        AETHER_TEST_RUNTIME_FONT="${CMAKE_SOURCE_DIR}/apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf")
+    target_link_libraries(aether-native-host-onscripter PRIVATE
+        aether_native_host Catch2::Catch2WithMain)
+    catch_discover_tests(aether-native-host-onscripter PROPERTIES
+        ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIMEOUT 30)
+endif()

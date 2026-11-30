@@ -12,6 +12,7 @@ const DIRECTORY_RUNTIME_KINDS := [
     "exhibit",
     "bgi",
     "escude",
+    "kaguya",
     "entisgls",
     "catsystem2",
     "qlie",
@@ -44,15 +45,21 @@ const YURIS_USER_STARTUP_CANDIDATES := [
     "data/script/userscript/start.yst",
 ]
 const RFVP_ENCODING_FIELD := "rfvpEncoding"
-const RFVP_ENCODINGS := ["sjis", "gbk", "utf8"]
+# Rust hashes the Nls enum name with the script path to locate save data.
+const RFVP_SAVE_NLS := {"sjis": "ShiftJIS", "gbk": "GBK", "big5": "Big5", "cp949": "Cp949", "utf8": "UTF8"}
 
 
 static func rfvp_encoding(game: Dictionary, override_value: String = "") -> String:
-    var override_encoding := override_value.strip_edges().to_lower()
-    if RFVP_ENCODINGS.has(override_encoding):
-        return override_encoding
-    var saved := String(game.get(RFVP_ENCODING_FIELD, "sjis")).strip_edges().to_lower()
-    return saved if RFVP_ENCODINGS.has(saved) else "sjis"
+    for requested: String in [override_value, String(game.get(RFVP_ENCODING_FIELD, ""))]:
+        var value := requested.strip_edges().to_lower()
+        match value:
+            "cp932", "shift-jis": value = "sjis"
+            "cp936": value = "gbk"
+            "cp950": value = "big5"
+            "utf-8": value = "utf8"
+        if value in RFVP_SAVE_NLS:
+            return value
+    return "sjis"
 
 
 static func backfill(game: Dictionary, metadata: Dictionary) -> bool:
@@ -85,6 +92,8 @@ static func resolve(game: Dictionary) -> String:
     # Whitespace is legal at either end of a POSIX path.  Library paths come
     # from the native picker and must remain byte-for-byte intact.
     var game_path := _normalize_path(String(game.get("path", "")))
+    if game.get("archiveFileEntry", false):
+        return game_path
     var relative_path := configured_relative_path(game)
     if game_path.is_empty() or relative_path.is_empty():
         return game_path
@@ -99,7 +108,8 @@ static func resolve_for_runtime(
     # replace the root passed to a provider probe/open pair.
     if requires_game_root or runtime_uses_directory(runtime_kind):
         # Preserve valid trailing spaces from native file-picker paths.
-        return _normalize_path(String(game.get("path", "")))
+        var library_path := _normalize_path(String(game.get("path", "")))
+        return library_path.get_base_dir() if game.get("archiveFileEntry", false) else library_path
     if runtime_kind.to_lower() == "rfvp" and String(game.get(FIELD, "")).strip_edges().is_empty():
         var root := _normalize_path(String(game.get("path", "")))
         if DirAccess.dir_exists_absolute(root):

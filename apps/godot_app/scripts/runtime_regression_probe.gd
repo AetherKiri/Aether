@@ -107,6 +107,8 @@ func host_state() -> Dictionary:
         "game_running": app.game_running,
         "frame_texture_cleared": app.viewport.texture == null,
         "engine_initialized": app.player != null and app.player.is_initialized(),
+        "engine_host": app.player.get_engine_host()
+            if app.player != null and app.player.has_method("get_engine_host") else "",
         "player_instance_id": app.player.get_instance_id() if app.player != null else 0,
         "startup_state": app.cached_startup_state,
         "runtime": app.active_runtime_kind,
@@ -151,6 +153,7 @@ func check_frame(action: Dictionary, label: String) -> bool:
         return false
     # Read the actual Godot output after presentation as well as the provider
     # pixels. Only numerical evidence and hashes are saved, never images.
+    app.queue_redraw()
     await RenderingServer.frame_post_draw
     var frame: Dictionary = app.player.read_frame_rgba()
     var frame_source := str(action.get("frame_source", "provider"))
@@ -226,6 +229,7 @@ func sample_frame_region(action: Dictionary, label: String) -> bool:
     var region := Rect2i(int(coords[0]), int(coords[1]), int(coords[2]), int(coords[3]))
     var measured := {}
     for i in range(frames):
+        app.queue_redraw()
         await RenderingServer.frame_post_draw
         if not app.game_running or app.viewport.texture == null:
             record({"event": "failed", "label": label, "reason": "presentation unavailable", "frame": i})
@@ -287,34 +291,75 @@ func measure_frame_pacing(action: Dictionary, label: String) -> bool:
         if not inputs.has(frame):
             inputs[frame] = []
         inputs[frame].append(event)
-    var source_serial: Variant = state().get("frame_serial")
+    for event in action.get("control_clicks", []):
+        if not event is Dictionary or str(event.get("control", "")).is_empty():
+            record({"event": "failed", "label": label, "reason": "invalid frame pacing click"})
+            return false
+        var frame := int(event.get("frame", -1))
+        if frame < 0 or frame >= frames:
+            record({"event": "failed", "label": label, "reason": "frame pacing click outside sample"})
+            return false
+        if not inputs.has(frame):
+            inputs[frame] = []
+        inputs[frame].append(event)
+    var initial_state := state()
+    var source_serial: Variant = initial_state.get("frame_serial", initial_state.get("serial"))
     var intervals := []
     intervals.resize(frames)
-    # Exclude the JSON snapshot and report writes. Sample normal library ticks
-    # without requesting extra rendering or downloading texture pixels.
-    await app.get_tree().process_frame
+    # A continuous presentation run includes static holds by explicitly asking
+    # the compositor to present. Passive runs leave idle rendering untouched.
+    var continuous := bool(action.get("continuous_presentation", false))
+    if continuous and not action.get("presented", false):
+        record({"event": "failed", "label": label, "reason": "continuous presentation requires presented samples"})
+        return false
+    var sample_signal: Signal = RenderingServer.frame_post_draw if action.get("presented", false) else app.get_tree().process_frame
+    if continuous:
+        app.queue_redraw()
+    await sample_signal
+    var presented_before := Engine.get_frames_drawn()
+    var overruns := []
     var started := Time.get_unix_time_from_system()
     var previous := Time.get_ticks_usec()
     for i in range(frames):
         if inputs.has(i):
             for event in inputs[i]:
+                if event.has("control"):
+                    var hit := false
+                    for control in state().get("controls", []):
+                        if control.get("action") != event.control or not control.get("enabled", true):
+                            continue
+                        var x := float(control.x) + float(control.w) * 0.5
+                        var y := float(control.y) + float(control.h) * 0.5
+                        hit = app.player.send_pointer_event(app.POINTER_DOWN, 0, x, y, 0, 0, 0) == app.ENGINE_RESULT_OK
+                        hit = hit and app.player.send_pointer_event(app.POINTER_UP, 0, x, y, 0, 0, 0) == app.ENGINE_RESULT_OK
+                        break
+                    if not hit:
+                        record({"event": "failed", "label": label, "reason": "unavailable frame pacing control", "control": event.control})
+                        return false
+                    continue
                 if app.player.send_key_event(bool(event.pressed), int(event.key_code), 0, 0) != app.ENGINE_RESULT_OK:
                     record({"event": "failed", "label": label, "reason": "frame pacing key event rejected"})
                     return false
-        await app.get_tree().process_frame
+        if continuous:
+            app.queue_redraw()
+        await sample_signal
         var now := Time.get_ticks_usec()
         intervals[i] = (now - previous) / 1000.0
+        if intervals[i] > 1000.0 / target and overruns.size() < 32:
+            overruns.append({"frame": i, "interval_ms": intervals[i],
+                "focused": app.get_window().has_focus(), "tick_ms": app.last_tick_ms,
+                "texture_update_ms": app.last_update_ms, "process_ms": app.last_process_ms,
+                "unix_time": Time.get_unix_time_from_system()})
         previous = now
     var ended := Time.get_unix_time_from_system()
     var metrics := FrameMetrics.summarize(intervals, target)
-    var overruns := []
-    for i in range(frames):
-        if intervals[i] > 1000.0 / target and overruns.size() < 32:
-            overruns.append({"frame": i, "interval_ms": intervals[i]})
+    metrics["continuous_presentation"] = continuous
+    metrics["presented_frames"] = Engine.get_frames_drawn() - presented_before
     metrics["over_budget_samples"] = overruns
     var final_state := state()
-    if source_serial != null and final_state.has("frame_serial"):
-        metrics["source_frames"] = int(final_state.frame_serial) - int(source_serial)
+    var final_serial: Variant = final_state.get("frame_serial", final_state.get("serial"))
+    if source_serial != null and final_serial != null:
+        metrics["source_frames"] = int(final_serial) - int(source_serial)
     record({"event": "frame_pacing", "label": label, "metrics": metrics,
         "start_unix": started, "end_unix": ended, "pid": OS.get_process_id()})
     if not app.game_running or (action.has("minimum_fps") and not metrics.meets_frame_budget):
@@ -638,6 +683,51 @@ func run(game_path: String) -> int:
         elif kind == "two_finger_tap":
             if not two_finger_tap(action, label):
                 return 1
+        elif kind == "pan" or kind == "wheel":
+            var source := point(action)
+            var size: Vector2i = app.player.get_frame_source_size()
+            if not Rect2(Vector2.ZERO, Vector2(size)).has_point(source):
+                record({"event": "failed", "label": label, "reason": "missing scroll target"})
+                return 1
+            var position: Vector2 = app._map_surface_point_to_viewport(source)
+            var forwarded := int(app.input_total_forwarded)
+            var dy := float(action.get("dy", 1.0))
+            if kind == "pan":
+                var pan := InputEventPanGesture.new()
+                pan.position = position
+                pan.delta = Vector2(float(action.get("dx", 0.0)), dy)
+                app._input(pan)
+            else:
+                var wheel := InputEventMouseButton.new()
+                wheel.position = position
+                wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN if dy > 0.0 else MOUSE_BUTTON_WHEEL_UP
+                wheel.factor = absf(dy)
+                wheel.pressed = true
+                app._input(wheel)
+                wheel.pressed = false
+                app._input(wheel)
+            if int(app.input_total_forwarded) != forwarded + 1:
+                record({"event": "failed", "label": label, "reason": "expected one forwarded scroll"})
+                return 1
+        elif kind == "desktop_click":
+            var source := point(action)
+            var size: Vector2i = app.player.get_frame_source_size()
+            if not Rect2(Vector2.ZERO, Vector2(size)).has_point(source):
+                record({"event": "failed", "label": label, "reason": "missing desktop target"})
+                return 1
+            var mouse := InputEventMouseButton.new()
+            mouse.position = app._map_surface_point_to_viewport(source)
+            mouse.button_index = MOUSE_BUTTON_RIGHT if action.get("secondary", false) else MOUSE_BUTTON_LEFT
+            var forwarded := int(app.input_total_forwarded)
+            mouse.pressed = true
+            app._input(mouse)
+            if not await advance(1):
+                return 1
+            mouse.pressed = false
+            app._input(mouse)
+            if int(app.input_total_forwarded) != forwarded + 2:
+                record({"event": "failed", "label": label, "reason": "desktop press/release did not reach the player"})
+                return 1
         elif kind == "move":
             var pos := point(action)
             app.player.send_pointer_event(app.POINTER_MOVE, 0, pos.x, pos.y, 0.0, 0.0, 0)
@@ -698,6 +788,15 @@ func run(game_path: String) -> int:
                     "attempts": attempts, "state": last_state})
                 return 2
             record({"event": "input", "label": label, "kind": kind, "attempts": attempts})
+        elif kind == "desktop_escape":
+            var escape := InputEventKey.new()
+            escape.keycode = KEY_ESCAPE
+            escape.pressed = true
+            app._input(escape)
+            if not await advance(1):
+                return 1
+            escape.pressed = false
+            app._input(escape)
         elif kind == "key":
             var key := int(action.get("key_code", 13))
             app.player.send_key_event(true, key, 0, 0)

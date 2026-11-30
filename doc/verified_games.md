@@ -2,7 +2,7 @@
 
 [简体中文](verified_games.zh-CN.md)
 
-Last updated: 2026-11-21
+Last updated: 2026-11-28
 
 This document tracks games that have been manually smoke-tested with
 AetherKiri. It is a compatibility notebook, not a guarantee that every route,
@@ -20,6 +20,10 @@ movie, plugin path, or save state in a title has been exhaustively validated.
 
 | Game | Verified platforms / builds | Verified scope | Result | Verifier | Notes |
 | --- | --- | --- | --- | --- | --- |
+| ままごと ～ママとないしょのエッチしましょ～ (KaGuYa) | macOS arm64, Godot 4.7 / Metal | Opening, dialogue, normal and quick saves, settings, two choice paths to the title after the ending | Flow verified | Local runtime tests and Godot regression probe | All 80 CG groups (688 variants) and 59 replays played through their return to the list with an isolated full-progress fixture. |
+| しゃぶらレンタル (KaGuYa) | macOS arm64, Godot 4.7 / Metal | Opening, dialogue, normal and quick saves, settings, two choice paths to the title after the ending | Flow verified | Local runtime tests and Godot regression probe | All 80 CG groups (1,421 variants) and 59 replays played through their return to the list with an isolated full-progress fixture. The RGB settings for unread and read dialogue survived a restart and produced the selected colors in the rendered frame. |
+| ママトモ (KaGuYa) | macOS arm64, Godot 4.7 / Metal | Opening, dialogue, normal and quick saves, settings, two choice paths to the title after the ending | Flow verified | Local runtime tests and Godot regression probe | All 80 CG groups (587 variants) and 58 replays played through their return to the list with an isolated full-progress fixture. All 22 original slots resumed. Four dialogue thumbnails were compared at their original 294 × 166 resolution. Text position, weight, punctuation spacing and shadow were checked. Small pixel differences remain. |
+| ミート・イート・ガール (KaGuYa) | macOS arm64, Godot 4.7 / Metal | Opening, dialogue, normal and quick saves, settings, two choice paths to the title after the ending | Flow verified | Local runtime tests and Godot regression probe | All 80 CG groups (1,838 variants) and 57 replays played through their return to the list with an isolated full-progress fixture. |
 | Hakoniwa Logic (Steam Chinese edition) | macOS arm64 Debug app | Chinese opening, portraits, save/load, settings, story choice, animation and zoom transition | Flow verified | JSON regression probe | Both choice buttons cleared after 1,092 lines. All 144 CG entries opened and all 21 replays reached dialogue and returned. |
 | 夕凪荘のS級の彼女たち | macOS arm64 Debug app | Japanese opening, character cut-in and portrait, archived voice, save/load, settings and route selection | Flow verified | JSON regression probe | All four route controls cleared after selection. An earned replay survived restart and played with its original voice. |
 | 星空TeaPartyえくすとら | macOS arm64 Debug app | Chinese translation, opening movie, portrait, settings, save/load and animated masks | Flow verified | JSON regression probe | All 114 CG entries across 10 pages opened and matched the original artwork. Two variants of the first entry were compared. All 18 replays reached dialogue and returned. |
@@ -101,6 +105,12 @@ movie, plugin path, or save state in a title has been exhaustively validated.
 | 穢翼のユースティア | macOS debug app; iOS/iPadOS debug app build on iPad | ONS game import, startup, title/menu rendering, new-game and second-save load flows, opening subtitles and transitions, scene/text rendering, audio playback, skip mode, save-list scrolling, and mouse/touch input | Flow verified | [@akitaSummer](https://github.com/akitaSummer) | Uses the ONScripterYuri runtime. Local game files are not committed. |
 | 美少女万華鏡 -呪われし伝説の少女- | macOS debug app; iOS/iPadOS debug app build on iPad | ONS game import, startup, initial title/menu rendering, scene/text rendering, audio playback, and basic input | Smoke verified | [@akitaSummer](https://github.com/akitaSummer) | Uses the ONScripterYuri runtime. Local game files are not committed. |
 | [ディメンション凸ラバース！！](https://crystalia.amusecraft.com/totsulover/) | iOS/iPadOS debug app build 4711 and release app build 4714 on iPad | Debug 4711: game selection, startup, and title rendering. Release 4714: loading an existing save, consecutive menu NEXT navigation to choices, and NEXT confirmation-dialog layering at a choice | Flow verified (release 4714) | [@MadCcc](https://github.com/MadCcc) | Uses the SoftPal runtime. NEXT was checked with unread skipping enabled. The acknowledgement voice after YES is still missing; BACK and QUICK SAVE/QUICK LOAD need separate retesting. Local game files are not committed. |
+
+## KaGuYa on macOS
+
+The multi-engine Release capped playback at 60 FPS on an M1 Pro with 16 GB of RAM, a 120 Hz display and macOS 14.8.7. Twelve cases across the four titles and three additional ママトモ restarts produced 28,660 consecutive draw intervals. The longest interval was 31.956 ms (31.29 FPS) during the full ミート・イート・ガール effect sequence. Earlier cold-start tests also recorded stalls of about six seconds. Follow-up samples showed the main thread waiting for the macOS input method service.
+
+All four titles stopped redrawing on the title screen and after dialogue finished appearing. CPU use ranged from 3.52% to 5.56% of one logical core at the title and from 6.26% to 6.51% at dialogue. An additional 59.92 seconds of idle dialogue in ママトモ used 6.34% of one core with nominal system thermal pressure. All 22 original ママトモ saves opened through the load menu, advanced through 16 messages each and completed a quick save and load on the first message. The original 294 × 166 thumbnail for page 1, slot 4 supplied the color and shadow reference.
 
 ## How To Add A Game
 

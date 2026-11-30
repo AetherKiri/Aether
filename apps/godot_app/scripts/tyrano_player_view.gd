@@ -109,16 +109,13 @@ func _layout() -> void:
         native.set_rect(_content_rect(), get_viewport_rect().size)
 
 static func storage_path(root: String) -> String:
-    var identity := root.simplify_path()
-    var user_root := ProjectSettings.globalize_path("user://").trim_suffix("/")
-    if identity.begins_with(user_root + "/"):
-        identity = "user://" + identity.substr(user_root.length() + 1)
-    return ProjectSettings.globalize_path("user://tyrano_saves").path_join(identity.sha256_text()).path_join("local_storage.json")
+    return root.path_join("savedata/tyranoscript/local_storage.json")
 
 func open_entry(value: Dictionary) -> String:
     entry = value.duplicate(true)
+    controls.set_layout_profiles(host._virtual_button_layouts(String(entry.get("path", ""))))
     var root := ProjectSettings.globalize_path(host._game_runtime_root(String(entry.get("path", ""))))
-    var launch := Metadata.tyrano_entry_file(root)
+    var launch := String(host._tyrano_entry_file(root))
     if launch.is_empty():
         return host._t("tyrano.invalid_project")
     if not ClassDB.class_exists("AetherTyranoPlayer"):
@@ -135,7 +132,10 @@ func open_entry(value: Dictionary) -> String:
         if not archive.open(root.path_join(launch)):
             return host._t("tyrano.open_failed", [archive.error])
         preparation = Thread.new()
-        var cache := ProjectSettings.globalize_path("user://tyrano_cache")
+        var prepared: Dictionary = host._prepare_game_cache(entry, "tyranoscript")
+        if int(prepared.error) != OK:
+            return host._t("tyrano.open_failed", [error_string(int(prepared.error))])
+        var cache := String(prepared.path).path_join("tyrano")
         if preparation.start(archive.prepare.bind(cache)) != OK:
             preparation = null
             archive = null
@@ -145,7 +145,10 @@ func open_entry(value: Dictionary) -> String:
 
 func _open_html(path: String) -> String:
     var root := ProjectSettings.globalize_path(host._game_runtime_root(String(entry.get("path", ""))))
-    if not native.open(path, storage_path(root)):
+    var bank := preload("res://scripts/game_save_locations.gd").prepare_tyrano(root)
+    if not String(bank.error).is_empty():
+        return host._t("tyrano.open_failed", [bank.error])
+    if not native.open(path, String(bank.path).path_join("local_storage.json")):
         return host._t("tyrano.open_failed", [native.get_error()])
     _layout()
     return ""

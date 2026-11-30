@@ -620,6 +620,9 @@ TEST_CASE("versioned runtime provider is selected and routed end to end") {
   std::array<char, 64> operation{};
   std::array<char, 64> argument{};
   uint32_t available = 0;
+  REQUIRE(engine_poll_platform_request(handle.value, operation.data(), 2,
+              argument.data(), 2, &available) == ENGINE_RESULT_INVALID_ARGUMENT);
+  REQUIRE(available == std::strlen("sku=test%20product") + 1);
   REQUIRE(engine_poll_platform_request(
               handle.value, operation.data(),
               static_cast<uint32_t>(operation.size()), argument.data(),

@@ -78,6 +78,10 @@
 	path = packages/AetherExHIBIT
 	url = git@github.com:AetherKiri/AetherExHIBIT.git
 	branch = main
+[submodule "packages/ReMajiro"]
+	path = packages/ReMajiro
+	url = git@github.com:AetherKiri/ReMajiro.git
+	branch = aether
 [submodule "packages/AetherUnzip"]
 	path = packages/AetherUnzip
 	url = https://github.com/AetherKiri/AetherUnzip.git

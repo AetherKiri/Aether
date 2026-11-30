@@ -30,6 +30,8 @@ write_deploy_key eliq "$AETHER_ELIQ_DEPLOY_KEY"
 # GitHub associates each deploy key with one private repository. The existing
 # key fetches the remaining runtimes. Each additional private repo has its own key.
 export GIT_SSH_COMMAND="ssh -i $key_dir/internal -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+# Use the public mirror transport for the SSH URL pinned for local development.
+git config --local submodule.packages/ReMajiro.url https://github.com/AetherKiri/ReMajiro.git
 git submodule update --init --recursive --depth 1 \
     packages/AetherInternal \
     packages/AetherKrkr \
@@ -40,6 +42,7 @@ git submodule update --init --recursive --depth 1 \
     packages/AetherEntisGLS \
     packages/AetherUnzip \
     packages/AetherSiglus \
+    packages/ReMajiro \
     packages/AetherONScripterYuri \
     packages/psdfile \
     packages/ruffle \

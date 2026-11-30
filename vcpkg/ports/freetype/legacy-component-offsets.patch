@@ -1,0 +1,70 @@
+--- a/src/truetype/ttobjs.h
++++ b/src/truetype/ttobjs.h
+@@ -247,6 +247,7 @@
+     TT_GlyphZoneRec  zone;     /* glyph loader points zone */
+ 
+     FT_UInt  interpreter_version;
++    FT_Bool  legacy_component_offsets;
+ 
+   } TT_DriverRec;
+ 
+--- a/src/truetype/ttdriver.c
++++ b/src/truetype/ttdriver.c
+@@ -71,6 +71,18 @@
+ #endif
+ 
+ 
++    if ( !ft_strcmp( property_name, "legacy-component-offsets" ) )
++    {
++#ifdef FT_CONFIG_OPTION_ENVIRONMENT_PROPERTIES
++      if ( value_is_string )
++        driver->legacy_component_offsets = ft_strtol( (const char*)value, NULL, 10 ) != 0;
++      else
++#endif
++        driver->legacy_component_offsets = *(const FT_Bool*)value;
++
++      return FT_Err_Ok;
++    }
++
+     if ( !ft_strcmp( property_name, "interpreter-version" ) )
+     {
+       FT_UInt  interpreter_version;
+@@ -129,6 +141,12 @@
+ 
+     FT_UInt  interpreter_version = driver->interpreter_version;
+ 
++
++    if ( !ft_strcmp( property_name, "legacy-component-offsets" ) )
++    {
++      *(FT_Bool*)value = driver->legacy_component_offsets;
++      return FT_Err_Ok;
++    }
+ 
+     if ( !ft_strcmp( property_name, "interpreter-version" ) )
+     {
+--- a/src/truetype/ttgload.c
++++ b/src/truetype/ttgload.c
+@@ -1147,10 +1147,21 @@
+         if ( subglyph->flags & ROUND_XY_TO_GRID &&
+              IS_HINTED( loader->load_flags )    )
+         {
++          TT_Driver  driver = (TT_Driver)FT_FACE_DRIVER( loader->face );
++
++          /* Majiro GDI cells use the pre-2.14 component placement rule. */
++          if ( driver->legacy_component_offsets )
++          {
++            if ( driver->interpreter_version == TT_INTERPRETER_VERSION_35 )
++              x = FT_PIX_ROUND( x );
++          }
++          else
++          {
+ #ifdef TT_SUPPORT_SUBPIXEL_HINTING_MINIMAL
+-          if ( !loader->exec->backward_compatibility )
++            if ( !loader->exec->backward_compatibility )
+ #endif
+-            x = FT_PIX_ROUND( x );
++              x = FT_PIX_ROUND( x );
++          }
+ 
+           y = FT_PIX_ROUND( y );
+         }

@@ -18,6 +18,7 @@ const RuntimeDisplayState = preload("res://scripts/runtime_display_state.gd")
 const QLIE_FONT_CHOOSER_REQUEST := "qlie_font_chooser"
 const RuntimeDisplaySettings = preload("res://scripts/runtime_display_settings.gd")
 const RuntimeCursorState = preload("res://scripts/runtime_cursor_state.gd")
+const MajiroCursor = preload("res://scripts/majiro_cursor.gd")
 const GameLibraryStorage = preload("res://scripts/game_library_storage.gd")
 const VIDEO_LIST_FILE := "user://aetherkiri_videos.json"
 const VIDEO_PROGRESS_FILE := "user://aetherkiri_video_progress.json"
@@ -3078,6 +3079,7 @@ const RUNTIME_N2SYSTEM := "n2system"
 const RUNTIME_YURIS := "yuris"
 const RUNTIME_SYSTEMC := "systemc"
 const RUNTIME_KAGUYA := "kaguya"
+const RUNTIME_MAJIRO := "majiro"
 const RUNTIME_EXHIBIT := "exhibit"
 const RUNTIME_PLAYER_CLASS := "AetherRuntimePlayer"
 const GAME_DETECTION_OVERRIDES := ["auto", "native", "legacy"]
@@ -3156,6 +3158,8 @@ var softpal_aspect_mode := 1
 var runtime_display_state = RuntimeDisplayState.new()
 var runtime_display_settings = RuntimeDisplaySettings.new()
 var runtime_cursor_state = RuntimeCursorState.new()
+var majiro_cursor: Dictionary = {}
+var majiro_cursor_active := false
 var runtime_pointer_in_window := true
 var perf: Label
 var perf_layer: CanvasLayer
@@ -3428,6 +3432,8 @@ var game_running := false
 var game_storage_busy := false
 var runtime_dialog_input: LineEdit = null
 var runtime_form_dialog: RefCounted = null
+const MajiroWindowMenu = preload("res://scripts/majiro_window_menu.gd")
+var majiro_window_menu: MajiroWindowMenu
 var runtime_popup_menu: PopupMenu = null
 var softpal_name_input_layer: Control = null
 var softpal_name_input: LineEdit = null
@@ -5591,6 +5597,12 @@ func _apply_engine_options() -> void:
     # undersized host override breaks WA(1) ordering and animation cadence.
     if current_player_runtime_kind == RUNTIME_KAGUYA:
         player.set_engine_option("kaguya.encoding", _game_text_encoding(selected_game, "kaguya"))
+    if current_player_runtime_kind == RUNTIME_MAJIRO:
+        var majiro_root := game_render_root if not game_render_root.is_empty() else _game_runtime_root(String(selected_game.get("path", "")))
+        var majiro_text := GameTextConfig.read(majiro_root, "majiro", selected_game)
+        if majiro_text.error == OK:
+            player.set_engine_option("majiro.encoding", String(majiro_text.text.encoding))
+            player.set_engine_option("majiro.font", GameTextConfig.font_path(majiro_root, String(majiro_text.text.font_file)))
     if current_player_runtime_kind == RUNTIME_SYSTEMC:
         player.set_engine_option("SYSTEMC_SCRIPT_ENCODING",
             preload("res://scripts/systemc_engine_options.gd").script_encoding(
@@ -13175,6 +13187,8 @@ func _probe_game_runtime_kind(root: String, runtime_kind: String, startup_script
             return RUNTIME_QLIE
         if int(player.probe_runtime(RUNTIME_SYSTEMC, root)) > 0:
             return RUNTIME_SYSTEMC
+        if int(player.probe_runtime(RUNTIME_MAJIRO, root)) >= 90:
+            return RUNTIME_MAJIRO
         if int(player.probe_runtime(RUNTIME_KAGUYA, root)) >= 90:
             return RUNTIME_KAGUYA
         if int(player.probe_runtime(RUNTIME_ESCUDE, root)) >= 90:
@@ -14228,6 +14242,9 @@ func _is_runtime_exit_error(message: String) -> bool:
     return lower.contains("runtime requested termination") or lower.contains("runtime has been terminated")
 
 func _return_to_library_after_runtime_exit() -> void:
+    if is_instance_valid(majiro_window_menu):
+        majiro_window_menu.queue_free()
+        majiro_window_menu = null
     if is_instance_valid(runtime_popup_menu):
         runtime_popup_menu.queue_free()
         runtime_popup_menu = null
@@ -14720,6 +14737,7 @@ func _switch_runtime_player(runtime_kind: String) -> bool:
         RUNTIME_SYSTEM3,
         RUNTIME_SYSTEMC,
         RUNTIME_KAGUYA,
+        RUNTIME_MAJIRO,
         RUNTIME_EXHIBIT,
         RUNTIME_YURIS,
         RUNTIME_ADVHD,
@@ -14773,6 +14791,7 @@ func _switch_runtime_player(runtime_kind: String) -> bool:
         else "ExHIBIT"
         if normalized == RUNTIME_EXHIBIT
         else "KaGuYa" if normalized == RUNTIME_KAGUYA
+        else "Majiro" if normalized == RUNTIME_MAJIRO
         else "SystemC"
         if normalized == RUNTIME_SYSTEMC
         else "YU-RIS"
@@ -14848,6 +14867,11 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
         if argument.begins_with("https://") or argument.begins_with("http://"):
             OS.shell_open(argument)
         return
+    if operation == "majiro_open_manual" and active_runtime_kind == RUNTIME_MAJIRO:
+        if argument.is_absolute_path() and FileAccess.file_exists(argument):
+            if argument.get_extension().to_lower() in ["txt", "htm", "html", "pdf", "rtf", "hlp", "chm"]:
+                OS.shell_open(argument)
+        return
     if operation == "runtime_display_settings":
         var shortcuts := Callable()
         if active_runtime_kind == RUNTIME_EXHIBIT:
@@ -14880,6 +14904,51 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
             var fields := _parse_platform_form(argument)
             runtime_cursor_state.request(String(fields.get("visible", "1")) == "1")
             _sync_runtime_cursor()
+        return
+    if operation == "majiro_window_menu" and active_runtime_kind == RUNTIME_MAJIRO:
+        var entries: Variant = JSON.parse_string(argument)
+        if entries is Array and not entries.is_empty():
+            if not is_instance_valid(majiro_window_menu):
+                majiro_window_menu = MajiroWindowMenu.new()
+                add_child(majiro_window_menu)
+                majiro_window_menu.command_selected.connect(func(id: String) -> void:
+                    if game_running and active_runtime_kind == RUNTIME_MAJIRO and player != null:
+                        player.submit_platform_response("majiro_window_menu", id)
+                )
+            majiro_window_menu.install(entries)
+        return
+    if operation == "majiro_capture_picture" and active_runtime_kind == RUNTIME_MAJIRO:
+        var texture: Texture2D = player.update_frame_texture()
+        if texture != null:
+            var image := texture.get_image()
+            if image != null:
+                var dialog := FileDialog.new()
+                dialog.use_native_dialog = true
+                dialog.access = FileDialog.ACCESS_FILESYSTEM
+                dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+                dialog.filters = PackedStringArray(["*.png ; PNG"])
+                dialog.current_file = "capture.png"
+                add_child(dialog)
+                dialog.file_selected.connect(func(path: String) -> void:
+                    image.save_png(path)
+                    dialog.queue_free()
+                )
+                dialog.canceled.connect(dialog.queue_free)
+                dialog.popup_centered_ratio(0.65)
+        return
+    if operation == "majiro_save_preview" and active_runtime_kind == RUNTIME_MAJIRO:
+        var image: Variant = JSON.parse_string(argument)
+        if runtime_form_dialog != null and image is Dictionary and image.get("png") is String:
+            runtime_form_dialog.update_preview(int(image.get("slot", -1)), String(image.png))
+        return
+    if operation == "majiro_cursor_image":
+        if not _is_touch_platform() and active_runtime_kind == RUNTIME_MAJIRO:
+            var cursor := MajiroCursor.load_cursor(argument)
+            if not cursor.is_empty():
+                majiro_cursor = cursor
+                if majiro_cursor_active:
+                    Input.set_custom_mouse_cursor(cursor.texture, Input.CURSOR_ARROW, cursor.hotspot)
+                _sync_runtime_cursor()
         return
     if operation == "softpal_open_target":
         var target := String(_parse_platform_form(argument).get("target", ""))
@@ -14976,6 +15045,27 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
     if operation == "minori_select":
         _show_minori_select(argument)
         return
+    if operation in ["majiro_export_text", "majiro_external_save", "majiro_external_load"]:
+        var opening := operation == "majiro_external_load"
+        var dialog := _create_file_dialog(tr("Load") if opening else tr("Save"),
+            FileDialog.FILE_MODE_OPEN_FILE if opening else FileDialog.FILE_MODE_SAVE_FILE,
+            PackedStringArray(["*.txt ; Text" if operation == "majiro_export_text" else "*.sav ; Majiro"]))
+        if not argument.is_empty():
+            dialog.current_file = argument.replace("\\", "/").get_file()
+        var current_game := active_game_path
+        var complete := func(path: String) -> void:
+            if player != null and game_running and active_runtime_kind == RUNTIME_MAJIRO and current_game == active_game_path:
+                player.submit_platform_response(operation, path)
+        dialog.file_selected.connect(complete)
+        dialog.canceled.connect(complete.bind(""))
+        add_child(dialog)
+        dialog.popup_centered(Vector2i(900, 640))
+        return
+    if operation == "majiro_message":
+        var request: Variant = JSON.parse_string(argument)
+        if request is Dictionary:
+            _show_majiro_message(request)
+        return
     if operation == "dialog":
         _show_runtime_dialog(_parse_platform_form(argument))
         return
@@ -15006,6 +15096,26 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
         )
         return
     _append_log("Unhandled platform request: %s %s" % [operation, argument])
+
+func _show_majiro_message(request: Dictionary) -> void:
+    var labels := PackedStringArray([tr("OK")])
+    match int(request.get("style", 0)) & 15:
+        1:
+            labels = PackedStringArray([tr("OK"), tr("Cancel")])
+        4:
+            labels = PackedStringArray([tr("Yes"), tr("No")])
+        5:
+            labels = PackedStringArray([tr("Retry"), tr("Cancel")])
+    var game_path := active_game_path
+    var response := func(index: int) -> void:
+        if game_running and active_runtime_kind == RUNTIME_MAJIRO and game_path == active_game_path:
+            player.submit_platform_response("majiro_message", "1" if index == 0 else "0")
+    var error := DisplayServer.dialog_show(
+        str(request.get("title", "")), str(request.get("message", "")), labels, response
+    )
+    if error != OK:
+        _append_log("System message dialog failed (%d)" % error)
+        response.call(-1)
 
 func _softpal_name_character_width(character: String) -> int:
     var codepoint := character.unicode_at(0)
@@ -15467,13 +15577,21 @@ func _show_runtime_form(specification: Dictionary) -> void:
     var dialog := PanelContainer.new()
     dialog.name = "RuntimeNativeForm"
     dialog.clip_contents = true
-    _mark_centered_safe_dialog(dialog, Vector2(900, 430))
+    var preferred_size := Vector2(900, 430)
+    if active_runtime_kind == RUNTIME_MAJIRO and specification.get("dialog_units", false):
+        var point_size := clampf(float(specification.get("point_size", 9)), 6.0, 24.0)
+        preferred_size = Vector2(float(specification.width), float(specification.height)) * (point_size / 4.0) + Vector2(56, 86)
+    _mark_centered_safe_dialog(dialog, preferred_size)
     _layout_safe_dialog(dialog, _ui_safe_rect(get_viewport_rect().size))
     dialog.add_theme_stylebox_override("panel", _dialog_style(true))
     modal_layer.add_child(dialog)
     active_modal_scrim = dim
     active_modal_dialog = dialog
     runtime_form_dialog = RuntimeFormDialog.new()
+    runtime_form_dialog.preview_requested.connect(func(slot: int) -> void:
+        if player != null and active_runtime_kind == RUNTIME_MAJIRO:
+            player.submit_platform_response("runtime_form", JSON.stringify({"preview": slot}))
+    )
     runtime_form_dialog.build(dialog, specification, func(response: Dictionary) -> void:
         modal_layer.set_meta("runtime_platform_dialog", false)
         modal_layer.visible = false
@@ -15692,6 +15810,8 @@ func _ensure_player_initialized(launch_root: String = "") -> bool:
         wa2_flags = String(flags.path)
     elif current_player_runtime_kind == RUNTIME_KAGUYA:
         user_dir = user_dir.path_join("kaguya").path_join(launch_root.sha256_text())
+    elif current_player_runtime_kind == RUNTIME_MAJIRO:
+        user_dir = user_dir.path_join("majiro").path_join(launch_root.sha256_text())
     elif current_player_runtime_kind == RUNTIME_SYSTEMC:
         var library_path := String(selected_game.get("path", ""))
         if not library_path.is_empty():
@@ -15759,6 +15879,7 @@ func _ensure_player_initialized(launch_root: String = "") -> bool:
         RUNTIME_SYSTEM3,
         RUNTIME_SYSTEMC,
         RUNTIME_KAGUYA,
+        RUNTIME_MAJIRO,
         RUNTIME_EXHIBIT,
         RUNTIME_YURIS,
         RUNTIME_ADVHD,
@@ -15798,6 +15919,7 @@ func _ensure_player_initialized(launch_root: String = "") -> bool:
         if current_player_runtime_kind == RUNTIME_XSYSTEM4
         else "ExHIBIT" if current_player_runtime_kind == RUNTIME_EXHIBIT
         else "KaGuYa" if current_player_runtime_kind == RUNTIME_KAGUYA
+        else "Majiro" if current_player_runtime_kind == RUNTIME_MAJIRO
         else "SystemC" if current_player_runtime_kind == RUNTIME_SYSTEMC
         else "YU-RIS" if current_player_runtime_kind == RUNTIME_YURIS
         else "OnscripterYuri"
@@ -17718,8 +17840,15 @@ func _exit_tree() -> void:
     _stop_wa2_audio()
 
 func _process(delta: float) -> void:
+    # Majiro can animate an entire title screen while the macOS window is hidden.
+    # AppKit's drawable state also covers minimization and full occlusion.
+    var majiro_occluded := game_running and active_runtime_kind == RUNTIME_MAJIRO \
+        and OS.get_name() == "macOS" and DisplayServer.get_name() != "headless" \
+        and not DisplayServer.window_can_draw(get_window().get_window_id())
     if OS.low_processor_usage_mode:
         var delay := game_frame_pacing.polling_delay_usec(Engine.get_frames_drawn(), active_poll_usec)
+        if majiro_occluded:
+            delay = maxi(delay, 100000)
         if delay != OS.low_processor_usage_mode_sleep_usec:
             OS.low_processor_usage_mode_sleep_usec = delay
     _process_active_game_session(delta)
@@ -17759,7 +17888,7 @@ func _process(delta: float) -> void:
             log_drain_accum = 0.0
             _drain_logs()
 
-        if app_lifecycle_paused:
+        if app_lifecycle_paused or majiro_occluded:
             return
 
         startup_poll_accum += delta
@@ -18750,7 +18879,7 @@ func _on_open_game(detected_runtime: String = "") -> void:
 
     var async_open := OS.get_environment("AETHERKIRI_SYNC_OPEN") != "1"
     var startup_script := String(selected_game.get("startupScript", "")).strip_edges()
-    if startup_script.is_empty() and detected_runtime == RUNTIME_ENTISGLS:
+    if startup_script.is_empty() and detected_runtime in [RUNTIME_ENTISGLS, RUNTIME_MAJIRO]:
         startup_script = GameLaunchEntry.configured_relative_path(selected_game)
     startup_script = GameLaunchEntry.resolve_startup_script(detected_runtime, path, startup_script)
     if startup_script.is_empty() and detected_runtime == RUNTIME_YURIS:
@@ -19935,6 +20064,19 @@ func _input(event: InputEvent) -> void:
         return
     _trace_ios_raw_pointer_event(event)
     _note_backdrop_touch(event)
+    # A native form can open on pointer-down. Return the matching release to
+    # the game so its button latch clears before the script resumes.
+    if runtime_form_dialog != null and game_running:
+        var captured_release: bool = (
+            event is InputEventMouseButton and not event.pressed
+            and active_mouse_buttons.has(event.button_index)
+        ) or (
+            event is InputEventScreenTouch and not event.pressed
+            and active_touch_points.has(event.index)
+        )
+        if captured_release and _handle_game_pointer_event(event):
+            get_viewport().set_input_as_handled()
+            return
     if event is InputEventKey:
         var shell_key := event as InputEventKey
         if shell_key.pressed and not shell_key.echo and shell_key.keycode == KEY_ESCAPE and modal_layer != null and modal_layer.visible:
@@ -20173,14 +20315,25 @@ func _can_forward_game_input() -> bool:
     )
 
 func _sync_runtime_cursor() -> void:
-    if runtime_cursor_state == null or not runtime_cursor_state.active or video_playing:
+    if runtime_cursor_state == null:
+        return
+    if not game_running or active_runtime_kind != RUNTIME_MAJIRO:
+        majiro_cursor.clear()
+    if not runtime_cursor_state.active and majiro_cursor.is_empty() and not majiro_cursor_active:
         return
     var owns_pointer := false
-    if game_running and viewport != null and _can_forward_game_input() and runtime_pointer_in_window and get_window().has_focus():
+    if game_running and not video_playing and viewport != null and _can_forward_game_input() and runtime_pointer_in_window and get_window().has_focus():
         var position := get_viewport().get_mouse_position()
         var mapped := _map_viewport_point(position)
         var hovered := get_viewport().gui_get_hovered_control()
         owns_pointer = mapped.x >= 0.0 and mapped.y >= 0.0 and (hovered == null or hovered == viewport)
+    var show_custom := owns_pointer and not majiro_cursor.is_empty()
+    if show_custom != majiro_cursor_active:
+        majiro_cursor_active = show_custom
+        Input.set_custom_mouse_cursor(majiro_cursor.texture if show_custom else null,
+            Input.CURSOR_ARROW, majiro_cursor.hotspot if show_custom else Vector2.ZERO)
+    if not runtime_cursor_state.active or video_playing:
+        return
     var mode: int = runtime_cursor_state.mouse_mode(owns_pointer)
     if Input.mouse_mode != mode:
         Input.mouse_mode = mode

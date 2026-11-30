@@ -53,6 +53,13 @@ target_include_directories(aether_xsystem4_lifecycle_contract PRIVATE
 target_link_libraries(aether_xsystem4_lifecycle_contract PRIVATE aether_xsystem4_runtime)
 add_test(NAME xsystem4-lifecycle-contract COMMAND aether_xsystem4_lifecycle_contract)
 set_tests_properties(xsystem4-lifecycle-contract PROPERTIES TIMEOUT 30)
+if(ANDROID)
+    add_executable(aether_xsystem4_android_audio_contract android_audio.c)
+    target_compile_definitions(aether_xsystem4_android_audio_contract PRIVATE XSYSTEM4_EMBEDDED SDL_MAIN_HANDLED)
+    target_include_directories(aether_xsystem4_android_audio_contract PRIVATE "${AETHER_ROOT}/packages/AetherSystem4/include")
+    target_link_libraries(aether_xsystem4_android_audio_contract PRIVATE aether_xsystem4_runtime SDL2::SDL2)
+    add_test(NAME xsystem4-android-audio-contract COMMAND aether_xsystem4_android_audio_contract)
+endif()
 add_executable(aether_xsystem4_rance_quest_contract rance_quest.cpp)
 target_compile_features(aether_xsystem4_rance_quest_contract PRIVATE cxx_std_17)
 target_include_directories(aether_xsystem4_rance_quest_contract PRIVATE

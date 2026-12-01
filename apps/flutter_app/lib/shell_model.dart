@@ -38,12 +38,15 @@ class GameEntry {
     'lastPlayed': lastPlayed,
   };
 
-  GameEntry played() => GameEntry(
+  GameEntry played() =>
+      copyWith(lastPlayed: DateTime.now().millisecondsSinceEpoch);
+
+  GameEntry copyWith({String? title, int? lastPlayed}) => GameEntry(
     path: path,
-    title: title,
+    title: title ?? this.title,
     runtime: runtime,
     bookmark: bookmark,
-    lastPlayed: DateTime.now().millisecondsSinceEpoch,
+    lastPlayed: lastPlayed ?? this.lastPlayed,
   );
 
   static GameEntry? fromJson(Object? value) {

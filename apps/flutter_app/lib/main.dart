@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'astryx.dart';
+import 'game_details_page.dart';
 import 'library_page.dart';
 import 'runtime_player.dart';
 import 'settings_page.dart';
@@ -171,7 +172,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       final old = _data.games.where((game) => game.path == path).firstOrNull;
       final game = GameEntry(
         path: path,
-        title: details['title']!,
+        title: old?.title ?? details['title']!,
         runtime: details['runtime']!,
         bookmark: folder['bookmark'],
         lastPlayed: old?.lastPlayed ?? 0,
@@ -238,19 +239,41 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     if (mounted) setState(() => _busy = false);
   }
 
-  Future<void> _recordPlay(GameEntry game) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    await _save(
-      ShellData(
-        appearance: _data.appearance,
-        cards: _data.cards,
-        games: _data.games
-            .map((entry) => entry.path == game.path ? entry.played() : entry)
-            .toList(),
+  void _showGameDetails(BuildContext context, GameEntry game) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (context) => GameDetailsPage(
+          game: game,
+          rename: (title) =>
+              _updateGame(game, (current) => current.copyWith(title: title)),
+        ),
       ),
     );
-    if (mounted) setState(() => _busy = false);
+  }
+
+  Future<bool> _updateGame(
+    GameEntry game,
+    GameEntry Function(GameEntry) update,
+  ) async {
+    if (_busy) return false;
+    setState(() => _busy = true);
+    try {
+      return await _save(
+        ShellData(
+          appearance: _data.appearance,
+          cards: _data.cards,
+          games: _data.games
+              .map((entry) => entry.path == game.path ? update(entry) : entry)
+              .toList(),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _recordPlay(GameEntry game) async {
+    await _updateGame(game, (entry) => entry.played());
   }
 
   Future<void> _saveAppearance(BuildContext context, Appearance draft) async {
@@ -353,6 +376,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                     importGame: () => unawaited(_import()),
                     changeDisplay: (value) => unawaited(_changeDisplay(value)),
                     play: (game) => setState(() => _playing = game),
+                    details: (game) => _showGameDetails(context, game),
                     remove: (game) => unawaited(_remove(context, game)),
                   );
             final pane = ClipRRect(

@@ -17,6 +17,8 @@ enum ShellPage {
   String title(BuildContext context) => tr(context, english, chinese);
 }
 
+enum _GameMenuAction { details, remove }
+
 class LibraryPage extends StatefulWidget {
   const LibraryPage({
     super.key,
@@ -28,6 +30,7 @@ class LibraryPage extends StatefulWidget {
     required this.importGame,
     required this.changeDisplay,
     required this.play,
+    required this.details,
     required this.remove,
   });
 
@@ -39,6 +42,7 @@ class LibraryPage extends StatefulWidget {
   final VoidCallback importGame;
   final ValueChanged<bool> changeDisplay;
   final ValueChanged<GameEntry> play;
+  final ValueChanged<GameEntry> details;
   final ValueChanged<GameEntry> remove;
 
   @override
@@ -429,12 +433,20 @@ class _LibraryPageState extends State<LibraryPage> {
         ),
       ],
     );
-    final remove = PopupMenuButton<String>(
+    final menu = PopupMenuButton<_GameMenuAction>(
+      enabled: !widget.busy,
       tooltip: tr(context, 'Manage game', '管理游戏'),
-      onSelected: (_) => widget.remove(game),
+      onSelected: (action) => switch (action) {
+        _GameMenuAction.details => widget.details(game),
+        _GameMenuAction.remove => widget.remove(game),
+      },
       itemBuilder: (context) => [
         PopupMenuItem(
-          value: 'remove',
+          value: _GameMenuAction.details,
+          child: Text(tr(context, 'Game details', '游戏详情')),
+        ),
+        PopupMenuItem(
+          value: _GameMenuAction.remove,
           child: Text(tr(context, 'Remove from library', '从游戏库移除')),
         ),
       ],
@@ -463,7 +475,7 @@ class _LibraryPageState extends State<LibraryPage> {
                       Row(
                         children: [
                           Expanded(child: title),
-                          remove,
+                          menu,
                         ],
                       ),
                     ],
@@ -473,7 +485,7 @@ class _LibraryPageState extends State<LibraryPage> {
                       SizedBox.square(dimension: 48, child: cover),
                       const SizedBox(width: 12),
                       Expanded(child: title),
-                      remove,
+                      menu,
                     ],
                   ),
           ),

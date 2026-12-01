@@ -157,6 +157,67 @@ void main() {
     expect((await ShellData.load()).games, isEmpty);
   });
 
+  testWidgets('details and rename preserve the imported game and its history', (
+    tester,
+  ) async {
+    await const ShellData(
+      games: [
+        GameEntry(
+          path: path,
+          title: 'Original title',
+          runtime: 'kirikiri',
+          bookmark: 'opaque-bookmark',
+          lastPlayed: 42,
+        ),
+      ],
+    ).save();
+    await tester.pumpWidget(const AetherPlayerApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Manage game'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Game details'));
+    await tester.pumpAndSettle();
+    expect(find.text(path), findsOneWidget);
+    expect(find.text('Original title'), findsOneWidget);
+
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+    final title = find.widgetWithText(TextField, 'Title');
+    final save = find.widgetWithText(FilledButton, 'Save');
+    await tester.enterText(title, '   ');
+    await tester.pump();
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    await tester.enterText(title, '  巡音  ');
+    await tester.pump();
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+
+    expect((await ShellData.load()).games.single.toJson(), {
+      'path': path,
+      'title': '巡音',
+      'runtime': 'kirikiri',
+      'bookmark': 'opaque-bookmark',
+      'lastPlayed': 42,
+    });
+    expect(find.text('巡音'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('巡音'), findsOneWidget);
+
+    await tester.tap(find.byKey(importButton));
+    await tester.pumpAndSettle();
+    await tester.pumpAndSettle();
+    final reimported = (await ShellData.load()).games.single;
+    expect(reimported.title, '巡音');
+    expect(reimported.lastPlayed, 42);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(const AetherPlayerApp());
+    await tester.pumpAndSettle();
+    expect(find.text('巡音'), findsOneWidget);
+  });
+
   testWidgets(
     'opens the official community and App Store links from settings',
     (tester) async {

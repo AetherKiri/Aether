@@ -3,8 +3,8 @@
 `aether_native_host` is a C++ library for frontend adapters. It owns one native
 engine session handle at a time and registers the linked providers that support
 shared sessions. The supported Providers are ONScripterYuri, AliceSoft System
-1–3, XSystem 3.5/3.9, WA2, Minori, and N2System, when built for the current
-configuration.
+1–3, XSystem 3.5/3.9, WA2, Minori, N2System, and SystemNNN, when built for
+the current configuration.
 
 Create a `RuntimeSession` with an `engine_create_desc_t`, configure and open the
 game through the existing engine API, then call `Close()` to release the handle
@@ -18,8 +18,12 @@ frame reads, audio, and platform services.
 `aether_launch_router` builds without a UI SDK. Call `ResolveLaunch` with
 the game path, source, selected entry, startup script, host preference, and
 release channel. Pass the capabilities of the running build. Standalone
-frontends using `RuntimeSession` can call `RegisterProviders()` before
-collecting registered IDs with `RegisteredLaunchProviders()`.
+frontends using `RuntimeSession` can call `RegisterProviders()` once before
+routing. It returns the native session IDs that are backed by a registered
+Provider. It reuses Godot's existing registrations and registers any missing
+linked Providers for standalone hosts. Starting subsequent sessions reuses
+that capability list. `RegisteredLaunchProviders()` returns the full ABI
+registry, including Providers that use the existing Godot session.
 
 The result includes the detected and launch runtime IDs, target player,
 game root, final entry, engine option, startup script, provider status and
@@ -92,3 +96,10 @@ Regression probes report the host as `host.engine_host`. A future dedicated
 | Linux x86_64 / arm64 | CI runs both hosts for ONS, System3 and XSystem35. |
 | iOS / iPadOS | CI checks the native session implementation and builds the IPA. Playback on a physical device is pending. |
 | Android | CI checks the native session implementation and packages the Godot extension in the APK. Playback on a physical device is pending. |
+
+Device playback checks cover launch, input, pause and resume, audio, loading
+a save created with the other host, and exit. WA2 needs a retail game pass
+for music, voice and audio completion. Minori needs a retail game pass for
+music, voice, movies, platform replies and cleanup on exit. The asset-free
+Minori test exercises startup failure and session release. The WA2 tests
+exercise its fallback UI and the Godot audio adapter.

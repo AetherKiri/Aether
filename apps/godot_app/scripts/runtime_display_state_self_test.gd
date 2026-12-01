@@ -4,6 +4,7 @@ const DisplayState = preload("res://scripts/runtime_display_state.gd")
 
 class FakeWindow:
     var mode := Window.MODE_MAXIMIZED
+    var always_on_top := false
 
 func _initialize() -> void:
     var state = DisplayState.new()
@@ -17,7 +18,10 @@ func _initialize() -> void:
         assert(state.aspect_mode == DisplayState.ASPECT_MODES[mode])
     state.apply("runtime_window_mode", "invalid", window, true)
     assert(window.mode == Window.MODE_WINDOWED)
+    assert(state.apply("runtime_window_on_top", "1", window, true))
+    assert(window.always_on_top)
     state.reset(window)
+    assert(not window.always_on_top)
     assert(window.mode == Window.MODE_MAXIMIZED)
     assert(state.aspect_mode == 1)
     state.apply("runtime_window_mode", "fullscreen", window, false)

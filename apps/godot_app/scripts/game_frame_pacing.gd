@@ -20,7 +20,7 @@ func polling_delay_usec(draw_count: int, active_usec: int) -> int:
 
 func enter(runtime: String, platform: String, driver: String, vsync: int,
         max_fps: int, refresh_hz: float, runtime_limit: int = 0) -> Dictionary:
-    if not saved.is_empty() or runtime not in ["yuris", "bgi", "systemc", "exhibit", "advhd"] or platform != "macOS" or driver != "metal":
+    if not saved.is_empty() or runtime not in ["yuris", "bgi", "systemc", "exhibit", "advhd", "kaguya", "majiro"] or platform != "macOS" or driver != "metal":
         return {}
     if vsync == DisplayServer.VSYNC_DISABLED:
         return {}

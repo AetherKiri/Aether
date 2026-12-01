@@ -396,6 +396,10 @@ if(AETHERKIRI_ENABLE_ONSCRIPTER AND
    (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST OR AETHERKIRI_BUILD_NATIVE_ONSCRIPTER_TESTS))
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/onscripter_runtime)
 endif()
+if(AETHERKIRI_ENABLE_SYSTEMNNN AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST OR AETHERKIRI_BUILD_NATIVE_RUNTIME_TESTS)
+   AND (APPLE OR ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND NOT (WEB OR EMSCRIPTEN))
+    add_subdirectory(bridge/systemnnn_runtime)
+endif()
 if(BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST OR AETHERKIRI_BUILD_NATIVE_RUNTIME_TESTS)
     add_subdirectory(bridge/game_detection)
 endif()
@@ -455,6 +459,9 @@ endif()
 if(AETHERKIRI_INTERNAL_ENABLED)
     aetherinternal_add_runtime_providers("${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
+if(AETHERKIRI_ENABLE_MAJIRO AND (BUILD_GODOT_EXTENSION OR ENABLE_TESTS))
+    add_subdirectory(bridge/majiro_runtime)
+endif()
 if(AETHERKIRI_ENABLE_RFVP)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/rfvp_runtime)
 endif()
@@ -485,7 +492,8 @@ endif()
 set(AETHERKIRI_NATIVE_HOST_FOR_GODOT OFF)
 if(BUILD_GODOT_EXTENSION AND
    (TARGET aether_onscripter_runtime OR TARGET aether_system3_runtime OR TARGET aether_xsystem35_runtime OR
-    TARGET aetherkiri_wa2_runtime OR TARGET aether_minori_runtime OR TARGET aether_n2system_runtime) AND
+    TARGET aetherkiri_wa2_runtime OR TARGET aether_minori_runtime OR TARGET aether_n2system_runtime OR
+    TARGET aether_systemnnn_runtime) AND
    CMAKE_SYSTEM_NAME MATCHES "^(Darwin|iOS|Android|Linux)$")
     set(AETHERKIRI_NATIVE_HOST_FOR_GODOT ON)
 endif()

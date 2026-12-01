@@ -1,7 +1,7 @@
 extends RefCounted
 ## Per-game text settings, shared by the detail editor and native startup.
 const Config = preload("res://scripts/game_render_config.gd")
-const ENGINES := ["onscripter", "yuris", "systemc", "rfvp", "bgi", "advhd", "escude", "softpal", "catsystem2", "entisgls"]
+const ENGINES := ["onscripter", "yuris", "systemc", "kaguya", "majiro", "rfvp", "bgi", "advhd", "escude", "softpal", "catsystem2", "entisgls"]
 const BYTE_ENCODINGS := ["CP932", "GBK", "GB18030", "BIG5", "CP949", "UTF-8"]
 const FONT_LIMIT := 32 * 1024 * 1024
 const FONT_DIRECTORY := "aether_fonts"

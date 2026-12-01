@@ -1,4 +1,10 @@
+#if defined(AETHERKIRI_WITH_ARCHIVE_IMPORT)
+void register_aether_archive_reader();
+#endif
 #include "engine_api.h"
+#ifdef AETHERKIRI_WITH_XSYSTEM_TOOLS
+#include "mod_manager.h"
+#endif
 #include "runtime_host_extension.h"
 #include "game_detection_adapter.h"
 #include "engine_options.h"
@@ -41,11 +47,17 @@ extern "C" void AetherInternalRegisterWa2Runtime(void);
 #include "RuntimeTickPacer.h"
 #include "presentation/RuntimePresentationSprite.h"
 #include "frame_effect_host.h"
+#if defined(AETHERKIRI_WITH_MAJIRO)
+#include "majiro_provider.h"
+#endif
 #if defined(AETHERKIRI_WITH_ONSCRIPTER)
 #include "onscripter_runtime.h"
 #endif
 #if defined(AETHERKIRI_WITH_NATIVE_HOST)
 #include "aether/native_host/runtime_session.h"
+#endif
+#if defined(AETHERKIRI_WITH_SYSTEMNNN_PROVIDER)
+#include "systemnnn_runtime.h"
 #endif
 #if defined(AETHERKIRI_WITH_SIGLUS)
 #include "siglus_runtime.h"
@@ -10259,14 +10271,27 @@ public:
         return ids;
     }
 
-    bool has_ons_native_host() const {
-        return get_native_session_runtimes().has("onscripter");
+    bool has_ons_native_host() const { return has_native_host("onscripter"); }
+
+    bool has_native_host(const String &runtime) const {
+#if defined(AETHERKIRI_WITH_NATIVE_HOST)
+        return aether::native_host::SupportsRuntime(runtime.utf8().get_data());
+#else
+        return false;
+#endif
+    }
+
+    bool uses_native_session(const String &runtime, const String &selection, bool prerelease) const {
+#if defined(AETHERKIRI_WITH_NATIVE_HOST)
+        return aether::native_host::UseNativeSession(runtime.utf8().get_data(), selection.utf8().get_data(), prerelease);
+#else
+        return false;
+#endif
     }
 
     static const std::vector<std::string> &native_session_runtimes() {
 #if defined(AETHERKIRI_WITH_NATIVE_HOST)
-        // The extension registers Providers in its existing order at startup.
-        static const auto ids = aether::native_host::RuntimeSession::RegisterProviders();
+        return aether::native_host::RegisterProviders();
 #else
         static const std::vector<std::string> ids;
 #endif
@@ -11421,6 +11446,16 @@ public:
                     RenderingServer::RENDERING_INFO_VIDEO_MEM_USED));
         }
         return output;
+    }
+
+    String manage_xsystem_mods(const String &game_root, const String &operation, const String &argument) {
+#ifdef AETHERKIRI_WITH_XSYSTEM_TOOLS
+        auto result = aether::xsystem::mod_operation(
+            game_root.utf8().get_data(), operation.utf8().get_data(), argument.utf8().get_data());
+        return String::utf8(result.c_str());
+#else
+        return "{\"ok\":false,\"error\":\"unsupported_platform\"}";
+#endif
     }
 
     String get_plugin_debug_info() {
@@ -13119,6 +13154,8 @@ protected:
                              &AetherRuntimePlayer::initialize_engine, DEFVAL(false));
         ClassDB::bind_method(D_METHOD("get_native_session_runtimes"),
                              &AetherRuntimePlayer::get_native_session_runtimes);
+        ClassDB::bind_method(D_METHOD("uses_native_session", "runtime", "selection", "prerelease"), &AetherRuntimePlayer::uses_native_session);
+        ClassDB::bind_method(D_METHOD("has_native_host", "runtime"), &AetherRuntimePlayer::has_native_host);
         ClassDB::bind_method(D_METHOD("has_ons_native_host"),
                              &AetherRuntimePlayer::has_ons_native_host);
         ClassDB::bind_method(D_METHOD("get_engine_host"),
@@ -13206,6 +13243,8 @@ protected:
                              &AetherRuntimePlayer::get_memory_stats);
         ClassDB::bind_method(D_METHOD("get_plugin_debug_info"),
                              &AetherRuntimePlayer::get_plugin_debug_info);
+        ClassDB::bind_method(D_METHOD("manage_xsystem_mods", "game_root", "operation", "argument"),
+                             &AetherRuntimePlayer::manage_xsystem_mods);
         ClassDB::bind_method(D_METHOD("get_frame_texture_backend"),
                              &AetherRuntimePlayer::get_frame_texture_backend);
         ClassDB::bind_method(D_METHOD("is_frame_enhancement_built"),
@@ -13326,19 +13365,27 @@ protected:
 
 private:
     void drain_platform_requests() {
-        std::array<char, 64> operation{};
-        std::array<char, 8192> argument{};
+        std::array<char, 64> operation;
+        std::array<char, 8192> argument;
         for (size_t count = 0; count < 256; ++count) {
             uint32_t available = 0;
-            const engine_result_t result = engine_poll_platform_request(
+            engine_result_t result = engine_poll_platform_request(
                 handle_, operation.data(), static_cast<uint32_t>(operation.size()),
                 argument.data(), static_cast<uint32_t>(argument.size()),
                 &available);
+            std::vector<char> long_operation, long_argument;
+            if (result == ENGINE_RESULT_INVALID_ARGUMENT && available > 1) {
+                const auto capacity = available;
+                long_operation.resize(capacity);
+                long_argument.resize(capacity);
+                result = engine_poll_platform_request(handle_, long_operation.data(), capacity,
+                    long_argument.data(), capacity, &available);
+            }
             if (result != ENGINE_RESULT_OK || available == 0) {
                 return;
             }
-            const String name = String::utf8(operation.data());
-            const String value = String::utf8(argument.data());
+            const String name = String::utf8(long_operation.empty() ? operation.data() : long_operation.data());
+            const String value = String::utf8(long_argument.empty() ? argument.data() : long_argument.data());
             if (name == "open_browser") {
                 OS::get_singleton()->shell_open(value);
             } else if (name == "call_native") {
@@ -14566,6 +14613,9 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
 #if defined(AETHERKIRI_WITH_ONSCRIPTER)
     aetherkiri::onscripter::RegisterRuntimeProvider();
 #endif
+#if defined(AETHERKIRI_WITH_SYSTEMNNN_PROVIDER)
+    aether::systemnnn::RegisterProvider();
+#endif
 #if defined(AETHERKIRI_WITH_SYSTEM3)
     if(aetherkiri_system3_register_runtime_provider() != ENGINE_RESULT_OK) {
         UtilityFunctions::printerr("Failed to register System 1/2/3 runtime provider");
@@ -14606,6 +14656,11 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
 #if defined(AETHERKIRI_INTERNAL_RUNTIME_PROVIDERS)
     RegisterAetherInternalRuntimeProviders();
 #endif
+#if defined(AETHERKIRI_WITH_MAJIRO)
+    if (engine_register_runtime_provider(AetherMajiroProvider()) != ENGINE_RESULT_OK) {
+        UtilityFunctions::printerr("Failed to register Majiro runtime provider");
+    }
+#endif
 #if defined(AETHERKIRI_WITH_RFVP)
     aetherkiri::rfvp::RegisterRuntimeProvider();
 #endif
@@ -14624,6 +14679,9 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
             ResultToString(shader_result));
     }
     ClassDB::register_class<AetherRuntimePlayer>();
+#if defined(AETHERKIRI_WITH_ARCHIVE_IMPORT)
+    ::register_aether_archive_reader();
+#endif
 #if defined(AETHERKIRI_HOST_FLASH)
     RegisterAetherFlashPlayer();
 #endif

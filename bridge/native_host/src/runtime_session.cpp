@@ -21,6 +21,9 @@ extern "C" void AetherInternalRegisterWa2Runtime();
 #if defined(AETHER_NATIVE_HOST_WITH_MINORI)
 extern "C" engine_result_t aetherkiri_minori_register_runtime_provider();
 #endif
+#if defined(AETHER_NATIVE_HOST_WITH_SYSTEMNNN)
+#include "systemnnn_runtime.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -33,44 +36,60 @@ std::atomic<bool> session_active{false};
 
 } // namespace
 
-RuntimeSession::~RuntimeSession() {
-    Close();
-}
-
-std::vector<std::string> RuntimeSession::RegisterProviders() {
-    std::vector<std::string> candidates;
+const std::vector<std::string> &RegisterProviders() {
+    static const auto ids = [] {
+        const auto registered = RegisteredLaunchProviders();
+        std::vector<std::string> ids;
+        // Godot registers Providers in its existing dispatch order. Standalone
+        // hosts register the linked Providers that are still missing here.
+        [[maybe_unused]] const auto add = [&](const char *id, auto register_provider) {
+            if (std::find(registered.begin(), registered.end(), id) == registered.end()) {
+                register_provider();
+            }
+            ids.emplace_back(id);
+        };
 #if defined(AETHER_NATIVE_HOST_WITH_WA2)
-    AetherInternalRegisterWa2Runtime();
-    candidates.emplace_back("wa2");
+        add("wa2", AetherInternalRegisterWa2Runtime);
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_ONSCRIPTER)
-    aetherkiri::onscripter::RegisterRuntimeProvider();
-    candidates.emplace_back("onscripter");
+        add("onscripter", aetherkiri::onscripter::RegisterRuntimeProvider);
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_SYSTEMNNN)
+        add("systemnnn", aether::systemnnn::RegisterProvider);
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEM3)
-    if (aetherkiri_system3_register_runtime_provider() == ENGINE_RESULT_OK) {
-        candidates.emplace_back("system3");
-    }
+        add("system3", aetherkiri_system3_register_runtime_provider);
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_XSYSTEM35)
-    if (aetherkiri_xsystem35_register_runtime_provider() == ENGINE_RESULT_OK) {
-        candidates.emplace_back("xsystem35");
-    }
+        add("xsystem35", aetherkiri_xsystem35_register_runtime_provider);
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_N2SYSTEM)
-    aetherkiri::n2system::RegisterRuntimeProvider();
-    candidates.emplace_back("n2system");
+        add("n2system", aetherkiri::n2system::RegisterRuntimeProvider);
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_MINORI)
-    if (aetherkiri_minori_register_runtime_provider() == ENGINE_RESULT_OK) {
-        candidates.emplace_back("minori");
-    }
+        add("minori", aetherkiri_minori_register_runtime_provider);
 #endif
-    const auto registered = RegisteredLaunchProviders();
-    candidates.erase(std::remove_if(candidates.begin(), candidates.end(), [&](const auto &runtime) {
-        return std::find(registered.begin(), registered.end(), runtime) == registered.end();
-    }), candidates.end());
-    return candidates;
+        const auto available = RegisteredLaunchProviders();
+        ids.erase(std::remove_if(ids.begin(), ids.end(), [&](const auto &id) {
+            return std::find(available.begin(), available.end(), id) == available.end();
+        }), ids.end());
+        return ids;
+    }();
+    return ids;
+}
+
+bool SupportsRuntime(std::string_view runtime) {
+    const auto &ids = RegisterProviders();
+    return std::find(ids.begin(), ids.end(), runtime) != ids.end();
+}
+
+bool UseNativeSession(std::string_view runtime, std::string_view selection, bool prerelease) {
+    return SupportsRuntime(runtime) &&
+           (selection == "Native Session" || (selection == "Godot Native" && prerelease));
+}
+
+RuntimeSession::~RuntimeSession() {
+    Close();
 }
 
 engine_result_t RuntimeSession::Create(const engine_create_desc_t &description) {

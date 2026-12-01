@@ -52,7 +52,7 @@ TEST_CASE("Shared launch routing preserves all runtime families and engine auto 
         "kirikiri", "artemis", "onscripter", "renpy", "tyranoscript", "flash",
         "advhd", "exhibit", "bgi", "escude", "entisgls", "catsystem2", "mages", "n2system",
         "minori", "cmvs", "yuris", "siglus", "softpal", "wa2", "xsystem4", "xsystem35",
-        "system3", "systemc", "rfvp",
+        "system3", "systemc", "rfvp", "systemnnn", "kaguya", "majiro",
     }) {
         CAPTURE(id);
         fixture.detected = id;
@@ -148,6 +148,10 @@ TEST_CASE("Shared launch routing preserves provider startup script rules") {
     fixture.request.selected_file = "scripts/start.exe";
     CHECK(fixture.Resolve().entry == fixture.request.path);
     CHECK(fixture.Resolve().startup_script == "user://a game /scripts/start.exe");
+    fixture.detected = "majiro";
+    fixture.capabilities.providers.push_back("majiro");
+    CHECK(fixture.Resolve().entry == fixture.request.path);
+    CHECK(fixture.Resolve().startup_script == "user://a game /scripts/start.exe");
     fixture.request.startup_script = "/override/start";
     CHECK(fixture.Resolve().startup_script == "/override/start");
 
@@ -158,4 +162,58 @@ TEST_CASE("Shared launch routing preserves provider startup script rules") {
     CHECK(fixture.Resolve().startup_script == fixture.files.files[1]);
     fixture.request.source = LaunchSource::Probe;
     CHECK(fixture.Resolve().startup_script.empty());
+}
+
+TEST_CASE("Direct and probe routing preserve virtual and Windows paths") {
+    RouteFixture fixture;
+    fixture.detected = "onscripter";
+    fixture.capabilities.providers = {"onscripter"};
+    fixture.request.host = HostPreference::Native;
+    fixture.request.selected_file = "unused/missing.xp3";
+    for (const auto source : {LaunchSource::Direct, LaunchSource::Probe}) {
+        fixture.request.source = source;
+        for (const std::string root : {"user://games/Example", "res://games/Example", "C:/games/Example"}) {
+            CAPTURE(root);
+            fixture.files.files = {root + "/Game.EXE"};
+            fixture.request.path = root == "C:/games/Example" ? "C:\\games\\Example\\Game.EXE" : fixture.files.files.front();
+            fixture.request.startup_script = "script\\start.txt";
+            const auto route = fixture.Resolve();
+            CHECK(route.root == root);
+            CHECK(route.entry == root);
+            CHECK(route.startup_script == root + "/script/start.txt");
+            CHECK(route.engine_option == "onscripter");
+            CHECK(route.host == LaunchHost::Native);
+            CHECK(route.requested_host == HostPreference::Native);
+        }
+    }
+    fixture.request.startup_script = "res://scripts/start.txt";
+    CHECK(fixture.Resolve().startup_script == "res://scripts/start.txt");
+    fixture.request.startup_script = "C:\\scripts\\start.txt";
+    CHECK(fixture.Resolve().startup_script == "C:/scripts/start.txt");
+
+    fixture.detected = "kirikiri";
+    fixture.capabilities.providers.clear();
+    CHECK(fixture.Resolve().entry == "C:/games/Example/Game.EXE");
+    CHECK(fixture.Resolve().provider == ProviderStatus::Deferred);
+    CHECK(fixture.Resolve().reason == LaunchReason::NativeUnavailable);
+}
+
+TEST_CASE("SystemNNN routes to its native provider and preserves Godot fallback") {
+    RouteFixture fixture;
+    fixture.detected = "systemnnn";
+    fixture.capabilities.providers = {"systemnnn"};
+    fixture.capabilities.native_sessions = {"systemnnn"};
+    fixture.request.selected_file = "OldLauncher.EXE";
+    fixture.request.prerelease = true;
+    auto route = fixture.Resolve();
+    CHECK(route.entry == fixture.request.path);
+    CHECK(route.engine_option == "systemnnn");
+    CHECK(route.provider == ProviderStatus::Registered);
+    CHECK(route.requested_host == HostPreference::Automatic);
+    CHECK(route.host == LaunchHost::Native);
+    fixture.request.host = HostPreference::Legacy;
+    CHECK(fixture.Resolve().host == LaunchHost::Legacy);
+    CHECK(fixture.Resolve().reason == LaunchReason::LegacyRequested);
+    fixture.capabilities.providers.clear();
+    CHECK(fixture.Resolve().reason == LaunchReason::ProviderMissing);
 }

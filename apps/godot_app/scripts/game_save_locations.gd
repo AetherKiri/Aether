@@ -263,6 +263,14 @@ static func resolve(root: String, engine: String, game: Dictionary, user_root: S
     var local := root.path_join("savedata")
     var banks := {"main": _bank(local)}
     match engine:
+        "systemnnn":
+            var folder := "sav"
+            if not DirAccess.dir_exists_absolute(root.path_join(folder)):
+                for entry in DirAccess.get_directories_at(root):
+                    if entry.to_lower() == "sav":
+                        folder = entry
+                        break
+            banks.main = _bank(root.path_join(folder))
         "renpy":
             var legacy: String = preload("res://scripts/renpy_save_storage.gd").legacy_storage_path(root)
             banks.main = _bank(_existing(local, legacy))
@@ -270,6 +278,10 @@ static func resolve(root: String, engine: String, game: Dictionary, user_root: S
             banks.main = _migrated_bank(local.path_join("tyranoscript"), tyrano_legacy_directory(root, base), for_write, ["local_storage.json"])
         "yuris":
             banks.main = _bank(_existing(local, base.path_join("yuris").path_join(root.sha256_text())))
+        "majiro":
+            banks.main = _bank(base.path_join("majiro").path_join(root.sha256_text()).path_join("savedata"))
+        "kaguya":
+            banks.main = _bank(base.path_join("kaguya").path_join(root.sha256_text()))
         "systemc":
             var legacy := base.path_join("systemc_games").path_join(root.sha256_text().left(24)).path_join("systemc")
             banks.main = _bank(_existing(local, legacy))

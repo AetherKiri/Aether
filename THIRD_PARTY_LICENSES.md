@@ -21,6 +21,24 @@ THIRD-PARTY AND UPSTREAM COMPONENTS
 This distribution includes code from upstream and other projects.
 Their copyright notices and licenses are preserved below.
 
+Aether uses the AetherUnzip core on iOS, macOS and Android. AetherUnzip is
+licensed under GPL-3.0-only. Its source, license, libarchive patches and
+notices are included in the packages/AetherUnzip submodule. The 7z and RAR5
+AES helper notices are in packages/AetherUnzip/third_party/libarchive-aether-helpers.txt.
+Upstream source: https://github.com/AetherKiri/AetherUnzip
+
+
+----------------------------------------------------------------------------
+ReMajiro
+----------------------------------------------------------------------------
+Aether embeds the Majiro runtime from the aether branch of ReMajiro.
+ReMajiro is distributed under the GNU Affero General Public License,
+version 3. Its full license is included in packages/ReMajiro/LICENSE.
+The packages/ReMajiro submodule pins the source revision used for each build.
+
+[Integration source](https://github.com/AetherKiri/ReMajiro/tree/aether)
+and [upstream project](https://github.com/luoyily/ReMajiro).
+
 ----------------------------------------------------------------------------
 Ruffle
 ----------------------------------------------------------------------------
@@ -50,6 +68,12 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+----------------------------------------------------------------------------
+SystemNNN-Emberfall
+----------------------------------------------------------------------------
+
+SystemNNN-Emberfall is a port by PorisRora distributed under GPL-2.0-only. Source, the full license and component notices are included in [AetherSystemNNN](packages/AetherSystemNNN), [LICENSE](packages/AetherSystemNNN/LICENSE) and [THIRD_PARTY_NOTICES.md](packages/AetherSystemNNN/THIRD_PARTY_NOTICES.md).
 
 ----------------------------------------------------------------------------
 AetherN2System / NitroSharp

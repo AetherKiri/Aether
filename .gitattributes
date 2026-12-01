@@ -6,6 +6,7 @@
 *.diff text eol=lf
 
 # Unified diffs retain a single context prefix on blank lines.
+vcpkg/ports/freetype/*.patch whitespace=-blank-at-eol,-blank-at-eof
 vcpkg/ports/ggml/*.diff whitespace=-blank-at-eol
 vcpkg/ports/jxrlib/*.patch whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
 vcpkg/ports/lua/*.patch whitespace=-blank-at-eol,-blank-at-eof

@@ -4,7 +4,7 @@ target_include_directories(aether_launch_router PUBLIC "${CMAKE_CURRENT_SOURCE_D
 target_include_directories(aether_launch_router PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../game_detection/src")
 target_link_libraries(aether_launch_router PUBLIC aether_game_detection PRIVATE engine_api)
 
-if(NOT BUILD_NATIVE_HOST AND NOT AETHERKIRI_NATIVE_HOST_FOR_GODOT)
+if(NOT BUILD_NATIVE_HOST AND NOT AETHERKIRI_NATIVE_HOST_FOR_GODOT AND NOT TARGET aether_systemnnn_runtime)
     return()
 endif()
 
@@ -26,3 +26,17 @@ aether_native_host_use_provider(aether_xsystem35_runtime XSYSTEM35)
 aether_native_host_use_provider(aetherkiri_wa2_runtime WA2)
 aether_native_host_use_provider(aether_minori_runtime MINORI)
 aether_native_host_use_provider(aether_n2system_runtime N2SYSTEM)
+aether_native_host_use_provider(aether_systemnnn_runtime SYSTEMNNN)
+
+if(TARGET aether_systemnnn_runtime AND NOT (IOS OR ANDROID))
+    find_package(nlohmann_json CONFIG REQUIRED)
+    if(NOT ENABLE_TESTS)
+        set(_probe_exclude EXCLUDE_FROM_ALL)
+    endif()
+    add_executable(systemnnn-native-probe ${_probe_exclude}
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/systemnnn_native/probe.cpp")
+    target_link_libraries(systemnnn-native-probe PRIVATE aether_native_host nlohmann_json::nlohmann_json)
+    if(ENABLE_TESTS)
+        add_test(NAME systemnnn-native-routing COMMAND systemnnn-native-probe)
+    endif()
+endif()

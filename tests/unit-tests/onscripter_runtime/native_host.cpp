@@ -42,6 +42,17 @@ bool WaitFor(Predicate ready) {
     return false;
 }
 
+void RequireStarted(engine_handle_t engine) {
+    uint32_t state = ENGINE_STARTUP_STATE_IDLE;
+    REQUIRE(WaitFor([&] {
+        REQUIRE(engine_get_startup_state(engine, &state) == ENGINE_RESULT_OK);
+        return state == ENGINE_STARTUP_STATE_SUCCEEDED ||
+               state == ENGINE_STARTUP_STATE_FAILED;
+    }));
+    INFO(engine_get_last_error(engine));
+    REQUIRE(state == ENGINE_STARTUP_STATE_SUCCEEDED);
+}
+
 bool FrameHasShade(engine_handle_t engine, uint8_t shade, uint64_t &serial) {
     REQUIRE(engine_tick(engine, 5) == ENGINE_RESULT_OK);
     engine_frame_desc_t frame{};
@@ -228,10 +239,12 @@ TEST_CASE("Native host plays and reopens an ONScripter game through the engine A
     description.writable_path_utf8 = writable_path.c_str();
     description.cache_path_utf8 = writable_path.c_str();
 
-    const auto supported = RuntimeSession::RegisterProviders();
+    const auto &supported = aether::native_host::RegisterProviders();
     const auto registered = aether::native_host::RegisteredLaunchProviders();
     REQUIRE(std::find(supported.begin(), supported.end(), "onscripter") != supported.end());
     REQUIRE(std::find(registered.begin(), registered.end(), "onscripter") != registered.end());
+    REQUIRE(&aether::native_host::RegisterProviders() == &supported);
+    REQUIRE(aether::native_host::RegisteredLaunchProviders() == registered);
     RuntimeSession session;
     auto invalid_description = description;
     invalid_description.struct_size = 0;
@@ -241,6 +254,7 @@ TEST_CASE("Native host plays and reopens an ONScripter game through the engine A
     for (int visit = 0; visit < 2; ++visit) {
         CAPTURE(visit);
         REQUIRE(session.Create(description) == ENGINE_RESULT_OK);
+        REQUIRE(aether::native_host::RegisteredLaunchProviders() == registered);
         RuntimeSession second_session;
         REQUIRE(second_session.Create(description) == ENGINE_RESULT_INVALID_STATE);
 
@@ -253,14 +267,7 @@ TEST_CASE("Native host plays and reopens an ONScripter game through the engine A
         option.value_utf8 = AETHER_TEST_RUNTIME_FONT;
         REQUIRE(engine_set_option(engine, &option) == ENGINE_RESULT_OK);
         REQUIRE(engine_open_game_async(engine, game_path.c_str(), nullptr) == ENGINE_RESULT_OK);
-        uint32_t startup_state = ENGINE_STARTUP_STATE_IDLE;
-        REQUIRE(WaitFor([&] {
-            REQUIRE(engine_get_startup_state(engine, &startup_state) == ENGINE_RESULT_OK);
-            return startup_state == ENGINE_STARTUP_STATE_SUCCEEDED ||
-                   startup_state == ENGINE_STARTUP_STATE_FAILED;
-        }));
-        INFO(engine_get_last_error(engine));
-        REQUIRE(startup_state == ENGINE_STARTUP_STATE_SUCCEEDED);
+        RequireStarted(engine);
 
         uint64_t white_frame = 0;
         REQUIRE(WaitFor([&] { return FrameHasShade(engine, 255, white_frame); }));
@@ -317,4 +324,69 @@ TEST_CASE("Native host plays and reopens an ONScripter game through the engine A
         }
 #endif
     }
+}
+
+TEST_CASE("ONScripter opens the script named by a Windows patch redirect") {
+    TestDirectory directory;
+    const fs::path game = directory.path / "game";
+    const fs::path localized = game / "localized";
+    REQUIRE(fs::create_directories(localized));
+
+    const auto write_script = [](const fs::path &path, const char *color,
+                                 bool encrypted) {
+        std::string script = "*define\ngame\n*start\nbg \"";
+        script += color;
+        script += "\",1\nclick\nend\n";
+        if (encrypted) {
+            for (char &byte : script) {
+                byte = static_cast<char>(static_cast<unsigned char>(byte) ^ 0x84);
+            }
+        }
+        std::ofstream file(path, std::ios::binary);
+        file.write(script.data(), script.size());
+        file.close();
+        REQUIRE(file.good());
+    };
+    write_script(game / "nscript.dat", "#404040", true);
+    write_script(localized / "nscript.dat", "white", true);
+
+    std::string redirect = "localized";
+    uint8_t shade = 255;
+    SECTION("Uses the directory referenced by the patch") {}
+    SECTION("Keeps the root script when the patch names a missing directory") {
+        redirect = "missing";
+        shade = 0x40;
+    }
+    SECTION("Keeps an explicitly supplied plaintext script") {
+        write_script(game / "0.txt", "#808080", false);
+        shade = 0x80;
+    }
+    {
+        constexpr char signature[] = "MZ\0CreateFileA redirect %s -> %s\0";
+        std::ofstream file(game / "nscript_patch.dll", std::ios::binary);
+        file.write(signature, sizeof(signature) - 1);
+        file << redirect << '\\' << '\0';
+        file.close();
+        REQUIRE(file.good());
+    }
+
+    const std::string writable = directory.path.u8string();
+    engine_create_desc_t description{};
+    description.struct_size = sizeof(description);
+    description.api_version = ENGINE_API_VERSION;
+    description.writable_path_utf8 = writable.c_str();
+    description.cache_path_utf8 = writable.c_str();
+    RuntimeSession session;
+    REQUIRE(session.Create(description) == ENGINE_RESULT_OK);
+    const auto engine = session.handle();
+    const engine_option_t runtime{"runtime", "onscripter"};
+    const engine_option_t font{"default_font", AETHER_TEST_RUNTIME_FONT};
+    REQUIRE(engine_set_option(engine, &runtime) == ENGINE_RESULT_OK);
+    REQUIRE(engine_set_option(engine, &font) == ENGINE_RESULT_OK);
+    REQUIRE(engine_open_game_async(engine, game.u8string().c_str(), nullptr) == ENGINE_RESULT_OK);
+    RequireStarted(engine);
+
+    uint64_t serial = 0;
+    REQUIRE(WaitFor([&] { return FrameHasShade(engine, shade, serial); }));
+    REQUIRE(session.Close() == ENGINE_RESULT_OK);
 }

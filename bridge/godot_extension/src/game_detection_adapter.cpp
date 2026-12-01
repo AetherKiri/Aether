@@ -176,6 +176,7 @@ godot::Dictionary ResolveGameLaunch(const godot::Dictionary &request,
     result["entry"] = ToGodot(route.entry);
     result["startup_script"] = ToGodot(route.startup_script);
     result["provider_status"] = routing::ProviderStatusName(route.provider);
+    result["requested_host"] = routing::HostPreferenceName(route.requested_host);
     result["native_requested"] = route.native_requested;
     result["host"] = routing::LaunchHostName(route.host);
     result["reason"] = routing::LaunchReasonName(route.reason);

@@ -98,6 +98,9 @@ godot::Dictionary InspectGame(const godot::String &path, const godot::String &pr
     metadata["signals"] = signals;
     metadata["launchFile"] = ToGodot(result.launch_file);
     metadata["renpyDirectory"] = ToGodot(result.renpy_directory);
+    if (!result.unity_directory.empty()) {
+        metadata["unityDirectory"] = ToGodot(result.unity_directory);
+    }
     if (result.provider_score > 0) {
         metadata["providerScore"] = result.provider_score;
     }

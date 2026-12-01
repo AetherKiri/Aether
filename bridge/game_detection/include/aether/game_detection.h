@@ -40,6 +40,7 @@ struct Result {
     std::vector<std::string> signals;
     std::string launch_file;
     std::string renpy_directory;
+    std::string unity_directory;
     // Positive only when an optional Provider changed the fallback result.
     int32_t provider_score = 0;
 };

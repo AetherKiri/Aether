@@ -1,0 +1,308 @@
+"""Install the pinned Apple player components for the two legacy Unity releases."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+
+# Unity Editor release archive, macOS Mono playback support and iOS Build Support.
+# The small Windows-hosted Mac target module contains the Intel macOS player.
+RELEASES = {
+    "2017.4.8f1": ("5ab7f4878ef1", "Mac", "d45ebb39a007b116ff64fac4ead6eea95c1dcff2ba151717a55cd3e8c9b4659e",
+                   "d75f13736bf15db19d1f64ea4d4ddef552be6ef17c1cbf048fc6e975baece0d2"),
+    "2018.2.19f1": ("06990f28ba00", "Mac-Mono", "7fa4fa57e97afb6189d55afe9322171a7dce891534786d828c24b1e2c1ad7719",
+                    "a6b244bb6ef0a67f208323838a78f172294f346b32f5cc915198532e8d1ffd9e"),
+}
+
+
+def sha256(path):
+    result = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(2 << 20), b""):
+            result.update(block)
+    return result.hexdigest()
+
+
+def cached_download(cache, url, checksum):
+    directory = cache / "downloads"
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / url.rsplit("/", 1)[-1]
+    if path.is_file() and sha256(path) == checksum:
+        return path
+    with tempfile.TemporaryDirectory(dir=directory) as work:
+        tmp = Path(work) / path.name
+        subprocess.run(["curl", "-fsSL", "--retry", "3", "--proto", "=https",
+                        "--proto-redir", "=https", "-o", tmp, url], check=True)
+        if sha256(tmp) != checksum:
+            raise ValueError(f"Runtime download checksum mismatch: {path.name}")
+        os.replace(tmp, path)
+    return path
+
+
+def download(cache, revision, relative, checksum):
+    return cached_download(cache, f"https://download.unity3d.com/download_unity/{revision}/{relative}", checksum)
+
+
+MONO_PACKAGE = "https://download.mono-project.com/archive/6.12.0/macos-10-universal/MonoFramework-MDK-6.12.0.206.macos10.xamarin.universal.pkg"
+MONO_SHA256 = "04fa03990ad2bb597347e160c8775ab54ba70c5f0fc24ef6ca23845210e4cf1c"
+
+
+def drawing_libraries(cache):
+    # Mono's System.Drawing uses GDI+ for operations such as JPEG save thumbnails.
+    target = cache / ("drawing-x86_64-" + MONO_SHA256[:16])
+    if (target / "Drawing/libgdiplus.0.dylib").is_file():
+        return target
+    package = cached_download(cache, MONO_PACKAGE, MONO_SHA256)
+    prefix = "/Library/Frameworks/Mono.framework/Versions/6.12.0/lib/"
+    with tempfile.TemporaryDirectory(dir=cache) as temp:
+        work = Path(temp)
+        subprocess.run(["xar", "-xf", package, "mono.pkg/Payload", "Resources/License.rtf"], cwd=work, check=True)
+        subprocess.run(["tar", "-xf", "mono.pkg/Payload", "." + prefix + "*.dylib"], cwd=work, check=True)
+        result = work / "result"
+        output = result / "Drawing"
+        output.mkdir(parents=True)
+        shutil.copy2(work / "Resources/License.rtf", result / "Mono-Licenses.rtf")
+        pending = ["libgdiplus.0.dylib"]
+        while pending:
+            name = pending.pop()
+            dest = output / name
+            if dest.exists():
+                continue
+            original = work / prefix.lstrip("/") / name
+            subprocess.run(["lipo", original, "-thin", "x86_64", "-output", dest], check=True)
+            dest.chmod(0o755)
+            commands = ["install_name_tool", "-id", "@loader_path/" + name]
+            dependencies = subprocess.check_output(["otool", "-L", dest], text=True).splitlines()[2:]
+            for entry in dependencies:
+                dep = entry.strip().partition(" (")[0]
+                if dep.startswith(prefix):
+                    relative = dep[len(prefix):]
+                    if "/" in relative:
+                        raise ValueError(f"Unexpected nested Mono dependency {dep}")
+                    commands.extend(["-change", dep, "@loader_path/" + relative])
+                    pending.append(relative)
+                elif not dep.startswith(("/usr/lib/", "/System/Library/")):
+                    raise ValueError(f"Unresolved Mono drawing dependency {dep}")
+            subprocess.run([*commands, dest], check=True)
+            subprocess.run(["codesign", "-fs", "-", dest], check=True)
+        result.rename(target)
+    return target
+
+
+def drawing_fingerprint(player):
+    directory = player / "Contents/Frameworks/Drawing"
+    if not (directory / "libgdiplus.0.dylib").is_file():
+        raise ValueError("Missing desktop System.Drawing library")
+    files = [*sorted(directory.glob("*.dylib")), player / "Contents/Resources/fonts.conf"]
+    return hashlib.sha256("".join(p.name + ":" + sha256(p) for p in files).encode()).hexdigest()
+
+
+def mac_compatibility(cache, drawing):
+    packages = Path(__file__).resolve().parents[1] / "packages"
+    source = packages / "AetherUnity/runtime"
+    codecs = packages / "AetherONScripterYuri/src/onsyuri_libretro/deps"
+    build = cache / "runtime-desktop-x86_64"
+    subprocess.run(["cmake", "-S", source, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+                    "-DAETHER_UNITY_COMPONENT=desktop-compat", f"-DAETHER_UNITY_CODEC_SOURCES={codecs}",
+                    f"-DAETHER_UNITY_GDIPLUS={drawing / 'Drawing/libgdiplus.0.dylib'}",
+                    "-DCMAKE_OSX_ARCHITECTURES=x86_64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=10.15"], check=True)
+    subprocess.run(["cmake", "--build", build, "--target", "AetherUnityCompatibility", "AetherUnityDrawing",
+                    "--parallel", "6"], check=True)
+    return build
+
+
+def install_mono_window_api(player, build, drawing):
+    library = build / "libAetherUnityCompatibility.dylib"
+    target = "@executable_path/../Frameworks/" + library.name
+    shutil.copy2(library, player / "Contents/Frameworks" / library.name)
+    shutil.copytree(drawing / "Drawing", player / "Contents/Frameworks/Drawing")
+    drawing_dir = player / "Contents/Frameworks/Drawing"
+    shutil.copy2(build / "libAetherUnityDrawing.dylib", drawing_dir)
+    config_source = Path(__file__).resolve().parents[1] / "packages/AetherUnity/runtime/apple/fonts.conf"
+    shutil.copy2(config_source, player / "Contents/Resources/fonts.conf")
+    shutil.copy2(drawing / "Mono-Licenses.rtf", player / "Contents/Resources/Mono-Licenses.rtf")
+    apis = {
+        "user32": ("GetActiveWindow", "GetForegroundWindow", "FindWindow", "FindWindowA", "FindWindowW",
+                   "SetWindowText", "SetWindowTextA", "SetWindowTextW", "IsIconic", "GetWindowRect",
+                   "GetClientRect", "GetCursorPos", "SetCursorPos", "ClientToScreen", "SetWindowPos", "MoveWindow",
+                   "ShowWindow", "GetWindowLong", "GetWindowLongPtr", "SetWindowLong", "SetWindowLongPtr",
+                   "CallWindowProc", "DefWindowProc"),
+        "kernel32": ("GetUserDefaultUILanguage",),
+    }
+    for runtime in ("Mono", "MonoBleedingEdge"):
+        config = player / "Contents" / runtime / "etc/mono/config"
+        if not config.is_file():
+            continue
+        doc = ET.parse(config)
+        for name in ("gdiplus", "gdiplus.dll", "libgdiplus", "libgdiplus.dylib", "libgdiplus.so.0"):
+            mapping = ET.SubElement(doc.getroot(), "dllmap", dll="i:" + name,
+                                    target="@executable_path/../Frameworks/Drawing/libgdiplus.0.dylib")
+            ET.SubElement(mapping, "dllentry", name="GdipCreateBitmapFromScan0", target="AetherCreateBitmapFromScan0",
+                          dll="@executable_path/../Frameworks/Drawing/libAetherUnityDrawing.dylib")
+        for module, functions in apis.items():
+            for name in (module, module + ".dll"):
+                mapping = ET.SubElement(doc.getroot(), "dllmap", dll="i:" + name)
+                for symbol in functions:
+                    ET.SubElement(mapping, "dllentry", dll=target, name=symbol, target=symbol)
+        ET.indent(doc)
+        doc.write(config, encoding="utf-8", xml_declaration=False)
+
+
+def install_mac_players(helpers, resources, cache):
+    seven = shutil.which("7zz") or shutil.which("7z")
+    if not seven:
+        raise RuntimeError("Install 7-Zip to unpack Unity's macOS target modules (brew install sevenzip).")
+    drawing = drawing_libraries(cache)
+    build = mac_compatibility(cache, drawing)
+    importer = sha256(helpers / "emuimport")
+    catalog = {}
+    for version, (revision, module, checksum, _) in RELEASES.items():
+        package = download(cache, revision, f"TargetSupportInstaller/UnitySetup-{module}-Support-for-Editor-{version}.exe", checksum)
+        with tempfile.TemporaryDirectory(dir=cache) as work:
+            work = Path(work)
+            player = "macosx64_nondevelopment_mono/UnityPlayer.app"
+            subprocess.run([seven, "x", "-y", "-bso0", "-bsp0", f"-o{work}", package,
+                            f"*/Variations/{player}/*"], check=True)
+            source, = work.glob(f"*/Variations/{player}")
+            info = source / "Contents/Info.plist"
+            props = plistlib.loads(info.read_bytes())
+            if version not in props.get("CFBundleGetInfoString", ""):
+                raise ValueError(f"Unexpected engine inside {package.name}")
+            props.update(CFBundleExecutable="UnityPlayer", CFBundleIdentifier="org.aetherkiri.unity." + revision)
+            info.write_bytes(plistlib.dumps(props))
+            install_mono_window_api(source, build, drawing)
+            exe = source / "Contents/MacOS/UnityPlayer"
+            subprocess.run(["lipo", exe, "-verify_arch", "x86_64"], check=True)
+            for lib in (*sorted(source.rglob("*.dylib")), exe):
+                lib.chmod(0o755)
+                subprocess.run(["codesign", "-f", "-s", "-", lib], check=True)
+            subprocess.run(["codesign", "-f", "-s", "-", source], check=True)
+            subprocess.run(["codesign", "--verify", "--deep", "--strict", source], check=True)
+            dest = helpers / ("Unity" + version.replace(".", "_") + ".app")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if dest.exists():
+                shutil.rmtree(dest)
+            shutil.move(source, dest)
+            catalog[version] = {"sdk": checksum, "backend": "mono", "architecture": "x86_64", "player": dest.name,
+                                "drawing": drawing_fingerprint(dest), "compat": sha256(dest / "Contents/Frameworks/libAetherUnityCompatibility.dylib"), "importer": importer}
+    resources.mkdir(parents=True, exist_ok=True)
+    (resources / "legacy-players.plist").write_bytes(plistlib.dumps(catalog))
+
+
+def ios_sdks(cache):
+    """Prepare device-only player, IL2CPP library, headers and Xcode trampoline in the build cache."""
+    result = {}
+    for version, (revision, _, _, checksum) in RELEASES.items():
+        dest = cache / "ios-sdk" / version
+        libraries = dest / "Trampoline/Libraries"
+        stamp = dest / ".source-sha256"
+        archives = ("libiPhone-lib-il2cpp.a", "libil2cpp.a")
+        if (stamp.is_file() and stamp.read_text().strip() == checksum and
+                all((libraries / name).is_file() for name in archives) and
+                (dest / "il2cpp/libil2cpp/include/codegen/il2cpp-codegen.h").is_file() and
+                (dest / "Trampoline/Classes/UnityAppController.mm").is_file()):
+            result[version] = dest
+            continue
+        package = download(cache, revision, f"MacEditorTargetInstaller/UnitySetup-iOS-Support-for-Editor-{version}.pkg", checksum)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=dest.parent) as work:
+            work = Path(work)
+            subprocess.run(["xar", "-xf", package, "TargetSupport.pkg.tmp/Payload"], cwd=work, check=True)
+            members = ["./iOSSupport/il2cpp/libil2cpp/include", "./iOSSupport/Trampoline/Classes",
+                       "./iOSSupport/Trampoline/Libraries/*.cpp", "./iOSSupport/Trampoline/Libraries/*.h",
+                       "./iOSSupport/Trampoline/Unity-iPhone.xcodeproj"]
+            members.extend("./iOSSupport/Trampoline/Libraries/" + name for name in archives)
+            subprocess.run(["tar", "-xf", "TargetSupport.pkg.tmp/Payload", *members], cwd=work, check=True)
+            sdk = work / "iOSSupport"
+            for name in archives:
+                lib = sdk / "Trampoline/Libraries" / name
+                subprocess.run(["lipo", lib, "-thin", "arm64", "-output", work / name], check=True)
+                (work / name).replace(lib)
+            (sdk / stamp.name).write_text(checksum + "\n")
+            if dest.exists():
+                shutil.rmtree(dest)
+            sdk.rename(dest)
+        result[version] = dest
+    return result
+
+
+def verify_managed_host(manifest):
+    names = set(json.loads(manifest)["names"])
+    host = {"EmuHost.dll", "EmuHost.Generated.dll", "HybridCLR.Runtime.dll"}
+    if not host.issubset(names) or any(name not in host and not name.startswith("UnityEngine.") for name in names):
+        raise ValueError("Expected a generic AetherUnity host without guest assemblies")
+
+
+def verify_package(app=None, ipa=None):
+    """Check both legacy players at the distribution boundary, after signing and packaging."""
+    import zipfile
+    if app:
+        helpers = app / "Contents/Helpers/AetherUnity"
+        resources = app / "Contents/Resources/aether-unity"
+        catalog = plistlib.loads((resources / "legacy-players.plist").read_bytes())
+        expected = set()
+        for version, (_, _, checksum, _) in RELEASES.items():
+            name = "Unity" + version.replace(".", "_") + ".app"
+            expected.add(name)
+            library = helpers / name / "Contents/Frameworks/libAetherUnityCompatibility.dylib"
+            if catalog.get(version) != {"sdk": checksum, "backend": "mono", "architecture": "x86_64",
+                                         "player": name, "drawing": drawing_fingerprint(helpers / name), "compat": sha256(library), "importer": sha256(helpers / "emuimport")}:
+                raise ValueError(f"Unexpected macOS player record for {version}")
+            player = helpers / name
+            if (player / "Contents/Resources/Data").exists():
+                raise ValueError(f"Found imported game data in the bundled {name}")
+            subprocess.run(["lipo", player / "Contents/MacOS/UnityPlayer", "-verify_arch", "x86_64"], check=True)
+        if set(catalog) != set(RELEASES) or {p.name for p in helpers.glob("Unity*.app")} != expected:
+            raise ValueError("Unexpected legacy macOS player set")
+        if (resources / "pack-id").exists():
+            verify_managed_host((helpers / "EmuHost.app/Contents/Resources/Data/ScriptingAssemblies.json").read_bytes())
+        return
+    with zipfile.ZipFile(ipa) as archive, tempfile.TemporaryDirectory() as tmp:
+        paths = set(archive.namelist())
+        manifest, = [p for p in paths if p.startswith("Payload/") and p.endswith(".app/aether-unity/legacy-players.plist")]
+        catalog = plistlib.loads(archive.read(manifest))
+        base = manifest.removesuffix("aether-unity/legacy-players.plist")
+        prefix = base + "Frameworks/"
+        expected = {"AetherUnity" + v.split(".")[0] + ".framework" for v in RELEASES}
+        data = base + "aether-unity/Data/"
+        verify_managed_host(archive.read(data + "ScriptingAssemblies.json"))
+        if base + "aether-unity/pack-id" not in paths:
+            raise ValueError("Missing iOS managed player manifest")
+        for component in ("UnityFramework", "AetherUnityImport", "AetherUnitySteam"):
+            if prefix + f"{component}.framework/{component}" not in paths:
+                raise ValueError(f"Missing iOS runtime component {component}")
+        if any(p.startswith((data + "Raw/", data + "StreamingAssets/")) and p.lower().endswith(".dll") for p in paths):
+            raise ValueError("Found game assemblies inside the bundled iOS streaming data")
+        installed = {p[len(prefix):].split("/")[0] for p in paths if p.startswith(prefix + "AetherUnity20")}
+        if installed != expected or set(catalog) != set(RELEASES):
+            raise ValueError("Unexpected legacy iOS player set")
+        if any(p.startswith(base + "aether-unity/legacy-games/") for p in paths):
+            raise ValueError("Found game-specific data in the iOS player")
+        for version, (_, _, _, checksum) in RELEASES.items():
+            name = "AetherUnity" + version.split(".")[0]
+            if catalog[version] != {"framework": name, "architecture": "arm64", "backend": "il2cpp", "sdk": checksum}:
+                raise ValueError(f"Unexpected iOS player record for {version}")
+            directory = prefix + name + ".framework/"
+            for p in paths:
+                if p.startswith(directory) and p[len(directory):] not in ("", name, "Info.plist") and not p.startswith(directory + "_CodeSignature/"):
+                    raise ValueError(f"Unexpected content in {name}: {p}")
+            binary = Path(tmp) / name
+            binary.write_bytes(archive.read(directory + name))
+            subprocess.run(["lipo", binary, "-verify_arch", "arm64"], check=True)
+            symbols = subprocess.check_output(["xcrun", "nm", "-a", binary], stderr=subprocess.DEVNULL)
+            if b"g_CodeRegistration" in symbols or b"g_MetadataRegistration" in symbols:
+                raise ValueError(f"Found game-specific IL2CPP registration in {name}")
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description="Verify the legacy players in a finished Aether app or IPA.")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--macos-app", type=Path)
+    group.add_argument("--ios-ipa", type=Path)
+    args = parser.parse_args()
+    verify_package(args.macos_app, args.ios_ipa)

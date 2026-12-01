@@ -271,6 +271,9 @@ static func resolve(root: String, engine: String, game: Dictionary, user_root: S
                         folder = entry
                         break
             banks.main = _bank(root.path_join(folder))
+        "unity":
+            var identity := preload("res://scripts/game_cache.gd").directory(base, root).get_file()
+            banks.main = _bank(base.path_join("unity/saves").path_join(identity))
         "renpy":
             var legacy: String = preload("res://scripts/renpy_save_storage.gd").legacy_storage_path(root)
             banks.main = _bank(_existing(local, legacy))

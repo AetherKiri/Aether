@@ -484,6 +484,51 @@ std::string KiriKiriLaunchFile(const Files &files, const std::string &root, cons
     return archive.empty() ? executable : archive;
 }
 
+bool IsUnityData(const Files &files, const std::string &data) {
+    if (!files.FileExists(Join(data, "Managed/Assembly-CSharp.dll")) &&
+        !files.FileExists(Join(data, "Managed/UnityEngine.dll")) &&
+        !files.FileExists(Join(data, "Managed/UnityEngine.CoreModule.dll")) &&
+        !files.FileExists(Join(data, "il2cpp_data/Metadata/global-metadata.dat"))) {
+        return false;
+    }
+    if (auto managers = files.Open(Join(data, "globalgamemanagers"))) {
+        const auto header = managers->Read(8, 4);
+        if (header.size() == 4 && header.substr(0, 3) == "\0\0\0"sv &&
+            static_cast<unsigned char>(header[3]) >= 9 &&
+            static_cast<unsigned char>(header[3]) <= 22 && managers->Size() >= 32) {
+            return true;
+        }
+    }
+    auto bundle = files.Open(Join(data, "data.unity3d"));
+    return bundle && bundle->Read(0, 8) == "UnityFS\0"sv;
+}
+
+std::string UnityDirectory(const Files &files, const std::string &root, const std::string &path) {
+    std::string_view base = root;
+    while (!base.empty() && (base.back() == '/' || base.back() == '\\')) base.remove_suffix(1);
+    if (EndsWith(files.Lower(FileName(base)), "_data") && IsUnityData(files, root)) {
+        return ".";
+    }
+    std::string selected;
+    if (files.Lower(Extension(path)) == "exe" && path != root) {
+        const auto name = FileName(path);
+        selected = files.Lower(name.substr(0, name.size() - 4)) + "_data";
+    }
+    std::string candidate;
+    for (const auto &entry : files.List(root, false)) {
+        const auto name = files.Lower(entry.name);
+        if (!entry.directory || !EndsWith(name, "_data") ||
+            (!selected.empty() && selected != name) || !IsUnityData(files, Join(root, entry.name))) {
+            continue;
+        }
+        if (!candidate.empty()) {
+            return {};
+        }
+        candidate = entry.name;
+    }
+    return candidate;
+}
+
 void Match(Result &result, const char *engine, const char *signal) {
     result.engine = engine;
     result.signals.emplace_back(signal);
@@ -558,6 +603,9 @@ Result Inspect(const Files &files, const std::string &path) {
     } else if (!renpy.empty()) {
         Match(result, "renpy", "renpy-game-directory");
         result.renpy_directory = renpy;
+    } else if (auto data = UnityDirectory(files, root, path); !data.empty()) {
+        Match(result, "unity", "unity-player-data");
+        result.unity_directory = data;
     } else if (IsSystemNnnDirectory(files, root)) {
         Match(result, "systemnnn", "systemnnn-sys-spt");
     } else if (IsN2Directory(files, root)) {

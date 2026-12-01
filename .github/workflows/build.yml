@@ -27,6 +27,8 @@ on:
         required: false
       AETHER_LEAFTTT_DEPLOY_KEY:
         required: false
+      AETHER_UNITY_DEPLOY_KEY:
+        required: false
       AETHER_EXHIBIT_DEPLOY_KEY:
         required: false
       AETHERID:
@@ -113,6 +115,7 @@ jobs:
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
+          AETHER_INIT_UNITY: '0'
           AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
         run: .github/scripts/initialize-private-runtime-submodules.sh
 
@@ -529,6 +532,7 @@ jobs:
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
+          AETHER_UNITY_DEPLOY_KEY: ${{ secrets.AETHER_UNITY_DEPLOY_KEY }}
           AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
         run: .github/scripts/initialize-private-runtime-submodules.sh
 
@@ -836,6 +840,9 @@ jobs:
               echo "Godot iOS ${build_type} unsigned IPA not found" >&2
               exit 1
             fi
+            if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+              python3 tools/unity_legacy_sdk.py --ios-ipa "out/godot/ios/${build_type}/Aether-${build_type_cap}-Unsigned.ipa"
+            fi
           done
 
       - name: Upload Release Unsigned IPA
@@ -922,6 +929,7 @@ jobs:
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
+          AETHER_UNITY_DEPLOY_KEY: ${{ secrets.AETHER_UNITY_DEPLOY_KEY }}
           AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
         run: .github/scripts/initialize-private-runtime-submodules.sh
 
@@ -1025,7 +1033,7 @@ jobs:
       - name: Install Build Systems
         run: |
           missing=()
-          for formula in cmake ninja pkgconf autoconf automake autoconf-archive libtool gettext coreutils bison nasm ccache mono; do
+          for formula in cmake ninja pkgconf autoconf automake autoconf-archive libtool gettext coreutils bison nasm ccache mono sevenzip; do
             if ! brew list --versions "$formula" >/dev/null; then
               missing+=("$formula")
             fi
@@ -1290,6 +1298,9 @@ jobs:
             if [[ ! -d "$APP_PATH" ]]; then
               echo "Built Godot ${build_type} .app bundle not found: $APP_PATH" >&2
               exit 1
+            fi
+            if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+              python3 tools/unity_legacy_sdk.py --macos-app "$APP_PATH"
             fi
             app_architectures="$(lipo -archs "$APP_PATH/Contents/MacOS/Aether")"
             if [[ "$app_architectures" != "arm64" ]]; then

@@ -166,6 +166,41 @@ TEST_CASE("Game import distinguishes directory hints and explicit file entries")
     CHECK(archive->route.provider == ProviderStatus::Deferred);
 }
 
+TEST_CASE("Library launch file options follow the Godot runtime and directory rules") {
+    RouteFixture fixture;
+    CHECK(GameLaunchFileOptions(fixture.environment, fixture.request.path).can_select);
+    for (const auto *runtime : {"onscripter", "n2system", "xsystem4", "xsystem35", "system3"}) {
+        CAPTURE(runtime);
+        fixture.detected = runtime;
+        CHECK_FALSE(GameLaunchFileOptions(fixture.environment, fixture.request.path).can_select);
+    }
+    fixture.detected = "rfvp";
+    CHECK(GameLaunchFileOptions(fixture.environment, fixture.request.path).can_select);
+    CHECK(GameLaunchFileOptions(fixture.environment, fixture.request.path).suggestions.empty());
+    CHECK_FALSE(GameLaunchFileOptions(fixture.environment, "user://movie.XP3").can_select);
+}
+
+TEST_CASE("Native file selection saves the relative launch path and explains invalid picks") {
+    RouteFixture fixture;
+    fixture.files.files = {"user://a game /nested/ Disc.XP3", "user://a game /Game.EXE", "user://a game /A.HcB"};
+    for (const auto *entry : {"nested/ Disc.XP3", "Game.EXE", "A.HcB"}) {
+        const auto result = ValidateGameLaunchFile(
+            fixture.files, fixture.request.path + "/", fixture.request.path + "/nested/../" + entry);
+        CAPTURE(entry);
+        CHECK(result.reason == LaunchReason::None);
+        CHECK(result.relative == entry);
+    }
+    for (const auto *path : {"user://a game old/Game.EXE", "user://a game /../Game.EXE", "/other/Game.XP3"}) {
+        CAPTURE(path);
+        CHECK(ValidateGameLaunchFile(fixture.files, fixture.request.path, path).reason ==
+              LaunchReason::EntryOutsideGame);
+    }
+    CHECK(ValidateGameLaunchFile(fixture.files, fixture.request.path, "user://a game /notes.txt").reason ==
+          LaunchReason::UnsupportedEntry);
+    CHECK(ValidateGameLaunchFile(fixture.files, fixture.request.path, "user://a game /gone.XP3").reason ==
+          LaunchReason::EntryMissing);
+}
+
 TEST_CASE("Shared launch routing preserves hand-picked files and nested runtime selection") {
     RouteFixture fixture;
     fixture.files.files = {"user://a game /nested/ My Game.XP3"};

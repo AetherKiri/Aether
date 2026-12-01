@@ -57,6 +57,7 @@ std::string UnityDirectory(const Files &files, const std::string &root, const st
 std::string TyranoEntry(const Files &files, const std::string &root);
 std::string RenpyDirectory(const Files &files, const std::string &root);
 std::string GodotPackEntry(const Files &files, const std::string &root, const std::string &preferred_file);
+std::vector<std::string> HcbEntries(const Files &files, const std::string &root);
 std::string HcbEntry(const Files &files, const std::string &root);
 
 void ApplyProviderProbes(Result &result, const std::string &root,

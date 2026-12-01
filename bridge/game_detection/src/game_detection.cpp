@@ -306,16 +306,7 @@ bool IsHcb(File &file) {
 }
 
 std::string HcbLaunchFile(const Files &files, const std::string &root, const std::string &requested) {
-    Names entries;
-    for (const auto &entry : files.List(root, true)) {
-        if (!entry.directory && files.Lower(Extension(entry.name)) == "hcb") {
-            auto file = files.Open(Join(root, entry.name));
-            if (file && IsHcb(*file)) {
-                entries.push_back(entry.name);
-            }
-        }
-    }
-    std::sort(entries.begin(), entries.end());
+    const auto entries = HcbEntries(files, root);
     if (files.FileExists(requested) && Has(entries, FileName(requested))) {
         return std::string(FileName(requested));
     }
@@ -567,6 +558,20 @@ std::string RenpyDirectory(const Files &files, const std::string &root) {
         }
     }
     return {};
+}
+
+std::vector<std::string> HcbEntries(const Files &files, const std::string &root) {
+    Names entries;
+    for (const auto &entry : files.List(root, true)) {
+        if (!entry.directory && files.Lower(Extension(entry.name)) == "hcb") {
+            auto file = files.Open(Join(root, entry.name));
+            if (file && IsHcb(*file)) {
+                entries.push_back(entry.name);
+            }
+        }
+    }
+    std::sort(entries.begin(), entries.end());
+    return entries;
 }
 
 std::string HcbEntry(const Files &files, const std::string &root) {

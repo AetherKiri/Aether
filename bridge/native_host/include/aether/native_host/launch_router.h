@@ -78,6 +78,20 @@ struct GameImportInfo {
     LaunchRoute route;
 };
 
+struct LaunchFileOptions {
+    bool can_select = false;
+    std::vector<std::string> suggestions;
+};
+
+struct LaunchFileSelection {
+    LaunchReason reason = LaunchReason::None;
+    std::string relative;
+};
+
+LaunchFileOptions GameLaunchFileOptions(const LaunchEnvironment &environment, const std::string &root);
+LaunchFileSelection ValidateGameLaunchFile(const game_detection::Files &files, const std::string &root,
+                                           const std::string &selected_path);
+
 std::vector<std::string> RegisteredLaunchProviders();
 LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequest &request);
 // An existing game directory or supported entry can be imported regardless

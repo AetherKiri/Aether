@@ -4,6 +4,7 @@
 #include "engine_runtime_provider.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <utility>
 
 namespace aether::native_host {
@@ -203,6 +204,35 @@ LaunchRoute DedicatedRoute(const LaunchEnvironment &environment, LaunchRoute rou
     return route;
 }
 } // namespace
+
+LaunchFileOptions GameLaunchFileOptions(const LaunchEnvironment &environment, const std::string &root) {
+    if (!environment.files.DirectoryExists(root)) return {};
+    const auto runtime = Inspect(environment, root).engine;
+    if (runtime == "onscripter" || runtime == "n2system" || runtime == "xsystem4" ||
+        runtime == "xsystem35" || runtime == "system3") {
+        return {};
+    }
+    if (runtime == "rfvp") return {true, detection::HcbEntries(environment.files, root)};
+    return {true, {}};
+}
+
+LaunchFileSelection ValidateGameLaunchFile(const detection::Files &files, const std::string &root,
+                                           const std::string &selected_path) {
+    const auto normalize = [](const std::string &path) {
+        return std::filesystem::u8path(Slashes(path)).lexically_normal().generic_u8string();
+    };
+    const auto selected = normalize(selected_path);
+    if (!SupportedFile(files, selected)) return {LaunchReason::UnsupportedEntry, {}};
+
+    const auto prefix = Join(normalize(root), "");
+    if (Trim(root).empty() || selected.compare(0, prefix.size(), prefix) != 0) {
+        return {LaunchReason::EntryOutsideGame, {}};
+    }
+    const auto relative = RelativeEntry(files, selected.substr(prefix.size()));
+    if (relative.empty()) return {LaunchReason::EntryOutsideGame, {}};
+    if (!files.FileExists(Join(root, relative))) return {LaunchReason::EntryMissing, relative};
+    return {LaunchReason::None, relative};
+}
 
 std::vector<std::string> RegisteredLaunchProviders() {
     std::vector<std::string> ids;

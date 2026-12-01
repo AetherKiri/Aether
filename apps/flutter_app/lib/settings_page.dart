@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:flutter/material.dart';
 
 import 'astryx.dart';
@@ -247,7 +248,7 @@ class _SettingsPageState extends State<SettingsPage> {
         value.dark ? 'Dark' : 'Light',
         astryxChoice(
           context,
-          iconPrefix: 'theme',
+          keyPrefix: 'theme',
           value: value.dark ? 'dark' : 'light',
           height: 36,
           options: const [('light', Text('Light')), ('dark', Text('Dark'))],
@@ -266,38 +267,21 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         action: Semantics(
           label: _t('Background effects', '背景特效'),
-          toggled: value.backgroundEffects,
-          child: AstryxButton(
-            key: const Key('background-effects'),
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            onPressed: () => widget.changed((
-              dark: value.dark,
-              backgroundEffects: !value.backgroundEffects,
-              language: value.language,
-            )),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 125),
-              width: 44,
-              height: 26,
-              padding: const EdgeInsets.all(3),
-              alignment: value.backgroundEffects
-                  ? Alignment.centerRight
-                  : Alignment.centerLeft,
-              decoration: BoxDecoration(
-                color: value.backgroundEffects
-                    ? palette.accent
-                    : palette.inputBorder,
-                borderRadius: BorderRadius.circular(13),
-              ),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: value.backgroundEffects
-                      ? palette.onAccent
-                      : palette.surface,
-                  shape: BoxShape.circle,
-                ),
-                child: const SizedBox.square(dimension: 20),
-              ),
+          child: SizedBox(
+            height: 44,
+            child: CupertinoSwitch(
+              key: const Key('background-effects'),
+              value: value.backgroundEffects,
+              activeTrackColor: palette.accent,
+              inactiveTrackColor: palette.inputBorder,
+              thumbColor: palette.onAccent,
+              inactiveThumbColor: palette.surface,
+              focusColor: palette.focus,
+              onChanged: (enabled) => widget.changed((
+                dark: value.dark,
+                backgroundEffects: enabled,
+                language: value.language,
+              )),
             ),
           ),
         ),

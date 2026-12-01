@@ -117,7 +117,7 @@ class _LibraryPageState extends State<LibraryPage> {
 
   Widget _displayChoice(bool compact) => astryxChoice(
     context,
-    iconPrefix: 'library-view',
+    keyPrefix: 'library-view',
     value: widget.cards ? 'cards' : 'list',
     options: [
       for (final (id, label) in [
@@ -126,13 +126,20 @@ class _LibraryPageState extends State<LibraryPage> {
       ])
         (
           id,
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AstryxIcon(id, size: 18),
-              if (!compact) ...[const SizedBox(width: 8), Text(label)],
-            ],
-          ),
+          compact
+              ? Tooltip(
+                  message: label,
+                  triggerMode: TooltipTriggerMode.manual,
+                  child: AstryxIcon(id, size: 18),
+                )
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AstryxIcon(id, size: 18),
+                    const SizedBox(width: 8),
+                    Text(label),
+                  ],
+                ),
         ),
     ],
     onChanged: (id) => widget.changeDisplay(id == 'cards'),
@@ -233,15 +240,34 @@ class _LibraryPageState extends State<LibraryPage> {
                                 (false, tr(context, 'All games', '全部游戏')),
                                 (true, tr(context, 'Recently played', '最近游玩')),
                               ])
-                                AstryxButton(
-                                  height: 36,
+                                ChoiceChip(
+                                  label: Text(label),
+                                  labelStyle: TextStyle(
+                                    color: palette.ink,
+                                    fontFamily: 'Figtree',
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                   selected: recent == _recent,
-                                  background: recent == _recent
-                                      ? palette.subtle
-                                      : Colors.transparent,
-                                  onPressed: () =>
+                                  selectedColor: palette.subtle,
+                                  backgroundColor: Colors.transparent,
+                                  surfaceTintColor: Colors.transparent,
+                                  showCheckmark: false,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  side: BorderSide.none,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 2,
+                                  ),
+                                  labelPadding: const EdgeInsets.symmetric(
+                                    vertical: 2,
+                                  ),
+                                  materialTapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  onSelected: (_) =>
                                       setState(() => _recent = recent),
-                                  child: Text(label),
                                 ),
                             ],
                           ),

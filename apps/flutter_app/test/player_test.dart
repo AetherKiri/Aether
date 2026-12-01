@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:aether_player/main.dart';
 import 'package:aether_player/shell_model.dart';
+import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -56,6 +57,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('ONS fixture'), findsOneWidget);
     expect(calls.where((call) => call.method == 'open'), isEmpty);
+
+    await tester.tap(find.byKey(const Key('library-view-list')));
+    await tester.pumpAndSettle();
+    expect((await ShellData.load()).cards, false);
+    await tester.tap(find.byKey(const Key('library-view-cards')));
+    await tester.pumpAndSettle();
+    expect((await ShellData.load()).cards, true);
 
     await tester.enterText(find.byKey(const Key('search-games')), 'missing');
     await tester.pumpAndSettle();
@@ -216,10 +224,17 @@ void main() {
       await tester.tap(settings);
       await tester.pumpAndSettle();
       expect(find.text('Appearance'), findsNothing);
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        3,
+      );
       await tester.tap(find.byKey(const Key('settings-appearance')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('background-effects')));
+      final background = find.byKey(const Key('background-effects'));
+      expect(tester.widget<CupertinoSwitch>(background).value, isTrue);
+      await tester.tap(background);
       await tester.pumpAndSettle();
+      expect(tester.widget<CupertinoSwitch>(background).value, isFalse);
       await tester.tap(find.byKey(const Key('settings-back')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('save-settings')), findsOneWidget);

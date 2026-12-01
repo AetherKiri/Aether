@@ -403,31 +403,36 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     ),
   );
 
-  Widget _bottomNav(BuildContext context) => ColoredBox(
-    color: AstryxPalette.of(context).surface,
-    child: Column(
+  Widget _bottomNav(BuildContext context) {
+    final palette = AstryxPalette.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
         const Divider(),
         Padding(
           padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-          child: Row(
-            children: [
+          child: NavigationBar(
+            height: 44,
+            animationDuration: const Duration(milliseconds: 125),
+            backgroundColor: palette.surface,
+            elevation: 0,
+            indicatorColor: Colors.transparent,
+            labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
+            selectedIndex: _page.index,
+            onDestinationSelected: (index) =>
+                unawaited(_navigate(context, ShellPage.values[index])),
+            destinations: [
               for (final page in ShellPage.values)
-                Expanded(
-                  child: AstryxButton(
-                    key: Key('nav-${page.name}'),
-                    label: page.title(context),
-                    selected: page == _page,
-                    onPressed: () => unawaited(_navigate(context, page)),
-                    child: AstryxIcon(
-                      '${page.icon}${page == _page ? '_selected' : ''}',
-                    ),
-                  ),
+                NavigationDestination(
+                  key: Key('nav-${page.name}'),
+                  label: page.title(context),
+                  icon: AstryxIcon(page.icon),
+                  selectedIcon: AstryxIcon('${page.icon}_selected'),
                 ),
             ],
           ),
         ),
       ],
-    ),
-  );
+    );
+  }
 }

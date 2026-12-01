@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
@@ -152,28 +153,37 @@ Widget astryxChoice(
   required String value,
   required ValueChanged<String> onChanged,
   double height = 44,
-  String? iconPrefix,
+  required String keyPrefix,
 }) {
   final palette = AstryxPalette.of(context);
-  return DecoratedBox(
-    decoration: BoxDecoration(
-      color: palette.subtle,
-      borderRadius: BorderRadius.circular(10),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final (id, child) in options)
-          AstryxButton(
-            key: Key('${iconPrefix ?? 'choice'}-$id'),
-            height: height,
-            selected: value == id,
-            background: value == id ? palette.surface : Colors.transparent,
-            onPressed: () => onChanged(id),
-            child: child,
+  return CupertinoSlidingSegmentedControl<String>(
+    groupValue: value,
+    proportionalWidth: true,
+    backgroundColor: palette.subtle,
+    thumbColor: palette.surface,
+    padding: const EdgeInsets.all(2),
+    onValueChanged: (choice) {
+      if (choice != null) onChanged(choice);
+    },
+    children: {
+      for (final (id, child) in options)
+        id: SizedBox(
+          key: Key('$keyPrefix-$id'),
+          height: height - 4,
+          child: Center(
+            widthFactor: 1,
+            child: DefaultTextStyle.merge(
+              style: TextStyle(
+                color: palette.ink,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                fontFamily: 'Figtree',
+              ),
+              child: child,
+            ),
           ),
-      ],
-    ),
+        ),
+    },
   );
 }
 

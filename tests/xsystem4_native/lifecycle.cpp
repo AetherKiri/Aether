@@ -8,6 +8,7 @@ extern "C" {
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -47,7 +48,7 @@ static void Instruction(Bytes &bytes, enum opcode op, int32_t argument) {
 }
 
 static void Fixture(const fs::path &game, int exit_code, bool returns,
-                    bool fatal) {
+                    bool fatal, int dialog_answer = -1) {
     Bytes code;
     Instruction(code, FUNC, 0);
     // Both startup calls must work without a standalone Android SDLActivity.
@@ -55,6 +56,16 @@ static void Fixture(const fs::path &game, int exit_code, bool returns,
     Instruction(code, PUSH, 1);
     Instruction(code, CALLHLL, 0); // SystemService.ShowWaitMessage(true)
     Int(code, 0);
+    if(dialog_answer >= 0) {
+        Instruction(code, S_PUSH, 0);
+        Instruction(code, CALLSYS, SYS_MSGBOX_OK_CANCEL);
+        Instruction(code, PUSH, dialog_answer);
+        code.push_back(EQUALE);
+        code.push_back(0);
+        // Skip the invalid syscall only when the script receives the exact response.
+        Instruction(code, IFNZ, static_cast<int32_t>(code.size() + 12));
+        Instruction(code, CALLSYS, 0xffff);
+    }
     Instruction(code, PUSH, exit_code);
     if(fatal)
         Instruction(code, CALLSYS, 0xffff); // A genuine VM error.
@@ -83,10 +94,13 @@ static void Fixture(const fs::path &game, int exit_code, bool returns,
     Text(bytes, "MAIN");
     Int(bytes, 0);
     for(const char *tag :
-        { "GLOB", "GSET", "STRT", "MSG0", "SWI0", "STR0", "FNAM" }) {
+        { "GLOB", "GSET", "STRT", "MSG0", "SWI0", "FNAM" }) {
         Text(bytes, tag);
         Int(bytes, 0);
     }
+    Text(bytes, "STR0");
+    Int(bytes, 1);
+    Name(bytes, "Exit? &+%");
     Text(bytes, "HLL0");
     Int(bytes, 1);
     Name(bytes, "SystemService");
@@ -127,6 +141,12 @@ int main() {
         engine_runtime_host_v1_t host{};
         host.struct_size = sizeof(host);
         host.api_version = ENGINE_RUNTIME_PROVIDER_API_VERSION;
+        std::vector<std::string> dialogs;
+        host.user_data = &dialogs;
+        host.platform_request = [](void *data, const char *operation, const char *argument) {
+            if(std::string(operation) == "dialog")
+                static_cast<std::vector<std::string> *>(data)->emplace_back(argument);
+        };
         Require(provider->create(nullptr, &host, &desc, &runtime) ==
                     ENGINE_RESULT_OK,
                 "Runtime creation failed");
@@ -157,6 +177,31 @@ int main() {
             check(code, false,
                   true); // Error after a clean exit must stay fatal.
             check(code, true, false); // Returning from main is also completion.
+        }
+        // A script can prompt before its first frame. The host must keep polling,
+        // deliver the prompt once, and remain able to quit while it is visible.
+        for(int answer : {0, 1, -1}) {
+            dialogs.clear();
+            Fixture(game, 0, false, false, answer < 0 ? 0 : answer);
+            Require(provider->open_game(runtime, game.string().c_str(), nullptr) == ENGINE_RESULT_OK,
+                    "Opening a game with an initial dialog blocked");
+            Require(provider->tick(runtime, 16) == ENGINE_RESULT_OK &&
+                    provider->tick(runtime, 16) == ENGINE_RESULT_OK &&
+                    dialogs.size() == 1 &&
+                    dialogs.front() == "title=xsystem4&message=Exit%3F%20%26%2B%25&yes_no=1",
+                    "Initial dialog missing, duplicated, or incorrectly encoded");
+            if(answer < 0)
+                break;
+            Require(provider->submit_platform_response(runtime, "dialog", "result=invalid") ==
+                        ENGINE_RESULT_INVALID_ARGUMENT, "Invalid dialog response accepted");
+            const std::string result = "result=" + std::to_string(answer) + "&text=";
+            Require(provider->submit_platform_response(runtime, "dialog", result.c_str()) ==
+                        ENGINE_RESULT_OK, "Dialog response failed");
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            while(provider->tick(runtime, 1) == ENGINE_RESULT_OK && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            Require(std::string(provider->get_last_error(runtime)) == "System 4 runtime requested termination",
+                    "The guest received the wrong dialog response");
         }
         provider->destroy(runtime);
         runtime = nullptr;

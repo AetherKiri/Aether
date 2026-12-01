@@ -23,6 +23,7 @@ void xsystem4_audio_pause(bool paused);
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <uchardet/uchardet.h>
 
@@ -34,6 +35,21 @@ namespace aetherkiri::xsystem4 {
             for(char &c : value)
                 if(c >= 'A' && c <= 'Z')
                     c += 'a' - 'A';
+            return value;
+        }
+        std::string FormValue(const char *text) {
+            static constexpr char hex[] = "0123456789ABCDEF";
+            std::string value;
+            for(const unsigned char c : std::string_view(text ? text : "")) {
+                if((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                   (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~') {
+                    value.push_back(static_cast<char>(c));
+                } else {
+                    value.push_back('%');
+                    value.push_back(hex[c >> 4]);
+                    value.push_back(hex[c & 15]);
+                }
+            }
             return value;
         }
         bool LooksLikeGame(const char *path) {
@@ -188,6 +204,9 @@ namespace aetherkiri::xsystem4 {
             std::atomic<bool> text_input{ false };
             std::atomic<uint32_t> fps{ 60 };
             bool ended = false, ready = false, requested_exit = false;
+            std::string dialog_request;
+            bool awaiting_dialog = false;
+            int dialog_result = 0;
             std::shared_ptr<Frame> frame, snapshot;
             std::atomic<uint64_t> serial{ 0 };
             uint64_t delivered = 0;
@@ -212,8 +231,11 @@ namespace aetherkiri::xsystem4 {
                 condition.notify_all();
             }
             void stop() {
-                stopping = true;
-                paused = false;
+                {
+                    std::lock_guard<std::mutex> guard(mutex);
+                    stopping = true;
+                    paused = false;
+                }
                 condition.notify_all();
                 if(worker.joinable())
                     worker.join();
@@ -343,6 +365,18 @@ namespace aetherkiri::xsystem4 {
                 hooks.text_input = [](void *p, int active) {
                     static_cast<Runtime *>(p)->text_input = active != 0;
                 };
+                hooks.message_box = [](void *p, const char *title, const char *message, int yes_no) {
+                    auto &self = *static_cast<Runtime *>(p);
+                    std::unique_lock<std::mutex> lock(self.mutex);
+                    if(!self.host.platform_request || self.stopping)
+                        return 0;
+                    self.dialog_request = "title=" + FormValue(title) + "&message=" +
+                        FormValue(message) + "&yes_no=" + (yes_no ? "1" : "0");
+                    self.awaiting_dialog = true;
+                    self.condition.notify_all();
+                    self.condition.wait(lock, [&] { return !self.awaiting_dialog || self.stopping; });
+                    return self.stopping ? 0 : self.dialog_result;
+                };
                 hooks.shader = [](void *, const char *path) -> const char * {
                     for(const auto &shader : xsystem4_shaders)
                         if(!std::strcmp(shader.path, path))
@@ -457,6 +491,8 @@ namespace aetherkiri::xsystem4 {
                 {
                     std::lock_guard<std::mutex> guard(self->mutex);
                     self->error.clear();
+                    self->dialog_request.clear();
+                    self->awaiting_dialog = false;
                     self->ready = self->ended = self->requested_exit = false;
                     self->frame.reset();
                     self->snapshot.reset();
@@ -488,8 +524,8 @@ namespace aetherkiri::xsystem4 {
                     std::unique_lock<std::mutex> guard(self->mutex);
                     self->condition.wait_for(
                         guard, std::chrono::seconds(45),
-                        [&] { return self->ready || self->ended; });
-                    succeeded = self->ready && self->error.empty();
+                        [&] { return self->ready || self->awaiting_dialog || self->ended; });
+                    succeeded = (self->ready || self->awaiting_dialog) && self->error.empty();
                 }
                 if(!succeeded) {
                     {
@@ -515,11 +551,37 @@ namespace aetherkiri::xsystem4 {
             if(!p)
                 return ENGINE_RESULT_INVALID_ARGUMENT;
             auto &self = *static_cast<Runtime *>(p);
+            std::string request;
+            {
+                std::lock_guard<std::mutex> guard(self.mutex);
+                if(self.ended && self.error.empty())
+                    self.error = "System 4 runtime requested termination";
+                if(!self.error.empty())
+                    return ENGINE_RESULT_IO_ERROR;
+                request.swap(self.dialog_request);
+            }
+            // Host callbacks run on the polling thread, including for a dialog before the first frame.
+            if(!request.empty())
+                self.host.platform_request(self.host.user_data, "dialog", request.c_str());
+            return ENGINE_RESULT_OK;
+        }
+        engine_result_t DialogResponse(void *p, const char *operation, const char *argument) {
+            if(!p || !operation || !argument)
+                return ENGINE_RESULT_INVALID_ARGUMENT;
+            if(std::strcmp(operation, "dialog") != 0)
+                return ENGINE_RESULT_NOT_SUPPORTED;
+            const std::string_view response(argument);
+            const auto result = response.substr(0, response.find('&'));
+            if(result != "result=1" && result != "result=0")
+                return ENGINE_RESULT_INVALID_ARGUMENT;
+            auto &self = *static_cast<Runtime *>(p);
             std::lock_guard<std::mutex> guard(self.mutex);
-            if(self.ended && self.error.empty())
-                self.error = "System 4 runtime requested termination";
-            return self.error.empty() ? ENGINE_RESULT_OK
-                                      : ENGINE_RESULT_IO_ERROR;
+            if(!self.awaiting_dialog || self.stopping)
+                return ENGINE_RESULT_INVALID_STATE;
+            self.dialog_result = result == "result=1";
+            self.awaiting_dialog = false;
+            self.condition.notify_all();
+            return ENGINE_RESULT_OK;
         }
         engine_result_t Pause(void *p) {
             if(!p)
@@ -859,6 +921,7 @@ extern "C" engine_result_t aetherkiri_xsystem4_register_runtime_provider() {
         provider.pause = Pause;
         provider.resume = Resume;
         provider.set_option = Option;
+        provider.submit_platform_response = DialogResponse;
         provider.set_surface_size = Surface;
         provider.get_frame_desc = Describe;
         provider.read_frame_rgba = Read;

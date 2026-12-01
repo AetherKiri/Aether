@@ -1,0 +1,118 @@
+name: Flutter Host
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/flutter-host.yml'
+      - '.github/scripts/bootstrap-ci-vcpkg.py'
+      - 'apps/flutter_app/**'
+      - 'apps/godot_app/assets/fonts/Figtree-*.ttf'
+      - 'apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf'
+      - 'abi/**'
+      - 'bridge/game_detection/**'
+      - 'bridge/game_hooks/**'
+      - 'bridge/native_host/**'
+      - 'bridge/onscripter_runtime/**'
+      - 'bridge/system3_runtime/**'
+      - 'packages/AetherONScripterYuri'
+      - 'packages/AetherSystem3'
+      - 'tests/fixtures/onscripter_smoke/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - '.gitmodules'
+      - 'vcpkg-configuration.json'
+      - 'vcpkg.json'
+      - 'vcpkg/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/flutter-host.yml'
+      - '.github/scripts/bootstrap-ci-vcpkg.py'
+      - 'apps/flutter_app/**'
+      - 'apps/godot_app/assets/fonts/Figtree-*.ttf'
+      - 'apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf'
+      - 'abi/**'
+      - 'bridge/game_detection/**'
+      - 'bridge/game_hooks/**'
+      - 'bridge/native_host/**'
+      - 'bridge/onscripter_runtime/**'
+      - 'bridge/system3_runtime/**'
+      - 'packages/AetherONScripterYuri'
+      - 'packages/AetherSystem3'
+      - 'tests/fixtures/onscripter_smoke/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - '.gitmodules'
+      - 'vcpkg-configuration.json'
+      - 'vcpkg.json'
+      - 'vcpkg/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flutter-host-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: Build and test Flutter Host (macOS arm64)
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      FLUTTER_BIN: ${{ github.workspace }}/.devtools/flutter-sdk/bin/flutter
+      VCPKG_ROOT: ${{ github.workspace }}/.devtools/vcpkg
+      VCPKG_INSTALLED_DIR: ${{ github.workspace }}/out/flutter-dependencies
+      VCPKG_MAX_CONCURRENCY: '3'
+      SDL_AUDIODRIVER: dummy
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check out Flutter 3.41.6
+        uses: actions/checkout@v7
+        with:
+          repository: flutter/flutter
+          ref: refs/tags/3.41.6
+          path: .devtools/flutter-sdk
+          persist-credentials: false
+
+      - name: Prepare Flutter and native dependencies
+        run: |
+          test "$(uname -m)" = arm64
+          for formula in cmake ninja pkgconf cocoapods; do
+            if ! brew list --versions "$formula" >/dev/null; then
+              brew install "$formula"
+            fi
+          done
+          git submodule update --init --depth 1 packages/AetherONScripterYuri
+          git submodule update --init --recursive --depth 1 packages/AetherSystem3
+          "$FLUTTER_BIN" --version
+          "$FLUTTER_BIN" precache --macos
+          python3 .github/scripts/bootstrap-ci-vcpkg.py "$VCPKG_ROOT"
+          "$VCPKG_ROOT/vcpkg" install --classic --triplet arm64-osx \
+            --x-install-root="$VCPKG_INSTALLED_DIR" \
+            --overlay-ports="$PWD/vcpkg/ports" --overlay-triplets="$PWD/vcpkg/triplets" \
+            boost-locale bzip2 libjpeg-turbo lua nlohmann-json openssl spdlog zlib zstd sdl2 \
+            'sdl2-image[libjpeg-turbo,libwebp]' 'sdl2-mixer[mpg123]' 'sdl2-ttf[harfbuzz]'
+
+      - name: Analyze Flutter and run widget tests
+        working-directory: apps/flutter_app
+        run: |
+          "$FLUTTER_BIN" pub get --enforce-lockfile
+          "$FLUTTER_BIN" analyze --no-pub
+          "$FLUTTER_BIN" test --no-pub
+
+      - name: Package the Flutter preview
+        run: |
+          JOBS=3 apps/flutter_app/build_macos.sh --no-pub
+          test -x 'apps/flutter_app/build/macos/Build/Products/Debug/Aether Flutter Preview.app/Contents/MacOS/Aether Flutter Preview'
+
+      - name: Exercise the real Flutter texture and native sessions
+        working-directory: apps/flutter_app
+        run: |
+          "$FLUTTER_BIN" -d macos test --no-pub \
+            "--dart-define=AETHER_ONS_SMOKE_SCRIPT=$(base64 < ../../tests/fixtures/onscripter_smoke/0.txt | tr -d '\n')" \
+            integration_test/playback_test.dart

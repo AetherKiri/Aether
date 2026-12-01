@@ -8,7 +8,17 @@ if(NOT BUILD_NATIVE_HOST AND NOT AETHERKIRI_NATIVE_HOST_FOR_GODOT AND NOT TARGET
     return()
 endif()
 
-add_library(aether_native_host STATIC src/runtime_session.cpp)
+option(BUILD_NATIVE_HOST_SHARED "Build the standalone native host as a shared library" OFF)
+if(BUILD_NATIVE_HOST_SHARED)
+    add_library(aether_native_host SHARED src/runtime_session.cpp)
+    if(APPLE)
+        set_target_properties(aether_native_host PROPERTIES
+            BUILD_WITH_INSTALL_RPATH YES
+            INSTALL_RPATH "@loader_path")
+    endif()
+else()
+    add_library(aether_native_host STATIC src/runtime_session.cpp)
+endif()
 target_compile_features(aether_native_host PUBLIC cxx_std_17)
 target_include_directories(aether_native_host PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(aether_native_host PUBLIC engine_api aether_launch_router)

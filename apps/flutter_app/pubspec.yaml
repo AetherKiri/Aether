@@ -1,0 +1,30 @@
+name: aether_player
+description: "A Flutter playback preview for the Aether native host."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.11.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  flutter_localizations:
+    sdk: flutter
+
+dev_dependencies:
+  integration_test:
+    sdk: flutter
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  fonts:
+    - family: Figtree
+      fonts:
+        - asset: ../godot_app/assets/fonts/Figtree-Regular.ttf
+        - asset: ../godot_app/assets/fonts/Figtree-Semibold.ttf
+          weight: 600

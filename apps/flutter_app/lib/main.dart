@@ -294,16 +294,17 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
 
   Widget _shell(BuildContext context, Appearance appearance) {
     final palette = AstryxPalette.of(context);
+    final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
     final shell = Scaffold(
       backgroundColor: palette.surface,
       body: SafeArea(
+        bottom: false,
         child: LayoutBuilder(
           builder: (context, constraints) {
             final phone = constraints.maxWidth < 700;
             final tabImages = _tabImages;
             final glass = phone && tabImages != null;
-            final showGlass =
-                glass && MediaQuery.viewInsetsOf(context).bottom == 0;
+            final showGlass = glass && !keyboardVisible;
             final bottomInset = showGlass ? IosTabBar.height : 0.0;
             final pane = ClipRRect(
               borderRadius: BorderRadius.circular(phone ? 0 : 28),
@@ -374,22 +375,29 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                 ],
               );
             }
-            return phone
-                ? Column(
-                    children: [
-                      Expanded(child: pane),
-                      _bottomNav(context),
-                    ],
-                  )
-                : ColoredBox(
-                    color: palette.canvas,
-                    child: Row(
+            // UIKit accounts for the bottom safe area when the glass bar is
+            // hosted at the window edge. The Flutter layout uses SafeArea.
+            return SafeArea(
+              top: false,
+              left: false,
+              right: false,
+              child: phone
+                  ? Column(
                       children: [
-                        _rail(context, palette),
                         Expanded(child: pane),
+                        _bottomNav(context),
                       ],
+                    )
+                  : ColoredBox(
+                      color: palette.canvas,
+                      child: Row(
+                        children: [
+                          _rail(context, palette),
+                          Expanded(child: pane),
+                        ],
+                      ),
                     ),
-                  );
+            );
           },
         ),
       ),

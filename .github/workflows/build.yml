@@ -163,7 +163,7 @@ jobs:
           git submodule update --init --depth 1 packages/AetherSiglus
           git submodule update --init --depth 1 packages/AetherMinori
           git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS
-          git submodule update --init --depth 1 packages/AetherEntisGLS
+          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN
           git submodule update --init --depth 1 packages/AetherKrkr
           git submodule update --init --depth 1 packages/AetherMAGES
           git submodule update --init --recursive --depth 1 packages/AetherN2System
@@ -446,9 +446,11 @@ jobs:
           release_apk=out/godot/android/release/Aether-release.apk
           test -f "$release_apk"
           test -f out/godot/android/debug/Aether-debug.apk
-          grep -Fq -- '-DAETHERKIRI_WITH_ONS_NATIVE_HOST=1' \
-            out/android/arm64-v8a/release/compile_commands.json
+          compile_commands=out/android/arm64-v8a/release/compile_commands.json
+          grep -Fq -- '-DAETHERKIRI_WITH_NATIVE_HOST=1' "$compile_commands"
+          grep -Fq -- '-DAETHER_NATIVE_HOST_WITH_ONSCRIPTER' "$compile_commands"
           unzip -p "$release_apk" lib/arm64-v8a/libaether_kiri_godot.so > /dev/null
+          unzip -p "$release_apk" lib/arm64-v8a/libsystemnnn.so > /dev/null
 
       - name: Upload Release APK
         if: success()
@@ -578,7 +580,7 @@ jobs:
           git submodule update --init --depth 1 packages/AetherSiglus
           git submodule update --init --depth 1 packages/AetherMinori
           git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS
-          git submodule update --init --depth 1 packages/AetherEntisGLS
+          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN
           git submodule update --init --depth 1 packages/AetherKrkr
           git submodule update --init --depth 1 packages/AetherMAGES
           git submodule update --init --recursive --depth 1 packages/AetherN2System
@@ -970,8 +972,8 @@ jobs:
           git submodule update --init --recursive --depth 1 packages/psdfile
           git submodule update --init --depth 1 packages/AetherSiglus
           git submodule update --init --depth 1 packages/AetherMinori
-          git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS
-          git submodule update --init --depth 1 packages/AetherEntisGLS
+          git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS packages/ReMajiro
+          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN
           git submodule update --init --depth 1 packages/AetherKrkr
           git submodule update --init --depth 1 packages/AetherMAGES
           git submodule update --init --recursive --depth 1 packages/AetherN2System
@@ -1153,6 +1155,8 @@ jobs:
         run: |
           set -euo pipefail
           "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/playback_backend_test.gd
+          "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/xsystem_tools_test.gd
+          "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/xsystem_mod_bridge_test.gd
           for backend in "Native Session" "Godot"; do
             AETHERKIRI_RENDER_BACKEND="$backend" "$GODOT_BIN" --headless \
               --path apps/godot_app \
@@ -1195,6 +1199,10 @@ jobs:
             --script res://tests/virtual_button_editor_test.gd
           "$GODOT_BIN" --headless --path apps/godot_app \
             --script res://tests/astryx_navigation_test.gd
+          "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/archive_import_test.gd
+          "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/astryx_archive_dialog_test.gd
           "$GODOT_BIN" --headless --path apps/godot_app \
             --script res://tests/library_startup_test.gd
 
@@ -1446,7 +1454,7 @@ jobs:
           git submodule update --init --depth 1 packages/AetherSiglus
           git submodule update --init --depth 1 packages/AetherMinori
           git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS
-          git submodule update --init --depth 1 packages/AetherEntisGLS
+          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN
           git submodule update --init --depth 1 packages/AetherKrkr
           git submodule update --init --depth 1 packages/AetherMAGES
           git submodule update --init --recursive --depth 1 packages/AetherN2System
@@ -1647,6 +1655,8 @@ jobs:
         run: |
           set -euo pipefail
           "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/playback_backend_test.gd
+          "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/xsystem_tools_test.gd
+          "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/xsystem_mod_bridge_test.gd
           for backend in "Native Session" "Godot"; do
             AETHERKIRI_RENDER_BACKEND="$backend" timeout 120 "$GODOT_BIN" --headless \
               --path apps/godot_app --script res://scripts/smoke_test.gd

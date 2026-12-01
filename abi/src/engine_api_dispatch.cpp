@@ -964,6 +964,8 @@ engine_result_t engine_poll_platform_request(
       handle->platform_requests.front();
   if (request.operation.size() + 1u > operation_buffer_size ||
       request.argument.size() + 1u > argument_buffer_size) {
+    const auto length = std::max(request.operation.size(), request.argument.size());
+    if (length < UINT32_MAX) *out_available = static_cast<uint32_t>(length + 1);
     return ThreadError(ENGINE_RESULT_INVALID_ARGUMENT,
                        "platform request output buffer is too small");
   }

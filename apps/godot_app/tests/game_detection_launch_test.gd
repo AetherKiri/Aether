@@ -248,6 +248,7 @@ func _game_record(app, path: String) -> Dictionary:
 func _expect_unplayed(app, path: String, context: String) -> void:
     _expect(app.active_game_path.is_empty() and app.active_game_started_msec == 0,
         context + " leaves no active play session")
+    _expect(app.pending_library_play_path.is_empty(), context + " clears the pending library path")
     app.play_clock_msec += 31000
     app._process_active_game_session(31.0)
     var record := _game_record(app, path)

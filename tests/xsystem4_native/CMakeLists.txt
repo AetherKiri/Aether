@@ -7,6 +7,7 @@ add_subdirectory("${AETHER_ROOT}/bridge/xsystem4_runtime" "${CMAKE_CURRENT_BINAR
 find_package(SDL2_image CONFIG REQUIRED)
 add_executable(aether_xsystem4_native_probe probe.cpp)
 target_compile_features(aether_xsystem4_native_probe PRIVATE cxx_std_17)
+target_compile_definitions(aether_xsystem4_native_probe PRIVATE SDL_MAIN_HANDLED)
 target_include_directories(aether_xsystem4_native_probe PRIVATE
     "${AETHER_ROOT}/abi/include" "${AETHER_ROOT}/packages/AetherSystem4/include")
 target_link_libraries(aether_xsystem4_native_probe PRIVATE aether_xsystem4_runtime
@@ -52,6 +53,16 @@ target_include_directories(aether_xsystem4_lifecycle_contract PRIVATE
 target_link_libraries(aether_xsystem4_lifecycle_contract PRIVATE aether_xsystem4_runtime)
 add_test(NAME xsystem4-lifecycle-contract COMMAND aether_xsystem4_lifecycle_contract)
 set_tests_properties(xsystem4-lifecycle-contract PROPERTIES TIMEOUT 30)
+if(ANDROID OR APPLE)
+    string(TOLOWER "${CMAKE_SYSTEM_NAME}" audio_platform)
+    set(audio_contract aether_xsystem4_${audio_platform}_audio_contract)
+    add_executable(${audio_contract} audio_output.c)
+    target_compile_definitions(${audio_contract} PRIVATE XSYSTEM4_EMBEDDED SDL_MAIN_HANDLED)
+    target_include_directories(${audio_contract} PRIVATE "${AETHER_ROOT}/packages/AetherSystem4/include")
+    target_link_libraries(${audio_contract} PRIVATE aether_xsystem4_runtime
+        $<IF:$<TARGET_EXISTS:SDL2::SDL2>,SDL2::SDL2,SDL2::SDL2-static>)
+    add_test(NAME xsystem4-${audio_platform}-audio-contract COMMAND ${audio_contract})
+endif()
 add_executable(aether_xsystem4_rance_quest_contract rance_quest.cpp)
 target_compile_features(aether_xsystem4_rance_quest_contract PRIVATE cxx_std_17)
 target_include_directories(aether_xsystem4_rance_quest_contract PRIVATE

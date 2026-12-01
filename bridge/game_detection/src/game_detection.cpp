@@ -333,6 +333,15 @@ bool IsN2Profile(const Json &profile) {
            selected.value("designResolution", Json{}).is_string();
 }
 
+bool IsSystemNnnDirectory(const Files &files, const std::string &root) {
+    if (files.FileExists(Join(root, "spt/sys.spt"))) return true;
+    for (const auto &entry : files.List(root, false)) {
+        if (entry.directory && files.Lower(entry.name) == "spt" &&
+            Has(FileNames(files, Join(root, entry.name)), "sys.spt")) return true;
+    }
+    return false;
+}
+
 bool IsN2Directory(const Files &files, const std::string &root) {
     int npa = 0;
     int pak = 0;
@@ -516,9 +525,16 @@ Result Inspect(const Files &files, const std::string &path) {
     } else if (!renpy.empty()) {
         Match(result, "renpy", "renpy-game-directory");
         result.renpy_directory = renpy;
+    } else if (IsSystemNnnDirectory(files, root)) {
+        Match(result, "systemnnn", "systemnnn-sys-spt");
     } else if (IsN2Directory(files, root)) {
         Match(result, "n2system", "n2system-profile-or-npa");
-    } else if ((Has(names, "system40.ini") || Has(names, "alicestart.ini")) && HasExtension(names, "ain")) {
+    } else if (((Has(names, "system40.ini") || Has(names, "alicestart.ini")) && HasExtension(names, "ain")) ||
+               (Has(names, "alicestart2.ini") && Has(names, "haru_c.ain")) ||
+               (Has(names, "alicestart.chs") && Has(names, "chs.tbl") &&
+                (HasExtension(names, "ain") || std::any_of(names.begin(), names.end(), [](const auto &name) {
+                    return name != "alicestart.chs" && EndsWith(name, ".chs");
+                })))) {
         Match(result, "xsystem4", "system4-ain-ini");
     } else if (Has(names, "adisk.ald") || std::any_of(names.begin(), names.end(), [](const auto &name) {
                    return EndsWith(name, "sa.ald");
@@ -592,7 +608,7 @@ void ApplyProviderProbes(Result &result, const std::string &root, const Provider
     // Preserve the Godot fallback order and thresholds, independently of the
     // engine API's auto dispatch order.
     constexpr std::pair<const char *, int32_t> order[] = {
-        {"exhibit", 1}, {"systemc", 1}, {"escude", 90}, {"entisgls", 90},
+        {"exhibit", 1}, {"systemc", 1}, {"kaguya", 90}, {"majiro", 90}, {"escude", 90}, {"entisgls", 90},
         {"advhd", 90}, {"bgi", 90}, {"yuris", 1}, {"catsystem2", 1},
         {"softpal", 1}, {"minori", 1}, {"wa2", 1}, {"mages", 1}, {"n2system", 1},
     };

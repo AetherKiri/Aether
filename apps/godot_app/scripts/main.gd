@@ -2,6 +2,8 @@ extends Control
 
 const APP_DISPLAY_NAME := "Aether"
 const PlaybackBackend = preload("res://scripts/playback_backend.gd")
+const XSystemTools = preload("res://scripts/xsystem_tools.gd")
+const XSystemModifierView = preload("res://scripts/ui/xsystem_modifier_view.gd")
 const BACKENDS := PlaybackBackend.VALUES
 const SETTINGS_KEY := "aether_kiri/render_backend"
 const GAME_PATH_KEY := "aether_kiri/game_path"
@@ -15,6 +17,7 @@ const RenpyPlayerView = preload("res://scripts/renpy_player_view.gd")
 const RuntimeDisplayState = preload("res://scripts/runtime_display_state.gd")
 const RuntimeDisplaySettings = preload("res://scripts/runtime_display_settings.gd")
 const RuntimeCursorState = preload("res://scripts/runtime_cursor_state.gd")
+const MajiroCursor = preload("res://scripts/majiro_cursor.gd")
 const GameLibraryStorage = preload("res://scripts/game_library_storage.gd")
 const VIDEO_LIST_FILE := "user://aetherkiri_videos.json"
 const VIDEO_PROGRESS_FILE := "user://aetherkiri_video_progress.json"
@@ -155,6 +158,48 @@ const STYLE_MODES := [STYLE_DARK, STYLE_CLASSIC, STYLE_WARM_DARK, STYLE_WARM_LIG
 const IOS_UI_SCALE_MODES := ["compact", "comfortable", "standard"]
 const UI_TEXT := {
     LANG_ZH_HANS: {
+        "archive.kind": "压缩包",
+        "archive.import": "导入压缩文件",
+        "archive.extract": "解压",
+        "archive.password": "密码",
+        "archive.inspecting": "正在识别…",
+        "archive.extracting": "正在解压…",
+        "archive.done": "已解压至 ",
+        "archive.bad_password": "密码不正确，请重试。",
+        "archive.unknown": "无法识别此压缩文件。",
+        "archive.damaged": "压缩文件不完整或已损坏。",
+        "archive.missing": "找不到所需的文件，请检查分卷是否齐全。",
+        "archive.no_space": "可用空间不足。",
+        "archive.io": "无法读写文件。请检查压缩包和目标文件夹的访问权限。",
+        "archive.target": "目标位置",
+        "archive.games": "游戏目录",
+        "archive.source": "压缩包所在目录",
+        "archive.documents": "文稿目录",
+        "archive.last": "上次使用的目录",
+        "archive.choose": "选择文件夹…",
+        "archive.unavailable": "无法写入这个位置，请选择本机可访问的文件夹。",
+        "archive.layout": "解压布局",
+        "archive.smart": "智能解压",
+        "archive.direct": "直接解压",
+        "archive.folder": "独立文件夹",
+        "archive.strip": "去除顶层目录",
+        "archive.smart_help": "自动整理游戏目录和重复嵌套，单个普通文件直接放入目标位置。",
+        "archive.direct_help": "保留包内路径，将内容写入目标位置。",
+        "archive.folder_help": "新建与压缩包同名的文件夹，保留包内结构。",
+        "archive.strip_help": "移除最外层目录，将其中的内容直接写入目标位置。",
+        "archive.policy": "同名文件",
+        "archive.keep": "保留两者",
+        "archive.skip": "跳过",
+        "archive.stop": "停止解压",
+        "archive.replace": "替换",
+        "archive.replace_warning": "目标位置的同名文件会被覆盖。",
+        "archive.numbered": "新建文件夹如遇重名会自动编号。",
+        "archive.preview": "预计输出位置",
+        "archive.nested": "解开内层压缩包后确定最终游戏文件夹。",
+        "archive.confirm_replace": "解压并替换",
+        "archive.unlock": "读取目录",
+        "archive.conflict": "遇到同名文件，已停止解压。",
+        "archive.retry": "重试",
         "renpy.menu": "菜单",
         "renpy.keys": "虚拟按键",
         "renpy.loading": "正在启动 Ren’Py…",
@@ -600,6 +645,48 @@ const UI_TEXT := {
         "loading.translation_model_detail": "首次加载可能出现短暂卡顿，请耐心等待。"
     },
     LANG_ZH_HANT: {
+        "archive.kind": "壓縮檔",
+        "archive.import": "匯入壓縮檔",
+        "archive.extract": "解壓縮",
+        "archive.password": "密碼",
+        "archive.inspecting": "正在辨識…",
+        "archive.extracting": "正在解壓縮…",
+        "archive.done": "已解壓縮至 ",
+        "archive.bad_password": "密碼不正確，請重試。",
+        "archive.unknown": "無法辨識此壓縮檔。",
+        "archive.damaged": "壓縮檔不完整或已損毀。",
+        "archive.missing": "找不到所需的檔案，請確認分卷是否齊全。",
+        "archive.no_space": "可用空間不足。",
+        "archive.io": "無法讀寫檔案。請檢查壓縮檔與目標資料夾的存取權限。",
+        "archive.target": "目標位置",
+        "archive.games": "遊戲目錄",
+        "archive.source": "壓縮檔所在目錄",
+        "archive.documents": "文件目錄",
+        "archive.last": "上次使用的目錄",
+        "archive.choose": "選擇檔案夾…",
+        "archive.unavailable": "無法寫入此位置，請選擇本機可存取的檔案夾。",
+        "archive.layout": "解壓佈局",
+        "archive.smart": "智慧解壓",
+        "archive.direct": "直接解壓",
+        "archive.folder": "獨立檔案夾",
+        "archive.strip": "移除頂層目錄",
+        "archive.smart_help": "自動整理遊戲目錄與重複巢狀結構，單一一般檔案直接放入目標位置。",
+        "archive.direct_help": "保留封裝內路徑，將內容寫入目標位置。",
+        "archive.folder_help": "建立與壓縮檔同名的檔案夾，保留內部結構。",
+        "archive.strip_help": "移除最外層目錄，將其中內容直接寫入目標位置。",
+        "archive.policy": "同名檔案",
+        "archive.keep": "保留兩者",
+        "archive.skip": "略過",
+        "archive.stop": "停止解壓",
+        "archive.replace": "取代",
+        "archive.replace_warning": "目標位置的同名檔案將被覆寫。",
+        "archive.numbered": "新建檔案夾若遇同名將自動編號。",
+        "archive.preview": "預計輸出位置",
+        "archive.nested": "解開內層壓縮檔後確定最終遊戲檔案夾。",
+        "archive.confirm_replace": "解壓並取代",
+        "archive.unlock": "讀取目錄",
+        "archive.conflict": "遇到同名檔案，已停止解壓。",
+        "archive.retry": "重試",
         "renpy.menu": "選單",
         "renpy.keys": "虛擬按鍵",
         "renpy.loading": "正在啟動 Ren’Py…",
@@ -1043,6 +1130,48 @@ const UI_TEXT := {
         "loading.translation_model_detail": "首次載入可能會短暫停頓，請耐心等候。"
     },
     LANG_EN: {
+        "archive.kind": "Archive",
+        "archive.import": "Import archive",
+        "archive.extract": "Extract",
+        "archive.password": "Password",
+        "archive.inspecting": "Identifying archive…",
+        "archive.extracting": "Extracting…",
+        "archive.done": "Extracted to ",
+        "archive.bad_password": "Incorrect password. Try again.",
+        "archive.unknown": "Unrecognized archive format.",
+        "archive.damaged": "The archive is incomplete or damaged.",
+        "archive.missing": "A required file is missing. Check that all volumes are present.",
+        "archive.no_space": "There is not enough free space.",
+        "archive.io": "Couldn’t read or write a file. Check access to the archive and destination folder.",
+        "archive.target": "Destination",
+        "archive.games": "Games",
+        "archive.source": "Archive’s folder",
+        "archive.documents": "Documents",
+        "archive.last": "Last used folder",
+        "archive.choose": "Choose folder…",
+        "archive.unavailable": "Choose a writable folder on this device.",
+        "archive.layout": "Layout",
+        "archive.smart": "Smart extraction",
+        "archive.direct": "Extract directly",
+        "archive.folder": "Separate folder",
+        "archive.strip": "Remove top folder",
+        "archive.smart_help": "Organize the game folder and remove redundant wrappers. A single ordinary file goes directly into the destination.",
+        "archive.direct_help": "Preserve archive paths inside the destination.",
+        "archive.folder_help": "Create a folder named after the archive and preserve its contents.",
+        "archive.strip_help": "Remove the shared top folder and extract its contents directly.",
+        "archive.policy": "Existing files",
+        "archive.keep": "Keep both",
+        "archive.skip": "Skip",
+        "archive.stop": "Stop",
+        "archive.replace": "Replace",
+        "archive.replace_warning": "Existing files with the same name will be overwritten.",
+        "archive.numbered": "New folders receive a number if the name is already in use.",
+        "archive.preview": "Expected output",
+        "archive.nested": "The game folder name is determined after opening the inner archive.",
+        "archive.confirm_replace": "Extract and replace",
+        "archive.unlock": "Read archive",
+        "archive.conflict": "An existing file conflicts with this extraction.",
+        "archive.retry": "Retry",
         "renpy.menu": "Menu",
         "renpy.keys": "Virtual keys",
         "renpy.loading": "Starting Ren’Py…",
@@ -1488,6 +1617,48 @@ You can find it any time under Settings → QQ Group.",
         "loading.translation_model_detail": "The first load may pause briefly. Please wait."
     },
     LANG_JA: {
+        "archive.kind": "アーカイブ",
+        "archive.import": "圧縮ファイルを追加",
+        "archive.extract": "展開",
+        "archive.password": "パスワード",
+        "archive.inspecting": "形式を確認中…",
+        "archive.extracting": "展開中…",
+        "archive.done": "展開先 ",
+        "archive.bad_password": "パスワードが違います。もう一度入力してください。",
+        "archive.unknown": "書庫形式を認識できません。",
+        "archive.damaged": "書庫が不完全または破損しています。",
+        "archive.missing": "必要なファイルがありません。分割ファイルがすべて揃っているか確認してください。",
+        "archive.no_space": "空き容量が足りません。",
+        "archive.io": "ファイルを読み書きできません。アーカイブと展開先のアクセス権を確認してください。",
+        "archive.target": "展開先",
+        "archive.games": "ゲームフォルダー",
+        "archive.source": "アーカイブのフォルダー",
+        "archive.documents": "書類",
+        "archive.last": "前回のフォルダー",
+        "archive.choose": "フォルダーを選択…",
+        "archive.unavailable": "この端末で書き込めるフォルダーを選んでください。",
+        "archive.layout": "展開方法",
+        "archive.smart": "スマート展開",
+        "archive.direct": "直接展開",
+        "archive.folder": "個別のフォルダー",
+        "archive.strip": "最上位フォルダーを除く",
+        "archive.smart_help": "ゲームフォルダーの重複した階層を整理します。単一の通常ファイルは展開先に直接置きます。",
+        "archive.direct_help": "アーカイブ内の構造を保って展開します。",
+        "archive.folder_help": "アーカイブ名のフォルダーを作り、中の構造を保ちます。",
+        "archive.strip_help": "共通の最上位フォルダーを除き、中身を直接展開します。",
+        "archive.policy": "同名ファイル",
+        "archive.keep": "両方残す",
+        "archive.skip": "スキップ",
+        "archive.stop": "停止",
+        "archive.replace": "置き換える",
+        "archive.replace_warning": "展開先の同名ファイルを上書きします。",
+        "archive.numbered": "新規フォルダーは同名の場合に連番が付きます。",
+        "archive.preview": "出力先のプレビュー",
+        "archive.nested": "内側のアーカイブを開くとゲームフォルダー名が分かります。",
+        "archive.confirm_replace": "展開して置き換える",
+        "archive.unlock": "内容を読み込む",
+        "archive.conflict": "同名ファイルがあるため展開を停止しました。",
+        "archive.retry": "再試行",
         "renpy.menu": "メニュー",
         "renpy.keys": "仮想キー",
         "renpy.loading": "Ren’Py を起動中…",
@@ -1898,6 +2069,48 @@ You can find it any time under Settings → QQ Group.",
         "loading.translation_model_detail": "初回の読み込みは一時的に停止することがあります。しばらくお待ちください。"
     },
     LANG_KO: {
+        "archive.kind": "압축 파일",
+        "archive.import": "압축 파일 가져오기",
+        "archive.extract": "압축 풀기",
+        "archive.password": "암호",
+        "archive.inspecting": "형식 확인 중…",
+        "archive.extracting": "압축 해제 중…",
+        "archive.done": "압축 해제 위치 ",
+        "archive.bad_password": "비밀번호가 올바르지 않습니다. 다시 입력해 주세요.",
+        "archive.unknown": "압축 형식을 인식할 수 없습니다.",
+        "archive.damaged": "압축 파일이 불완전하거나 손상되었습니다.",
+        "archive.missing": "필요한 파일이 없습니다. 분할 파일이 모두 있는지 확인해 주세요.",
+        "archive.no_space": "저장 공간이 부족합니다.",
+        "archive.io": "파일을 읽거나 쓸 수 없습니다. 압축 파일과 대상 폴더의 접근 권한을 확인하세요.",
+        "archive.target": "대상 폴더",
+        "archive.games": "게임 폴더",
+        "archive.source": "압축 파일 폴더",
+        "archive.documents": "문서",
+        "archive.last": "마지막 폴더",
+        "archive.choose": "폴더 선택…",
+        "archive.unavailable": "이 기기에서 쓸 수 있는 폴더를 선택하세요.",
+        "archive.layout": "압축 해제 방식",
+        "archive.smart": "스마트 압축 해제",
+        "archive.direct": "바로 풀기",
+        "archive.folder": "별도 폴더",
+        "archive.strip": "최상위 폴더 제거",
+        "archive.smart_help": "게임 폴더의 중복된 계층을 정리합니다. 일반 파일 하나는 대상 폴더에 바로 풉니다.",
+        "archive.direct_help": "대상 폴더에 압축 파일의 경로를 유지합니다.",
+        "archive.folder_help": "압축 파일 이름으로 폴더를 만들고 내부 구조를 유지합니다.",
+        "archive.strip_help": "공통 최상위 폴더를 제거하고 내용을 바로 풉니다.",
+        "archive.policy": "같은 이름의 파일",
+        "archive.keep": "둘 다 유지",
+        "archive.skip": "건너뛰기",
+        "archive.stop": "중지",
+        "archive.replace": "바꾸기",
+        "archive.replace_warning": "대상 폴더의 같은 이름 파일을 덮어씁니다.",
+        "archive.numbered": "새 폴더의 이름이 겹치면 번호를 붙입니다.",
+        "archive.preview": "예상 출력 위치",
+        "archive.nested": "내부 압축 파일을 연 후 게임 폴더 이름이 정해집니다.",
+        "archive.confirm_replace": "압축 해제 및 바꾸기",
+        "archive.unlock": "목록 읽기",
+        "archive.conflict": "같은 이름의 파일이 있어 압축 해제를 중지했습니다.",
+        "archive.retry": "다시 시도",
         "renpy.menu": "메뉴",
         "renpy.keys": "가상 키",
         "renpy.loading": "Ren’Py 시작 중…",
@@ -2308,6 +2521,48 @@ You can find it any time under Settings → QQ Group.",
         "loading.translation_model_detail": "처음 불러올 때 잠시 멈출 수 있습니다. 기다려 주세요."
     },
     LANG_ES: {
+        "archive.kind": "Archivo comprimido",
+        "archive.import": "Importar archivo comprimido",
+        "archive.extract": "Extraer",
+        "archive.password": "Contraseña",
+        "archive.inspecting": "Identificando el archivo…",
+        "archive.extracting": "Extrayendo…",
+        "archive.done": "Extraído en ",
+        "archive.bad_password": "Contraseña incorrecta. Vuelve a intentarlo.",
+        "archive.unknown": "No se reconoce el formato del archivo.",
+        "archive.damaged": "El archivo está incompleto o dañado.",
+        "archive.missing": "Falta un archivo necesario. Comprueba que estén todos los volúmenes.",
+        "archive.no_space": "No hay suficiente espacio libre.",
+        "archive.io": "No se pudo leer o escribir un archivo. Comprueba el acceso al archivo y a la carpeta de destino.",
+        "archive.target": "Destino",
+        "archive.games": "Juegos",
+        "archive.source": "Carpeta del archivo",
+        "archive.documents": "Documentos",
+        "archive.last": "Última carpeta",
+        "archive.choose": "Elegir carpeta…",
+        "archive.unavailable": "Elige una carpeta del dispositivo con permiso de escritura.",
+        "archive.layout": "Organización",
+        "archive.smart": "Extracción inteligente",
+        "archive.direct": "Extraer directamente",
+        "archive.folder": "Carpeta independiente",
+        "archive.strip": "Quitar carpeta superior",
+        "archive.smart_help": "Organiza la carpeta del juego y elimina niveles redundantes. Un único archivo normal se extrae directamente.",
+        "archive.direct_help": "Conserva las rutas del archivo en el destino.",
+        "archive.folder_help": "Crea una carpeta con el nombre del archivo y conserva su estructura.",
+        "archive.strip_help": "Quita la carpeta superior común y extrae su contenido directamente.",
+        "archive.policy": "Archivos existentes",
+        "archive.keep": "Conservar ambos",
+        "archive.skip": "Omitir",
+        "archive.stop": "Detener",
+        "archive.replace": "Reemplazar",
+        "archive.replace_warning": "Los archivos con el mismo nombre se sobrescribirán.",
+        "archive.numbered": "Si la carpeta nueva ya existe, se añade un número.",
+        "archive.preview": "Ruta prevista",
+        "archive.nested": "El nombre de la carpeta se determina al abrir el archivo interior.",
+        "archive.confirm_replace": "Extraer y reemplazar",
+        "archive.unlock": "Leer archivo",
+        "archive.conflict": "Un archivo existente impide la extracción.",
+        "archive.retry": "Reintentar",
         "renpy.menu": "Menú",
         "renpy.keys": "Teclas virtuales",
         "renpy.loading": "Iniciando Ren’Py…",
@@ -2798,9 +3053,12 @@ const RUNTIME_ESCUDE := "escude"
 const RUNTIME_ENTISGLS := "entisgls"
 const RUNTIME_TYRANO := "tyranoscript"
 const RUNTIME_MAGES := "mages"
+const RUNTIME_SYSTEMNNN := "systemnnn"
 const RUNTIME_N2SYSTEM := "n2system"
 const RUNTIME_YURIS := "yuris"
 const RUNTIME_SYSTEMC := "systemc"
+const RUNTIME_KAGUYA := "kaguya"
+const RUNTIME_MAJIRO := "majiro"
 const RUNTIME_EXHIBIT := "exhibit"
 const RUNTIME_PLAYER_CLASS := "AetherRuntimePlayer"
 const GAME_DETECTION_OVERRIDES := ["auto", "native", "legacy"]
@@ -2879,6 +3137,8 @@ var softpal_aspect_mode := 1
 var runtime_display_state = RuntimeDisplayState.new()
 var runtime_display_settings = RuntimeDisplaySettings.new()
 var runtime_cursor_state = RuntimeCursorState.new()
+var majiro_cursor: Dictionary = {}
+var majiro_cursor_active := false
 var runtime_pointer_in_window := true
 var perf: Label
 var perf_layer: CanvasLayer
@@ -2986,6 +3246,8 @@ var hero_source_texture: Texture2D
 var hero_overlay: Control
 var hero_hidden_target: CanvasItem
 var hero_transition_id := 0
+const ARCHIVE_IMPORT_SERVICE := preload("res://scripts/archive_import.gd")
+var archive_import: ARCHIVE_IMPORT_SERVICE
 var known_games: Array[Dictionary] = []
 var game_library_loading := false
 var vndb_cover_queue: Array[Dictionary] = []
@@ -3147,6 +3409,9 @@ var game_running := false
 var game_storage_busy := false
 var runtime_dialog_input: LineEdit = null
 var runtime_form_dialog: RefCounted = null
+const MajiroWindowMenu = preload("res://scripts/majiro_window_menu.gd")
+var majiro_window_menu: MajiroWindowMenu
+var runtime_popup_menu: PopupMenu = null
 var softpal_name_input_layer: Control = null
 var softpal_name_input: LineEdit = null
 var softpal_original_window_title := ""
@@ -3727,6 +3992,7 @@ func _build_ui() -> void:
     game_virtual_controls.virtual_controls_requested.connect(
         _on_game_virtual_controls_requested
     )
+    game_virtual_controls.modifier_requested.connect(_open_xsystem_modifier)
     game_virtual_controls.input_mode_changed.connect(
         _on_game_virtual_input_mode_changed
     )
@@ -4898,9 +5164,7 @@ func _load_shell_settings() -> void:
     skipped_update_version = String(cfg.get_value("update", "skipped_version", ""))
 
 func _configure_runtime_diagnostics() -> void:
-    diagnostics_enabled = _runtime_flag("AETHERKIRI_DIAGNOSTICS")
-    diagnostics_enabled = diagnostics_enabled or diagnostic_profile != "off"
-    diagnostics_enabled = diagnostics_enabled or DiagnosticSession.external_request_present()
+    diagnostics_enabled = _runtime_flag("AETHERKIRI_DIAGNOSTICS") or DiagnosticSession.effective_profile(diagnostic_profile) != "off"
     diagnostics_enabled = diagnostics_enabled or device_probe_enabled
     diagnostics_enabled = diagnostics_enabled or verbose_render_log
     diagnostics_enabled = diagnostics_enabled or trace_log
@@ -5292,7 +5556,7 @@ func _apply_engine_options() -> void:
     var effective_plugin_load_mode := _runtime_string("AETHERKIRI_PLUGIN_LOAD_MODE", plugin_load_mode)
     if not effective_plugin_load_mode in ["krkrsdl3", "aether_all"]:
         effective_plugin_load_mode = "krkrsdl3"
-    var effective_diagnostic_profile := DiagnosticSession.requested_profile() if DiagnosticSession.external_request_present() else diagnostic_profile
+    var effective_diagnostic_profile := DiagnosticSession.effective_profile(diagnostic_profile)
     _apply_diagnostic_profile_environment(effective_diagnostic_profile)
     var effective_plugin_trace := plugin_trace or effective_diagnostic_profile in ["plugin", "full"] or _runtime_flag("AETHERKIRI_PLUGIN_TRACE", false)
     var effective_trace_log := trace_log or effective_diagnostic_profile == "full" or _runtime_flag("AETHERKIRI_TRACE_LOG", false)
@@ -5307,6 +5571,14 @@ func _apply_engine_options() -> void:
     player.set_engine_option("mock_enabled", "1" if mock_enabled else "0")
     # Preserve the VM's complete effect pass on normal GUI launches. An
     # undersized host override breaks WA(1) ordering and animation cadence.
+    if current_player_runtime_kind == RUNTIME_KAGUYA:
+        player.set_engine_option("kaguya.encoding", _game_text_encoding(selected_game, "kaguya"))
+    if current_player_runtime_kind == RUNTIME_MAJIRO:
+        var majiro_root := game_render_root if not game_render_root.is_empty() else _game_runtime_root(String(selected_game.get("path", "")))
+        var majiro_text := GameTextConfig.read(majiro_root, "majiro", selected_game)
+        if majiro_text.error == OK:
+            player.set_engine_option("majiro.encoding", String(majiro_text.text.encoding))
+            player.set_engine_option("majiro.font", GameTextConfig.font_path(majiro_root, String(majiro_text.text.font_file)))
     if current_player_runtime_kind == RUNTIME_SYSTEMC:
         player.set_engine_option("SYSTEMC_SCRIPT_ENCODING",
             preload("res://scripts/systemc_engine_options.gd").script_encoding(
@@ -5350,6 +5622,8 @@ func _apply_engine_options() -> void:
     player.set_engine_option("export_scripts", "1" if effective_export_scripts else "0")
     # These are startup fallbacks. Reapplying them during a live session can
     # replace the game's explicitly selected font in native renderers.
+    if not game_running and OS.get_name() == "Android" and current_player_runtime_kind == RUNTIME_SYSTEMNNN:
+        player.set_engine_option("systemnnn.android_player", "1")
     if not game_running and not runtime_default_font_path.is_empty():
         player.set_engine_option("default_font", runtime_default_font_path)
     if not game_running and not runtime_font_dir_path.is_empty():
@@ -6205,6 +6479,8 @@ func _sync_home_subtitle_text() -> void:
     var total := known_games.size()
     if home_library_mode != "game":
         total = _active_file_library().search_entries().size() if searching else _active_file_library().entries.size()
+    elif is_instance_valid(archive_import):
+        total += archive_import.entries.size()
     var visible := home_filtered_video_count if home_library_mode != "game" else home_filtered_game_count
     var target := visible if searching else total
     var key := "video.item_count" if home_library_mode != "game" else "home.game_count"
@@ -9711,6 +9987,9 @@ func _detail_tools(game: Dictionary) -> FlowContainer:
     tools.add_theme_constant_override("v_separation", 8)
     tools.add_child(_detail_launch_button())
     var detail_runtime := _game_runtime_kind(String(game.get("path", "")))
+    if XSystemTools.supports(detail_runtime):
+        tools.add_child(_secondary_dialog_button(XSystemTools.text(self, "MOD 管理", "MOD manager")))
+        tools.get_child(-1).pressed.connect(_show_xsystem_mod_manager.bind(game))
     var encodings := GameTextConfig.encodings(detail_runtime)
     if encodings.size() > 1 and detail_runtime != "rfvp":
         var encoding := OptionButton.new()
@@ -11165,9 +11444,7 @@ func _on_refresh_or_import() -> void:
         _show_web_import_picker()
         return
     if OS.get_name() == "Android":
-        _android_storage_permission_log("add_game_click target=/storage/emulated/0")
-    if not _ensure_android_storage_permission_for_import():
-        return
+        _android_storage_permission_log("add_game_click")
     _show_import_picker()
 
 func _show_import_picker() -> void:
@@ -11178,6 +11455,10 @@ func _show_import_picker() -> void:
         _dismiss_modal(func(): _open_import_dialog())
     )
     box.add_child(dir_button)
+    if is_instance_valid(archive_import) and archive_import.available():
+        var file_button := _detail_action(ICON_PAGE, _t("archive.import"))
+        file_button.pressed.connect(func(): _dismiss_modal(func(): _open_import_dialog(true)))
+        box.add_child(file_button)
     var cancel := _secondary_dialog_button(_t("dialog.cancel"), Vector2(108, 44))
     cancel.size_flags_horizontal = Control.SIZE_SHRINK_END
     cancel.pressed.connect(_dismiss_modal)
@@ -11430,12 +11711,13 @@ func _show_web_import_picker() -> void:
     cancel.pressed.connect(_dismiss_modal)
     box.add_child(cancel)
 
-func _open_import_dialog() -> void:
-    if not _ensure_android_storage_permission_for_import():
+func _open_import_dialog(archive: bool = false) -> void:
+    # The system picker grants access to a selected archive, including cloud documents.
+    if not archive and not _ensure_android_storage_permission_for_import():
         return
     var dialog := _create_file_dialog(
-        _t("dialog.select_game_dir"),
-        FileDialog.FILE_MODE_OPEN_DIR,
+        _t("archive.import" if archive else "dialog.select_game_dir"),
+        FileDialog.FILE_MODE_OPEN_FILE if archive else FileDialog.FILE_MODE_OPEN_DIR,
         PackedStringArray()
     )
     if OS.get_name() == "macOS":
@@ -11447,11 +11729,148 @@ func _open_import_dialog() -> void:
             _remember_import_directory(path)
     )
     dialog.file_selected.connect(func(path: String):
-        if _add_game_path(path):
+        var imported := archive_import.import_file(path) if archive else _add_game_path(path)
+        if imported:
             _remember_import_directory(path)
     )
     add_child(dialog)
     dialog.popup_centered(Vector2i(900, 640))
+
+func _on_archive_extracted(game_root: String) -> void:
+    if not game_root.is_empty() and _path_exists(game_root) and game_root != archive_import.games_folder():
+        var games := _load_game_list()
+        var game: Dictionary = {}
+        for entry in games:
+            if String(entry.path) == game_root:
+                game = entry
+                break
+        if game.is_empty():
+            game = _game_info_from_path(game_root)
+            games.append(game)
+        if FileAccess.file_exists(game_root):
+            game["archiveFileEntry"] = true
+        var library := archive_import.games_folder().trim_suffix("/") + "/"
+        var owned := String(archive_import.state.get("owned_root", ""))
+        if owned.begins_with(library) and (game_root == owned or game_root.begins_with(owned + "/")):
+            game["archiveOwnedRelative"] = owned.trim_prefix(library)
+        _save_game_list(_dedupe_games(games))
+    _refresh_games()
+
+func _archive_choice(parent: VBoxContainer, key: String, selected: Callable) -> OptionButton:
+    var row := HBoxContainer.new()
+    parent.add_child(row)
+    var label := _dialog_body_label(_t("archive." + key))
+    label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    row.add_child(label)
+    var choice := OptionButton.new()
+    choice.accessibility_name = label.text
+    choice.fit_to_longest_item = false
+    choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    row.add_child(choice)
+    choice.item_selected.connect(func(index: int): selected.call(choice.get_item_metadata(index)))
+    return choice
+
+func _archive_choices(choice: OptionButton, values: Dictionary, current: String) -> void:
+    if choice.get_meta("choices", {}) != values:
+        choice.clear()
+        for value in values:
+            choice.add_item(String(values[value]))
+            choice.set_item_metadata(choice.item_count - 1, value)
+        choice.set_meta("choices", values)
+    choice.select(values.keys().find(current))
+
+func _open_classic_archive(path: String) -> void:
+    if not is_instance_valid(archive_import) or archive_import.state.phase == "importing":
+        return
+    var dialog := ConfirmationDialog.new()
+    dialog.title = _t("archive.extract")
+    dialog.dialog_hide_on_ok = false
+    dialog.cancel_button_text = _t("dialog.cancel")
+    var scroll := ScrollContainer.new()
+    scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+    dialog.add_child(scroll)
+    var content := VBoxContainer.new()
+    content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    scroll.add_child(content)
+    var label := _dialog_body_label(path.get_file())
+    content.add_child(label)
+    var form := VBoxContainer.new()
+    content.add_child(form)
+    var select_dir := func(dir: String):
+        archive_import.state.message = ""
+        if not archive_import.choose_destination(dir):
+            archive_import.state.message = _t("archive.unavailable")
+            archive_import.changed.emit()
+    var location := _archive_choice(form, "target", func(dir: String):
+        if dir == "@choose":
+            archive_import.changed.emit()
+            archive_import.pick_folder(select_dir)
+        else:
+            select_dir.call(dir)
+    )
+    var layout := _archive_choice(form, "layout", archive_import.set_layout)
+    var conflict := _archive_choice(form, "policy", archive_import.set_conflict)
+    var preview := _dialog_body_label("")
+    form.add_child(preview)
+    var password := LineEdit.new()
+    password.secret = true
+    password.placeholder_text = _t("archive.password")
+    content.add_child(password)
+    var update := func():
+        var s: Dictionary = archive_import.state
+        var phase := String(s.phase)
+        password.visible = phase == "password"
+        form.visible = phase in ["ready", "password"]
+        if form.visible:
+            _archive_choices(location, archive_import.location_options(), archive_import.destination_dir)
+            var modes := {}
+            for key in archive_import.LAYOUTS:
+                if key != "strip" or s.get("placement", {}).get("can_strip", false):
+                    modes[key] = _t("archive." + key)
+            _archive_choices(layout, modes, archive_import.layout)
+            var policies := {}
+            for key in archive_import.CONFLICTS:
+                policies[key] = _t("archive." + key)
+            _archive_choices(conflict, policies, archive_import.conflict)
+            preview.text = _t("archive.preview") + "\n" + archive_import.output_preview()
+            if archive_import.conflict == "replace":
+                preview.text += "\n" + _t("archive.replace_warning")
+        dialog.get_ok_button().disabled = phase not in ["password", "ready", "done", "error"] or (password.visible and password.text.is_empty())
+        dialog.ok_button_text = _t("archive.confirm_replace" if archive_import.conflict == "replace" else "archive.extract")
+        match phase:
+            "inspecting": label.text = _t("archive.inspecting")
+            "extracting": label.text = _t("archive.extracting") + (" %d%%" % roundi(s.progress * 100) if s.progress >= 0 else "")
+            "done":
+                label.text = _t("archive.done") + String(s.destination)
+                dialog.ok_button_text = _t("dialog.ok")
+            "idle": dialog.hide()
+            _:
+                label.text = "%s\n%s" % [s.name, s.message if not String(s.message).is_empty() else s.format]
+                if phase == "password" and s.get("locked_catalog", false):
+                    dialog.ok_button_text = _t("archive.unlock")
+                elif phase == "error":
+                    dialog.ok_button_text = _t("archive.retry")
+    archive_import.changed.connect(update)
+    password.text_changed.connect(func(_text: String): update.call())
+    dialog.confirmed.connect(func():
+        if archive_import.state.phase == "done":
+            dialog.hide()
+        elif archive_import.state.phase == "error":
+            archive_import.inspect(path)
+        else:
+            var value := password.text
+            password.clear()
+            archive_import.extract(value)
+    )
+    dialog.visibility_changed.connect(func():
+        if not dialog.visible:
+            archive_import.changed.disconnect(update)
+            archive_import.dismiss()
+            dialog.queue_free()
+    )
+    add_child(dialog)
+    dialog.popup_centered_clamped(Vector2i(470, 400), 0.9)
+    archive_import.inspect(path)
 
 func _load_last_import_directory() -> String:
     var cfg := ConfigFile.new()
@@ -11474,6 +11893,8 @@ func _game_library_is_loading() -> bool:
     return game_library_loading and known_games.is_empty()
 
 func _refresh_games() -> void:
+    if is_instance_valid(archive_import):
+        archive_import.refresh()
     var initial_refresh := game_library_loading
     var initial_games := known_games.duplicate(true) if initial_refresh else []
     var loaded_games := _load_game_list()
@@ -11513,7 +11934,8 @@ func _rebuild_game_cards(animate_cards: bool = false) -> void:
     for game in known_games:
         if _game_matches_home_search(game, query):
             filtered_games.append(game)
-    home_filtered_game_count = filtered_games.size()
+    var items := _library_with_archives(filtered_games, query)
+    home_filtered_game_count = items.size()
     var astryx := _astryx_shell_controller()
     if astryx != null:
         astryx.library_revision += 1
@@ -11523,11 +11945,11 @@ func _rebuild_game_cards(animate_cards: bool = false) -> void:
     for child in game_list.get_children():
         game_list.remove_child(child)
         child.queue_free()
-    for game in filtered_games:
-        game_list.add_child(_game_card(game))
-    if animate_cards and not filtered_games.is_empty():
+    for item in items:
+        game_list.add_child(_game_card(item))
+    if animate_cards and home_filtered_game_count > 0:
         home_cards_animated_once = true
-    if not filtered_games.is_empty():
+    if home_filtered_game_count > 0:
         call_deferred("_cascade_grid", game_list)
     _sync_home_header_text()
     _apply_home_library_visibility()
@@ -11725,7 +12147,7 @@ func _open_video_import_dialog() -> void:
             )
             return
     if home_library_mode == "flash":
-        if not _ensure_android_storage_permission_for_path("/storage/emulated/0", message_key):
+        if not _ensure_android_storage_permission_for_path(_android_primary_storage_root(), message_key):
             return
     elif not _ensure_android_storage_permission_for_import(true):
         return
@@ -12242,11 +12664,18 @@ func _scan_ios_games_dir(existing: Array[Dictionary]) -> Array[Dictionary]:
     var by_entry := _games_by_library_entry(existing, root)
     var normalized_root := root.simplify_path().trim_suffix("/")
     var next: Array[Dictionary] = []
+    var archive_parents := {}
     for game in existing:
         var existing_path := String(game.get("path", "")).simplify_path()
-        if not existing_path.begins_with(normalized_root + "/") \
-                and _path_exists(existing_path):
+        if not _path_exists(existing_path):
+            continue
+        if not existing_path.begins_with(normalized_root + "/"):
             next.append(game)
+        elif game.has("archiveOwnedRelative"):
+            var relative := existing_path.trim_prefix(normalized_root + "/")
+            if relative.contains("/") or FileAccess.file_exists(existing_path):
+                next.append(game)
+                archive_parents[relative.get_slice("/", 0)] = true
     var dir := DirAccess.open(root)
     if dir == null:
         return next
@@ -12255,7 +12684,7 @@ func _scan_ios_games_dir(existing: Array[Dictionary]) -> Array[Dictionary]:
     while not entry.is_empty():
         if not entry.begins_with("."):
             var path := root.path_join(entry)
-            if (dir.current_is_dir() or entry.to_lower().ends_with(".xp3")) and not FileAccess.file_exists(path.path_join("aether-import-in-progress.json")):
+            if dir.current_is_dir() and (not archive_parents.has(entry) or by_entry.has(entry)) and not FileAccess.file_exists(path.path_join("aether-import-in-progress.json")):
                 var game: Dictionary = by_entry.get(entry, _game_info_from_path(path))
                 game["path"] = path
                 next.append(game)
@@ -12268,6 +12697,8 @@ func _games_by_library_entry(existing: Array[Dictionary], root: String) -> Dicti
     for game in existing:
         var existing_path := String(game.get("path", "")).simplify_path()
         if existing_path.begins_with(normalized_root + "/"):
+            if game.has("archiveOwnedRelative") and existing_path.get_base_dir() != normalized_root:
+                continue
             by_entry[existing_path.get_file()] = game
     return by_entry
 
@@ -12373,6 +12804,16 @@ func _dedupe_games(games: Array[Dictionary]) -> Array[Dictionary]:
         result.append(game)
     return result
 
+func _library_with_archives(games: Array[Dictionary], query: String) -> Array[Dictionary]:
+    if archive_import == null or archive_import.entries.is_empty():
+        return games
+    var items := games.duplicate()
+    var needle := query.strip_edges()
+    for source in archive_import.entries:
+        if needle.is_empty() or String(source.name).containsn(needle):
+            items.append(source.merged({"archive_source": true}))
+    return _sorted_games(items) if items.size() > games.size() else games
+
 func _sorted_games(games: Array[Dictionary]) -> Array[Dictionary]:
     games.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
         var at := int(a.get("lastPlayed", 0))
@@ -12420,6 +12861,12 @@ func _android_external_storage_path_from_tree_uri(path: String) -> String:
         return path
     return _android_external_storage_path_from_document_id(path.substr(prefix.length()), path)
 
+func _android_primary_storage_root() -> String:
+    if OS.get_name() != "Android":
+        return ""
+    # Godot maps the shared desktop directory to Android's primary storage root.
+    return OS.get_system_dir(OS.SYSTEM_DIR_DESKTOP, true)
+
 func _android_launch_file_path(path: String) -> String:
     const EXTERNAL_STORAGE := "content://com.android.externalstorage.documents/"
     const DOWNLOADS := "content://com.android.providers.downloads.documents/document/"
@@ -12451,10 +12898,12 @@ func _android_external_storage_path_from_document_id(encoded_id: String, fallbac
     var volume_id := document_id.substr(0, separator)
     var relative_path := document_id.substr(separator + 1).trim_prefix("/")
     var volume_root := ""
-    if volume_id == "primary":
-        volume_root = "/storage/emulated/0"
-    elif volume_id == "home":
-        volume_root = "/storage/emulated/0/Documents"
+    if volume_id == "primary" or volume_id == "home":
+        volume_root = _android_primary_storage_root()
+        if volume_root.is_empty():
+            return fallback
+        if volume_id == "home":
+            volume_root = volume_root.path_join("Documents")
     elif (
         not volume_id.is_empty()
         and not volume_id.contains("/")
@@ -12577,6 +13026,10 @@ func _probe_game_runtime_kind(root: String, runtime_kind: String) -> String:
             return RUNTIME_EXHIBIT
         if int(player.probe_runtime(RUNTIME_SYSTEMC, root)) > 0:
             return RUNTIME_SYSTEMC
+        if int(player.probe_runtime(RUNTIME_MAJIRO, root)) >= 90:
+            return RUNTIME_MAJIRO
+        if int(player.probe_runtime(RUNTIME_KAGUYA, root)) >= 90:
+            return RUNTIME_KAGUYA
         if int(player.probe_runtime(RUNTIME_ESCUDE, root)) >= 90:
             return RUNTIME_ESCUDE
         if int(player.probe_runtime(RUNTIME_ENTISGLS, root)) >= 90:
@@ -12957,6 +13410,11 @@ func _remove_game(path: String) -> void:
             return
     elif _game_removal_platform() == "iOS":
         var resolved := _resolve_game_path(path)
+        var owned := ""
+        for entry in _load_game_list():
+            if String(entry.path) == path:
+                owned = String(entry.get("archiveOwnedRelative", ""))
+                break
         game_storage_busy = true
         await _game_save_sync().cancel_for_storage()
         if player != null and player.is_initialized():
@@ -12965,7 +13423,7 @@ func _remove_game(path: String) -> void:
         var locations := _game_cache_paths({"path": path})
         var completed := {"done": false, "error": OK}
         _game_cache_jobs().submit(func():
-            return {"error": preload("res://scripts/game_cache.gd").delete_with_cache(resolved, "user://Games", locations)}
+            return {"error": preload("res://scripts/game_cache.gd").delete_with_cache(resolved, "user://Games", locations, owned)}
         , func(value: Dictionary):
             completed.error = value.error
             completed.done = true
@@ -12977,7 +13435,7 @@ func _remove_game(path: String) -> void:
         if result != OK:
             _show_message(_t("message.game_delete_failed", [error_string(result)]))
             return
-        deleted_directory = GameLibraryStorage.deletion_target(resolved, "user://Games")
+        deleted_directory = GameLibraryStorage.deletion_target(resolved, "user://Games", owned)
     var games := _load_game_list()
     var next: Array[Dictionary] = []
     for game in games:
@@ -12996,6 +13454,7 @@ func _remove_game(path: String) -> void:
         _show_message(_t("message.builtin_delete_failed", [error_string(builtin_delete_result)]))
 
 func _game_card(game: Dictionary) -> Button:
+    var archive := bool(game.get("archive_source", false))
     var button := Button.new()
     button.custom_minimum_size = _home_card_minimum_size(home_compact_layout)
     button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -13003,13 +13462,24 @@ func _game_card(game: Dictionary) -> Button:
     button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
     button.text = ""
     _style_home_card_button(button, home_compact_layout)
-    button.set_meta("game_path", String(game.get("path", "")))
-    button.pressed.connect(func(): _open_game_detail_with_iap(game, button))
-    var tint := _cover_tint(game)
-    if home_compact_layout:
-        _build_compact_game_card(button, game)
+    var poster: Control
+    var caption: VBoxContainer
+    var tint: Color = ui_tokens.accent
+    if archive:
+        button.accessibility_name = String(game.name)
+        button.pressed.connect(_open_classic_archive.bind(String(game.path)))
+        poster = _card_poster(button, {}, "res://assets/ui/astryx/archive.svg")
+        caption = _card_caption(button, String(game.name), String.humanize_size(int(game.size)), _t("archive.kind"))
     else:
-        _build_desktop_game_card(button, game)
+        button.set_meta("game_path", String(game.get("path", "")))
+        button.pressed.connect(func(): _open_game_detail_with_iap(game, button))
+        tint = _cover_tint(game)
+        poster = _card_poster(button, game, ICON_GAMEPAD)
+        caption = _card_caption(button, _game_display_title(game), _game_subtitle(game), _game_type_label(String(game.get("type", "Directory"))))
+    if home_compact_layout:
+        _build_compact_game_card(button, poster, caption)
+    else:
+        _build_desktop_game_card(button, poster, caption)
     _bind_card_motion(button, tint)
     return button
 
@@ -13030,19 +13500,17 @@ func _style_home_card_button(button: Button, compact: bool) -> void:
 # play history underneath. Hover lifts the poster, zooms the art and slides a
 # signal-colour bar in under the title.
 
-func _build_desktop_game_card(button: Button, game: Dictionary) -> Control:
+func _build_desktop_game_card(button: Button, poster: Control, caption: VBoxContainer) -> void:
     var column := VBoxContainer.new()
     column.mouse_filter = Control.MOUSE_FILTER_IGNORE
     column.set_anchors_preset(Control.PRESET_FULL_RECT)
     column.add_theme_constant_override("separation", 10)
     button.add_child(column)
-    var poster := _card_poster(button, game, ICON_GAMEPAD)
     poster.size_flags_vertical = Control.SIZE_EXPAND_FILL
     column.add_child(poster)
-    column.add_child(_card_caption(button, _game_display_title(game), _game_subtitle(game), _game_type_label(String(game.get("type", "Directory")))))
-    return poster
+    column.add_child(caption)
 
-func _build_compact_game_card(button: Button, game: Dictionary) -> void:
+func _build_compact_game_card(button: Button, poster: Control, caption: VBoxContainer) -> void:
     var row := HBoxContainer.new()
     row.mouse_filter = Control.MOUSE_FILTER_IGNORE
     row.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -13052,10 +13520,8 @@ func _build_compact_game_card(button: Button, game: Dictionary) -> void:
     row.offset_bottom = -8
     row.add_theme_constant_override("separation", 14)
     button.add_child(row)
-    var poster := _card_poster(button, game, ICON_GAMEPAD)
     poster.custom_minimum_size = Vector2(HOME_ROW_COVER_WIDTH, 0)
     row.add_child(poster)
-    var caption := _card_caption(button, _game_display_title(game), _game_subtitle(game), _game_type_label(String(game.get("type", "Directory"))))
     caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     caption.alignment = BoxContainer.ALIGNMENT_CENTER
     row.add_child(caption)
@@ -13324,6 +13790,20 @@ func _mask_corner_pixel(image: Image, x: int, y: int, center: Vector2, radius: f
 func _start_selected_game() -> void:
     if game_storage_busy:
         return
+    var mod_service = get_node_or_null("XSystemTools")
+    if mod_service != null and mod_service.busy:
+        _show_game_import_notice(XSystemTools.text(self, "正在处理 MOD，请完成后再启动游戏。", "Wait for the MOD operation to finish before launching."), 2500)
+        return
+    var mod_root := _game_runtime_root(String(selected_game.get("path", "")))
+    if FileAccess.file_exists(mod_root.path_join(".aether-mods/pending.json")):
+        var launch_path := String(selected_game.get("path", ""))
+        _xsystem_tools().request(mod_root, "list", "", func(result: Dictionary):
+            if result.get("ok", false) and String(selected_game.get("path", "")) == launch_path:
+                _start_selected_game()
+            elif not result.get("ok", false):
+                _show_message(XSystemTools.error_text(self, String(result.get("error", ""))))
+        )
+        return
     var save_transfer = get_node_or_null("GameSaveTransfer")
     if save_transfer != null and save_transfer.busy:
         return
@@ -13448,13 +13928,14 @@ func _resolve_launch(game: Dictionary, source: String = "library") -> Dictionary
     var request := {
         "source": source,
         "path": path if _path_exists(path) else _resolve_game_path(path),
-        "selected_file": String(game.get(GameLaunchEntry.FIELD, "")),
+        "selected_file": "" if game.get("archiveFileEntry", false) else String(game.get(GameLaunchEntry.FIELD, "")),
         "startup_script": String(game.get("startupScript", "")),
         "host_preference": PlaybackBackend.host_preference(selected_backend),
         "prerelease": AppUpdater.is_prerelease(_application_version_text()),
     }
     if player == null or not player.has_method("resolve_game_launch"):
-        return {"host": "unavailable", "reason": "player_unavailable", "player": "runtime"}
+        return {"host": "unavailable", "reason": "player_unavailable", "player": "runtime",
+            "requested_host": request.host_preference, "provider_status": "not_applicable"}
     if _uses_native_game_detection():
         return player.resolve_game_launch(request)
     return player.resolve_game_launch(request, _legacy_launch_runtime, _legacy_launch_special_entry)
@@ -13466,13 +13947,19 @@ func _legacy_launch_special_entry(root: String, runtime: String) -> String:
     return (GameMetadata.renpy_game_directory(root) if runtime == RUNTIME_RENPY
         else GameMetadata.tyrano_entry_file(root))
 
+func _log_launch_route(route: Dictionary) -> void:
+    var line := "launch_route runtime=%s requested_host=%s host=%s provider_status=%s reason=%s" % [
+        route.get("runtime", ""), route.get("requested_host", ""), route.get("host", "unavailable"),
+        route.get("provider_status", ""), route.get("reason", ""),
+    ]
+    print(line)
+    _append_log(line)
+
 func _check_launch_route(route: Dictionary) -> bool:
+    _log_launch_route(route)
     var kind := String(route.get("runtime", ""))
     var host := String(route.get("host", "unavailable"))
     var reason := String(route.get("reason", ""))
-    _write_probe_marker("launch_route runtime=%s host=%s requested_native=%s reason=%s provider=%s" % [
-        kind, host, route.get("native_requested", false), reason, route.get("provider_status", ""),
-    ])
     if host != "unavailable":
         return true
     var message := ""
@@ -13510,6 +13997,7 @@ func _start_selected_game_after_save_sync() -> void:
         return
     var route := _resolve_launch(selected_game)
     if not _check_launch_route(route):
+        _game_save_sync().stop()
         return
     active_runtime_kind = String(route.runtime)
     match String(route.player):
@@ -13541,6 +14029,7 @@ func _start_selected_game_after_save_sync() -> void:
         pending_library_play_path = library_path
         _begin_launch_transition()
     else:
+        _game_save_sync().stop()
         if active_runtime_kind == RUNTIME_EXHIBIT:
             runtime_display_settings.end_game()
         _hide_loading_overlay()
@@ -13619,6 +14108,12 @@ func _is_runtime_exit_error(message: String) -> bool:
     return lower.contains("runtime requested termination") or lower.contains("runtime has been terminated")
 
 func _return_to_library_after_runtime_exit() -> void:
+    if is_instance_valid(majiro_window_menu):
+        majiro_window_menu.queue_free()
+        majiro_window_menu = null
+    if is_instance_valid(runtime_popup_menu):
+        runtime_popup_menu.queue_free()
+        runtime_popup_menu = null
     if runtime_exit_cleanup_pending:
         return
     runtime_exit_cleanup_pending = true
@@ -13673,6 +14168,10 @@ func _return_to_library_after_runtime_exit() -> void:
     runtime_exit_cleanup_pending = false
 
 func _ready() -> void:
+    archive_import = ARCHIVE_IMPORT_SERVICE.new()
+    add_child(archive_import)
+    archive_import.extracted.connect(_on_archive_extracted)
+    archive_import.entries_changed.connect(_rebuild_game_cards)
     var vndb_resolver := VNDBCoverResolver.new()
     vndb_resolver.name = "VNDBCoverResolver"
     add_child(vndb_resolver)
@@ -14096,8 +14595,7 @@ func _switch_runtime_player(runtime_kind: String, route: Dictionary = {}) -> boo
         player != null
         and current_player_runtime_kind == normalized
         and player.is_initialized()
-        and bool(player.get_meta("aether_ons_native_host", false))
-            == use_native_session
+        and bool(player.get_meta("aether_native_session", false)) == use_native_session
     ):
         return true
     if game_running:
@@ -14134,6 +14632,8 @@ func _switch_runtime_player(runtime_kind: String, route: Dictionary = {}) -> boo
         if normalized == RUNTIME_XSYSTEM4
         else "ExHIBIT"
         if normalized == RUNTIME_EXHIBIT
+        else "KaGuYa" if normalized == RUNTIME_KAGUYA
+        else "Majiro" if normalized == RUNTIME_MAJIRO
         else "SystemC"
         if normalized == RUNTIME_SYSTEMC
         else "YU-RIS"
@@ -14152,6 +14652,8 @@ func _switch_runtime_player(runtime_kind: String, route: Dictionary = {}) -> boo
         if normalized == RUNTIME_BGI
         else "MAGES."
         if normalized == RUNTIME_MAGES
+        else "SystemNNN / Emberfall"
+        if normalized == RUNTIME_SYSTEMNNN
         else "N2System / NitroSharp"
         if normalized == RUNTIME_N2SYSTEM
         else "EntisGLS / Cotopha"
@@ -14189,10 +14691,29 @@ func _trace_runtime_platform_request(phase: String, operation: String, argument:
     ])
     perf_log_file.flush()
 
+func _finish_systemnnn_android(operation: String, ticket: String) -> void:
+    if is_instance_valid(player) and player.is_initialized():
+        if int(player.submit_platform_response(operation, ticket)) == ENGINE_RESULT_OK:
+            _return_to_library_after_runtime_exit()
+
 func _on_runtime_platform_request(operation: String, argument: String) -> void:
     if player == null:
         return
     _trace_runtime_platform_request("received", operation, argument)
+    if operation == "systemnnn_player" and OS.get_name() == "Android":
+        var request: Dictionary = JSON.parse_string(argument)
+        var android: Object = Engine.get_singleton("AndroidRuntime")
+        var launcher = JavaClassWrapper.wrap("org.aether.systemnnn.PlayerLauncher")
+        var ticket := String(request.ticket)
+        if launcher == null or android == null:
+            player.submit_platform_response("systemnnn_launch_failed", ticket)
+            return
+        var finished = android.createRunnableFromGodotCallable(func():
+            _finish_systemnnn_android.call_deferred("systemnnn_closed", ticket))
+        var failed = android.createRunnableFromGodotCallable(func():
+            _finish_systemnnn_android.call_deferred("systemnnn_launch_failed", ticket))
+        launcher.launch(android.getActivity(), String(request.path), finished, failed)
+        return
     if operation == "runtime_end":
         call_deferred("_return_to_library_after_runtime_exit")
         return
@@ -14204,8 +14725,21 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
         if argument.begins_with("https://") or argument.begins_with("http://"):
             OS.shell_open(argument)
         return
+    if operation == "majiro_open_manual" and active_runtime_kind == RUNTIME_MAJIRO:
+        if argument.is_absolute_path() and FileAccess.file_exists(argument):
+            if argument.get_extension().to_lower() in ["txt", "htm", "html", "pdf", "rtf", "hlp", "chm"]:
+                OS.shell_open(argument)
+        return
     if operation == "runtime_display_settings":
-        runtime_display_settings.open(self, last_texture_size, _effective_language_code(), runtime_display_state.aspect_mode)
+        var shortcuts := Callable()
+        if active_runtime_kind == RUNTIME_EXHIBIT:
+            shortcuts = func() -> void:
+                if player != null and active_runtime_kind == RUNTIME_EXHIBIT and game_running:
+                    player.submit_platform_response("exhibit_shortcut_editor", "")
+        runtime_display_settings.open(self, last_texture_size, _effective_language_code(), runtime_display_state.aspect_mode, shortcuts)
+        return
+    if operation == "exhibit_shortcut_file":
+        call_deferred("_choose_exhibit_shortcut_file", argument == "import")
         return
     if runtime_display_state.apply(operation, argument, get_window(), not _is_touch_platform()):
         softpal_aspect_mode = runtime_display_state.aspect_mode
@@ -14228,6 +14762,51 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
             var fields := _parse_platform_form(argument)
             runtime_cursor_state.request(String(fields.get("visible", "1")) == "1")
             _sync_runtime_cursor()
+        return
+    if operation == "majiro_window_menu" and active_runtime_kind == RUNTIME_MAJIRO:
+        var entries: Variant = JSON.parse_string(argument)
+        if entries is Array and not entries.is_empty():
+            if not is_instance_valid(majiro_window_menu):
+                majiro_window_menu = MajiroWindowMenu.new()
+                add_child(majiro_window_menu)
+                majiro_window_menu.command_selected.connect(func(id: String) -> void:
+                    if game_running and active_runtime_kind == RUNTIME_MAJIRO and player != null:
+                        player.submit_platform_response("majiro_window_menu", id)
+                )
+            majiro_window_menu.install(entries)
+        return
+    if operation == "majiro_capture_picture" and active_runtime_kind == RUNTIME_MAJIRO:
+        var texture: Texture2D = player.update_frame_texture()
+        if texture != null:
+            var image := texture.get_image()
+            if image != null:
+                var dialog := FileDialog.new()
+                dialog.use_native_dialog = true
+                dialog.access = FileDialog.ACCESS_FILESYSTEM
+                dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+                dialog.filters = PackedStringArray(["*.png ; PNG"])
+                dialog.current_file = "capture.png"
+                add_child(dialog)
+                dialog.file_selected.connect(func(path: String) -> void:
+                    image.save_png(path)
+                    dialog.queue_free()
+                )
+                dialog.canceled.connect(dialog.queue_free)
+                dialog.popup_centered_ratio(0.65)
+        return
+    if operation == "majiro_save_preview" and active_runtime_kind == RUNTIME_MAJIRO:
+        var image: Variant = JSON.parse_string(argument)
+        if runtime_form_dialog != null and image is Dictionary and image.get("png") is String:
+            runtime_form_dialog.update_preview(int(image.get("slot", -1)), String(image.png))
+        return
+    if operation == "majiro_cursor_image":
+        if not _is_touch_platform() and active_runtime_kind == RUNTIME_MAJIRO:
+            var cursor := MajiroCursor.load_cursor(argument)
+            if not cursor.is_empty():
+                majiro_cursor = cursor
+                if majiro_cursor_active:
+                    Input.set_custom_mouse_cursor(cursor.texture, Input.CURSOR_ARROW, cursor.hotspot)
+                _sync_runtime_cursor()
         return
     if operation == "softpal_open_target":
         var target := String(_parse_platform_form(argument).get("target", ""))
@@ -14324,8 +14903,36 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
     if operation == "minori_select":
         _show_minori_select(argument)
         return
+    if operation in ["majiro_export_text", "majiro_external_save", "majiro_external_load"]:
+        var opening := operation == "majiro_external_load"
+        var dialog := _create_file_dialog(tr("Load") if opening else tr("Save"),
+            FileDialog.FILE_MODE_OPEN_FILE if opening else FileDialog.FILE_MODE_SAVE_FILE,
+            PackedStringArray(["*.txt ; Text" if operation == "majiro_export_text" else "*.sav ; Majiro"]))
+        if not argument.is_empty():
+            dialog.current_file = argument.replace("\\", "/").get_file()
+        var current_game := active_game_path
+        var complete := func(path: String) -> void:
+            if player != null and game_running and active_runtime_kind == RUNTIME_MAJIRO and current_game == active_game_path:
+                player.submit_platform_response(operation, path)
+        dialog.file_selected.connect(complete)
+        dialog.canceled.connect(complete.bind(""))
+        add_child(dialog)
+        dialog.popup_centered(Vector2i(900, 640))
+        return
+    if operation == "majiro_message":
+        var request: Variant = JSON.parse_string(argument)
+        if request is Dictionary:
+            _show_majiro_message(request)
+        return
     if operation == "dialog":
         _show_runtime_dialog(_parse_platform_form(argument))
+        return
+    if operation == "runtime_popup_menu":
+        var entries: Variant = JSON.parse_string(argument)
+        if entries is Array and not entries.is_empty():
+            _show_runtime_popup_menu(entries)
+        else:
+            player.submit_platform_response("runtime_popup_menu", "")
         return
     if operation == "runtime_form":
         var specification: Variant = JSON.parse_string(argument)
@@ -14347,6 +14954,26 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
         )
         return
     _append_log("Unhandled platform request: %s %s" % [operation, argument])
+
+func _show_majiro_message(request: Dictionary) -> void:
+    var labels := PackedStringArray([tr("OK")])
+    match int(request.get("style", 0)) & 15:
+        1:
+            labels = PackedStringArray([tr("OK"), tr("Cancel")])
+        4:
+            labels = PackedStringArray([tr("Yes"), tr("No")])
+        5:
+            labels = PackedStringArray([tr("Retry"), tr("Cancel")])
+    var game_path := active_game_path
+    var response := func(index: int) -> void:
+        if game_running and active_runtime_kind == RUNTIME_MAJIRO and game_path == active_game_path:
+            player.submit_platform_response("majiro_message", "1" if index == 0 else "0")
+    var error := DisplayServer.dialog_show(
+        str(request.get("title", "")), str(request.get("message", "")), labels, response
+    )
+    if error != OK:
+        _append_log("System message dialog failed (%d)" % error)
+        response.call(-1)
 
 func _softpal_name_character_width(character: String) -> int:
     var codepoint := character.unicode_at(0)
@@ -14684,6 +15311,83 @@ func _save_requested_game_screenshot(requested_game: String) -> void:
             _append_log("Could not save the game screenshot: %s" % error_string(error))
         return
 
+func _choose_exhibit_shortcut_file(importing: bool) -> void:
+    if player == null or active_runtime_kind != RUNTIME_EXHIBIT or not game_running:
+        return
+    var game_path := active_game_path
+    var picker := FileDialog.new()
+    picker.use_native_dialog = true
+    picker.access = FileDialog.ACCESS_FILESYSTEM
+    picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE if importing else FileDialog.FILE_MODE_SAVE_FILE
+    picker.filters = PackedStringArray(["*.rnf ; RNF"])
+    if not importing:
+        picker.current_file = "shortcut.user.rnf"
+    add_child(picker)
+    var finish := func(path: String) -> void:
+        if player != null and game_running and active_runtime_kind == RUNTIME_EXHIBIT and active_game_path == game_path:
+            player.submit_platform_response("exhibit_shortcut_file", path)
+        picker.queue_free()
+    picker.file_selected.connect(finish)
+    picker.canceled.connect(finish.bind(""))
+    picker.popup_centered_ratio(0.8)
+
+func _show_runtime_popup_menu(entries: Array) -> void:
+    if is_instance_valid(runtime_popup_menu):
+        runtime_popup_menu.queue_free()
+    var root_menu := PopupMenu.new()
+    root_menu.prefer_native_menu = true
+    runtime_popup_menu = root_menu
+    add_child(root_menu)
+    _fill_runtime_popup_menu(root_menu, root_menu, entries)
+    var popup_id := root_menu.get_instance_id()
+    root_menu.popup_hide.connect(func() -> void:
+        # AppKit closes the menu before the display server delivers its choice.
+        # Give that event queue a full iteration before reporting cancellation.
+        await get_tree().process_frame
+        await get_tree().process_frame
+        _finish_runtime_popup_menu(popup_id, "")
+    )
+    root_menu.position = Vector2i(get_viewport().get_mouse_position()) if root_menu.is_embedded() else DisplayServer.mouse_get_position()
+    root_menu.popup()
+
+func _fill_runtime_popup_menu(root_menu: PopupMenu, menu: PopupMenu, entries: Array) -> void:
+    for entry in entries:
+        var label := String(entry.get("label", ""))
+        if label.is_empty():
+            menu.add_separator()
+            continue
+        var fields := label.split("\t", false, 1)
+        label = fields[0]
+        var accelerator := label.find("(&")
+        if accelerator >= 0 and label.substr(accelerator + 3, 1) == ")":
+            label = label.erase(accelerator, 4)
+        if entry.has("children"):
+            var child := PopupMenu.new()
+            menu.add_submenu_node_item(label, child)
+            _fill_runtime_popup_menu(root_menu, child, entry.children)
+        else:
+            var index := menu.item_count
+            menu.add_item(label, index)
+            menu.set_item_metadata(index, String(entry.get("id", "")))
+            if entry.has("checked"):
+                menu.set_item_as_checkable(index, true)
+                menu.set_item_checked(index, bool(entry.checked))
+            menu.set_item_disabled(index, not bool(entry.get("enabled", true)))
+            if fields.size() == 2:
+                menu.set_item_accelerator(index, OS.find_keycode_from_string(fields[1]))
+    menu.id_pressed.connect(func(id: int) -> void:
+        _finish_runtime_popup_menu(root_menu.get_instance_id(), String(menu.get_item_metadata(menu.get_item_index(id))))
+    )
+
+func _finish_runtime_popup_menu(popup_id: int, command: String) -> void:
+    if not is_instance_valid(runtime_popup_menu) or runtime_popup_menu.get_instance_id() != popup_id:
+        return
+    runtime_popup_menu.queue_free()
+    runtime_popup_menu = null
+    if game_running and player != null:
+        _trace_runtime_platform_request("response", "runtime_popup_menu", command)
+        player.submit_platform_response("runtime_popup_menu", command)
+
 func _show_runtime_form(specification: Dictionary) -> void:
     if modal_layer == null or player == null:
         return
@@ -14698,13 +15402,21 @@ func _show_runtime_form(specification: Dictionary) -> void:
     var dialog := PanelContainer.new()
     dialog.name = "RuntimeNativeForm"
     dialog.clip_contents = true
-    _mark_centered_safe_dialog(dialog, Vector2(900, 430))
+    var preferred_size := Vector2(900, 430)
+    if active_runtime_kind == RUNTIME_MAJIRO and specification.get("dialog_units", false):
+        var point_size := clampf(float(specification.get("point_size", 9)), 6.0, 24.0)
+        preferred_size = Vector2(float(specification.width), float(specification.height)) * (point_size / 4.0) + Vector2(56, 86)
+    _mark_centered_safe_dialog(dialog, preferred_size)
     _layout_safe_dialog(dialog, _ui_safe_rect(get_viewport_rect().size))
     dialog.add_theme_stylebox_override("panel", _dialog_style(true))
     modal_layer.add_child(dialog)
     active_modal_scrim = dim
     active_modal_dialog = dialog
     runtime_form_dialog = RuntimeFormDialog.new()
+    runtime_form_dialog.preview_requested.connect(func(slot: int) -> void:
+        if player != null and active_runtime_kind == RUNTIME_MAJIRO:
+            player.submit_platform_response("runtime_form", JSON.stringify({"preview": slot}))
+    )
     runtime_form_dialog.build(dialog, specification, func(response: Dictionary) -> void:
         modal_layer.set_meta("runtime_platform_dialog", false)
         modal_layer.visible = false
@@ -14886,7 +15598,7 @@ func _ensure_player_initialized(launch_root: String = "", route: Dictionary = {}
     var user_dir := OS.get_user_data_dir()
     var cache_dir := user_dir.path_join("cache")
     var wa2_flags := ""
-    var use_ons_native_host: bool = bool(player.get_meta("aether_ons_native_host", false)) \
+    var use_native_host: bool = bool(player.get_meta("aether_native_session", false)) \
         if route.is_empty() else route.get("host", "") == "native"
     var local_provider_saves := not launch_root.is_empty() and cli_probe_script.is_empty() \
         and current_player_runtime_kind in [RUNTIME_RFVP, RUNTIME_SOFTPAL]
@@ -14917,6 +15629,10 @@ func _ensure_player_initialized(launch_root: String = "", route: Dictionary = {}
             _show_message(message)
             return false
         wa2_flags = String(flags.path)
+    elif current_player_runtime_kind == RUNTIME_KAGUYA:
+        user_dir = user_dir.path_join("kaguya").path_join(launch_root.sha256_text())
+    elif current_player_runtime_kind == RUNTIME_MAJIRO:
+        user_dir = user_dir.path_join("majiro").path_join(launch_root.sha256_text())
     elif current_player_runtime_kind == RUNTIME_SYSTEMC:
         var library_path := String(selected_game.get("path", ""))
         if not library_path.is_empty():
@@ -14946,13 +15662,13 @@ func _ensure_player_initialized(launch_root: String = "", route: Dictionary = {}
             and String(player.get_meta("aether_cache_directory", "")) == cache_dir \
             and String(player.get_meta("aether_wa2_flags_directory", "")) == wa2_flags \
             and bool(player.get_meta("aether_local_provider_saves", false)) == local_provider_saves \
-            and bool(player.get_meta("aether_ons_native_host", false)) == use_ons_native_host:
+            and bool(player.get_meta("aether_native_session", false)) == use_native_host:
             return true
         _stop_wa2_audio()
         player.destroy_engine()
     DirAccess.make_dir_recursive_absolute(cache_dir)
     var initialized: bool = player.initialize_engine(user_dir, cache_dir, true) \
-        if use_ons_native_host else player.initialize_engine(user_dir, cache_dir)
+        if use_native_host else player.initialize_engine(user_dir, cache_dir)
     if not initialized:
         render_errors += 1
         var init_error_message := "Engine init failed: %s %s" % [
@@ -14965,7 +15681,7 @@ func _ensure_player_initialized(launch_root: String = "", route: Dictionary = {}
     player.set_meta("aether_cache_directory", cache_dir)
     player.set_meta("aether_wa2_flags_directory", wa2_flags)
     player.set_meta("aether_local_provider_saves", local_provider_saves)
-    player.set_meta("aether_ons_native_host", use_ons_native_host)
+    player.set_meta("aether_native_session", use_native_host)
 
     var runtime_id := String(route.get("engine_option", player.get_meta("aether_engine_option", "auto")))
     player.set_meta("aether_engine_option", runtime_id)
@@ -14998,6 +15714,8 @@ func _ensure_player_initialized(launch_root: String = "", route: Dictionary = {}
         else "AliceSoft System 4"
         if current_player_runtime_kind == RUNTIME_XSYSTEM4
         else "ExHIBIT" if current_player_runtime_kind == RUNTIME_EXHIBIT
+        else "KaGuYa" if current_player_runtime_kind == RUNTIME_KAGUYA
+        else "Majiro" if current_player_runtime_kind == RUNTIME_MAJIRO
         else "SystemC" if current_player_runtime_kind == RUNTIME_SYSTEMC
         else "YU-RIS" if current_player_runtime_kind == RUNTIME_YURIS
         else "OnscripterYuri"
@@ -15012,6 +15730,8 @@ func _ensure_player_initialized(launch_root: String = "", route: Dictionary = {}
         if current_player_runtime_kind == RUNTIME_SIGLUS
         else "BGI/Ethornell"
         if current_player_runtime_kind == RUNTIME_BGI
+        else "SystemNNN / Emberfall"
+        if current_player_runtime_kind == RUNTIME_SYSTEMNNN
         else "N2System / NitroSharp"
         if current_player_runtime_kind == RUNTIME_N2SYSTEM
         else "EntisGLS / Cotopha"
@@ -15137,7 +15857,7 @@ func _ensure_android_storage_permission_for_import(video_import: bool = false) -
         if video_import
         else "message.android_storage_permission_required"
     )
-    return _ensure_android_storage_permission_for_path("/storage/emulated/0", message_key)
+    return _ensure_android_storage_permission_for_path(_android_primary_storage_root(), message_key)
 
 func _ensure_android_storage_permission_for_path(
     path: String,
@@ -15222,15 +15942,20 @@ func _android_path_needs_storage_permission(path: String) -> bool:
         return true
     if not normalized.begins_with("/storage/emulated/"):
         return false
-    var package_path := "/storage/emulated/0/Android/data/org.github.krkr2.aetherkiri/"
-    return not normalized.begins_with(package_path)
+    var app_external_files := OS.get_system_dir(OS.SYSTEM_DIR_DESKTOP, false)
+    if app_external_files.is_empty():
+        return true
+    var app_external_root := app_external_files.get_base_dir()
+    return normalized != app_external_root and not normalized.begins_with(app_external_root + "/")
 
 func _android_has_external_storage_permission() -> bool:
     if OS.get_name() != "Android":
         return true
     if player != null and player.has_method("android_has_external_storage_permission"):
         return bool(player.android_has_external_storage_permission())
-    for root in ["/storage/emulated/0", "/sdcard"]:
+    for root in [_android_primary_storage_root(), "/sdcard"]:
+        if root.is_empty():
+            continue
         var dir := DirAccess.open(root)
         if dir != null:
             return true
@@ -15703,6 +16428,7 @@ func _probe_open_game(config: Dictionary, target_game_path: String, backend_env:
         "path": target_game_path,
         "startupScript": ProbeConfig.string_value(config, "startup_script", ""),
     }, "probe")
+    _log_launch_route(route)
     if String(route.host) == "unavailable":
         _write_probe_marker("probe_open_game route_unavailable reason=%s" % route.reason)
         return false
@@ -16914,8 +17640,15 @@ func _exit_tree() -> void:
     _stop_wa2_audio()
 
 func _process(delta: float) -> void:
+    # Majiro can animate an entire title screen while the macOS window is hidden.
+    # AppKit's drawable state also covers minimization and full occlusion.
+    var majiro_occluded := game_running and active_runtime_kind == RUNTIME_MAJIRO \
+        and OS.get_name() == "macOS" and DisplayServer.get_name() != "headless" \
+        and not DisplayServer.window_can_draw(get_window().get_window_id())
     if OS.low_processor_usage_mode:
         var delay := game_frame_pacing.polling_delay_usec(Engine.get_frames_drawn(), active_poll_usec)
+        if majiro_occluded:
+            delay = maxi(delay, 100000)
         if delay != OS.low_processor_usage_mode_sleep_usec:
             OS.low_processor_usage_mode_sleep_usec = delay
     _process_active_game_session(delta)
@@ -16955,7 +17688,7 @@ func _process(delta: float) -> void:
             log_drain_accum = 0.0
             _drain_logs()
 
-        if app_lifecycle_paused:
+        if app_lifecycle_paused or majiro_occluded:
             return
 
         startup_poll_accum += delta
@@ -17082,7 +17815,7 @@ func _process(delta: float) -> void:
                 last_update_ms = update_ms
                 _flush_artemis_input_trace_samples()
                 _update_touch_busy_gate(maxf(delta * 1000.0, tick_ms + update_ms))
-                if diagnostic_session != null:
+                if diagnostic_session != null and diagnostic_session.active:
                     diagnostic_session.sample_frame(
                         delta,
                         tick_ms,
@@ -17855,6 +18588,8 @@ func _renderer_summary(renderer: String) -> String:
         summary = "System 3.5/3.9 (Godot Texture)"
     elif renderer.contains("backend=xsystem4"):
         summary = "System 4 (Godot Texture)"
+    elif renderer.contains("backend=systemnnn"):
+        summary = "SystemNNN / Emberfall (RGBA)"
     elif renderer.contains("backend=n2system"):
         summary = "N2System / NitroSharp (Godot Texture)"
     elif renderer.contains("backend=godot_native"):
@@ -17917,6 +18652,13 @@ func _on_open_game(route: Dictionary = {}) -> void:
         # A natural in-game exit destroys the reusable native engine handle.
         # Start diagnostics again when the next title recreates that handle.
         diagnostic_session.start(player, PlaybackBackend.renderer(selected_backend))
+        diagnostic_session.record("godot", "lifecycle", "info", "launch_route", 0, {
+            "runtime": detected_runtime,
+            "requested_host": route.requested_host,
+            "host": route.host,
+            "provider_status": route.provider_status,
+            "reason": route.reason,
+        })
     _sync_player_surface_size(true)
     cached_startup_state = STARTUP_RUNNING
     startup_poll_accum = STARTUP_POLL_INTERVAL
@@ -19102,6 +19844,19 @@ func _input(event: InputEvent) -> void:
         return
     _trace_ios_raw_pointer_event(event)
     _note_backdrop_touch(event)
+    # A native form can open on pointer-down. Return the matching release to
+    # the game so its button latch clears before the script resumes.
+    if runtime_form_dialog != null and game_running:
+        var captured_release: bool = (
+            event is InputEventMouseButton and not event.pressed
+            and active_mouse_buttons.has(event.button_index)
+        ) or (
+            event is InputEventScreenTouch and not event.pressed
+            and active_touch_points.has(event.index)
+        )
+        if captured_release and _handle_game_pointer_event(event):
+            get_viewport().set_input_as_handled()
+            return
     if event is InputEventKey:
         var shell_key := event as InputEventKey
         if shell_key.pressed and not shell_key.echo and shell_key.keycode == KEY_ESCAPE and modal_layer != null and modal_layer.visible:
@@ -19340,14 +20095,25 @@ func _can_forward_game_input() -> bool:
     )
 
 func _sync_runtime_cursor() -> void:
-    if runtime_cursor_state == null or not runtime_cursor_state.active or video_playing:
+    if runtime_cursor_state == null:
+        return
+    if not game_running or active_runtime_kind != RUNTIME_MAJIRO:
+        majiro_cursor.clear()
+    if not runtime_cursor_state.active and majiro_cursor.is_empty() and not majiro_cursor_active:
         return
     var owns_pointer := false
-    if game_running and viewport != null and _can_forward_game_input() and runtime_pointer_in_window and get_window().has_focus():
+    if game_running and not video_playing and viewport != null and _can_forward_game_input() and runtime_pointer_in_window and get_window().has_focus():
         var position := get_viewport().get_mouse_position()
         var mapped := _map_viewport_point(position)
         var hovered := get_viewport().gui_get_hovered_control()
         owns_pointer = mapped.x >= 0.0 and mapped.y >= 0.0 and (hovered == null or hovered == viewport)
+    var show_custom := owns_pointer and not majiro_cursor.is_empty()
+    if show_custom != majiro_cursor_active:
+        majiro_cursor_active = show_custom
+        Input.set_custom_mouse_cursor(majiro_cursor.texture if show_custom else null,
+            Input.CURSOR_ARROW, majiro_cursor.hotspot if show_custom else Vector2.ZERO)
+    if not runtime_cursor_state.active or video_playing:
+        return
     var mode: int = runtime_cursor_state.mouse_mode(owns_pointer)
     if Input.mouse_mode != mode:
         Input.mouse_mode = mode
@@ -19380,16 +20146,59 @@ func _virtual_button_layouts(game_path_value: String = "", default_pad_mode: Str
         "profiles": shared.profiles + local.profiles,
     }
 
+func _xsystem_tools():
+    var service = get_node_or_null("XSystemTools")
+    if service == null:
+        service = XSystemTools.new()
+        service.name = "XSystemTools"
+        add_child(service)
+        service.setup(self)
+        service.changed.connect(func(_game_root: String):
+            var launch := find_child("AstryxLaunchGame", true, false) as Button
+            if launch != null:
+                launch.disabled = service.busy
+        )
+    return service
+
+func _show_xsystem_mod_manager(game: Dictionary) -> void:
+    if game_running or not XSystemTools.supports(_game_runtime_kind(String(game.get("path", "")))):
+        return
+    var dialog := _modal_dialog(Vector2(680, 560), 0.44, false)
+    var box := VBoxContainer.new()
+    dialog.add_child(box)
+    var scroll := ScrollContainer.new()
+    scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+    scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+    box.add_child(scroll)
+    var manager := preload("res://scripts/ui/xsystem_mod_list.gd").new()
+    manager.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    scroll.add_child(manager)
+    manager.setup(self, _game_runtime_root(String(game.get("path", ""))))
+    var done := _secondary_dialog_button(XSystemTools.text(self, "完成", "Done"))
+    done.pressed.connect(_dismiss_modal)
+    box.add_child(done)
+
+func _open_xsystem_modifier() -> void:
+    if not game_running or not XSystemTools.supports(active_runtime_kind) or not _can_forward_game_input():
+        return
+    _clear_game_input_capture()
+    var dialog := _modal_dialog(Vector2(720, 680), 0.44, false)
+    var modifier := XSystemModifierView.new()
+    dialog.add_child(modifier)
+    modifier.setup(self)
+
 func _sync_game_virtual_controls() -> void:
     if game_virtual_controls == null:
         return
     _apply_game_virtual_control_preferences()
+    var has_modifier := game_running and XSystemTools.supports(active_runtime_kind)
+    game_virtual_controls.set_modifier_available(has_modifier, XSystemTools.text(self, "修改器", "Modifier"))
     game_virtual_controls.set_enabled(
         _should_enable_game_virtual_controls(
-            _is_touch_platform(),
+            _is_touch_platform() or has_modifier,
             _can_forward_game_input(),
             app_lifecycle_paused,
-            game_view != null and game_view.visible
+            game_view != null and game_view.visible and (modal_layer == null or not modal_layer.visible)
         )
     )
 

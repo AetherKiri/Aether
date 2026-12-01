@@ -20,7 +20,7 @@ bool DirectoryRuntime(std::string_view runtime) {
         "advhd", "renpy", "artemis", "exhibit", "bgi", "escude", "entisgls",
         "catsystem2", "mages", "n2system", "minori", "cmvs", "onscripter",
         "yuris", "siglus", "softpal", "tyranoscript", "wa2", "xsystem4",
-        "xsystem35", "system3", "systemc",
+        "xsystem35", "system3", "systemc", "systemnnn", "kaguya", "majiro",
     };
     return std::find(std::begin(directory_runtimes), std::end(directory_runtimes), runtime)
         != std::end(directory_runtimes);
@@ -36,9 +36,13 @@ bool SupportedFile(const detection::Files &files, std::string_view path) {
     return extension == "exe" || extension == "xp3" || extension == "hcb";
 }
 
+bool AbsolutePath(std::string_view path) {
+    return !path.empty() && (path.front() == '/' || path.find(":/") != path.npos);
+}
+
 std::string RelativeEntry(const detection::Files &files, const std::string &raw) {
     const auto path = Slashes(raw);
-    if (Trim(path).empty() || path.front() == '/' || path.find(":/") != path.npos) {
+    if (Trim(path).empty() || AbsolutePath(path)) {
         return {};
     }
     std::vector<std::string_view> components;
@@ -75,12 +79,13 @@ detection::Result Inspect(const LaunchEnvironment &environment, const std::strin
 
 std::string StartupScript(const LaunchEnvironment &environment, const LaunchRequest &request,
                           const LaunchRoute &route, const std::string &relative) {
-    std::string script{Trim(request.startup_script)};
-    if (request.source != LaunchSource::Probe && script.empty() && route.runtime == "entisgls") {
+    std::string script = Slashes(std::string{Trim(request.startup_script)});
+    if (request.source != LaunchSource::Probe && script.empty() &&
+        (route.runtime == "entisgls" || route.runtime == "majiro")) {
         script = relative;
     }
     if (!script.empty()) {
-        return script.front() == '/' ? script : Join(route.entry, script);
+        return AbsolutePath(script) ? script : Join(route.entry, script);
     }
     if (request.source == LaunchSource::Probe || route.runtime != "yuris") return {};
     constexpr std::string_view candidates[] = {
@@ -145,6 +150,9 @@ std::vector<std::string> RegisteredLaunchProviders() {
 
 LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequest &request) {
     LaunchRoute route;
+    route.requested_host = request.host;
+    route.native_requested = request.host == HostPreference::Native ||
+                             (request.host == HostPreference::Automatic && request.prerelease);
     const auto &files = environment.files;
     const auto path = Slashes(request.path);
     if (Trim(path).empty()) {
@@ -201,8 +209,6 @@ LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequ
         route.provider = Includes(environment.capabilities.providers, route.engine_option)
             ? ProviderStatus::Registered : ProviderStatus::Missing;
     }
-    route.native_requested = request.host == HostPreference::Native ||
-                              (request.host == HostPreference::Automatic && request.prerelease);
     if (!environment.capabilities.common_player) {
         route.reason = LaunchReason::PlayerUnavailable;
     } else if (route.provider == ProviderStatus::Missing) {
@@ -217,6 +223,15 @@ LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequ
     }
     route.startup_script = StartupScript(environment, request, route, relative);
     return route;
+}
+
+const char *HostPreferenceName(HostPreference host) {
+    switch (host) {
+        case HostPreference::Automatic: return "automatic";
+        case HostPreference::Native: return "native";
+        case HostPreference::Legacy: return "legacy";
+    }
+    return "automatic";
 }
 
 const char *LaunchHostName(LaunchHost host) {

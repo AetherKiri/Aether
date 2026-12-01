@@ -58,6 +58,7 @@ struct LaunchRoute {
     std::string entry;
     std::string startup_script;
     ProviderStatus provider = ProviderStatus::NotApplicable;
+    HostPreference requested_host = HostPreference::Automatic;
     bool native_requested = false;
     LaunchHost host = LaunchHost::None;
     LaunchReason reason = LaunchReason::None;
@@ -66,6 +67,7 @@ struct LaunchRoute {
 
 std::vector<std::string> RegisteredLaunchProviders();
 LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequest &request);
+const char *HostPreferenceName(HostPreference host);
 const char *LaunchHostName(LaunchHost host);
 const char *ProviderStatusName(ProviderStatus status);
 const char *LaunchReasonName(LaunchReason reason);

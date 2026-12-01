@@ -45,10 +45,13 @@ static func inspect(path: String) -> Dictionary:
     elif not renpy_directory.is_empty():
         result.engine = RUNTIME_RENPY
         result.signals.append("renpy-game-directory")
+    elif is_systemnnn_directory(root):
+        result.engine = "systemnnn"
+        result.signals.append("systemnnn-sys-spt")
     elif is_n2system_directory(root):
         result.engine = RUNTIME_N2SYSTEM
         result.signals.append("n2system-profile-or-npa")
-    elif (files.has("system40.ini") or files.has("alicestart.ini")) and _has_extension(files, "ain"):
+    elif _has_system4_game(files):
         result.engine = RUNTIME_XSYSTEM4
         result.signals.append("system4-ain-ini")
     elif _has_suffix(files, "sa.ald") or files.has("adisk.ald"):
@@ -371,6 +374,21 @@ static func _has_prefix(values: PackedStringArray, prefix: String) -> bool:
             return true
     return false
 
+static func _has_system4_game(files: PackedStringArray) -> bool:
+    var has_script := _has_extension(files, "ain")
+    if files.has("system40.ini") or files.has("alicestart.ini"):
+        if has_script:
+            return true
+    if files.has("alicestart2.ini") and files.has("haru_c.ain"):
+        return true
+    if files.has("alicestart.chs") and files.has("chs.tbl"):
+        if has_script:
+            return true
+        for name in files:
+            if name != "alicestart.chs" and name.ends_with(".chs"):
+                return true
+    return false
+
 static func _has_extension(values: PackedStringArray, extension: String) -> bool:
     var normalized := extension.to_lower().trim_prefix(".")
     for value in values:
@@ -405,6 +423,15 @@ static func _is_mages_package(files: PackedStringArray) -> bool:
         or files.has("chara.mpk")
         or files.has("model.mpk")
     )
+
+static func is_systemnnn_directory(root: String) -> bool:
+    if FileAccess.file_exists(root.path_join("spt/sys.spt")):
+        return true
+    for folder in DirAccess.get_directories_at(root):
+        if folder.to_lower() == "spt" and _file_names(root.path_join(folder)).has("sys.spt"):
+            return true
+    return false
+
 
 static func is_n2system_directory(root: String) -> bool:
     # An explicit Aether profile opts this directory into NitroSharp. Generic

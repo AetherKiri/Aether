@@ -11,6 +11,23 @@ tab bar through the local iOS plugin. The plugin requires an iOS runner built
 with Xcode 26 so UIKit supplies the new material. The Flutter navigation bar
 also serves as the fallback for earlier iOS versions and the other platforms.
 
+### iOS interface preview
+
+On a Mac with Xcode 26 or newer, Flutter 3.41.6 and CocoaPods:
+
+```sh
+cd apps/flutter_app
+flutter pub get --enforce-lockfile
+flutter build ios --simulator --debug --no-pub
+xcrun simctl install booted build/ios/iphonesimulator/Runner.app
+xcrun simctl launch booted org.github.krkr2.aetherFlutterIOSPreview
+```
+
+Game import and playback on iOS are being added in separate steps. The iOS
+simulator build check is included in the Flutter Host workflow.
+
+### macOS playback preview
+
 Install Flutter 3.41.6, Xcode, CocoaPods, CMake, Ninja and vcpkg. Run from the repository
 root:
 

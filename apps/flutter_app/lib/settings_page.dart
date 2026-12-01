@@ -55,6 +55,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   String _t(String en, String zh) => tr(context, en, zh);
   String _label(_Section item) => _t(item.english, item.chinese);
+  bool get _iosPreview => Theme.of(context).platform == TargetPlatform.iOS;
 
   @override
   Widget build(BuildContext context) {
@@ -230,10 +231,15 @@ class _SettingsPageState extends State<SettingsPage> {
         ],
         _Section.compatibility => [
           _heading(_t('Runtime compatibility', '运行时兼容性')),
-          _row(_t('Game detection', '游戏识别方式'), _t('Native', '原生')),
+          _row(
+            _t('Game detection', '游戏识别方式'),
+            _iosPreview ? _t('Pending', '待接入') : _t('Native', '原生'),
+          ),
           _row(
             _t('Available runtimes', '已接入的引擎'),
-            'ONScripterYuri · AliceSoft System 1–3',
+            _iosPreview
+                ? _t('Interface preview', '界面预览')
+                : 'ONScripterYuri · AliceSoft System 1–3',
           ),
         ],
         _Section.storage => [
@@ -252,8 +258,12 @@ class _SettingsPageState extends State<SettingsPage> {
           _row(
             _t('Runtime log', '运行时日志'),
             _t(
-              'Launch decisions and runtime errors appear in the macOS Console.',
-              '启动路由和运行时错误可在 macOS「控制台」中查看。',
+              _iosPreview
+                  ? 'Playback diagnostics will be available with the iOS player.'
+                  : 'Launch decisions and runtime errors appear in the macOS Console.',
+              _iosPreview
+                  ? '接入 iOS 播放器后可使用运行时诊断。'
+                  : '启动路由和运行时错误可在 macOS「控制台」中查看。',
             ),
           ),
         ],

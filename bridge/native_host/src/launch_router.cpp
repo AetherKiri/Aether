@@ -70,10 +70,10 @@ std::string Root(const detection::Files &files, const std::string &path) {
     return files.FileExists(path) ? Parent(path) : path;
 }
 
-detection::Result Inspect(const LaunchEnvironment &environment, const std::string &root) {
-    if (environment.inspect) return environment.inspect(root);
-    auto result = detection::Inspect(environment.files, root);
-    detection::ApplyProviderProbes(result, environment.globalize ? environment.globalize(root) : root);
+detection::Result Inspect(const LaunchEnvironment &environment, const std::string &path) {
+    if (environment.inspect) return environment.inspect(path);
+    auto result = detection::Inspect(environment.files, path);
+    detection::ApplyProviderProbes(result, environment.globalize ? environment.globalize(result.root) : result.root);
     return result;
 }
 
@@ -303,6 +303,43 @@ LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequ
     }
     route.startup_script = StartupScript(environment, request, route, relative);
     return route;
+}
+
+std::optional<GameImportInfo> InspectGameImport(const LaunchEnvironment &environment,
+                                               const std::string &input) {
+    const auto &files = environment.files;
+    const auto path = Slashes(input);
+    if (Trim(path).empty()) return std::nullopt;
+    const bool file_entry = files.FileExists(path);
+    if (file_entry ? !SupportedFile(files, path) : !files.DirectoryExists(path)) {
+        return std::nullopt;
+    }
+
+    GameImportInfo info;
+    auto name_path = std::string_view(path);
+    while (name_path.size() > 1 && name_path.back() == '/') name_path.remove_suffix(1);
+    info.title = FileName(name_path);
+    if (file_entry && files.Lower(Extension(path)) == "xp3") {
+        info.title.resize(info.title.size() - 4);
+    }
+
+    const auto root = Root(files, path);
+    info.metadata = Inspect(environment, environment.inspect ? root : path);
+    if (!file_entry && !DirectoryRuntime(info.metadata.engine)) {
+        info.launch_file = RelativeEntry(files, info.metadata.launch_file);
+    }
+
+    auto routing = environment;
+    routing.inspect = [&](const std::string &candidate) {
+        return candidate == root ? info.metadata : Inspect(environment, candidate);
+    };
+    LaunchRequest request;
+    request.source = file_entry ? LaunchSource::Direct : LaunchSource::Library;
+    request.path = path;
+    request.selected_file = info.launch_file;
+    request.host = HostPreference::Native;
+    info.route = ResolveLaunch(routing, request);
+    return info;
 }
 
 const char *HostPreferenceName(HostPreference host) {

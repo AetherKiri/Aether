@@ -2,6 +2,8 @@
 
 #include "aether/game_detection.h"
 
+#include <optional>
+
 namespace aether::native_host {
 
 enum class LaunchSource { Library, Direct, Probe, Flash };
@@ -66,8 +68,22 @@ struct LaunchRoute {
     std::string error_entry;
 };
 
+struct GameImportInfo {
+    // Default library name when the frontend has no title metadata.
+    std::string title;
+    game_detection::Result metadata;
+    // Relative entry for a library directory. The detector's unfiltered
+    // hint, including dedicated player hints, is kept in metadata.
+    std::string launch_file;
+    LaunchRoute route;
+};
+
 std::vector<std::string> RegisteredLaunchProviders();
 LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequest &request);
+// An existing game directory or supported entry can be imported regardless
+// of whether its player is available in the current build.
+std::optional<GameImportInfo> InspectGameImport(const LaunchEnvironment &environment,
+                                               const std::string &path);
 const char *HostPreferenceName(HostPreference host);
 const char *LaunchHostName(LaunchHost host);
 const char *ProviderStatusName(ProviderStatus status);

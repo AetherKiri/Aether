@@ -110,6 +110,62 @@ TEST_CASE("Shared launch routing selects an ONS session and explains fallback") 
     CHECK(fixture.Resolve().reason == LaunchReason::InvalidProject);
 }
 
+TEST_CASE("Game import retains detection and entry hints without a playable host") {
+    RouteFixture fixture;
+    fixture.files.files = {"user://a game /Game.HCB", "user://a game /notes.txt"};
+    fixture.environment.inspect = [](const auto &root) {
+        detection::Result result;
+        result.engine = "rfvp";
+        result.root = root;
+        result.signals = {"fvp-hcb"};
+        result.launch_file = "Game.HCB";
+        return result;
+    };
+    const auto info = InspectGameImport(fixture.environment, fixture.request.path);
+    REQUIRE(info);
+    CHECK(info->title == "a game ");
+    CHECK(info->metadata.engine == "rfvp");
+    CHECK(info->metadata.signals == std::vector<std::string>{"fvp-hcb"});
+    CHECK(info->launch_file == "Game.HCB");
+    CHECK(info->route.entry == "user://a game /Game.HCB");
+    CHECK(info->route.host == LaunchHost::None);
+    CHECK(info->route.reason == LaunchReason::ProviderMissing);
+    CHECK_FALSE(InspectGameImport(fixture.environment, "user://a game /notes.txt"));
+    CHECK_FALSE(InspectGameImport(fixture.environment, "user://missing"));
+}
+
+TEST_CASE("Game import distinguishes directory hints and explicit file entries") {
+    RouteFixture fixture;
+    fixture.files.files = {"user://a game /Disc.XP3"};
+    fixture.environment.inspect = [](const auto &root) {
+        detection::Result result;
+        result.engine = "onscripter";
+        result.root = root;
+        result.launch_file = "Disc.XP3";
+        return result;
+    };
+    fixture.capabilities.providers = {"onscripter"};
+    const auto info = InspectGameImport(fixture.environment, fixture.request.path);
+    REQUIRE(info);
+    CHECK(info->metadata.launch_file == "Disc.XP3");
+    CHECK(info->launch_file.empty());
+    CHECK(info->route.entry == fixture.request.path);
+    CHECK(info->route.host == LaunchHost::Native);
+
+    fixture.detected = "kirikiri";
+    fixture.environment.inspect = [&](const auto &root) {
+        detection::Result result;
+        result.engine = fixture.detected;
+        result.root = root;
+        return result;
+    };
+    const auto archive = InspectGameImport(fixture.environment, fixture.files.files.front());
+    REQUIRE(archive);
+    CHECK(archive->title == "Disc");
+    CHECK(archive->route.entry == fixture.files.files.front());
+    CHECK(archive->route.provider == ProviderStatus::Deferred);
+}
+
 TEST_CASE("Shared launch routing preserves hand-picked files and nested runtime selection") {
     RouteFixture fixture;
     fixture.files.files = {"user://a game /nested/ My Game.XP3"};

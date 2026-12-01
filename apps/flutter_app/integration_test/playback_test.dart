@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:aether_player/astryx.dart';
 import 'package:aether_player/main.dart';
+import 'package:aether_player/shell_model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -29,11 +31,23 @@ void main() {
       final system3 = await Directory('${scratch.path}/System3').create();
       await _writeSystem3Fixture(system3);
 
+      final savedShell = await ShellData.load();
+      addTearDown(savedShell.save);
+      await const ShellData(
+        appearance: (dark: false, backgroundEffects: false, language: 'en'),
+      ).save();
       var chosenFolder = ons.path;
       await tester.pumpWidget(
         AetherPlayerApp(chooseFolder: () async => chosenFolder),
       );
-      await _waitFor(tester, find.byKey(const Key('open-game')).hitTestable());
+      final importButton = find.byWidgetPredicate(
+        (widget) =>
+            widget is AstryxButton &&
+            widget.key == const Key('import-game') &&
+            widget.onPressed != null,
+        description: 'enabled Import button',
+      );
+      await _waitFor(tester, importButton.hitTestable());
       final onsGame = (folder: ons, frameRatio: 640 / 480);
       final system3Game = (folder: system3, frameRatio: 640 / 400);
       for (final game in [onsGame, system3Game, onsGame, system3Game]) {
@@ -41,7 +55,12 @@ void main() {
         debugPrint(
           'Opening ${game.folder.path.split(Platform.pathSeparator).last}',
         );
-        await tester.tap(find.byKey(const Key('open-game')));
+        final play = find.byKey(ValueKey('play-$chosenFolder'));
+        if (play.evaluate().isEmpty) {
+          await tester.tap(importButton);
+          await _waitFor(tester, play.hitTestable());
+        }
+        await tester.tap(play);
         final texture = find.byType(Texture);
         await _waitFor(tester, texture);
         expect(
@@ -65,12 +84,15 @@ void main() {
         final confirm = find.byKey(const Key('confirm-exit'));
         await _waitFor(tester, confirm.hitTestable());
         await tester.tap(confirm);
-        await _waitFor(
-          tester,
-          find.byKey(const Key('open-game')).hitTestable(),
-        );
+        await _waitFor(tester, importButton.hitTestable());
         expect(texture, findsNothing);
       }
+      final savedLibrary = await ShellData.load();
+      expect(
+        savedLibrary.games.map((entry) => entry.runtime),
+        unorderedEquals(['onscripter', 'system3']),
+      );
+      expect(savedLibrary.games.every((entry) => entry.lastPlayed > 0), isTrue);
     },
     timeout: const Timeout(Duration(minutes: 2)),
   );

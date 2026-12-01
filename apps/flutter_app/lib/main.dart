@@ -310,6 +310,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
   Widget _shell(BuildContext context, Appearance appearance) {
     final palette = AstryxPalette.of(context);
     final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final landscape =
         Theme.of(context).platform == TargetPlatform.iOS &&
         MediaQuery.orientationOf(context) == Orientation.landscape;
@@ -319,9 +320,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         landscape &&
         _frontCameraOnRight &&
         MediaQuery.viewPaddingOf(context).left > clearEdgeMargin;
-    final showBackdrop =
-        appearance.backgroundEffects &&
-        !MediaQuery.disableAnimationsOf(context);
+    final showBackdrop = appearance.backgroundEffects && !reduceMotion;
     final shell = Scaffold(
       backgroundColor: palette.surface,
       body: SafeArea(
@@ -334,6 +333,28 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
             final glass = phone && tabImages != null;
             final showGlass = glass && !keyboardVisible;
             final bottomInset = showGlass ? IosTabBar.height : 0.0;
+            final content = _page == ShellPage.settings
+                ? SettingsPage(
+                    value: appearance,
+                    changed: (value) => setState(() => _draft = value),
+                    dirty: _dirty,
+                    busy: _busy,
+                    save: () => unawaited(_saveAppearance(context, appearance)),
+                    cancel: () => setState(() => _draft = null),
+                    games: _data.games.length,
+                    bottomInset: bottomInset,
+                  )
+                : LibraryPage(
+                    page: _page,
+                    games: _data.games,
+                    bottomInset: bottomInset,
+                    cards: _data.cards,
+                    busy: _busy || _loading,
+                    importGame: () => unawaited(_import()),
+                    changeDisplay: (value) => unawaited(_changeDisplay(value)),
+                    play: (game) => setState(() => _playing = game),
+                    remove: (game) => unawaited(_remove(context, game)),
+                  );
             final pane = ClipRRect(
               borderRadius: BorderRadius.circular(phone || landscape ? 0 : 28),
               child: ColoredBox(
@@ -342,32 +363,27 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                   fit: StackFit.expand,
                   children: [
                     if (showBackdrop && !landscape) const AstryxBackdrop(),
-                    if (_page == ShellPage.settings)
-                      SettingsPage(
-                        value: appearance,
-                        changed: (value) => setState(() => _draft = value),
-                        dirty: _dirty,
-                        busy: _busy,
-                        save: () =>
-                            unawaited(_saveAppearance(context, appearance)),
-                        cancel: () => setState(() => _draft = null),
-                        games: _data.games.length,
-                        bottomInset: bottomInset,
-                      )
-                    else
-                      LibraryPage(
-                        key: ValueKey(_page),
-                        page: _page,
-                        games: _data.games,
-                        bottomInset: bottomInset,
-                        cards: _data.cards,
-                        busy: _busy || _loading,
-                        importGame: () => unawaited(_import()),
-                        changeDisplay: (value) =>
-                            unawaited(_changeDisplay(value)),
-                        play: (game) => setState(() => _playing = game),
-                        remove: (game) => unawaited(_remove(context, game)),
+                    AnimatedSwitcher(
+                      duration: reduceMotion
+                          ? Duration.zero
+                          : const Duration(milliseconds: 200),
+                      switchInCurve: Curves.easeOutCubic,
+                      layoutBuilder: (current, _) =>
+                          current ?? const SizedBox.shrink(),
+                      transitionBuilder: (child, animation) => FadeTransition(
+                        opacity: animation.drive(Tween(begin: 0.65, end: 1.0)),
+                        child: SlideTransition(
+                          position: animation.drive(
+                            Tween(
+                              begin: const Offset(0, 0.012),
+                              end: Offset.zero,
+                            ),
+                          ),
+                          child: child,
+                        ),
                       ),
+                      child: KeyedSubtree(key: ValueKey(_page), child: content),
+                    ),
                   ],
                 ),
               ),
@@ -471,10 +487,26 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     BuildContext context,
     AstryxPalette palette, {
     bool landscape = false,
-  }) {
+  }) => TweenAnimationBuilder<double>(
+    duration: MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 240),
+    curve: Curves.easeInOutCubic,
+    tween: Tween(end: _railExpanded ? (landscape ? 196.0 : 260.0) : 64.0),
+    builder: (context, width, _) =>
+        _railContents(context, palette, width, landscape),
+  );
+
+  Widget _railContents(
+    BuildContext context,
+    AstryxPalette palette,
+    double width,
+    bool landscape,
+  ) {
     final edgePadding = landscape ? 8.0 : 10.0;
     final gap = landscape ? 6.0 : 8.0;
     final logoSize = landscape ? 36.0 : 40.0;
+    final labelOpacity = ((width - 96) / 40).clamp(0.0, 1.0);
     final buttons = ListView(
       shrinkWrap: landscape,
       padding: EdgeInsets.all(edgePadding),
@@ -494,14 +526,17 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                 width: logoSize,
                 height: logoSize,
               ),
-              if (_railExpanded) ...[
+              if (labelOpacity > 0) ...[
                 const SizedBox(width: 14),
-                const Expanded(
-                  child: Text(
-                    'Aether',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 20),
+                Expanded(
+                  child: Opacity(
+                    opacity: labelOpacity,
+                    child: const Text(
+                      'Aether',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 20),
+                    ),
                   ),
                 ),
               ],
@@ -523,18 +558,21 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                   page.icon,
                   color: page == _page ? palette.ink : palette.secondary,
                 ),
-                if (_railExpanded) ...[
+                if (labelOpacity > 0) ...[
                   SizedBox(width: landscape ? 14 : 22),
                   Expanded(
-                    child: Text(
-                      page.title(context),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: page == _page
-                            ? FontWeight.w600
-                            : FontWeight.w400,
+                    child: Opacity(
+                      opacity: labelOpacity,
+                      child: Text(
+                        page.title(context),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: page == _page
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                        ),
                       ),
                     ),
                   ),
@@ -546,7 +584,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       ],
     );
     return SizedBox(
-      width: _railExpanded ? (landscape ? 196 : 260) : 64,
+      width: width,
       child: !landscape
           ? buttons
           : Stack(
@@ -577,7 +615,9 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
           padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
           child: NavigationBar(
             height: 44,
-            animationDuration: const Duration(milliseconds: 125),
+            animationDuration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 200),
             backgroundColor: palette.surface,
             elevation: 0,
             indicatorColor: Colors.transparent,

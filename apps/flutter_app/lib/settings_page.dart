@@ -45,6 +45,8 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  static const _detailKey = ValueKey('settings-detail');
+  final _navigator = GlobalKey<NavigatorState>();
   _Section _section = _Section.appearance;
   bool _details = false;
   String? _editor;
@@ -64,11 +66,46 @@ class _SettingsPageState extends State<SettingsPage> {
             constraints.maxWidth >= 480;
         final narrow = !compact && constraints.maxWidth <= 768;
         final menu = _menu(narrow, compact);
-        final details = _detail(narrow, compact);
         if (narrow) {
           return Column(
             children: [
-              Expanded(child: _details ? details : menu),
+              Expanded(
+                child: NavigatorPopHandler<Object?>(
+                  onPopWithResult: (_) => _navigator.currentState?.maybePop(),
+                  child: Navigator(
+                    key: _navigator,
+                    pages: [
+                      MaterialPage<void>(
+                        key: const ValueKey('settings-menu'),
+                        child: menu,
+                      ),
+                      if (_details)
+                        MaterialPage<void>(
+                          key: _detailKey,
+                          child: ColoredBox(
+                            color: AstryxPalette.of(context).surface,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                if (widget.value.backgroundEffects &&
+                                    !MediaQuery.disableAnimationsOf(context))
+                                  const AstryxBackdrop(),
+                                _detail(narrow, compact),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                    onDidRemovePage: (page) {
+                      if (page.key != _detailKey) return;
+                      setState(() {
+                        _details = false;
+                        _editor = null;
+                      });
+                    },
+                  ),
+                ),
+              ),
               if (widget.dirty) _footer(),
             ],
           );
@@ -80,7 +117,7 @@ class _SettingsPageState extends State<SettingsPage> {
             Expanded(
               child: Column(
                 children: [
-                  Expanded(child: details),
+                  Expanded(child: _detail(narrow, compact)),
                   if (widget.dirty) _footer(),
                 ],
               ),
@@ -166,10 +203,7 @@ class _SettingsPageState extends State<SettingsPage> {
             AstryxButton(
               key: const Key('settings-back'),
               label: _t('Back to settings', '返回设置'),
-              onPressed: () => setState(() {
-                _details = false;
-                _editor = null;
-              }),
+              onPressed: () => _navigator.currentState?.maybePop(),
               child: const AstryxIcon('back', size: 20),
             ),
             const SizedBox(width: 8),

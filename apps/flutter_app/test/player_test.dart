@@ -253,6 +253,30 @@ void main() {
         tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
         3,
       );
+      final edge = Offset(2, tester.getCenter(background).dy);
+      final originalPosition = tester.getTopLeft(background);
+      final shortDrag = await tester.startGesture(edge);
+      await shortDrag.moveBy(const Offset(32, 0));
+      await tester.pump();
+      await shortDrag.moveBy(const Offset(60, 0));
+      await tester.pump();
+      expect(
+        tester.getTopLeft(background).dx,
+        greaterThan(originalPosition.dx),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      await shortDrag.up();
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(background), originalPosition);
+
+      await tester.dragFrom(edge, const Offset(330, 0));
+      await tester.pumpAndSettle();
+      expect(background, findsNothing);
+      expect(find.byKey(const Key('settings-appearance')), findsOneWidget);
+      expect(find.byKey(const Key('save-settings')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('settings-appearance')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<CupertinoSwitch>(background).value, isFalse);
       await tester.tap(find.byKey(const Key('settings-back')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('save-settings')), findsOneWidget);

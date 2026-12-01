@@ -46,8 +46,8 @@ private final class TabBarContainer: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // UIKit draws the elevated lens outside the bar's nominal frame.
-        let height: CGFloat = 62
+        // The glass bar needs its UIKit fitting height to stack the icon and title.
+        let height = tabBar.sizeThatFits(CGSize(width: bounds.width, height: 0)).height
         tabBar.frame = CGRect(x: 0, y: bounds.height - height - 4, width: bounds.width, height: height)
     }
 }
@@ -79,7 +79,7 @@ private final class TabBarView: NSObject, FlutterPlatformView, UITabBarDelegate 
         bar.items = labels.enumerated().map { index, label in
             let icon = index < icons.count ? Self.image(icons[index]) : nil
             let selectedIcon = index < selected.count ? Self.image(selected[index]) : icon
-            let item = UITabBarItem(title: nil, image: icon, selectedImage: selectedIcon)
+            let item = UITabBarItem(title: label, image: icon, selectedImage: selectedIcon)
             item.accessibilityLabel = label
             item.tag = index
             return item
@@ -116,7 +116,8 @@ private final class TabBarView: NSObject, FlutterPlatformView, UITabBarDelegate 
     private func update(_ state: [String: Any]) {
         container.overrideUserInterfaceStyle = state["dark"] as? Bool == true ? .dark : .light
         if let labels = state["labels"] as? [String] {
-            for (item, label) in zip(container.tabBar.items ?? [], labels) where item.accessibilityLabel != label {
+            for (item, label) in zip(container.tabBar.items ?? [], labels) where item.title != label {
+                item.title = label
                 item.accessibilityLabel = label
             }
         }

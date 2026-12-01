@@ -20,7 +20,7 @@ class IosTabBar extends StatefulWidget {
   });
 
   // The slot includes room for the glass rim and the raised selection lens.
-  static const height = 88.0;
+  static const height = 112.0;
 
   final List<String> labels;
   final List<Uint8List> icons;

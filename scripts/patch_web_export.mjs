@@ -212,6 +212,9 @@ for (const font of runtimeFonts) {
 }
 
 let html = readFileSync(htmlPath, "utf8");
+if (existsSync(join(exportRoot, "godot_guest/web_host.js")) && !html.includes("godot_guest/web_host.js")) {
+  html = html.replace("</head>", '<script src="godot_guest/web_host.js"></script>\n</head>');
+}
 
 const engineLine = "const engine = new Engine(GODOT_CONFIG);";
 const engineExposeLine = "window.aetherKiriEngine = engine;";

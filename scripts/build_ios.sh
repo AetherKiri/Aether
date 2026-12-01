@@ -50,6 +50,7 @@ fi
 GODOT_BIN="${GODOT_BIN:-/Applications/Godot.app/Contents/MacOS/Godot}"
 GODOT_EXPORT_TEMPLATE="${GODOT_EXPORT_TEMPLATE:-$HOME/Library/Application Support/Godot/export_templates/4.7.2.stable/ios.zip}"
 GODOT_APP_DIR="$PROJECT_ROOT/apps/godot_app"
+python3 "$PROJECT_ROOT/tools/stage_godot_guest.py"
 GODOT_BIN_DIR="$GODOT_APP_DIR/bin/$GODOT_TRIPLET_DIR"
 RUNTIME_CJK_FONT_SOURCE="$GODOT_APP_DIR/assets/fonts/aetherkiri-runtime-cjk.otf"
 RUNTIME_SYMBOL_FONT_SOURCE="$GODOT_APP_DIR/assets/fonts/aetherkiri-runtime-symbols.ttf"
@@ -534,6 +535,11 @@ patch_ios_export_project() {
     export_root="$(dirname "$1")"
     local dummy_cpp="$export_root/Aether/dummy.cpp"
     local info_plist="$export_root/Aether/Aether-Info.plist"
+    if [[ -f "$info_plist" ]]; then
+        /usr/libexec/PlistBuddy -c 'Add :NSAppTransportSecurity dict' "$info_plist" 2>/dev/null || true
+        /usr/libexec/PlistBuddy -c 'Set :NSAppTransportSecurity:NSAllowsLocalNetworking true' "$info_plist" 2>/dev/null ||
+            /usr/libexec/PlistBuddy -c 'Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true' "$info_plist"
+    fi
     local arch="$2"
     local export_build_type="$3"
     local flags

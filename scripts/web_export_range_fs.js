@@ -304,6 +304,13 @@ return Module["aetherKiriMountRangeGame"](mountPoint, { baseUrl: baseUrl }, mani
 Module["aetherKiriIsRangeGameMounted"] = function (mountPoint) {
 return !!AetherKiriRangeFS.mounted[mountPoint];
 };
+globalThis.AetherKiriMountedPack = function (path) {
+    var node = FS.lookupPath(path).node;
+    var file = node.contents;
+    if (!file || node.stream_ops !== AetherKiriRangeFS.stream_ops) return null;
+    return {file: file.fileId ? globalThis.AetherKiriLocalPackFile(file.fileId) : null,
+        size: file.size, path: file.path, baseUrl: file.baseUrl};
+};
 globalThis.AetherKiriMountHttpGame = function (mountPoint, baseUrl, manifestJson) {
 try {
 Module["aetherKiriMountHttpGame"](mountPoint, baseUrl, manifestJson);

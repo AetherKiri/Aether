@@ -3,7 +3,7 @@ extends RefCounted
 const Metadata = preload("res://scripts/game_metadata.gd")
 
 const FIELD := "launchFile"
-const SUPPORTED_EXTENSIONS := ["exe", "xp3", "hcb"]
+const SUPPORTED_EXTENSIONS := ["exe", "xp3", "hcb", "pck"]
 const DIRECTORY_RUNTIME_KINDS := [
     "advhd",
     "renpy",

@@ -269,7 +269,7 @@ jobs:
           mkdir -p "${template_dir}"
           # Extract only this platform's templates, without a second full copy.
           unzip -j -q "${RUNNER_TEMP}/godot-export-templates.tpz" \
-            'templates/android_*' 'templates/version.txt' -d "${template_dir}"
+            'templates/android_*' 'templates/web_nothreads_release.zip' 'templates/version.txt' -d "${template_dir}"
           rm -f "${RUNNER_TEMP}/godot-linux.zip" "${RUNNER_TEMP}/godot-export-templates.tpz"
 
           echo "GODOT_BIN=${GITHUB_WORKSPACE}/${godot_bin}" >> "$GITHUB_ENV"
@@ -667,8 +667,9 @@ jobs:
           unzip -tq "${RUNNER_TEMP}/godot-export-templates.tpz"
           template_dir="${HOME}/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_VERSION}"
           mkdir -p "${template_dir}"
-          # iOS only needs ios.zip. Extracting every platform twice and retaining
-          # the download exhausts disk while packaging the all-runtime Debug IPA.
+          # Keep the iOS export template and the small Web template used by the
+          # guest player while packaging the all-runtime Debug IPA.
+          unzip -j -q "${RUNNER_TEMP}/godot-export-templates.tpz" templates/web_nothreads_release.zip -d "${template_dir}"
           unzip -p "${RUNNER_TEMP}/godot-export-templates.tpz" templates/ios.zip > "${template_dir}/ios.zip"
           unzip -tq "${template_dir}/ios.zip"
           rm -f "${RUNNER_TEMP}/godot-export-templates.tpz"

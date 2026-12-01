@@ -95,6 +95,7 @@ static void TyranoOnUI(dispatch_block_t action) {
 @end
 
 @interface AetherTyranoWebHost : NSObject <WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate>
+@property(nonatomic, strong) NSURL *sessionURL;
 @property(nonatomic, strong) WKWebView *web;
 @property(nonatomic, strong) NSURL *storage;
 @property(nonatomic, strong) NSString *storageJSON;
@@ -171,6 +172,10 @@ static void TyranoOnUI(dispatch_block_t action) {
 - (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))handler {
     NSURL *url = action.request.URL;
     BOOL local = [url.scheme isEqualToString:TyranoScheme] && [url.host isEqualToString:@"game"];
+    if (self.sessionURL) {
+        local = [url.scheme isEqualToString:@"http"] && [url.host isEqualToString:@"127.0.0.1"] &&
+                [url.port isEqual:self.sessionURL.port] && [url.path hasPrefix:self.sessionURL.path];
+    }
     handler(local ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
     if (!local) [self push:@"log" value:@"External page navigation is unavailable in this prototype"];
 }
@@ -227,39 +232,49 @@ extern "C" void *aether_tyrano_open(uint64_t nativeWindow, const char *entryPath
             if (outError) *outError = strdup(message.UTF8String ?: "TyranoScript initialization failed");
             return nullptr;
         };
-        if (!NSThread.isMainThread || !nativeWindow || !entryPath || !storagePath) return fail(@"A native UI-thread window and game path are required");
-        NSURL *requestedEntry = [NSURL fileURLWithPath:@(entryPath)];
-        NSURL *root = requestedEntry.URLByDeletingLastPathComponent.URLByResolvingSymlinksInPath;
-        NSURL *entry = requestedEntry.URLByResolvingSymlinksInPath;
-        if (![entry.path hasPrefix:[root.path stringByAppendingString:@"/"]]) return fail(@"The game entry points outside its folder");
-        if (![NSFileManager.defaultManager fileExistsAtPath:entry.path]) return fail(@"TyranoScript index.html was not found");
-        NSURL *storage = [NSURL fileURLWithPath:@(storagePath)];
-        NSError *error = nil;
-        if (![NSFileManager.defaultManager createDirectoryAtURL:storage.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:&error]) return fail(error.localizedDescription);
-        NSDictionary *values = @{};
-        if ([NSFileManager.defaultManager fileExistsAtPath:storage.path]) {
-            NSData *data = [NSData dataWithContentsOfURL:storage options:0 error:&error];
-            if (!data || data.length > 64 * 1024 * 1024) return fail(error.localizedDescription ?: @"Game storage is too large");
-            values = [NSJSONSerialization JSONObjectWithData:data options:0 error:&error];
-            if (![values isKindOfClass:NSDictionary.class] || values.count > 1024) return fail(@"Game storage is invalid; the original file was preserved");
-            for (id key in values) if (![values[key] isKindOfClass:NSString.class]) return fail(@"Game storage contains invalid values; the original file was preserved");
-        }
-        NSData *json = [NSJSONSerialization dataWithJSONObject:values options:NSJSONWritingFragmentsAllowed error:&error];
-        NSString *initial = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
-        NSString *script = [@(kAetherTyranoHostScript) stringByReplacingOccurrencesOfString:@"__AETHER_STORAGE__" withString:initial];
+        if (!NSThread.isMainThread || !nativeWindow || !entryPath) return fail(@"A native UI-thread window and game path are required");
+        NSURL *session = storagePath ? nil : [NSURL URLWithString:@(entryPath)];
+        if (!storagePath && (![session.scheme isEqualToString:@"http"] || ![session.host isEqualToString:@"127.0.0.1"] ||
+                             !session.port || session.user || session.password)) return fail(@"Invalid local session");
+        AetherTyranoWebHost *host = [AetherTyranoWebHost new];
+        host.events = [NSMutableArray new]; host.sessionURL = session;
         WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
+        NSURL *start = session;
+        if (!session) {
+            NSURL *requestedEntry = [NSURL fileURLWithPath:@(entryPath)];
+            NSURL *root = requestedEntry.URLByDeletingLastPathComponent.URLByResolvingSymlinksInPath;
+            NSURL *entry = requestedEntry.URLByResolvingSymlinksInPath;
+            if (![entry.path hasPrefix:[root.path stringByAppendingString:@"/"]]) return fail(@"The game entry points outside its folder");
+            if (![NSFileManager.defaultManager fileExistsAtPath:entry.path]) return fail(@"TyranoScript index.html was not found");
+            NSURL *storage = [NSURL fileURLWithPath:@(storagePath)];
+            NSError *error = nil;
+            if (![NSFileManager.defaultManager createDirectoryAtURL:storage.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:&error]) return fail(error.localizedDescription);
+            NSDictionary *values = @{};
+            if ([NSFileManager.defaultManager fileExistsAtPath:storage.path]) {
+                NSData *data = [NSData dataWithContentsOfURL:storage options:0 error:&error];
+                if (!data || data.length > 64 * 1024 * 1024) return fail(error.localizedDescription ?: @"Game storage is too large");
+                values = [NSJSONSerialization JSONObjectWithData:data options:0 error:&error];
+                if (![values isKindOfClass:NSDictionary.class] || values.count > 1024) return fail(@"Game storage is invalid; the original file was preserved");
+                for (id key in values) if (![values[key] isKindOfClass:NSString.class]) return fail(@"Game storage contains invalid values; the original file was preserved");
+            }
+            NSData *json = [NSJSONSerialization dataWithJSONObject:values options:NSJSONWritingFragmentsAllowed error:&error];
+            NSString *initial = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+            NSString *script = [@(kAetherTyranoHostScript) stringByReplacingOccurrencesOfString:@"__AETHER_STORAGE__" withString:initial];
+            AetherTyranoResources *resources = [AetherTyranoResources new]; resources.root = root;
+            [configuration setURLSchemeHandler:resources forURLScheme:TyranoScheme];
+            host.storage = storage; host.storageJSON = initial;
+            [configuration.userContentController addUserScript:[[WKUserScript alloc] initWithSource:script injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+            [configuration.userContentController addScriptMessageHandler:host name:@"aetherTyrano"];
+            NSString *escaped = [entry.lastPathComponent stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLPathAllowedCharacterSet];
+            start = [NSURL URLWithString:[@"aether-tyrano://game/" stringByAppendingString:escaped]];
+        }
         configuration.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
         configuration.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
 #if TARGET_OS_IPHONE
         configuration.allowsInlineMediaPlayback = YES;
 #endif
-        AetherTyranoResources *resources = [AetherTyranoResources new]; resources.root = root;
-        [configuration setURLSchemeHandler:resources forURLScheme:TyranoScheme];
-        AetherTyranoWebHost *host = [AetherTyranoWebHost new]; host.storage = storage; host.storageJSON = initial; host.events = [NSMutableArray new];
-        [configuration.userContentController addUserScript:[[WKUserScript alloc] initWithSource:script injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
-        [configuration.userContentController addScriptMessageHandler:host name:@"aetherTyrano"];
         host.web = [[WKWebView alloc] initWithFrame:CGRectZero configuration:configuration];
-        host.web.navigationDelegate = host; host.web.UIDelegate = host;
+        host.web.navigationDelegate = host; host.web.UIDelegate = session ? nil : host;
 #if TARGET_OS_IPHONE
         UIView *parent = (__bridge UIView *)(reinterpret_cast<void *>(nativeWindow));
         host.web.underPageBackgroundColor = UIColor.blackColor;
@@ -283,8 +298,7 @@ extern "C" void *aether_tyrano_open(uint64_t nativeWindow, const char *entryPath
 #endif
         if (!parent) { [host detach]; return fail(@"The application window is unavailable"); }
         [parent addSubview:host.web];
-        NSString *escaped = [entry.lastPathComponent stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLPathAllowedCharacterSet];
-        [host.web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:[@"aether-tyrano://game/" stringByAppendingString:escaped]]]];
+        [host.web loadRequest:[NSURLRequest requestWithURL:start]];
         return (__bridge_retained void *)host;
     }
 }

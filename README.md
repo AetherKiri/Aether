@@ -163,6 +163,19 @@ supported by the Flash player.
 | Linux | `x86_64` or `arm64` | GitHub Release archive; build from source via `./build.sh linux release` |
 | Windows | Build from source | Native targets compile locally |
 
+### Godot games
+
+Import the game folder containing its standalone Godot 4 `.pck`, or select the
+pack in the file importer. Builds with the private player run the game in an
+isolated Godot 4.7.2 Web runtime. macOS, iOS and Android present it inside
+Aether. Linux and Windows open a local session in the default browser. The Web
+launcher uses an embedded frame. Use the upper-left back button to return.
+
+The player reads packs on demand and keeps the game's `user://` files in its
+Aether save bank. It supports projects compatible with WebGL 2 and the stock
+single-threaded GDScript export template. Games requiring .NET, a native
+GDExtension or a private encryption key need additional runtime support.
+
 ## Repository Layout
 
 | Area | Path | Purpose |

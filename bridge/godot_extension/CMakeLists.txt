@@ -748,3 +748,12 @@ if(WEB OR EMSCRIPTEN)
         SUFFIX ".wasm"
     )
 endif()
+
+
+# Windows users launch the Godot project from a native build rather than a shell export.
+if(WIN32 AND AETHERKIRI_ENABLE_INTERNAL AND EXISTS "${CMAKE_SOURCE_DIR}/packages/AetherInternal/src/godot_guest/stage.py")
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_custom_command(TARGET aether_kiri_godot POST_BUILD
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/stage_godot_guest.py" --if-installed
+        VERBATIM)
+endif()

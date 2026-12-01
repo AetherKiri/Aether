@@ -28,6 +28,7 @@ protected:
     static void _bind_methods() {
         ClassDB::bind_method(D_METHOD("is_supported"), &AetherTyranoPlayer::is_supported);
         ClassDB::bind_method(D_METHOD("open", "entry", "storage"), &AetherTyranoPlayer::open);
+        ClassDB::bind_method(D_METHOD("open_local_session", "url"), &AetherTyranoPlayer::open_local_session);
         ClassDB::bind_method(D_METHOD("close"), &AetherTyranoPlayer::close);
         ClassDB::bind_method(D_METHOD("get_error"), &AetherTyranoPlayer::get_error);
         ClassDB::bind_method(D_METHOD("set_rect", "rect", "viewport_size"), &AetherTyranoPlayer::set_rect);
@@ -52,7 +53,12 @@ public:
         return false;
 #endif
     }
-    bool open(const String &entry, const String &storage) {
+    bool open_local_session(const String &url) {
+        if (!url.begins_with("http://127.0.0.1:")) return false;
+        return open_impl(url, "", true);
+    }
+    bool open(const String &entry, const String &storage) { return open_impl(entry, storage, false); }
+    bool open_impl(const String &entry, const String &storage, bool local_session) {
         close(); error_ = "";
 #ifdef __APPLE__
         auto *window = get_window();
@@ -65,7 +71,7 @@ public:
 #endif
             window->get_window_id());
         char *error = nullptr;
-        handle_ = aether_tyrano_open(native, entry.utf8().get_data(), storage.utf8().get_data(), &error);
+        handle_ = aether_tyrano_open(native, entry.utf8().get_data(), local_session ? nullptr : storage.utf8().get_data(), &error);
         if (error) { error_ = String::utf8(error); aether_tyrano_free_string(error); }
         set_process(handle_ != nullptr);
         return handle_ != nullptr;
@@ -76,7 +82,7 @@ public:
         if (bridge.is_null()) { error_ = "The TyranoScript Android host was not packaged; build with build.sh android"; return false; }
         Object *runtime = Engine::get_singleton()->get_singleton("AndroidRuntime");
         const Variant activity = runtime->call("getActivity");
-        android_ = bridge->call("create", activity, entry, storage);
+        android_ = local_session ? bridge->call("createLocalSession", activity, entry) : bridge->call("create", activity, entry, storage);
         if (android_.is_null()) { error_ = "Could not create the Android WebView host"; return false; }
         error_ = android_->call("getError");
         if (!error_.is_empty()) { close(); return false; }

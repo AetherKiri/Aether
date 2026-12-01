@@ -97,3 +97,21 @@ TEST_CASE("Standalone detection can inspect a path and reuse registered Provider
     CHECK(result.provider_score == 0);
     CHECK(result.root == directory.root.u8string());
 }
+
+TEST_CASE("Godot uses the selected game pack and ignores unrelated PCK formats") {
+    TestDirectory directory;
+    const auto write = [&](std::string name, const std::string &data) {
+        std::ofstream(directory.root / name, std::ios::binary) << data;
+    };
+    write("audio.pck", "AKPK" + std::string(96, ' '));
+    write("truncated.pck", "GDPC");
+    CHECK(detection::DetectGame(directory.root.u8string()).engine != "godot");
+    const auto game = "GDPC" + std::string(96, '\0');
+    write("DLC.pck", game);
+    write("Game.PCK", game);
+    write("Game.exe", "");
+    auto result = detection::DetectGame(directory.root.u8string());
+    CHECK(result.engine == "godot");
+    CHECK(result.launch_file == "Game.PCK");
+    CHECK(detection::DetectGame((directory.root / "DLC.pck").u8string()).launch_file == "DLC.pck");
+}

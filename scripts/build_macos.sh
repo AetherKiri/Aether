@@ -21,6 +21,7 @@ fi
 GODOT_BIN="${GODOT_BIN:-/Applications/Godot.app/Contents/MacOS/Godot}"
 GODOT_EXPORT_TEMPLATE="${GODOT_EXPORT_TEMPLATE:-$HOME/Library/Application Support/Godot/export_templates/4.7.2.stable/macos.zip}"
 GODOT_APP_DIR="$PROJECT_ROOT/apps/godot_app"
+python3 "$PROJECT_ROOT/tools/stage_godot_guest.py"
 RUNTIME_CJK_FONT_SOURCE="$GODOT_APP_DIR/assets/fonts/aetherkiri-runtime-cjk.otf"
 RUNTIME_SYMBOL_FONT_SOURCE="$GODOT_APP_DIR/assets/fonts/aetherkiri-runtime-symbols.ttf"
 CMAKE_CONFIG_PRESET="MacOS ${BUILD_TYPE_CAP} Config"

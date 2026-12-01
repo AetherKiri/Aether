@@ -83,7 +83,8 @@ if [[ ! -x "$GODOT_BIN" ]]; then
 fi
 
 if [[ ! -f "$GODOT_TEMPLATE_DEST/linux_debug.${AETHERKIRI_LINUX_ARCH}" ||
-      ! -f "$GODOT_TEMPLATE_DEST/linux_release.${AETHERKIRI_LINUX_ARCH}" ]]; then
+      ! -f "$GODOT_TEMPLATE_DEST/linux_release.${AETHERKIRI_LINUX_ARCH}" ||
+      ! -f "$GODOT_TEMPLATE_DEST/web_nothreads_release.zip" ]]; then
     if [[ -f "$GODOT_TEMPLATE_ARCHIVE" ]] && ! unzip -tq "$GODOT_TEMPLATE_ARCHIVE" >/dev/null; then
         rm -f "$GODOT_TEMPLATE_ARCHIVE"
     fi

@@ -10294,8 +10294,8 @@ public:
         return aether::native_host::RegisterProviders();
 #else
         static const std::vector<std::string> ids;
-#endif
         return ids;
+#endif
     }
 
     String get_engine_host() const {

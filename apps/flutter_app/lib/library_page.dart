@@ -49,6 +49,10 @@ class _LibraryPageState extends State<LibraryPage> {
   final _search = TextEditingController();
   bool _recent = false;
 
+  bool get _shortLandscape =>
+      MediaQuery.orientationOf(context) == Orientation.landscape &&
+      MediaQuery.sizeOf(context).height < 500;
+
   @override
   void dispose() {
     _search.dispose();
@@ -154,24 +158,32 @@ class _LibraryPageState extends State<LibraryPage> {
     Widget? action,
   }) {
     final palette = AstryxPalette.of(context);
+    final gap = _shortLandscape ? 10.0 : 16.0;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 48, 12, 48),
+      padding: EdgeInsets.symmetric(
+        horizontal: 12,
+        vertical: _shortLandscape ? 16 : 48,
+      ),
       child: Column(
         children: [
-          AstryxIcon(icon, size: 44, color: palette.secondary),
-          const SizedBox(height: 16),
+          AstryxIcon(
+            icon,
+            size: _shortLandscape ? 36 : 44,
+            color: palette.secondary,
+          ),
+          SizedBox(height: gap),
           Text(
             title,
             textAlign: TextAlign.center,
             style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
           ),
-          const SizedBox(height: 16),
+          SizedBox(height: gap),
           Text(
             description,
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 14, color: palette.secondary),
           ),
-          if (action != null) ...[const SizedBox(height: 16), action],
+          if (action != null) ...[SizedBox(height: gap), action],
         ],
       ),
     );
@@ -195,23 +207,37 @@ class _LibraryPageState extends State<LibraryPage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 636;
+        final shortLandscape = _shortLandscape;
+        final inlineSearch =
+            gamesPage &&
+            shortLandscape &&
+            constraints.maxWidth >= 500 &&
+            MediaQuery.textScalerOf(context).scale(24) <= 30;
         final gutter = compact ? 20.0 : 24.0;
+        final verticalGutter = shortLandscape ? 12.0 : gutter;
+        final title = Text(
+          widget.page.title(context),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
+        );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.all(16),
+              padding: EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: shortLandscape ? 10 : 16,
+              ),
               child: Row(
                 children: [
-                  Expanded(
-                    child: Text(
-                      widget.page.title(context),
-                      style: const TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
+                  if (inlineSearch) ...[
+                    title,
+                    const SizedBox(width: 16),
+                    Expanded(child: _searchBox()),
+                    const SizedBox(width: 12),
+                  ] else
+                    Expanded(child: title),
                   if (gamesPage) ...[
                     _displayChoice(compact),
                     SizedBox(width: compact ? 8 : 12),
@@ -221,18 +247,18 @@ class _LibraryPageState extends State<LibraryPage> {
               ),
             ),
             const Divider(),
-            if (gamesPage)
+            if (gamesPage && !inlineSearch)
               Padding(
-                padding: EdgeInsets.fromLTRB(gutter, gutter, gutter, 0),
+                padding: EdgeInsets.fromLTRB(gutter, verticalGutter, gutter, 0),
                 child: _searchBox(),
               ),
             Expanded(
               child: ListView(
                 padding: EdgeInsets.fromLTRB(
                   gutter,
+                  verticalGutter,
                   gutter,
-                  gutter,
-                  32 + widget.bottomInset,
+                  (shortLandscape ? 20 : 32) + widget.bottomInset,
                 ),
                 children: [
                   if (gamesPage) ...[
@@ -293,7 +319,7 @@ class _LibraryPageState extends State<LibraryPage> {
                         ),
                       ],
                     ),
-                    SizedBox(height: compact ? 24 : 32),
+                    SizedBox(height: shortLandscape ? 12 : (compact ? 24 : 32)),
                     if (games.isEmpty)
                       if (query.isNotEmpty)
                         _empty(

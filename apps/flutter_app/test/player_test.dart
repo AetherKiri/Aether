@@ -194,9 +194,11 @@ void main() {
       const size = Size(402, 874);
       const insets = FakeViewPadding(top: 62, bottom: 34);
       tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
       tester.view.padding = insets;
       tester.view.viewPadding = insets;
       addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetPadding);
       addTearDown(tester.view.resetViewPadding);
       await tester.binding.setSurfaceSize(size);
@@ -257,6 +259,24 @@ void main() {
       await tester.tap(find.byKey(const Key('save-settings')));
       await tester.pumpAndSettle();
       expect((await ShellData.load()).appearance.backgroundEffects, false);
+
+      const landscapeSize = Size(780, 370);
+      const landscapeInsets = FakeViewPadding(left: 62, right: 62, bottom: 21);
+      tester.view.physicalSize = landscapeSize;
+      tester.view.padding = landscapeInsets;
+      tester.view.viewPadding = landscapeInsets;
+      await tester.binding.setSurfaceSize(landscapeSize);
+      await tester.pumpAndSettle();
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(find.text('Appearance'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('nav-games')));
+      await tester.pumpAndSettle();
+      final search = find.byKey(const Key('search-games'));
+      expect(tester.getCenter(search).dy, tester.getCenter(import).dy);
+      expect(
+        tester.getBottomRight(find.text('No games added yet')).dy,
+        lessThan(landscapeSize.height - landscapeInsets.bottom),
+      );
     },
     variant: const TargetPlatformVariant({TargetPlatform.iOS}),
   );

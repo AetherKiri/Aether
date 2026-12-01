@@ -32,6 +32,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
   bool _loading = true;
   bool _busy = false;
   bool _confirmingNavigation = false;
+  bool _nativeGlassAvailable = false;
   List<Uint8List>? _tabImages;
 
   bool get _dirty => _draft != null && _draft != _data.appearance;
@@ -58,6 +59,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
 
   Future<void> _loadTabImages() async {
     if (!await IosTabBar.isAvailable() || !mounted) return;
+    setState(() => _nativeGlassAvailable = true);
     try {
       final icons = await Future.wait([
         for (final page in ShellPage.values) AstryxIcon.tabImage(page.icon),
@@ -295,27 +297,31 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
   Widget _shell(BuildContext context, Appearance appearance) {
     final palette = AstryxPalette.of(context);
     final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final landscape =
+        Theme.of(context).platform == TargetPlatform.iOS &&
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    final showBackdrop =
+        appearance.backgroundEffects &&
+        !MediaQuery.disableAnimationsOf(context);
     final shell = Scaffold(
       backgroundColor: palette.surface,
       body: SafeArea(
         bottom: false,
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final phone = constraints.maxWidth < 700;
+            final phone = !landscape && constraints.maxWidth < 700;
             final tabImages = _tabImages;
             final glass = phone && tabImages != null;
             final showGlass = glass && !keyboardVisible;
             final bottomInset = showGlass ? IosTabBar.height : 0.0;
             final pane = ClipRRect(
-              borderRadius: BorderRadius.circular(phone ? 0 : 28),
+              borderRadius: BorderRadius.circular(phone || landscape ? 0 : 28),
               child: ColoredBox(
-                color: palette.surface,
+                color: landscape ? Colors.transparent : palette.surface,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    if (appearance.backgroundEffects &&
-                        !MediaQuery.disableAnimationsOf(context))
-                      const AstryxBackdrop(),
+                    if (showBackdrop && !landscape) const AstryxBackdrop(),
                     if (_page == ShellPage.settings)
                       SettingsPage(
                         value: appearance,
@@ -375,6 +381,37 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                 ],
               );
             }
+            if (landscape) {
+              return SafeArea(
+                top: false,
+                left: false,
+                right: false,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (showBackdrop) const AstryxBackdrop(),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsetsDirectional.fromSTEB(
+                            6,
+                            8,
+                            14,
+                            8,
+                          ),
+                          child: Align(
+                            widthFactor: 1,
+                            child: _rail(context, palette, landscape: true),
+                          ),
+                        ),
+                        Expanded(child: pane),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            }
             // UIKit accounts for the bottom safe area when the glass bar is
             // hosted at the window edge. The Flutter layout uses SafeArea.
             return SafeArea(
@@ -410,41 +447,55 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     );
   }
 
-  Widget _rail(BuildContext context, AstryxPalette palette) => SizedBox(
-    width: _railExpanded ? 260 : 64,
-    child: ListView(
-      padding: const EdgeInsets.all(10),
+  Widget _rail(
+    BuildContext context,
+    AstryxPalette palette, {
+    bool landscape = false,
+  }) {
+    final edgePadding = landscape ? 8.0 : 10.0;
+    final gap = landscape ? 6.0 : 8.0;
+    final logoSize = landscape ? 36.0 : 40.0;
+    final buttons = ListView(
+      shrinkWrap: landscape,
+      padding: EdgeInsets.all(edgePadding),
       children: [
         AstryxButton(
           key: const Key('toggle-sidebar'),
           label: _railExpanded
               ? tr(context, 'Collapse sidebar', '收起侧栏')
               : tr(context, 'Expand sidebar', '展开侧栏'),
-          height: 56,
-          padding: const EdgeInsets.symmetric(horizontal: 2),
+          height: landscape ? 48 : 56,
+          padding: EdgeInsets.symmetric(horizontal: landscape ? 4 : 2),
           onPressed: () => setState(() => _railExpanded = !_railExpanded),
           child: Row(
             children: [
               Image.asset(
                 '../godot_app/assets/icons/astryx/${palette.dark ? 'dark/' : ''}icon_80x80.png',
-                width: 40,
-                height: 40,
+                width: logoSize,
+                height: logoSize,
               ),
               if (_railExpanded) ...[
                 const SizedBox(width: 14),
-                const Text('Aether', style: TextStyle(fontSize: 20)),
+                const Expanded(
+                  child: Text(
+                    'Aether',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 20),
+                  ),
+                ),
               ],
             ],
           ),
         ),
         for (final page in ShellPage.values) ...[
-          const SizedBox(height: 8),
+          SizedBox(height: gap),
           AstryxButton(
             key: Key('nav-${page.name}'),
             label: page.title(context),
             selected: page == _page,
             background: page == _page ? palette.subtle : Colors.transparent,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            padding: EdgeInsets.symmetric(horizontal: landscape ? 12 : 10),
             onPressed: () => unawaited(_navigate(context, page)),
             child: Row(
               children: [
@@ -453,14 +504,18 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                   color: page == _page ? palette.ink : palette.secondary,
                 ),
                 if (_railExpanded) ...[
-                  const SizedBox(width: 22),
-                  Text(
-                    page.title(context),
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: page == _page
-                          ? FontWeight.w600
-                          : FontWeight.w400,
+                  SizedBox(width: landscape ? 14 : 22),
+                  Expanded(
+                    child: Text(
+                      page.title(context),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: page == _page
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                      ),
                     ),
                   ),
                 ],
@@ -469,8 +524,28 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
           ),
         ],
       ],
-    ),
-  );
+    );
+    return SizedBox(
+      width: _railExpanded ? (landscape ? 196 : 260) : 64,
+      child: !landscape
+          ? buttons
+          : Stack(
+              children: [
+                Positioned.fill(
+                  child: _nativeGlassAvailable
+                      ? IosGlassSurface(dark: palette.dark)
+                      : DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: palette.canvas,
+                            borderRadius: BorderRadius.circular(22),
+                          ),
+                        ),
+                ),
+                buttons,
+              ],
+            ),
+    );
+  }
 
   Widget _bottomNav(BuildContext context) {
     final palette = AstryxPalette.of(context);

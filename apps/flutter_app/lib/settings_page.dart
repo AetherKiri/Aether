@@ -58,9 +58,13 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final narrow = constraints.maxWidth <= 768;
-        final menu = _menu(narrow);
-        final details = _detail(narrow);
+        final compact =
+            MediaQuery.orientationOf(context) == Orientation.landscape &&
+            MediaQuery.sizeOf(context).height < 500 &&
+            constraints.maxWidth >= 480;
+        final narrow = !compact && constraints.maxWidth <= 768;
+        final menu = _menu(narrow, compact);
+        final details = _detail(narrow, compact);
         if (narrow) {
           return Column(
             children: [
@@ -71,7 +75,7 @@ class _SettingsPageState extends State<SettingsPage> {
         }
         return Row(
           children: [
-            SizedBox(width: 256, child: menu),
+            SizedBox(width: compact ? 164 : 256, child: menu),
             const VerticalDivider(width: 1, thickness: 1),
             Expanded(
               child: Column(
@@ -87,24 +91,24 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _menu(bool narrow) {
+  Widget _menu(bool narrow, bool compact) {
     final palette = AstryxPalette.of(context);
     return ListView(
       padding: EdgeInsets.fromLTRB(
-        narrow ? 20 : 12,
-        narrow ? 24 : 16,
-        narrow ? 20 : 12,
+        compact ? 8 : (narrow ? 20 : 12),
+        compact ? 12 : (narrow ? 24 : 16),
+        compact ? 8 : (narrow ? 20 : 12),
         16 + _scrollInset,
       ),
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 16),
           child: Text(
             _t('Settings', '设置'),
             style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
           ),
         ),
-        const SizedBox(height: 16),
+        SizedBox(height: compact ? 10 : 16),
         for (final item in _Section.values) ...[
           if (item == _Section.about)
             const Padding(
@@ -113,8 +117,8 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           AstryxButton(
             key: Key('settings-${item.name}'),
-            height: 56,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            height: compact ? 44 : 56,
+            padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 16),
             selected: !narrow && _section == item,
             background: !narrow && _section == item
                 ? palette.selected
@@ -127,7 +131,7 @@ class _SettingsPageState extends State<SettingsPage> {
             child: Row(
               children: [
                 AstryxIcon(item.icon),
-                const SizedBox(width: 16),
+                SizedBox(width: compact ? 10 : 16),
                 Expanded(
                   child: Text(
                     _label(item),
@@ -146,15 +150,15 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
             ),
           ),
-          const SizedBox(height: 8),
+          SizedBox(height: compact ? 4 : 8),
         ],
       ],
     );
   }
 
-  Widget _detail(bool narrow) => ListView(
+  Widget _detail(bool narrow, bool compact) => ListView(
     key: ValueKey(_section),
-    padding: EdgeInsets.fromLTRB(16, 16, 16, 32 + _scrollInset),
+    padding: EdgeInsets.fromLTRB(16, compact ? 12 : 16, 16, 32 + _scrollInset),
     children: [
       Row(
         children: [

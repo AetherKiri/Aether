@@ -2,10 +2,26 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 const _viewType = 'aether/ios_tab_bar';
+
+class IosGlassSurface extends StatelessWidget {
+  const IosGlassSurface({super.key, required this.dark});
+
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) => UiKitView(
+    key: ValueKey(dark),
+    viewType: 'aether/ios_glass_surface',
+    hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+    creationParamsCodec: const StandardMessageCodec(),
+    creationParams: dark,
+  );
+}
 
 class IosTabBar extends StatefulWidget {
   const IosTabBar({

@@ -20,8 +20,37 @@ public final class AetherIosTabBarPlugin: NSObject, FlutterPlugin {
         }
         if #available(iOS 26.0, *) {
             registrar.register(TabBarFactory(messenger: messenger), withId: viewType)
+            registrar.register(GlassSurfaceFactory(), withId: "aether/ios_glass_surface")
         }
     }
+}
+
+@available(iOS 26.0, *)
+private final class GlassSurfaceFactory: NSObject, FlutterPlatformViewFactory {
+    func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
+        FlutterStandardMessageCodec.sharedInstance()
+    }
+
+    func create(withFrame frame: CGRect, viewIdentifier id: Int64, arguments: Any?) -> FlutterPlatformView {
+        GlassSurfaceView(frame: frame, dark: arguments as? Bool == true)
+    }
+}
+
+@available(iOS 26.0, *)
+private final class GlassSurfaceView: NSObject, FlutterPlatformView {
+    private let surface: UIVisualEffectView
+
+    init(frame: CGRect, dark: Bool) {
+        surface = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+        super.init()
+        surface.frame = frame
+        surface.overrideUserInterfaceStyle = dark ? .dark : .light
+        surface.cornerConfiguration = .capsule(maximumRadius: 22)
+        surface.isUserInteractionEnabled = false
+        surface.accessibilityElementsHidden = true
+    }
+
+    func view() -> UIView { surface }
 }
 
 private final class TabBarFactory: NSObject, FlutterPlatformViewFactory {

@@ -183,9 +183,37 @@ void main() {
         Brightness.dark,
       );
 
-      await tester.binding.setSurfaceSize(const Size(430, 760));
+      const size = Size(402, 874);
+      const insets = FakeViewPadding(top: 62, bottom: 34);
+      tester.view.devicePixelRatio = 1;
+      tester.view.padding = insets;
+      tester.view.viewPadding = insets;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewPadding);
+      await tester.binding.setSurfaceSize(size);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('nav-settings')));
+      final import = find.byKey(importButton);
+      final settings = find.byKey(const Key('nav-settings'));
+      final palette = Theme.of(tester.element(import)).colorScheme;
+      expect(
+        tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+        palette.surface,
+      );
+      expect(
+        tester
+            .widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+              find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+            )
+            .value,
+        SystemUiOverlayStyle.light,
+      );
+      expect(tester.getTopLeft(import).dy, greaterThanOrEqualTo(insets.top));
+      expect(
+        tester.getBottomRight(settings).dy,
+        lessThanOrEqualTo(size.height - insets.bottom),
+      );
+      await tester.tap(settings);
       await tester.pumpAndSettle();
       expect(find.text('Appearance'), findsNothing);
       await tester.tap(find.byKey(const Key('settings-appearance')));

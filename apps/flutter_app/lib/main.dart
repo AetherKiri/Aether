@@ -269,7 +269,8 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
 
   Widget _shell(BuildContext context, Appearance appearance) {
     final palette = AstryxPalette.of(context);
-    return Scaffold(
+    final shell = Scaffold(
+      backgroundColor: palette.surface,
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -319,15 +320,24 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                       _bottomNav(context),
                     ],
                   )
-                : Row(
-                    children: [
-                      _rail(context, palette),
-                      Expanded(child: pane),
-                    ],
+                : ColoredBox(
+                    color: palette.canvas,
+                    child: Row(
+                      children: [
+                        _rail(context, palette),
+                        Expanded(child: pane),
+                      ],
+                    ),
                   );
           },
         ),
       ),
+    );
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: palette.dark
+          ? SystemUiOverlayStyle.light
+          : SystemUiOverlayStyle.dark,
+      child: shell,
     );
   }
 

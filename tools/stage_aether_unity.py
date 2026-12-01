@@ -188,6 +188,7 @@ def importer_framework(build, directory):
     # private to avoid collisions with the other engines in the Aether binary.
     run("xcrun", "--sdk", "iphoneos", "clang++", "-target", "arm64-apple-ios16",
         "-isysroot", sdk, "-dynamiclib", "-Wl,-u,_EmuImportApple", "-Wl,-exported_symbol,_EmuImportApple",
+        "-Wl,-u,_EmuImportLegacyMetal", "-Wl,-exported_symbol,_EmuImportLegacyMetal",
         "-Wl,-install_name,@rpath/" + name + ".framework/" + name,
         build / "libemuimport.a", build / "libhlslcc.a", build / "liblz4.a", "-o", framework / name)
     info = {"CFBundleIdentifier": "org.aetherkiri.unityimport", "CFBundleExecutable": name,
@@ -211,6 +212,25 @@ def offline_steam_framework(directory):
              "CFBundlePackageType": "FMWK", "CFBundleSupportedPlatforms": ["iPhoneOS"], "MinimumOSVersion": "16.0"}
     (framework / "Info.plist").write_bytes(plistlib.dumps(props))
     return framework / name
+
+
+def ios_compatibility_framework(cache, frameworks):
+    build = cache / "runtime-ios-compat"
+    codecs = ROOT / "packages/AetherONScripterYuri/src/onsyuri_libretro/deps"
+    run("cmake", "-S", PACKAGE / "runtime", "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+        "-DAETHER_UNITY_COMPONENT=ios-compat", "-DAETHER_UNITY_CODEC_SOURCES=" + str(codecs),
+        "-DCMAKE_SYSTEM_NAME=iOS", "-DCMAKE_OSX_SYSROOT=iphoneos", "-DCMAKE_OSX_ARCHITECTURES=arm64",
+        "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0", "-DBUILD_SHARED_LIBS=OFF")
+    run("cmake", "--build", build, "--target", "AetherUnityCompatibility", "--parallel", "6")
+    name = "AetherUnityCompatibility"
+    source, = build.rglob(name + ".framework")
+    packaged = frameworks / source.name
+    shutil.copytree(source, packaged)
+    plist = packaged / "Info.plist"
+    info = plistlib.loads(plist.read_bytes())
+    info.update(CFBundleName=name, CFBundleSupportedPlatforms=["iPhoneOS"], MinimumOSVersion="16.0")
+    plist.write_bytes(plistlib.dumps(info))
+    return packaged / name
 
 
 def attach_ios(project):
@@ -261,7 +281,8 @@ def stage_ios(project, cache):
             fingerprint = extract_host(resources, frameworks)
             binary = importer_framework(build_importer(cache, "ios", "arm64"), frameworks)
             offline = offline_steam_framework(frameworks)
-            stamp(resources, fingerprint + digest(binary) + digest(offline))
+            compatibility = ios_compatibility_framework(cache, frameworks)
+            stamp(resources, fingerprint + digest(binary) + digest(offline) + digest(compatibility))
             stage_players(ios_sdks(cache), cache, frameworks, resources)
         for directory in (resources, frameworks):
             target = project.parent / "Aether" / directory.name

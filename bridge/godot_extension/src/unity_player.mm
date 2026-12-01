@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <TargetConditionals.h>
+#include <sys/clonefile.h>
 #if TARGET_OS_IPHONE
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
@@ -15,11 +16,17 @@
 #include <godot_cpp/core/class_db.hpp>
 #include "../../unity_runtime/packed_data.h"
 #include "../../unity_runtime/legacy_settings.h"
+#include "../../unity_runtime/legacy_plugin_exports.h"
 
 static NSFileManager *Files() { return NSFileManager.defaultManager; }
 static NSString *Child(NSString *base, NSString *child) { return [base stringByAppendingPathComponent:child]; }
 static BOOL Exists(NSString *path) { return [Files() fileExistsAtPath:path]; }
 static NSString *Resources() { return Child(NSBundle.mainBundle.resourcePath, @"aether-unity"); }
+
+static BOOL CopyImport(NSString *source, NSString *destination, NSError **error) {
+    if (clonefile(source.fileSystemRepresentation, destination.fileSystemRepresentation, CLONE_NOFOLLOW) == 0) return YES;
+    return [Files() copyItemAtPath:source toPath:destination error:error];
+}
 
 // Some desktop builds put the scenes and built-in resources inside data.unity3d
 // while leaving Managed, StreamingAssets and external stream files beside it.
@@ -44,14 +51,14 @@ static NSString *PreparePacked(NSString *source, NSString *loose) {
             if (sourceDirectory.boolValue != directory) return @"A UnityFS member conflicts with a loose game directory.";
             continue;
         }
-        if (![Files() copyItemAtPath:url.path toPath:target error:&failure]) break;
+        if (!CopyImport(url.path, target, &failure)) break;
         [entries skipDescendants];
     }
     return failure.localizedDescription;
 }
 
+#include "../../unity_runtime/legacy_portable_saves.inc"
 #if !TARGET_OS_IPHONE
-#include "../../unity_runtime/legacy_plugin_exports.h"
 #include "../../unity_runtime/legacy_mac_import.inc"
 
 static NSString *Helpers() { return Child(NSBundle.mainBundle.bundlePath, @"Contents/Helpers/AetherUnity"); }
@@ -106,7 +113,24 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
     NSString *data = Child(temporary, @"Data");
     if (![Files() createDirectoryAtPath:temporary withIntermediateDirectories:YES attributes:nil error:&error] ||
         !(move ? [Files() moveItemAtPath:source toPath:data error:&error]
-               : [Files() copyItemAtPath:source toPath:data error:&error])) return error.localizedDescription;
+               : CopyImport(source, data, &error))) return error.localizedDescription;
+#if TARGET_OS_IPHONE
+    // The device player opens its platform shaders at Data/unity default resources.
+    NSString *kit = Child(Child(Resources(), @"legacy"), version);
+    NSString *defaults = @"unity default resources";
+    NSString *target = Child(data, defaults);
+    if (Exists(target) && ![Files() removeItemAtPath:target error:&error]) return error.localizedDescription;
+    if (!CopyImport(Child(kit, defaults), target, &error)) return error.localizedDescription;
+    // Windows player builds omit engine callbacks such as the iOS exception and notification handlers.
+    NSString *engine = Child(kit, @"Managed");
+    NSArray<NSString *> *modules = [Files() contentsOfDirectoryAtPath:engine error:&error];
+    if (!modules) return error.localizedDescription;
+    for (NSString *module in modules) {
+        NSString *destination = Child(Child(data, @"Managed"), module);
+        if (Exists(destination) && ![Files() removeItemAtPath:destination error:&error]) return error.localizedDescription;
+        if (!CopyImport(Child(engine, module), destination, &error)) return error.localizedDescription;
+    }
+#endif
     try {
         aether::unity::SelectLegacyMetal(Child(data, @"globalgamemanagers").fileSystemRepresentation, version.UTF8String);
     } catch (const std::exception &e) { return [NSString stringWithUTF8String:e.what()]; }
@@ -117,10 +141,12 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
 @property(nonatomic,copy) NSString *state;
 @property(nonatomic,copy) NSString *failure;
 @property(nonatomic,copy) NSString *saves;
-@property(atomic) BOOL cancelled;
-#if !TARGET_OS_IPHONE
-@property(nonatomic,strong) NSTask *player;
 @property(nonatomic,copy) NSString *legacySource;
+@property(atomic) BOOL cancelled;
+#if TARGET_OS_IPHONE
+@property(nonatomic,copy) NSString *legacyFramework;
+#else
+@property(nonatomic,strong) NSTask *player;
 #endif
 - (void)start:(NSString *)source version:(NSString *)version cache:(NSString *)cache saves:(NSString *)saves;
 - (void)play:(NSString *)directory;
@@ -143,6 +169,8 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
 - (void)runEmbeddedWithArgc:(int)argc argv:(char **)argv appLaunchOpts:(NSDictionary *)options;
 - (void)showUnityWindow;
 - (void)pause:(BOOL)pause;
+@optional
+- (void)setHostWindow:(UIWindow *)window;
 @end
 // This HybridCLR pack keeps one managed domain for the lifetime of the process.
 static id<AURuntime> runtime;
@@ -175,6 +203,48 @@ static bool InstallUnityPluginResolver(NSBundle *engine) {
     return setResolver != nullptr;
 }
 
+static NSString *ConfigureLegacyInterpreter(NSString *directory) {
+    NSString *frameworks = NSBundle.mainBundle.privateFrameworksPath;
+    NSString *vm = Child(frameworks, @"AetherUnityManaged.framework/AetherUnityManaged");
+    void *handle = dlopen(vm.fileSystemRepresentation, RTLD_NOW | RTLD_NOLOAD);
+    if (!handle) return @"The legacy Unity scripting framework did not load.";
+    using Configure = int (*)(const char *, const char *);
+    using Map = void (*)(const char *, const char *);
+    auto configure = reinterpret_cast<Configure>(dlsym(handle, "AetherUnityConfigureLegacyMono"));
+    auto map = reinterpret_cast<Map>(dlsym(handle, "AetherUnityMapLegacyPlugin"));
+    NSString *data = Child(directory, @"Data");
+    NSString *profile = Child(Resources(), @"Data/EmuAOT");
+    NSString *compat = Child(frameworks, @"AetherUnityCompatibility.framework/AetherUnityCompatibility");
+    NSString *steam = Child(frameworks, @"AetherUnitySteam.framework/AetherUnitySteam");
+    NSString *failure = nil;
+    if (!map || !configure || !Exists(steam) || !Exists(compat) ||
+        !configure(profile.fileSystemRepresentation, Child(data, @"Managed").fileSystemRepresentation)) {
+        failure = @"The legacy Unity scripting libraries or imported assemblies are missing.";
+    } else {
+        for (const char *alias : {"System.Native", "System.Net.Security.Native", "System.IO.Compression.Native", "mono-native", "libmono-native"})
+            map(alias, vm.fileSystemRepresentation);
+        for (const char *alias : {"steam_api", "steam_api.dll", "steam_api64", "steam_api64.dll", "libsteam_api"})
+            map(alias, steam.fileSystemRepresentation);
+        for (const char *alias : {"user32", "user32.dll", "kernel32", "kernel32.dll", "gdiplus", "gdiplus.dll", "libgdiplus"})
+            map(alias, compat.fileSystemRepresentation);
+        map("libc", "/usr/lib/libSystem.B.dylib");
+        NSString *plugins = Child(data, @"Plugins");
+        for (NSString *relative in [Files() enumeratorAtPath:plugins]) {
+            if ([relative.pathExtension caseInsensitiveCompare:@"dll"] != NSOrderedSame) continue;
+            NSError *error = nil;
+            NSData *bytes = [NSData dataWithContentsOfFile:Child(plugins, relative) options:NSDataReadingMappedIfSafe error:&error];
+            if (!bytes) { failure = error.localizedDescription; break; }
+            if (aether::unity::HasMediaAdapterABI({static_cast<const char *>(bytes.bytes), bytes.length})) {
+                NSString *file = relative.lastPathComponent;
+                map(file.UTF8String, compat.fileSystemRepresentation);
+                map(file.stringByDeletingPathExtension.UTF8String, compat.fileSystemRepresentation);
+            }
+        }
+    }
+    dlclose(handle);
+    return failure;
+}
+
 static void ForwardLifecycle(NSString *name, SEL selector) {
     [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
         usingBlock:^(NSNotification *note) {
@@ -198,9 +268,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     self.state = @"preparing";
     NSDictionary *catalog = [NSDictionary dictionaryWithContentsOfFile:Child(Resources(), @"legacy-players.plist")];
     NSDictionary *legacy = catalog[version];
-#if !TARGET_OS_IPHONE
     self.legacySource = legacy ? source : nil;
-#endif
     NSString *packID = nil;
     if (legacy) {
         packID = [NSString stringWithFormat:@"legacy-metal/5/%@/%@/%@/%@/%@", version, legacy[@"sdk"], legacy[@"compat"] ?: @"", legacy[@"importer"] ?: @"", legacy[@"drawing"] ?: @""];
@@ -210,8 +278,12 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     if (!packID.length) { [self fail:@"This Aether build has no matching Unity player."]; return; }
 #if TARGET_OS_IPHONE
     if (legacy) {
-        [self fail:@"This Unity player uses IL2CPP. Running imported Mono scripts on iPad requires a matching interpreter."];
-        return;
+        if (![legacy[@"backend"] isEqual:@"mono-interpreter"] || ![legacy[@"framework"] length]) {
+            [self fail:@"The installed Unity player needs a matching scripting interpreter."]; return;
+        }
+        self.legacyFramework = legacy[@"framework"];
+        packID = [packID stringByAppendingFormat:@"/%@/%@/%@", legacy[@"interpreter"], legacy[@"defaults"],
+            [NSString stringWithContentsOfFile:Child(Resources(), @"pack-id") encoding:NSUTF8StringEncoding error:nil] ?: @""];
     }
     NSString *host = Child(Resources(), @"Data");
 #else
@@ -245,7 +317,15 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
                 void *handle = dlopen(module.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
                 using Import = int (*)(const char *, const char *, const char *, int);
                 auto convert = handle ? reinterpret_cast<Import>(dlsym(handle, "EmuImportApple")) : nullptr;
-                if (!convert) problem = @"The bundled AetherUnity importer could not be loaded.";
+                if (legacy) {
+                    using LegacyImport = int (*)(const char *, char *, size_t);
+                    auto shaders = handle ? reinterpret_cast<LegacyImport>(dlsym(handle, "EmuImportLegacyMetal")) : nullptr;
+                    problem = shaders ? PrepareLegacyData(input, [input isEqualToString:loose], temporary, version)
+                                      : @"The legacy Unity Metal importer could not be loaded.";
+                    char reason[1024] = {};
+                    if (!problem && shaders(Child(temporary, @"Data").fileSystemRepresentation, reason, sizeof(reason)))
+                        problem = [NSString stringWithUTF8String:reason] ?: @"Could not convert legacy Unity shaders.";
+                } else if (!convert) problem = @"The bundled AetherUnity importer could not be loaded.";
                 else if (convert(input.fileSystemRepresentation, host.fileSystemRepresentation, temporary.fileSystemRepresentation, 9))
                     problem = @"AetherUnity could not import this game.";
                 if (handle) dlclose(handle);
@@ -304,10 +384,16 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     if (!libraryWindow) libraryWindow = UIApplication.sharedApplication.keyWindow;
     if (!libraryWindow) { [self fail:@"Aether has no active window for the Unity player."]; return; }
     if (!runtime) {
-        NSBundle *bundle = [NSBundle bundleWithPath:Child(NSBundle.mainBundle.privateFrameworksPath, @"UnityFramework.framework")];
+        NSString *frameworkName = self.legacyFramework ?: @"UnityFramework";
+        NSBundle *bundle = [NSBundle bundleWithPath:Child(NSBundle.mainBundle.privateFrameworksPath,
+            [frameworkName stringByAppendingPathExtension:@"framework"])];
         NSError *error = nil;
         if (![bundle loadAndReturnError:&error]) { [self fail:error.localizedDescription]; return; }
-        if (!InstallUnityPluginResolver(bundle)) { [self fail:@"The Unity native plugin adapter could not be loaded."]; return; }
+        if (self.legacyFramework) {
+            NSString *problem = MountPortableSaves(directory, self.saves, self.legacySource);
+            if (!problem) problem = ConfigureLegacyInterpreter(directory);
+            if (problem) { [self fail:problem]; return; }
+        } else if (!InstallUnityPluginResolver(bundle)) { [self fail:@"The Unity native plugin adapter could not be loaded."]; return; }
         Class<AURuntime> cls = (Class<AURuntime>)bundle.principalClass;
         if (![cls respondsToSelector:@selector(getInstance)] || !(runtime = [cls getInstance])) {
             [self fail:@"The bundled Unity framework has no runtime entry point."]; return;
@@ -322,6 +408,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         if (aspect.doubleValue < .2 || aspect.doubleValue > 5) aspect = @(16.0/9.0);
         setenv("EMU_APPLE_ASPECT", aspect.stringValue.UTF8String, 1);
         [runtime setExecuteHeader:&_mh_execute_header];
+        if ([runtime respondsToSelector:@selector(setHostWindow:)]) [runtime setHostWindow:libraryWindow];
         static char name[] = "Aether";
         static char *arguments[] = {name, nullptr};
         [runtime runEmbeddedWithArgc:1 argv:arguments appLaunchOpts:nil];
@@ -430,7 +517,13 @@ public:
     bool can_load_mono(const String &version) const {
         if (version == "2022.3.62f3") return Exists(Child(Resources(), @"pack-id"));
         auto catalog = [NSDictionary dictionaryWithContentsOfFile:Child(Resources(), @"legacy-players.plist")];
-        return [catalog[@(version.utf8().get_data())][@"backend"] isEqual:@"mono"];
+        NSString *backend = catalog[@(version.utf8().get_data())][@"backend"];
+#if TARGET_OS_IPHONE
+        return [backend isEqual:@"mono-interpreter"] &&
+            Exists(Child(NSBundle.mainBundle.privateFrameworksPath, @"AetherUnityManaged.framework/AetherUnityManaged"));
+#else
+        return [backend isEqual:@"mono"];
+#endif
     }
     void open(const String &source, const String &version, const String &cache, const String &saves) {
         close();

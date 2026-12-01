@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -203,6 +204,8 @@ def ios_sdks(cache):
         archives = ("libiPhone-lib-il2cpp.a", "libil2cpp.a")
         if (stamp.is_file() and stamp.read_text().strip() == checksum and
                 all((libraries / name).is_file() for name in archives) and
+                (dest / "Trampoline/Data/unity default resources").is_file() and
+                (dest / "Managed/UnityEngine.CoreModule.dll").is_file() and
                 (dest / "il2cpp/libil2cpp/include/codegen/il2cpp-codegen.h").is_file() and
                 (dest / "Trampoline/Classes/UnityAppController.mm").is_file()):
             result[version] = dest
@@ -213,6 +216,8 @@ def ios_sdks(cache):
             work = Path(work)
             subprocess.run(["xar", "-xf", package, "TargetSupport.pkg.tmp/Payload"], cwd=work, check=True)
             members = ["./iOSSupport/il2cpp/libil2cpp/include", "./iOSSupport/Trampoline/Classes",
+                       "./iOSSupport/Trampoline/Data/unity default resources",
+                       "./iOSSupport/Managed/UnityEngine*.dll",
                        "./iOSSupport/Trampoline/Libraries/*.cpp", "./iOSSupport/Trampoline/Libraries/*.h",
                        "./iOSSupport/Trampoline/Unity-iPhone.xcodeproj"]
             members.extend("./iOSSupport/Trampoline/Libraries/" + name for name in archives)
@@ -228,6 +233,15 @@ def ios_sdks(cache):
             sdk.rename(dest)
         result[version] = dest
     return result
+
+
+def arm64_uuid(binary):
+    # Code signing can change the file digest after the catalog is staged.
+    output = subprocess.check_output(["xcrun", "dwarfdump", "--uuid", binary], text=True)
+    match = re.search(r"UUID: ([0-9A-Fa-f-]{36}) \(arm64\)", output)
+    if not match:
+        raise ValueError(f"Missing arm64 Mach-O UUID in {binary}")
+    return match[1].lower()
 
 
 def verify_managed_host(manifest):
@@ -272,7 +286,7 @@ def verify_package(app=None, ipa=None):
         verify_managed_host(archive.read(data + "ScriptingAssemblies.json"))
         if base + "aether-unity/pack-id" not in paths:
             raise ValueError("Missing iOS managed player manifest")
-        for component in ("UnityFramework", "AetherUnityImport", "AetherUnitySteam"):
+        for component in ("UnityFramework", "AetherUnityImport", "AetherUnitySteam", "AetherUnityManaged", "AetherUnityCompatibility"):
             if prefix + f"{component}.framework/{component}" not in paths:
                 raise ValueError(f"Missing iOS runtime component {component}")
         if any(p.startswith((data + "Raw/", data + "StreamingAssets/")) and p.lower().endswith(".dll") for p in paths):
@@ -282,9 +296,31 @@ def verify_package(app=None, ipa=None):
             raise ValueError("Unexpected legacy iOS player set")
         if any(p.startswith(base + "aether-unity/legacy-games/") for p in paths):
             raise ValueError("Found game-specific data in the iOS player")
+        managed = Path(tmp) / "AetherUnityManaged"
+        managed.write_bytes(archive.read(prefix + "AetherUnityManaged.framework/AetherUnityManaged"))
+        interpreter = arm64_uuid(managed)
+        exports = set(subprocess.check_output(["xcrun", "nm", "-gjU", managed], text=True).splitlines())
+        required = {"_AetherUnityConfigureLegacyMono", "_AetherUnityMapLegacyPlugin", "_il2cpp_runtime_invoke",
+                    "_il2cpp_add_internal_call", "_il2cpp_unity_liveness_calculation_begin",
+                    "_SystemNative_Stat2", "_SystemNative_OpenDir", "_SystemNative_LChflagsCanSetHiddenFlag"}
+        if not required.issubset(exports) or data + "EmuAOT/mscorlib.dll" not in paths:
+            raise ValueError("Incomplete legacy managed runtime")
         for version, (_, _, _, checksum) in RELEASES.items():
             name = "AetherUnity" + version.split(".")[0]
-            if catalog[version] != {"framework": name, "architecture": "arm64", "backend": "il2cpp", "sdk": checksum}:
+            profile = base + f"aether-unity/legacy/{version}/"
+            modules = {p.removeprefix(profile + "Managed/") for p in paths if p.startswith(profile + "Managed/") and not p.endswith("/")}
+            if not {"UnityEngine.dll", "UnityEngine.CoreModule.dll"}.issubset(modules) or any(
+                not re.fullmatch(r"UnityEngine(?:\.[A-Za-z0-9_]+)*\.dll", module) for module in modules
+            ):
+                raise ValueError(f"Unexpected engine modules in the Unity {version} iOS profile")
+            defaults = archive.read(profile + "unity default resources")
+            if len(defaults) < 48 or int.from_bytes(defaults[8:12], "big") != 17:
+                raise ValueError(f"Invalid built-in resources for Unity {version}")
+            target = defaults.index(b"\0", 20, 48) + 1
+            if int.from_bytes(defaults[target:target + 4], "little") != 9:
+                raise ValueError(f"Unity {version} built-in resources do not target iOS")
+            if catalog[version] != {"framework": name, "architecture": "arm64", "backend": "mono-interpreter",
+                                    "sdk": checksum, "interpreter": interpreter, "defaults": hashlib.sha256(defaults).hexdigest()}:
                 raise ValueError(f"Unexpected iOS player record for {version}")
             directory = prefix + name + ".framework/"
             for p in paths:
@@ -293,6 +329,10 @@ def verify_package(app=None, ipa=None):
             binary = Path(tmp) / name
             binary.write_bytes(archive.read(directory + name))
             subprocess.run(["lipo", binary, "-verify_arch", "arm64"], check=True)
+            dependencies = subprocess.check_output(["otool", "-L", binary], text=True)
+            for component in ("AetherUnityManaged", "AetherUnityCompatibility"):
+                if f"@rpath/{component}.framework/{component} (" not in dependencies:
+                    raise ValueError(f"{name} does not link the embedded {component}")
             symbols = subprocess.check_output(["xcrun", "nm", "-a", binary], stderr=subprocess.DEVNULL)
             if b"g_CodeRegistration" in symbols or b"g_MetadataRegistration" in symbols:
                 raise ValueError(f"Found game-specific IL2CPP registration in {name}")

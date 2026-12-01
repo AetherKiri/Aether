@@ -17,10 +17,14 @@ Unity 2017.4.8f1 和 2018.2.19f1 使用各自版本的官方 Intel Mono Player�
 
 发行包内置 Unity 2022.3.62f3 的 arm64 HybridCLR 播放器和导入器。这条路径在设备上解释导入的托管 IL。iPad 的原生插件解析器可以把 Steam 接口绑定到随包的离线服务。
 
-2017.4.8f1 和 2018.2.19f1 的通用 arm64 Framework 来自各自版本的官方 iOS Build Support。两版 SDK 的 Mono 播放器均只有 armv7，arm64 播放器使用 IL2CPP。当前旧版 arm64 播放器缺少执行导入 Mono 程序集以及将其绑定到场景组件的支持，游戏库会在启动前显示该限制。这两款测试游戏在 iPad 上仍不可玩。
+2017.4.8f1 和 2018.2.19f1 各使用对应版本 iOS Build Support 的 arm64 播放器、UnityEngine 模块和内置着色器。构建时从播放器生成模块和脚本绑定注册表。两版播放器通过同一套脚本接口调用 Unity Mono 解释器。解释器从玩家导入的游戏中读取剧情和交互脚本，使用宿主自带的基础类库。安装包里的预编译托管代码只用于基础类库和解释器跳板。
+
+旧版游戏的资源在 Aether 的私有缓存中转换成 Metal 格式。触控由 Unity 视图接收，桌面插件可以读取当前窗口大小和最近的触点。WebP、Opus、离线 Steam 和用于存档缩略图的 System.Drawing 位图操作使用随包的原生实现。返回 Aether 后可以恢复当前游戏，切换另一款 Unity 游戏需要重新打开 Aether。
+
+iPad Air 模拟器已启动这两版播放器。《苍之彼方》的原版脚本在垃圾回收开启时能打开 12 个资源包，并从中读出两套角色立绘索引。两款游戏从标题页触控进入并连续推进对白的流程仍待验证。
 
 ## 构建
 
 `packages/AetherUnity/runtime/CMakeLists.txt` 提供导入器和桌面兼容库的构建入口。`tools/stage_aether_unity.py` 接入 macOS 和 iOS 真机的 Debug、Release 导出，校验固定版本的下载摘要并生成清单。默认缓存位于 `out/aether-unity`，也可用 `AETHER_UNITY_BUILD_CACHE` 指定。macOS 构建需要 7-Zip 解开 Unity 的目标平台模块，System.Drawing 的依赖取自签名的 Mono macOS 发行包。[Mono 官方发行包](https://www.mono-project.com/download/stable/)
 
-通过 `git submodule update --init packages/AetherUnity` 初始化私有包。Apple CI 可使用 `AETHER_UNITY_DEPLOY_KEY` 检出。macOS 的 Unity 2022 宿主可用 `AETHER_UNITY_MAC_HOST` 指定，也可以通过 `AETHER_UNITY_EDITOR` 和对应的 macOS IL2CPP 模块构建。分发前运行 `tools/unity_legacy_sdk.py --macos-app` 或 `--ios-ipa` 对最终产物进行校验。
+通过 `git submodule update --init packages/AetherUnity` 初始化私有包。Apple CI 可使用 `AETHER_UNITY_DEPLOY_KEY` 检出。macOS 的 Unity 2022 宿主可用 `AETHER_UNITY_MAC_HOST` 指定，也可以通过 `AETHER_UNITY_EDITOR` 和对应的 macOS IL2CPP 模块构建。首次构建旧版 iOS 解释器需要 autoconf、automake 和 GNU libtool。构建脚本固定 Unity Mono 及其垃圾回收器的源码版本。分发前运行 `tools/unity_legacy_sdk.py --macos-app` 或 `--ios-ipa` 对最终产物进行校验。

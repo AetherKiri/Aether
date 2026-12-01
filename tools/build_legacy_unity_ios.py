@@ -7,9 +7,10 @@ import plistlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
-from unity_legacy_sdk import RELEASES
+from unity_legacy_sdk import RELEASES, arm64_uuid, sha256
 from stage_ios_game_import import app_target, read_project
 
 HOST = Path(__file__).resolve().parents[1] / "bridge/unity_runtime/legacy_ios_host.mm"
@@ -21,7 +22,102 @@ def command(args):
         raise RuntimeError(result.stdout[-4500:])
 
 
-def compile_player(version, sdk, build):
+def generate_registration(archive, destination):
+    # The SDK template contains empty test registrations. Unity's build pipeline
+    # normally generates these entry points after stripping a game's assemblies.
+    # An imported game can reference any binding in this version of the player.
+    symbols = subprocess.check_output(["xcrun", "nm", "-gjU", archive], stderr=subprocess.DEVNULL, text=True)
+    functions = set()
+    for line in symbols.splitlines():
+        match = re.fullmatch(r"__Z(\d+)(Register(?:Module_|_)[A-Za-z_0-9]+)v", line)
+        if match and len(match[2]) == int(match[1]):
+            functions.add(match[2])
+    modules = sorted(n for n in functions if n.startswith("RegisterModule_"))
+    bindings = sorted(functions.difference(modules))
+    if "RegisterModule_Core" not in modules or not any(n.startswith("Register_UnityEngine_Transform_") for n in bindings):
+        raise ValueError(f"Missing Unity module or scripting registrations in {archive}")
+    modules.remove("RegisterModule_Core")
+    modules.insert(0, "RegisterModule_Core")
+    with destination.open("w") as output:
+        for name in [*modules, *bindings, "RegisterAllClassesGranular", "RegisterStaticallyLinkedModuleClasses"]:
+            output.write(f"extern void {name}();\n")
+        groups = {
+            "RegisterAllClasses": ["RegisterAllClassesGranular"],
+            "InvokeRegisterStaticallyLinkedModuleClasses": ["RegisterStaticallyLinkedModuleClasses"],
+            "RegisterStaticallyLinkedModulesGranular": modules,
+            "RegisterAllStrippedInternalCalls": bindings,
+            "RegisterMonoModules": [],
+        }
+        for name, calls in groups.items():
+            output.write(f"void {name}() {{\n")
+            for target in calls:
+                output.write(f"    {target}();\n")
+            output.write("}\n")
+
+
+def adapt_render_surface(source):
+    # Change only the selectors used by Unity's native render-target allocator.
+    def literal(name):
+        return f'[{len(name) + 1} x i8] c"{name}\\00", section "__TEXT,__objc_methname,'
+
+    for setter, replacement in [("setPixelFormat:", "aetherSetRenderPixelFormat:"),
+                                ("setSampleCount:", "aetherSetRenderSampleCount:")]:
+        if source.count(literal(setter)) != 1:
+            raise ValueError(f"Missing Metal render-surface setter {setter}")
+        source = source.replace(literal(setter), literal(replacement))
+    return source
+
+
+def adapt_texture_upload(source):
+    # Unity's upload loop converts each mip and slice from its serialized
+    # format to the upload format returned through the third argument.
+    signature = "define hidden i64 @_ZN5metal11PixelFormatE13TextureFormatbPS0_(i32 %0, i1 zeroext %1, ptr nocapture %2)"
+    start = source.index(signature)
+    end = source.index("\n}", start)
+    body, count = re.subn(r"^  ret i64 (%\d+)", r"  %aetherUpload = call i64 @AetherUnityMetalUploadFormat(i64 \1, i1 zeroext %1, ptr %2)\n  ret i64 %aetherUpload",
+                          source[start:end], flags=re.MULTILINE)
+    if count != 1:
+        raise ValueError("Unexpected Unity Metal texture upload format resolver")
+    return source[:start] + body + source[end:] + "\ndeclare i64 @AetherUnityMetalUploadFormat(i64, i1 zeroext, ptr)\n"
+
+
+def adapt_scene_references(source):
+    # Unity reuses a constructor's field value before deserializing an inline
+    # object. Its IL2CPP serializer assumes that value has the declared type.
+    # Delegate that check to the VM before following the field into a Mono object.
+    function = re.search(r"^define [^\n]* @_Z30GetOrCreateObjectStoredInField[^\n]*\n.*?^}",
+                         source, re.MULTILINE | re.DOTALL)
+    if not function:
+        raise ValueError("Missing Unity scene object field reader")
+    read = (r"^  (%\d+) = ((?:tail )?call i64 @_ZNK17GeneralMonoObject17GetValueFromField"
+            r"I18ScriptingObjectPtrEET_17ScriptingFieldPtr\([^\n]*?i64 (%\d+)\)[^\n]*)$")
+    def check(match):
+        result, call, field = match.groups()
+        return (f"  %aetherFieldValue = {call}\n"
+                f"  {result} = call i64 @AetherUnityCheckedSceneReference(i64 {field}, i64 %aetherFieldValue)")
+    body, count = re.subn(read, check, function.group(), flags=re.MULTILINE)
+    if count != 1:
+        raise ValueError("Unexpected Unity scene object field reader")
+    return (source[:function.start()] + body + source[function.end():] +
+            "\ndeclare i64 @AetherUnityCheckedSceneReference(i64, i64)\n")
+
+
+def compile_sdk_member(archive, member, build, clang, target, adapt):
+    # Use the official SDK's embedded LLVM input for the adapted members.
+    # All other renderer and serializer objects still come from its native archive.
+    original = build / ("original-" + member)
+    original.write_bytes(subprocess.check_output(["xcrun", "ar", "-p", archive, member]))
+    output = build / member
+    bitcode = output.with_suffix(".bc")
+    ir = output.with_suffix(".ll")
+    command(["xcrun", "segedit", original, "-extract", "__LLVM", "__bitcode", bitcode])
+    command([clang, *target, "-Wno-override-module", "-S", "-emit-llvm", "-x", "ir", bitcode, "-o", ir])
+    ir.write_text(adapt(ir.read_text()))
+    command([clang, *target, "-O2", "-c", "-x", "ir", ir, "-o", output])
+    return output
+
+
+def compile_player(version, sdk, build, managed):
     name = "AetherUnity" + version.split(".")[0]
     clang = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--find", "clang++"], text=True).strip()
     sysroot = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
@@ -37,13 +133,35 @@ def compile_player(version, sdk, build):
     paths = {f.name: f for f in root.rglob("*") if f.is_file()}
     units = [paths[Path(objects[objects[i]["fileRef"]]["path"]).name] for i in sources]
     units = [u for u in units if u.name != "main.mm"] + [HOST]
+    registration = build / "RegisterMonoModules.cpp"
+    generate_registration(libraries / "libiPhone-lib-il2cpp.a", registration)
+    units = [registration if u.name == registration.name else u for u in units]
     include = ["-I" + str(p) for p in (root, root / "Classes", root / "Classes/Unity", root / "Classes/UI", libraries, cpp)]
     flags = [*target, "-Wno-deprecated-declarations", "-Wno-incompatible-pointer-types",
              "-Wno-deprecated-non-prototype", "-Wno-unguarded-availability-new", "-fblocks", "-O1", *include]
     # A legacy standalone player normally resolves both game data and saves relative
     # to the main application. Change those lookups in the SDK build copy only.
     patches = {
-        "UnityAppController.mm": [('[[[NSBundle mainBundle] bundlePath] UTF8String]', 'getenv("EMU_APPLE_DATA_ROOT")')],
+        "UnityAppController.mm": [('#import "UnityAppController.h"', '#import "UnityAppController.h"\nextern "C" UIWindow *AetherUnityCreatePlayerWindow(void);'),
+                                  ('[[UIWindow alloc] initWithFrame: [UIScreen mainScreen].bounds]', 'AetherUnityCreatePlayerWindow()'),
+                                  ('[[[NSBundle mainBundle] bundlePath] UTF8String]', 'getenv("EMU_APPLE_DATA_ROOT")')],
+        # Assigning the root controller installs its view under the scene window.
+        "UnityAppController+ViewHandling.mm": [('[_window addSubview: _rootView];\n    _window.rootViewController = _rootController;\n    [_window bringSubviewToFront: _rootView];',
+                                                '_rootController.modalPresentationStyle = UIModalPresentationFullScreen;\n    _window.rootViewController = _rootController;')],
+        "UnityView.mm": [('[[NSBundle bundleWithPath: @"/System/Library/Frameworks/QuartzCore.framework"] classNamed: @"CAMetalLayer"]',
+                          'NSClassFromString(@"CAMetalLayer")')],
+        "UnityAppController+Rendering.mm": [('[NSBundle bundleWithPath: @"/System/Library/Frameworks/Metal.framework"]',
+                                             '[NSBundle bundleForClass:NSClassFromString(@"MTLSamplerDescriptor")]')],
+        "MetalHelper.mm": [('#if PLATFORM_OSX\n    MTLPixelFormat pixelFormat = MTLPixelFormatDepth32Float_Stencil8;',
+                            '#if PLATFORM_OSX || TARGET_OS_IOS\n    MTLPixelFormat pixelFormat = MTLPixelFormatDepth32Float_Stencil8;'),
+                           ('#if PLATFORM_OSX\n    surface->stencilRB = surface->depthRB;',
+                            '#if PLATFORM_OSX || TARGET_OS_IOS\n    surface->stencilRB = surface->depthRB;'),
+                           ('txDesc.textureType = MTLTextureType2DMultisample;',
+                            'txDesc.storageMode = MTLStorageModePrivate;\n        txDesc.textureType = MTLTextureType2DMultisample;'),
+                           ('depthTexDesc.usage =', 'depthTexDesc.storageMode = MTLStorageModePrivate;\n    depthTexDesc.usage ='),
+                           ('stencilTexDesc.usage =', 'stencilTexDesc.storageMode = MTLStorageModePrivate;\n    stencilTexDesc.usage =')],
+        "FullScreenVideoPlayer.mm": [('[[NSBundle bundleWithPath: @"/System/Library/Frameworks/AVKit.framework"] classNamed: @"AVPlayerViewController"]',
+                                      '[AVPlayerViewController class]')],
         "Filesystem.mm": [('[NSBundle mainBundle].bundlePath', '[NSString stringWithUTF8String:getenv("EMU_APPLE_DATA_ROOT")]'),
                           ('RETURN_SPECIAL_DIR(NSDocumentDirectory);','return getenv("EMU_APPLE_SAVE_ROOT");')]
     }
@@ -61,22 +179,29 @@ def compile_player(version, sdk, build):
         obj = build / (source.name + ".o")
         args = [clang, *flags]
         if source.suffix in (".m", ".mm"):
-            args.extend(["-fobjc-arc", "-x", "objective-c++"])
-        args.extend(["-std=gnu++14", "-include", root / "Classes/Prefix.pch",
+            args.append("-fobjc-arc")
+        args.extend(["-x", "objective-c", "-std=gnu11"] if source.suffix == ".m" else ["-std=gnu++14"])
+        args.extend(["-include", root / "Classes/Prefix.pch",
                      "-DRUNTIME_IL2CPP=1", "-DAETHER_UNITY_FRAMEWORK=" + name, "-c", input_file, "-o", obj])
         command(args)
         return obj
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, os.cpu_count() or 1)) as pool:
         object_files = list(pool.map(compile_one, units))
+    for member, adapt in [("RenderSurfaceMetal.o", adapt_render_surface),
+                          ("TextureFormatMetal.o", adapt_texture_upload),
+                          ("runtime_mono_serializationbackend_directmemoryaccess_0.o", adapt_scene_references)]:
+        object_files.append(compile_sdk_member(libraries / "libiPhone-lib-il2cpp.a", member, build, clang, target, adapt))
     response = build / "objects.rsp"
     response.write_text("".join('"' + str(p).replace('\\', '\\\\').replace('"', '\\"') + '"\n' for p in object_files))
     framework = build / (name + ".framework")
     framework.mkdir(exist_ok=True)
     dylib = framework / name
-    frameworks = sorted(set(re.findall(r"(\w+)\.framework in Frameworks", (root / "Unity-iPhone.xcodeproj/project.pbxproj").read_text())))
-    args = [clang, *target, "-dynamiclib", "-Wl,-dead_strip", "-Wl,-install_name,@rpath/" + framework.name + "/" + name,
-            "@" + str(response), libraries / "libiPhone-lib-il2cpp.a", libraries / "libil2cpp.a", "-lz", "-liconv", "-lc++"]
+    frameworks = sorted({"AVKit", "Metal", *re.findall(r"(\w+)\.framework in Frameworks", (root / "Unity-iPhone.xcodeproj/project.pbxproj").read_text())})
+    # The SDK crash reporter reads the Mach header of the host executable.
+    args = [clang, *target, "-dynamiclib", "-Wl,-dead_strip", "-Wl,-U,__mh_execute_header", "-Wl,-install_name,@rpath/" + framework.name + "/" + name,
+            "@" + str(response), libraries / "libiPhone-lib-il2cpp.a", managed,
+            managed.parent.parent / "AetherUnityCompatibility.framework/AetherUnityCompatibility", "-lz", "-liconv", "-lc++"]
     for f in frameworks:
         args.extend(["-framework", f])
     command([*args, "-o", dylib])
@@ -88,21 +213,39 @@ def compile_player(version, sdk, build):
     return framework
 
 def stage_players(sdks, cache, frameworks, resources):
+    # The 2017 C interface is a subset of the 2018 C interface. Both native
+    # players link to the same interpreter and platform class library.
+    api = sdks["2018.2.19f1"] / "il2cpp/libil2cpp/include"
+    builder = HOST.parents[2] / "packages/AetherUnity/runtime/legacy_ios/build_interpreter.py"
+    subprocess.run([sys.executable, builder, "--cache", cache, "--api", api, "--profile", resources / "Data/EmuAOT",
+                    "--frameworks", frameworks], check=True)
+    managed = frameworks / "AetherUnityManaged.framework/AetherUnityManaged"
+    interpreter_id = arm64_uuid(managed)
     recipe = HOST.read_bytes() + Path(__file__).read_bytes() + subprocess.check_output(["xcodebuild", "-version"])
     recipe += subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-version"])
     catalog = {}
     for version, sdk in sdks.items():
         name = "AetherUnity" + version.split(".")[0]
         sdk_checksum = RELEASES[version][3]
-        fingerprint = hashlib.sha256(recipe + sdk_checksum.encode()).hexdigest()[:16]
+        fingerprint = hashlib.sha256(recipe + sdk_checksum.encode() + interpreter_id.encode()).hexdigest()[:16]
         directory = cache / "ios-players" / fingerprint / version
         directory.mkdir(parents=True, exist_ok=True)
         binary = directory / (name + ".framework")
         if not binary.is_dir():
             with tempfile.TemporaryDirectory(dir=directory) as tmp:
-                result = compile_player(version, sdk, Path(tmp))
+                result = compile_player(version, sdk, Path(tmp), managed)
                 result.rename(binary)
         command(["lipo", binary / name, "-verify_arch", "arm64"])
         shutil.copytree(binary, frameworks / binary.name)
-        catalog[version] = {"framework": name, "architecture": "arm64", "backend": "il2cpp", "sdk": sdk_checksum}
+        defaults = sdk / "Trampoline/Data/unity default resources"
+        destination = resources / "legacy" / version
+        destination.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(defaults, destination / defaults.name)
+        modules = destination / "Managed"
+        modules.mkdir()
+        for assembly in (sdk / "Managed").glob("UnityEngine*.dll"):
+            if re.fullmatch(r"UnityEngine(?:\.[A-Za-z0-9_]+)*\.dll", assembly.name):
+                shutil.copyfile(assembly, modules / assembly.name)
+        catalog[version] = {"framework": name, "architecture": "arm64", "backend": "mono-interpreter",
+                            "sdk": sdk_checksum, "interpreter": interpreter_id, "defaults": sha256(defaults)}
     (resources / "legacy-players.plist").write_bytes(plistlib.dumps(catalog))

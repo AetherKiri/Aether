@@ -19,8 +19,50 @@ public final class AetherIosTabBarPlugin: NSObject, FlutterPlugin {
             }
         }
         if #available(iOS 26.0, *) {
+            FlutterEventChannel(name: "\(viewType)/front_camera", binaryMessenger: messenger)
+                .setStreamHandler(FrontCameraPosition())
             registrar.register(TabBarFactory(messenger: messenger), withId: viewType)
             registrar.register(GlassSurfaceFactory(), withId: "aether/ios_glass_surface")
+        }
+    }
+}
+
+@available(iOS 26.0, *)
+private final class FrontCameraPosition: NSObject, FlutterStreamHandler {
+    private var geometryObserver: NSKeyValueObservation?
+    private var events: FlutterEventSink?
+
+    func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+        guard UIDevice.current.userInterfaceIdiom == .phone else {
+            events(false)
+            return nil
+        }
+        self.events = events
+        NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey(_:)),
+                                               name: UIWindow.didBecomeKeyNotification, object: nil)
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let scene = scenes.first(where: { $0.keyWindow != nil }) {
+            observe(scene)
+        }
+        return nil
+    }
+
+    func onCancel(withArguments arguments: Any?) -> FlutterError? {
+        NotificationCenter.default.removeObserver(self, name: UIWindow.didBecomeKeyNotification, object: nil)
+        geometryObserver = nil
+        events = nil
+        return nil
+    }
+
+    @objc private func windowBecameKey(_ notification: Notification) {
+        if let scene = (notification.object as? UIWindow)?.windowScene {
+            observe(scene)
+        }
+    }
+
+    private func observe(_ scene: UIWindowScene) {
+        geometryObserver = scene.observe(\.effectiveGeometry, options: [.initial, .new]) { [weak self] scene, _ in
+            self?.events?(scene.effectiveGeometry.interfaceOrientation == .landscapeLeft)
         }
     }
 }

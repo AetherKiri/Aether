@@ -46,6 +46,10 @@ class IosTabBar extends StatefulWidget {
   final bool deferSelection;
   final Future<bool> Function(int) onSelected;
 
+  static final frontCameraOnRight = const EventChannel(
+    '$_viewType/front_camera',
+  ).receiveBroadcastStream().cast<bool>().distinct();
+
   static Future<bool> isAvailable() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return false;
     try {

@@ -33,6 +33,8 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
   bool _busy = false;
   bool _confirmingNavigation = false;
   bool _nativeGlassAvailable = false;
+  bool _frontCameraOnRight = false;
+  StreamSubscription<bool>? _cameraPosition;
   List<Uint8List>? _tabImages;
 
   bool get _dirty => _draft != null && _draft != _data.appearance;
@@ -42,6 +44,12 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     super.initState();
     unawaited(_load());
     unawaited(_loadTabImages());
+  }
+
+  @override
+  void dispose() {
+    unawaited(_cameraPosition?.cancel());
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -60,6 +68,11 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
   Future<void> _loadTabImages() async {
     if (!await IosTabBar.isAvailable() || !mounted) return;
     setState(() => _nativeGlassAvailable = true);
+    _cameraPosition = IosTabBar.frontCameraOnRight.listen((onRight) {
+      if (_frontCameraOnRight != onRight) {
+        setState(() => _frontCameraOnRight = onRight);
+      }
+    });
     try {
       final icons = await Future.wait([
         for (final page in ShellPage.values) AstryxIcon.tabImage(page.icon),
@@ -300,12 +313,19 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     final landscape =
         Theme.of(context).platform == TargetPlatform.iOS &&
         MediaQuery.orientationOf(context) == Orientation.landscape;
+    // iPhones report matching side insets even when the camera is on the right.
+    const clearEdgeMargin = 18.0;
+    final clearLeftEdge =
+        landscape &&
+        _frontCameraOnRight &&
+        MediaQuery.viewPaddingOf(context).left > clearEdgeMargin;
     final showBackdrop =
         appearance.backgroundEffects &&
         !MediaQuery.disableAnimationsOf(context);
     final shell = Scaffold(
       backgroundColor: palette.surface,
       body: SafeArea(
+        left: !clearLeftEdge,
         bottom: false,
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -394,8 +414,8 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Padding(
-                          padding: const EdgeInsetsDirectional.fromSTEB(
-                            6,
+                          padding: EdgeInsetsDirectional.fromSTEB(
+                            clearLeftEdge ? clearEdgeMargin : 6,
                             8,
                             14,
                             8,

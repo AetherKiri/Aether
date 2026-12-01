@@ -28,6 +28,7 @@ class SettingsPage extends StatefulWidget {
     required this.save,
     required this.cancel,
     required this.games,
+    required this.bottomInset,
   });
 
   final Appearance value;
@@ -37,6 +38,7 @@ class SettingsPage extends StatefulWidget {
   final VoidCallback save;
   final VoidCallback cancel;
   final int games;
+  final double bottomInset;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -46,6 +48,8 @@ class _SettingsPageState extends State<SettingsPage> {
   _Section _section = _Section.appearance;
   bool _details = false;
   String? _editor;
+
+  double get _scrollInset => widget.dirty ? 0.0 : widget.bottomInset;
 
   String _t(String en, String zh) => tr(context, en, zh);
   String _label(_Section item) => _t(item.english, item.chinese);
@@ -90,7 +94,7 @@ class _SettingsPageState extends State<SettingsPage> {
         narrow ? 20 : 12,
         narrow ? 24 : 16,
         narrow ? 20 : 12,
-        16,
+        16 + _scrollInset,
       ),
       children: [
         Padding(
@@ -150,7 +154,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _detail(bool narrow) => ListView(
     key: ValueKey(_section),
-    padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+    padding: EdgeInsets.fromLTRB(16, 16, 16, 32 + _scrollInset),
     children: [
       Row(
         children: [
@@ -393,7 +397,7 @@ class _SettingsPageState extends State<SettingsPage> {
       children: [
         const Divider(),
         Padding(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + widget.bottomInset),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [

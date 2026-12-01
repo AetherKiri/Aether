@@ -235,6 +235,22 @@ void main() {
       await tester.tap(background);
       await tester.pumpAndSettle();
       expect(tester.widget<CupertinoSwitch>(background).value, isFalse);
+
+      await tester.tap(find.byKey(const Key('nav-games')));
+      await tester.pumpAndSettle();
+      expect(find.text('Discard changes?'), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Cancel'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<CupertinoSwitch>(background).value, isFalse);
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        3,
+      );
       await tester.tap(find.byKey(const Key('settings-back')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('save-settings')), findsOneWidget);
@@ -242,5 +258,6 @@ void main() {
       await tester.pumpAndSettle();
       expect((await ShellData.load()).appearance.backgroundEffects, false);
     },
+    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
   );
 }

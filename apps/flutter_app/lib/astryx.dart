@@ -1,4 +1,6 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/material.dart';
@@ -55,6 +57,27 @@ class AstryxIcon extends StatelessWidget {
   final String name;
   final double size;
   final Color? color;
+
+  static Future<Uint8List> tabImage(String name) async {
+    final source = await vg.loadPicture(
+      SvgAssetLoader('$_iconDir$name.svg'),
+      null,
+    );
+    // UIKit receives a 24 pt template image at 3x.
+    const pixels = 72;
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder)
+      ..scale(pixels / source.size.width, pixels / source.size.height)
+      ..drawPicture(source.picture);
+    final picture = recorder.endRecording();
+    source.picture.dispose();
+    final image = await picture.toImage(pixels, pixels);
+    picture.dispose();
+    final png = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    if (png == null) throw StateError('Could not rasterize $name.');
+    return png.buffer.asUint8List();
+  }
 
   @override
   Widget build(BuildContext context) => SvgPicture.asset(

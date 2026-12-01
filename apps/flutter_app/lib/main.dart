@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:aether_ios_tab_bar/aether_ios_tab_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -30,6 +31,8 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
   bool _railExpanded = false;
   bool _loading = true;
   bool _busy = false;
+  bool _confirmingNavigation = false;
+  List<Uint8List>? _tabImages;
 
   bool get _dirty => _draft != null && _draft != _data.appearance;
 
@@ -37,6 +40,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
   void initState() {
     super.initState();
     unawaited(_load());
+    unawaited(_loadTabImages());
   }
 
   Future<void> _load() async {
@@ -52,6 +56,20 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     }
   }
 
+  Future<void> _loadTabImages() async {
+    if (!await IosTabBar.isAvailable() || !mounted) return;
+    try {
+      final icons = await Future.wait([
+        for (final page in ShellPage.values) AstryxIcon.tabImage(page.icon),
+        for (final page in ShellPage.values)
+          AstryxIcon.tabImage('${page.icon}_selected'),
+      ]);
+      if (mounted) setState(() => _tabImages = icons);
+    } catch (error) {
+      debugPrint('Could not prepare the iOS tab bar icons: $error');
+    }
+  }
+
   void _notify(String message) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -62,21 +80,28 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  Future<void> _navigate(BuildContext context, ShellPage page) async {
-    if (_busy || _page == page) return;
+  Future<bool> _navigate(BuildContext context, ShellPage page) async {
+    if (_page == page) return true;
+    if (_busy || _confirmingNavigation) return false;
     if (_dirty) {
-      final confirmed = await _confirm(
-        context,
-        tr(context, 'Discard changes?', '放弃更改？'),
-        tr(context, 'Your unsaved settings will be lost.', '尚未保存的设置将丢失。'),
-        tr(context, 'Discard', '放弃'),
-      );
-      if (!mounted || !confirmed) return;
+      _confirmingNavigation = true;
+      try {
+        final confirmed = await _confirm(
+          context,
+          tr(context, 'Discard changes?', '放弃更改？'),
+          tr(context, 'Your unsaved settings will be lost.', '尚未保存的设置将丢失。'),
+          tr(context, 'Discard', '放弃'),
+        );
+        if (!mounted || !confirmed) return false;
+      } finally {
+        _confirmingNavigation = false;
+      }
     }
     setState(() {
       _draft = null;
       _page = page;
     });
+    return true;
   }
 
   Future<bool> _confirm(
@@ -275,6 +300,11 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final phone = constraints.maxWidth < 700;
+            final tabImages = _tabImages;
+            final glass = phone && tabImages != null;
+            final showGlass =
+                glass && MediaQuery.viewInsetsOf(context).bottom == 0;
+            final bottomInset = showGlass ? IosTabBar.height : 0.0;
             final pane = ClipRRect(
               borderRadius: BorderRadius.circular(phone ? 0 : 28),
               child: ColoredBox(
@@ -295,12 +325,14 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                             unawaited(_saveAppearance(context, appearance)),
                         cancel: () => setState(() => _draft = null),
                         games: _data.games.length,
+                        bottomInset: bottomInset,
                       )
                     else
                       LibraryPage(
                         key: ValueKey(_page),
                         page: _page,
                         games: _data.games,
+                        bottomInset: bottomInset,
                         cards: _data.cards,
                         busy: _busy || _loading,
                         importGame: () => unawaited(_import()),
@@ -313,6 +345,35 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                 ),
               ),
             );
+            if (glass) {
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  pane,
+                  if (showGlass)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: IosTabBar(
+                        labels: [
+                          for (final page in ShellPage.values)
+                            page.title(context),
+                        ],
+                        icons: tabImages.take(ShellPage.values.length).toList(),
+                        selectedIcons: tabImages
+                            .skip(ShellPage.values.length)
+                            .toList(),
+                        selectedIndex: _page.index,
+                        dark: palette.dark,
+                        deferSelection: _busy || _dirty,
+                        onSelected: (index) =>
+                            _navigate(context, ShellPage.values[index]),
+                      ),
+                    ),
+                ],
+              );
+            }
             return phone
                 ? Column(
                     children: [

@@ -6,7 +6,10 @@ ONScripterYuri and AliceSoft System 1–3. The macOS adapter feeds native RGBA
 frames into a Flutter texture and forwards keyboard, mouse and app activity.
 The preview opens to the Astryx navigation, game library and settings layout
 from the Godot app. The player follows Godot's black letterbox, loading card and
-exit confirmation.
+exit confirmation. On iOS 26 the compact shell can embed UIKit's Liquid Glass
+tab bar through the local iOS plugin. The plugin requires an iOS runner built
+with Xcode 26 so UIKit supplies the new material. The Flutter navigation bar
+also serves as the fallback for earlier iOS versions and the other platforms.
 
 Install Flutter 3.41.6, Xcode, CocoaPods, CMake, Ninja and vcpkg. Run from the repository
 root:

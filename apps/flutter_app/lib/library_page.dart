@@ -22,6 +22,7 @@ class LibraryPage extends StatefulWidget {
     super.key,
     required this.page,
     required this.games,
+    required this.bottomInset,
     required this.cards,
     required this.busy,
     required this.importGame,
@@ -32,6 +33,7 @@ class LibraryPage extends StatefulWidget {
 
   final ShellPage page;
   final List<GameEntry> games;
+  final double bottomInset;
   final bool cards;
   final bool busy;
   final VoidCallback importGame;
@@ -226,7 +228,12 @@ class _LibraryPageState extends State<LibraryPage> {
               ),
             Expanded(
               child: ListView(
-                padding: EdgeInsets.fromLTRB(gutter, gutter, gutter, 32),
+                padding: EdgeInsets.fromLTRB(
+                  gutter,
+                  gutter,
+                  gutter,
+                  32 + widget.bottomInset,
+                ),
                 children: [
                   if (gamesPage) ...[
                     Row(

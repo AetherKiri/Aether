@@ -1406,20 +1406,8 @@ jobs:
       ${{ !startsWith(github.head_ref, 'rfvp-update/') &&
           !startsWith(github.ref_name, 'rfvp-update/') &&
           github.event.pull_request.user.login != 'github-actions[bot]' }}
-    name: Build Linux App (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-24.04
-            machine: x86_64
-            elf_machine: Advanced Micro Devices X86-64
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-            machine: aarch64
-            elf_machine: AArch64
+    name: Build Linux App (x86_64)
+    runs-on: ubuntu-24.04
     env:
       AETHERKIRI_ENABLE_N2SYSTEM: 'ON'
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
@@ -1434,7 +1422,7 @@ jobs:
 
     steps:
       - name: Verify native Linux runner
-        run: test "$(uname -m)" = '${{ matrix.machine }}'
+        run: test "$(uname -m)" = x86_64
 
       - name: Set up .NET for N2System NativeAOT
         uses: actions/setup-dotnet@v6
@@ -1512,11 +1500,11 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .ccache/linux
-          key: ${{ runner.os }}-linux-${{ matrix.arch }}-ccache-v4-${{ steps.native-cache-key.outputs.key }}
+          key: ${{ runner.os }}-linux-x86_64-ccache-v4-${{ steps.native-cache-key.outputs.key }}
           restore-keys: |
-            ${{ runner.os }}-linux-${{ matrix.arch }}-ccache-v4-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-ccache-v3-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-ccache-
+            ${{ runner.os }}-linux-x86_64-ccache-v4-
+            ${{ runner.os }}-linux-x86_64-ccache-v3-
+            ${{ runner.os }}-linux-x86_64-ccache-
 
       - name: Setup ccache config
         run: |
@@ -1530,9 +1518,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .aetherkiri-cache/vcpkg-downloads
-          key: ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-downloads-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}
+          key: ${{ runner.os }}-linux-x86_64-vcpkg-downloads-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}
           restore-keys: |
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-downloads-
+            ${{ runner.os }}-linux-x86_64-vcpkg-downloads-
 
       - name: Set up Linux build environment
         id: linux-vcpkg-cache
@@ -1553,14 +1541,14 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .aetherkiri-cache/vcpkg-binaries
-          key: ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v4-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**', 'tools/linux_env.sh', 'tools/setup_linux.sh', '.github/scripts/configure-vcpkg-file-cache.py') }}-${{ steps.linux-vcpkg-cache.outputs.toolchain-key }}
+          key: ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v4-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**', 'tools/linux_env.sh', 'tools/setup_linux.sh', '.github/scripts/configure-vcpkg-file-cache.py') }}-${{ steps.linux-vcpkg-cache.outputs.toolchain-key }}
           restore-keys: |
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v4-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v3-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**', 'tools/linux_env.sh', 'tools/setup_linux.sh') }}-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v3-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v2-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v1-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v1-
+            ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v4-
+            ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v3-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**', 'tools/linux_env.sh', 'tools/setup_linux.sh') }}-
+            ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v3-
+            ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v2-
+            ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v1-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}-
+            ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v1-
 
       - name: Set application release version
         if: env.AETHERKIRI_RELEASE_VERSION != ''
@@ -1701,18 +1689,15 @@ jobs:
               -- "${fixture##*/}" legacy native "$fixture/legacy"
 
       - name: Verify and package Linux applications
-        env:
-          LINUX_ARCH: ${{ matrix.arch }}
-          ELF_MACHINE: ${{ matrix.elf_machine }}
         run: |
           for build_type in release debug; do
             app_dir="out/godot/linux/$build_type"
-            app="$app_dir/AetherKiri.$LINUX_ARCH"
+            app="$app_dir/AetherKiri.x86_64"
             test -x "$app"
             test -f "$app_dir/libaether_kiri_godot.so"
             test -f "$app_dir/libengine_api.so"
             for binary in "$app" "$app_dir"/*.so*; do
-              readelf -h "$binary" | grep -F "$ELF_MACHINE"
+              readelf -h "$binary" | grep -F 'Advanced Micro Devices X86-64'
             done
             log="$RUNNER_TEMP/linux-$build_type-startup.log"
             timeout 60 "$app" --headless --quit-after 5 \
@@ -1721,15 +1706,15 @@ jobs:
               exit 1
             fi
             # Tar preserves executable permissions through artifact downloads.
-            tar -czf "out/godot/linux/Aether-linux-$LINUX_ARCH-$build_type.tar.gz" \
+            tar -czf "out/godot/linux/Aether-linux-x86_64-$build_type.tar.gz" \
               -C "$app_dir" .
           done
 
       - name: Upload Release App
         uses: actions/upload-artifact@v7
         with:
-          name: linux-release-${{ matrix.arch }}-app
-          path: out/godot/linux/Aether-linux-${{ matrix.arch }}-release.tar.gz
+          name: linux-release-x86_64-app
+          path: out/godot/linux/Aether-linux-x86_64-release.tar.gz
           if-no-files-found: error
           retention-days: 7
 
@@ -1741,7 +1726,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: .aetherkiri-cache/vcpkg-downloads
-          key: ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-downloads-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}
+          key: ${{ runner.os }}-linux-x86_64-vcpkg-downloads-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}
 
       - name: Report compiler cache statistics
         if: always() && !cancelled()

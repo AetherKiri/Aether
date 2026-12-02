@@ -116,6 +116,13 @@ jobs:
           JOBS=3 apps/flutter_app/build_macos.sh --no-pub
           test -x 'apps/flutter_app/build/macos/Build/Products/Debug/Aether Flutter Preview.app/Contents/MacOS/Aether Flutter Preview'
 
+      - name: Archive the macOS preview
+        working-directory: apps/flutter_app
+        run: |
+          ditto -c -k --keepParent \
+            'build/macos/Build/Products/Debug/Aether Flutter Preview.app' \
+            "$RUNNER_TEMP/Aether-Flutter-Preview-macOS-arm64.zip"
+
       - name: Exercise the real Flutter texture and native sessions
         working-directory: apps/flutter_app
         run: |
@@ -123,17 +130,10 @@ jobs:
             "--dart-define=AETHER_ONS_SMOKE_SCRIPT=$(base64 < ../../tests/fixtures/onscripter_smoke/0.txt | tr -d '\n')" \
             integration_test/playback_test.dart
 
-      - name: Archive the macOS preview
-        working-directory: apps/flutter_app
-        run: |
-          ditto -c -k --keepParent \
-            'build/macos/Build/Products/Debug/Aether Flutter Preview.app' \
-            build/macos/Aether-Flutter-Preview-macOS-arm64.zip
-
       - uses: actions/upload-artifact@v7
         with:
           name: flutter-macos-arm64
-          path: apps/flutter_app/build/macos/Aether-Flutter-Preview-macOS-arm64.zip
+          path: ${{ runner.temp }}/Aether-Flutter-Preview-macOS-arm64.zip
           if-no-files-found: error
 
   ios:

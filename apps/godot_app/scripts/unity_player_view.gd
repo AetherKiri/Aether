@@ -35,9 +35,9 @@ func setup(app) -> void:
     add_child(timer)
 
 
-func open_entry(entry: Dictionary) -> String:
-    var root: String = host._game_runtime_root(String(entry.path))
-    var relative := UnityGame.directory(root, String(entry.path))
+func open_entry(entry: Dictionary, route: Dictionary) -> String:
+    var root := String(route.root)
+    var relative := String(route.entry)
     if relative.is_empty():
         return host._t("unity.data_missing")
     var data := ProjectSettings.globalize_path(root.path_join(relative).simplify_path())

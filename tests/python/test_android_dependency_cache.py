@@ -1,12 +1,14 @@
 """Exercise cache configuration without NuGet credentials or an Android SDK."""
 
 import importlib.util
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -89,6 +91,50 @@ class AndroidVcpkgBootstrapTests(unittest.TestCase):
         self.downloads.rmdir(); self.binaries.rmdir()
         self.run_bootstrap()
         self.assertEqual((self.checkout / "bootstrap-count").read_text(), "bootstrapped\n")
+
+    def test_expired_release_redirect_is_refreshed_once(self):
+        paths = []
+
+        class Release(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                paths.append(self.path)
+                if self.path.startswith("/tool?ci_retry="):
+                    self.send_response(302)
+                    self.send_header("Location", "/binary?signature=fresh")
+                elif self.path == "/binary?signature=fresh":
+                    self.send_response(200)
+                else:
+                    self.send_response(618)
+                self.end_headers()
+                if self.path == "/binary?signature=fresh":
+                    self.wfile.write(b"pinned fixture")
+
+        with HTTPServer(("127.0.0.1", 0), Release) as server:
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                (self.workspace / "bootstrap-vcpkg.sh").write_text(
+                    f"curl --fail --silent --show-error --location http://127.0.0.1:{server.server_port}/tool -o received\n")
+                with patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "CURL_HOME": str(self.workspace)}):
+                    bootstrap_module.bootstrap_tool(self.workspace)
+            finally:
+                server.shutdown()
+                worker.join()
+        self.assertEqual((self.workspace / "received").read_bytes(), b"pinned fixture")
+        self.assertEqual(len(paths), 3)
+        self.assertEqual(paths[0], "/tool")
+        self.assertRegex(paths[1], r"^/tool\?ci_retry=[0-9a-f]{32}$")
+        self.assertEqual(paths[2], "/binary?signature=fresh")
+
+    def test_bootstrap_checksum_failure_is_not_retried(self):
+        (self.workspace / "bootstrap-vcpkg.sh").write_text(
+            "echo attempt >> attempts\necho 'SHA-512 mismatch' >&2\nexit 1\n")
+        with self.assertRaises(subprocess.CalledProcessError):
+            bootstrap_module.bootstrap_tool(self.workspace)
+        self.assertEqual((self.workspace / "attempts").read_text().splitlines(), ["attempt"])
 
     def test_baseline_change_rebootstraps_tool(self):
         self.run_bootstrap()

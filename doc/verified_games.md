@@ -2,7 +2,7 @@
 
 [简体中文](verified_games.zh-CN.md)
 
-Last updated: 2026-11-29
+Last updated: 2026-12-02
 
 This document tracks games that have been manually smoke-tested with
 AetherKiri. It is a compatibility notebook, not a guarantee that every route,
@@ -20,6 +20,7 @@ movie, plugin path, or save state in a title has been exhaustively validated.
 
 | Game | Verified platforms / builds | Verified scope | Result | Verifier | Notes |
 | --- | --- | --- | --- | --- | --- |
+| 装甲悪鬼村正 (Full Metal Daemon Muramasa, N2System) | macOS arm64 Debug / Metal | Chinese chapter-one dialogue, kneeling scene transition, old save recovery and quicksave/quickload | Flow verified | Local game-library and native runtime probes | An earlier save advanced through the kneeling scene into the street and classroom. The affected second save restored its classroom background on load and advanced into the principal’s office. |
 | レミニセンス Re:Collect (Majiro) | macOS arm64 Debug, Godot 4.7 / Metal | Chinese opening and replay dialogue, speaker names, CG import and detail return | Flow verified | Local runtime tests and Godot regression probe | The imported bank restored 670 viewed-picture hashes. Opening the first CG and right-clicking returned to the identical grid. Compared four opening lines and three replay lines with original 1280×720 captures. The speaker and body crops differed by at most 2/255 per channel. The scene picker and the upper 1280×500 pixels of three half-size replay CG frames matched pixel for pixel. Across nine gallery page visits, all 58 detail selections returned to the original grid input loop. |
 | 残念な俺達の青春事情。 (Majiro) | macOS arm64 Debug, Godot 4.7 / Metal | Japanese and Chinese launch entries, opening dialogue and gallery progress | Flow verified | Local runtime tests and Godot regression probe | Both CN.exe and CN2.exe loaded their translated scripts. On a fresh font cache, the first two lines in CN.exe matched the original 1280×720 capture in wrapping and in the bounds of the white fill and black outline. The maximum channel difference was 2/255. All 1,688,540 mask pixels across 2,238 cached glyphs matched the original. All 19 tested gallery detail selections returned on right-click. |
 | オトミミ∞インフィニティー (Majiro) | macOS arm64 Debug, Godot 4.7 / Metal | Title, opening dialogue, font selection and script settings | Flow verified | Local runtime tests and Godot regression probe | A changed opacity setting persisted. The supplied partial save restored eight viewed-picture hashes. |

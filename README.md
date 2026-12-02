@@ -166,8 +166,9 @@ supported by the Flash player.
 ### Godot games
 
 Import a game folder containing a standalone Godot 4 `.pck`, or select the
-pack in the file importer. Aether builds with the private project player run
-the game's GDScript, scenes, graphics and audio in the launcher's own Godot
+pack in the file importer. On macOS, iOS, Android and Linux, Aether builds
+with the private project player run the game's GDScript, scenes, graphics
+and audio in the launcher's own Godot
 4.7.2 engine and window. The upper-left Aether button returns to the library.
 
 Game files are read directly from the pack. Each game's native `user://` files

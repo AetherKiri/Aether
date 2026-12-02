@@ -11994,7 +11994,7 @@ func _open_godot_guest(game: Dictionary) -> void:
     if _is_godot_guest_active():
         return
     var script_path := "res://godot_guest_runtime/view.gd"
-    if not ResourceLoader.exists(script_path):
+    if not Engine.has_singleton("AetherGuestProject") or not ResourceLoader.exists(script_path):
         _game_save_sync().stop()
         _show_message(_t("godot_guest.missing"))
         return

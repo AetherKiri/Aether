@@ -13,7 +13,7 @@ PRIVATE = ROOT / "packages/AetherInternal/src/godot_guest"
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--platform", choices=("macos", "ios", "android", "linuxbsd", "windows", "web"))
+    parser.add_argument("--platform", choices=("macos", "ios", "android", "linuxbsd"))
     parser.add_argument("--arch")
     parser.add_argument("--mode", choices=("debug", "release"))
     parser.add_argument("--output", type=Path)

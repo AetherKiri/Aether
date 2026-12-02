@@ -330,7 +330,7 @@ if (kind === "directory") {
 input.webkitdirectory = true;
 input.multiple = true;
 } else {
-input.accept = ".xp3,.XP3,.pck,.PCK";
+input.accept = ".xp3,.XP3";
 }
 input.addEventListener("change", function () {
 var files = Array.prototype.slice.call(input.files || []);
@@ -370,11 +370,11 @@ async function pickArchiveWithHandle() {
 var handles = await window.showOpenFilePicker({
 multiple: false,
 excludeAcceptAllOption: false,
-types: [{ description: "Game pack", accept: { "application/octet-stream": [".xp3", ".pck"] } }]
+types: [{ description: "KiriKiri XP3 archive", accept: { "application/octet-stream": [".xp3"] } }]
 });
 await requestReadPermission(handles[0]);
 var file = await handles[0].getFile();
-var name = file.name.replace(/\.(?:xp3|pck)$/i, "");
+var name = file.name.replace(/\.xp3$/i, "");
 var existing = await findPersistedRecordForHandle("archive", handles[0]);
 return makeGame(name, "Archive", [fileEntry(file.name, file)], {
 id: existing && existing.id || "",
@@ -385,7 +385,7 @@ persist: { handleKind: "archive", fileHandle: handles[0] }
 async function pickArchiveWithInput() {
 var files = await pickFilesWithInput("archive");
 var file = files[0];
-var name = file.name.replace(/\.(?:xp3|pck)$/i, "");
+var name = file.name.replace(/\.xp3$/i, "");
 return makeGame(name, "Archive", [fileEntry(file.name, file)]);
 }
 
@@ -426,7 +426,7 @@ store.persistedGames[record.id].status = "permission";
 return;
 }
 var file = await record.fileHandle.getFile();
-var name = (record.name || file.name || "Local Game").replace(/\.(?:xp3|pck)$/i, "");
+var name = (record.name || file.name || "Local Game").replace(/\.xp3$/i, "");
 makeGame(name, "Archive", [fileEntry(record.archivePath || file.name, file)], { id: record.id });
 return;
 }

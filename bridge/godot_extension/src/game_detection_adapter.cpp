@@ -4,6 +4,7 @@
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/class_db_singleton.hpp>
 #include <godot_cpp/classes/dir_access.hpp>
+#include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/variant/packed_string_array.hpp>
 
@@ -145,6 +146,7 @@ godot::Dictionary ResolveGameLaunch(const godot::Dictionary &request,
     capabilities.native_sessions = native_sessions;
     if (ClassDBSingleton::get_singleton()->class_exists("AetherTyranoPlayer")) capabilities.dedicated_players.emplace_back("tyranoscript");
     if (ClassDBSingleton::get_singleton()->class_exists("AetherRenpyNativePlayer")) capabilities.dedicated_players.emplace_back("renpy");
+    if (Engine::get_singleton()->has_singleton("AetherGuestProject")) capabilities.dedicated_players.emplace_back("godot");
     if (ClassDBSingleton::get_singleton()->class_exists("AetherFlashPlayer")) capabilities.dedicated_players.emplace_back("flash");
 
     const GodotFiles files;

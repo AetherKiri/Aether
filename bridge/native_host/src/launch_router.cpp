@@ -102,7 +102,7 @@ std::string StartupScript(const LaunchEnvironment &environment, const LaunchRequ
 }
 
 LaunchRoute DedicatedRoute(const LaunchEnvironment &environment, LaunchRoute route,
-                           const std::string &path) {
+                           const LaunchRequest &request, const std::string &path) {
     route.player = route.runtime;
     const auto globalize = [&](const std::string &value) {
         return environment.globalize ? environment.globalize(value) : value;
@@ -112,7 +112,10 @@ LaunchRoute DedicatedRoute(const LaunchEnvironment &environment, LaunchRoute rou
         route.root = Parent(route.entry);
     } else {
         route.root = globalize(route.root);
-        if (environment.special_entry) {
+        if (route.runtime == "godot") {
+            const auto &preferred = environment.files.FileExists(path) ? path : request.selected_file;
+            route.entry = detection::GodotPackEntry(environment.files, route.root, preferred);
+        } else if (environment.special_entry) {
             route.entry = environment.special_entry(route.root, route.runtime);
         } else if (route.runtime == "renpy") {
             route.entry = detection::RenpyDirectory(environment.files, route.root);
@@ -163,8 +166,8 @@ LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequ
     route.detected_runtime = request.source == LaunchSource::Flash ? "flash" : Inspect(environment, route.root).engine;
     route.runtime = route.detected_runtime;
     if (request.source == LaunchSource::Flash ||
-        (request.source == LaunchSource::Library && (route.runtime == "renpy" || route.runtime == "tyranoscript"))) {
-        return DedicatedRoute(environment, std::move(route), path);
+        (request.source == LaunchSource::Library && (route.runtime == "renpy" || route.runtime == "tyranoscript" || route.runtime == "godot"))) {
+        return DedicatedRoute(environment, std::move(route), request, path);
     }
 
     route.entry = path;

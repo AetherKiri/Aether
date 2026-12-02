@@ -1,4 +1,5 @@
 #include "aether/game_detection.h"
+#include "aether/native_host/launch_router.h"
 #include "engine_runtime_provider.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -96,4 +97,38 @@ TEST_CASE("Standalone detection can inspect a path and reuse registered Provider
     CHECK(result.engine == "onscripter");
     CHECK(result.provider_score == 0);
     CHECK(result.root == directory.root.u8string());
+}
+
+TEST_CASE("Godot uses the selected game pack and ignores unrelated PCK formats") {
+    TestDirectory directory;
+    const auto write = [&](std::string name, const std::string &data) {
+        std::ofstream(directory.root / name, std::ios::binary) << data;
+    };
+    write("audio.pck", "AKPK" + std::string(96, ' '));
+    write("truncated.pck", "GDPC");
+    CHECK(detection::DetectGame(directory.root.u8string()).engine != "godot");
+    const auto game = "GDPC" + std::string(96, '\0');
+    write("DLC.pck", game);
+    write("Game.PCK", game);
+    write("Game.exe", "");
+    auto result = detection::DetectGame(directory.root.u8string());
+    CHECK(result.engine == "godot");
+    CHECK(result.launch_file == "Game.PCK");
+    CHECK(detection::DetectGame((directory.root / "DLC.pck").u8string()).launch_file == "DLC.pck");
+
+    using namespace aether::native_host;
+    LaunchCapabilities capabilities;
+    LaunchEnvironment environment{detection::DiskFiles(), capabilities, {}, {}, {}};
+    LaunchRequest request;
+    request.path = directory.root.u8string();
+    CHECK(ResolveLaunch(environment, request).reason == LaunchReason::PlayerUnavailable);
+    capabilities.dedicated_players.emplace_back("godot");
+    auto route = ResolveLaunch(environment, request);
+    CHECK(route.host == LaunchHost::Dedicated);
+    CHECK(route.player == "godot");
+    CHECK(route.entry == "Game.PCK");
+    request.selected_file = "DLC.pck";
+    CHECK(ResolveLaunch(environment, request).entry == "DLC.pck");
+    request.path = (directory.root / "Game.PCK").u8string();
+    CHECK(ResolveLaunch(environment, request).entry == "Game.PCK");
 }

@@ -172,8 +172,23 @@ void main() {
         'telegram': 'https://t.me/+dMcISRvOwx42MzQ1',
         'review': 'https://apps.apple.com/app/id6796580469?action=write-review',
       };
+      TextStyle menuLabelStyle(String rowKey) {
+        final label = find.descendant(
+          of: find.byKey(Key(rowKey)),
+          matching: find.byType(Text),
+        );
+        return DefaultTextStyle.of(
+          tester.element(label),
+        ).style.merge(tester.widget<Text>(label).style);
+      }
+
+      final aboutStyle = menuLabelStyle('settings-about');
       for (final link in links.entries) {
-        await tester.tap(find.byKey(Key('settings-link-${link.key}')));
+        final rowKey = 'settings-link-${link.key}';
+        final style = menuLabelStyle(rowKey);
+        expect(style.fontSize, aboutStyle.fontSize);
+        expect(style.fontWeight, aboutStyle.fontWeight);
+        await tester.tap(find.byKey(Key(rowKey)));
         await tester.pumpAndSettle();
       }
       expect(

@@ -77,6 +77,10 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   static const _detailKey = ValueKey('settings-detail');
+  static const _menuLabelStyle = TextStyle(
+    fontSize: 16,
+    fontWeight: FontWeight.w400,
+  );
   final _navigator = GlobalKey<NavigatorState>();
   _Section _section = _Section.appearance;
   bool _details = false;
@@ -244,15 +248,7 @@ class _SettingsPageState extends State<SettingsPage> {
               children: [
                 AstryxIcon(item.icon),
                 SizedBox(width: compact ? 10 : 16),
-                Expanded(
-                  child: Text(
-                    _label(item),
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w400,
-                    ),
-                  ),
-                ),
+                Expanded(child: Text(_label(item), style: _menuLabelStyle)),
                 if (narrow)
                   AstryxIcon(
                     'chevron_right',
@@ -276,7 +272,12 @@ class _SettingsPageState extends State<SettingsPage> {
                 children: [
                   AstryxIcon(link.icon),
                   SizedBox(width: compact ? 10 : 16),
-                  Expanded(child: Text(_t(link.english, link.chinese))),
+                  Expanded(
+                    child: Text(
+                      _t(link.english, link.chinese),
+                      style: _menuLabelStyle,
+                    ),
+                  ),
                   if (!compact)
                     Icon(Icons.open_in_new, size: 18, color: palette.secondary),
                 ],

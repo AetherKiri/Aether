@@ -2,6 +2,7 @@
 """Sign embedded macOS code and check every executable before packaging."""
 
 import argparse
+import mmap
 import os
 from pathlib import Path
 import plistlib
@@ -11,6 +12,7 @@ import tempfile
 
 SANDBOX = "com.apple.security.app-sandbox"
 INHERIT = "com.apple.security.inherit"
+PRIVATE_WINDOW_APIS = (b"CGSSetWindowBackgroundBlurRadius", b"CGSMainConnectionID")
 
 
 def run(*args):
@@ -149,6 +151,15 @@ def sign_nested(app, target_arch, identity, keychain):
                         raise ValueError(f"Library entitlements changed during signing: {path} ({architecture})")
 
 
+def check_window_api_references(path):
+    imports = set(run("nm", "-arch", "all", "-u", "-j", path).stdout.splitlines())
+    with path.open("rb") as binary, mmap.mmap(binary.fileno(), 0, access=mmap.ACCESS_READ) as image:
+        # Also catch a lookup by name in a stripped library or a second slice.
+        for name in PRIVATE_WINDOW_APIS:
+            if b"_" + name in imports or image.find(name + b"\0") != -1:
+                raise ValueError(f"Non-public WindowServer API in {path}: {name.decode()}")
+
+
 def verify(app, target_arch):
     with (app / "Contents/Info.plist").open("rb") as stream:
         executable = plistlib.load(stream)["CFBundleExecutable"]
@@ -157,6 +168,7 @@ def verify(app, target_arch):
     # Scan all Contents, not only Frameworks, so newly embedded executables
     # cannot escape the check. Libraries, scripts and resource aliases differ.
     for path, architectures, kind in code_files(app / "Contents", target_arch):
+        check_window_api_references(path)
         if kind != "EXECUTE":
             continue
         run("codesign", "--verify", "--strict", "--all-architectures", path)

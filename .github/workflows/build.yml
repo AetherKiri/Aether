@@ -1437,6 +1437,7 @@ jobs:
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
           AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
+          AETHER_INIT_UNITY: '0'
         run: .github/scripts/initialize-private-runtime-submodules.sh
 
       - name: Set up Java for Flash

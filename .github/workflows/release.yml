@@ -119,7 +119,8 @@ jobs:
           fi
           test -n "$android_apk"
           test -n "$ios_unsigned_ipa"
-          test -d "$download_dir/macos-release-app"
+          macos_archive="$download_dir/macos-release-app/Aether-macOS.zip"
+          test -s "$macos_archive"
 
           cp "$android_apk" "$asset_dir/AetherKiri-${tag}-android.apk"
           cp "$ios_unsigned_ipa" "$asset_dir/AetherKiri-${tag}-ios-unsigned.ipa"
@@ -133,10 +134,7 @@ jobs:
             cp "$macos_app_store_pkg" "$asset_dir/AetherKiri-${tag}-macos-app-store.pkg"
           fi
 
-          (
-            cd "$download_dir/macos-release-app"
-            zip -qry "$asset_dir/AetherKiri-${tag}-macos.zip" .
-          )
+          cp "$macos_archive" "$asset_dir/AetherKiri-${tag}-macos.zip"
 
           rm -rf "$download_dir"
 

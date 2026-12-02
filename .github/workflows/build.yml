@@ -1386,12 +1386,26 @@ jobs:
             out/godot/macos/release/Aether.app \
             out/godot/macos/app-store
 
+      - name: Archive and verify the macOS app
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive=out/godot/macos/Aether-macOS.zip
+          ditto -c -k --norsrc --keepParent out/godot/macos/release/Aether.app "$archive"
+          verification_dir="$(mktemp -d)"
+          trap 'rm -rf "$verification_dir"' EXIT
+          ditto -x -k "$archive" "$verification_dir"
+          test -x "$verification_dir/Aether.app/Contents/MacOS/Aether"
+          codesign --verify --strict --deep "$verification_dir/Aether.app"
+
       - name: Upload Release App
         if: success()
         uses: actions/upload-artifact@v7
         with:
           name: macos-release-app
-          path: out/godot/macos/release/
+          path: out/godot/macos/Aether-macOS.zip
+          if-no-files-found: error
+          compression-level: 0
           retention-days: 7
 
       - name: Upload Mac App Store installer

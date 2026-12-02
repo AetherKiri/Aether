@@ -14,7 +14,6 @@
   <a href="https://github.com/AetherKiri/Aether/actions/workflows/build.yml"><img alt="iOS Build" src="https://img.shields.io/github/actions/workflow/status/AetherKiri/Aether/build.yml?branch=main&amp;job=Build%20iOS%20App&amp;label=iOS"></a>
   <a href="https://github.com/AetherKiri/Aether/actions/workflows/build.yml"><img alt="Android Build" src="https://img.shields.io/github/actions/workflow/status/AetherKiri/Aether/build.yml?branch=main&amp;job=Build%20Android%20App&amp;label=Android"></a>
   <a href="https://github.com/AetherKiri/Aether/actions/workflows/build.yml"><img alt="Linux x86_64 Build" src="https://img.shields.io/github/actions/workflow/status/AetherKiri/Aether/build.yml?branch=main&amp;job=Build%20Linux%20App%20%28x86_64%29&amp;label=Linux%20x86_64"></a>
-  <a href="https://github.com/AetherKiri/Aether/actions/workflows/build.yml"><img alt="Linux arm64 Build" src="https://img.shields.io/github/actions/workflow/status/AetherKiri/Aether/build.yml?branch=main&amp;job=Build%20Linux%20App%20%28arm64%29&amp;label=Linux%20arm64"></a>
   <a href="https://github.com/AetherKiri/Aether/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/AetherKiri/Aether?logo=gnu&label=license"></a>
 </p>
 
@@ -136,7 +135,7 @@ SWF 引用的本地相对路径资源从其所在目录读取，SharedObject 存
 | iOS / iPadOS | iOS / iPadOS 16.0，`arm64` 真机 | App Store；另有模拟器开发构建 |
 | Android | Android 8.0（API 26），`arm64-v8a` | GitHub Release APK |
 | Web | 支持 wasm SIMD + threads、`SharedArrayBuffer`、COOP/COEP 的浏览器 | 自托管静态导出 |
-| Linux | `x86_64` 或 `arm64` | GitHub Release 归档包；也可通过 `./build.sh linux release` 自行编译 |
+| Linux | `x86_64` | GitHub Release 归档包；也可通过 `./build.sh linux release` 自行编译 |
 | Windows | 自行编译 | 本地编译 native 目标 |
 
 ## 仓库结构

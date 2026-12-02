@@ -58,7 +58,8 @@ namespace godot { void RegisterAetherUnityPlayer(); }
 #endif
 #if defined(AETHERKIRI_WITH_NATIVE_HOST)
 #include "aether/native_host/runtime_session.h"
-#elif defined(AETHERKIRI_WITH_SYSTEMNNN_PROVIDER)
+#endif
+#if defined(AETHERKIRI_WITH_SYSTEMNNN_PROVIDER)
 #include "systemnnn_runtime.h"
 #endif
 #if defined(AETHERKIRI_WITH_SIGLUS)
@@ -10265,6 +10266,14 @@ public:
         destroy_engine();
     }
 
+    PackedStringArray get_native_session_runtimes() const {
+        PackedStringArray ids;
+        for (const auto &runtime : native_session_runtimes()) {
+            ids.append(String::utf8(runtime.c_str()));
+        }
+        return ids;
+    }
+
     bool has_ons_native_host() const { return has_native_host("onscripter"); }
 
     bool has_native_host(const String &runtime) const {
@@ -10280,6 +10289,15 @@ public:
         return aether::native_host::UseNativeSession(runtime.utf8().get_data(), selection.utf8().get_data(), prerelease);
 #else
         return false;
+#endif
+    }
+
+    static const std::vector<std::string> &native_session_runtimes() {
+#if defined(AETHERKIRI_WITH_NATIVE_HOST)
+        return aether::native_host::RegisterProviders();
+#else
+        static const std::vector<std::string> ids;
+        return ids;
 #endif
     }
 
@@ -10450,11 +10468,11 @@ public:
             result = engine_destroy(handle_);
         }
         BridgeFlush();
+        handle_ = nullptr;
         if (result != ENGINE_RESULT_OK) {
             last_result_ = ResultToString(result);
-            last_error_ = LastError(handle_);
+            last_error_ = LastError(nullptr);
         }
-        handle_ = nullptr;
         runtime_response_tick_pending_ = false;
         game_open_ = false;
         runtime_id_ = "auto";
@@ -13120,13 +13138,8 @@ void main() {
 
     Dictionary resolve_game_launch(const Dictionary &request, const Callable &legacy_inspect,
                                    const Callable &legacy_special_entry) const {
-#if defined(AETHERKIRI_WITH_NATIVE_HOST)
-        const auto &native_sessions = aether::native_host::RegisterProviders();
-#else
-        const std::vector<std::string> native_sessions;
-#endif
-        return aether::godot_host::ResolveGameLaunch(request, native_sessions,
-                                                    legacy_inspect, legacy_special_entry);
+        return aether::godot_host::ResolveGameLaunch(request, native_session_runtimes(),
+                                                   legacy_inspect, legacy_special_entry);
     }
 
     int64_t probe_runtime(const String &runtime_id,
@@ -13142,6 +13155,8 @@ protected:
         ClassDB::bind_method(D_METHOD("initialize_engine", "writable_path", "cache_path",
                                       "use_native_host"),
                              &AetherRuntimePlayer::initialize_engine, DEFVAL(false));
+        ClassDB::bind_method(D_METHOD("get_native_session_runtimes"),
+                             &AetherRuntimePlayer::get_native_session_runtimes);
         ClassDB::bind_method(D_METHOD("uses_native_session", "runtime", "selection", "prerelease"), &AetherRuntimePlayer::uses_native_session);
         ClassDB::bind_method(D_METHOD("has_native_host", "runtime"), &AetherRuntimePlayer::has_native_host);
         ClassDB::bind_method(D_METHOD("has_ons_native_host"),
@@ -14598,13 +14613,11 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
 #if defined(AETHERKIRI_INTERNAL_FRAME_EFFECTS)
     RegisterAetherInternalFrameEffects();
 #endif
-#if defined(AETHERKIRI_WITH_NATIVE_HOST)
-    aether::native_host::RegisterProviders();
-#elif defined(AETHERKIRI_WITH_SYSTEMNNN_PROVIDER)
-    aether::systemnnn::RegisterProvider();
-#endif
-#if defined(AETHERKIRI_WITH_ONSCRIPTER) && !defined(AETHERKIRI_WITH_NATIVE_HOST)
+#if defined(AETHERKIRI_WITH_ONSCRIPTER)
     aetherkiri::onscripter::RegisterRuntimeProvider();
+#endif
+#if defined(AETHERKIRI_WITH_SYSTEMNNN_PROVIDER)
+    aether::systemnnn::RegisterProvider();
 #endif
 #if defined(AETHERKIRI_WITH_SYSTEM3)
     if(aetherkiri_system3_register_runtime_provider() != ENGINE_RESULT_OK) {

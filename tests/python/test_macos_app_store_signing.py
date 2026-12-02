@@ -40,6 +40,7 @@ class AppleTools:
         self.display_errors = {}
         self.verify_errors = set()
         self.header_types = {}
+        self.imports = {}
 
     def add(self, path, kind="EXECUTE", architectures=("x86_64", "arm64"), entitlements=None):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -60,6 +61,8 @@ class AppleTools:
             stdout = b"Mach-O universal binary" if path in self.code else b"POSIX shell script"
         elif args[0] == "lipo":
             stdout = " ".join(self.code[path][1]).encode()
+        elif args[0] == "nm" and args[1:5] == ["-arch", "all", "-u", "-j"]:
+            stdout = self.imports.get(path, b"")
         elif args[0] == "otool":
             kind, architectures = self.code[path]
             types = self.header_types.get(path, [kind] * len(architectures))
@@ -278,6 +281,20 @@ class MacAppStoreSigningTests(unittest.TestCase):
         self.sign()
         self.tools.add(self.app / "Contents/Resources/unexpected helper", entitlements={})
         with self.assertRaisesRegex(ValueError, "missing Boolean App Sandbox"):
+            self.verify()
+
+    def test_library_importing_private_blur_api_fails_verification(self):
+        self.sign()
+        dylib = self.tools.add(self.frameworks / "libaether_majiro_runtime.dylib", kind="DYLIB")
+        self.tools.imports[dylib] = b"_CGSSetWindowBackgroundBlurRadius\n"
+        with self.assertRaisesRegex(ValueError, "libaether_majiro_runtime.*CGSSetWindowBackgroundBlurRadius"):
+            self.verify()
+
+    def test_bundle_resolving_private_window_api_by_name_fails_verification(self):
+        self.sign()
+        bundle = self.tools.add(self.app / "Contents/PlugIns/display.bundle", kind="BUNDLE")
+        bundle.write_bytes(b"CGSMainConnectionID\0")
+        with self.assertRaisesRegex(ValueError, "display.bundle.*CGSMainConnectionID"):
             self.verify()
 
     def test_invalid_or_unsigned_helper_signature_fails_validation(self):

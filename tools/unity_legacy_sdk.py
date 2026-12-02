@@ -49,7 +49,7 @@ def download(cache, revision, relative, checksum):
 
 
 MONO_PACKAGE = "https://download.mono-project.com/archive/6.12.0/macos-10-universal/MonoFramework-MDK-6.12.0.206.macos10.xamarin.universal.pkg"
-MONO_SHA256 = "04fa03990ad2bb597347e160c8775ab54ba70c5f0fc24ef6ca23845210e4cf1c"
+MONO_SHA256 = "80b0dbfa59ba9ed76dbf1393998e6a2ed2d1ccc8f5850c7a46fbe31a2aea88d8"
 
 
 def drawing_libraries(cache):

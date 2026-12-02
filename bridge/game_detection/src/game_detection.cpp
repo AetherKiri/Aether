@@ -485,19 +485,30 @@ std::string UnityDirectory(const Files &files, const std::string &root, const st
         const auto name = FileName(path);
         selected = files.Lower(name.substr(0, name.size() - 4)) + "_data";
     }
-    std::string candidate;
-    for (const auto &entry : files.List(root, false)) {
-        const auto name = files.Lower(entry.name);
-        if (!entry.directory || !EndsWith(name, "_data") ||
-            (!selected.empty() && selected != name) || !IsUnityData(files, Join(root, entry.name))) {
-            continue;
+    std::vector<std::string> candidates;
+    const auto collect = [&](const std::string &relative) {
+        const auto parent = relative.empty() ? root : Join(root, relative);
+        for (const auto &entry : files.List(parent, false)) {
+            const auto name = files.Lower(entry.name);
+            if (entry.directory && EndsWith(name, "_data") && (selected.empty() || selected == name) &&
+                IsUnityData(files, Join(parent, entry.name))) {
+                candidates.push_back(relative.empty() ? entry.name : Join(relative, entry.name));
+            }
         }
-        if (!candidate.empty()) {
-            return {};
+    };
+    collect({});
+    if (candidates.empty() && selected.empty()) {
+        for (const auto &wrapper : files.List(root, false)) {
+            if (wrapper.name != "Game" || !wrapper.directory || wrapper.symlink) continue;
+            collect(wrapper.name);
+            for (const auto &product : files.List(Join(root, wrapper.name), false)) {
+                if (product.directory && !product.symlink && !EndsWith(files.Lower(product.name), "_data"))
+                    collect(Join(wrapper.name, product.name));
+                if (candidates.size() > 1) return {};
+            }
         }
-        candidate = entry.name;
     }
-    return candidate;
+    return candidates.size() == 1 ? candidates.front() : std::string{};
 }
 
 std::string Files::Lower(std::string_view text) const {

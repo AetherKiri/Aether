@@ -122,3 +122,20 @@ TEST_CASE("Unity library entries route to the data directory selected by the exe
     capabilities.dedicated_players.clear();
     CHECK(ResolveLaunch(environment, request).reason == LaunchReason::PlayerUnavailable);
 }
+
+TEST_CASE("Unity folder selection finds a single nested installed player") {
+    using namespace aether::game_detection;
+    TestDirectory directory;
+    const auto game = directory.root / "Game";
+    const auto make_player = [](const fs::path &data) {
+        fs::create_directories(data / "il2cpp_data/Metadata");
+        std::ofstream(data / "il2cpp_data/Metadata/global-metadata.dat").put(0);
+        std::ofstream(data / "data.unity3d", std::ios::binary).write("UnityFS\0", 8);
+    };
+    make_player(game / "Product" / "Player_Data");
+    const auto root = directory.root.string();
+    CHECK(UnityDirectory(DiskFiles(), root, root) == "Game/Product/Player_Data");
+    CHECK(UnityDirectory(DiskFiles(), root, root + "/Launcher.exe").empty());
+    make_player(game / "Other" / "Player_Data");
+    CHECK(UnityDirectory(DiskFiles(), root, root).empty());
+}

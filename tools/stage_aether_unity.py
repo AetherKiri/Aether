@@ -116,6 +116,8 @@ def stage_mac(app, cache, arch):
     if not (PACKAGE / "runtime/CMakeLists.txt").is_file():
         importer.unlink(missing_ok=True)
         (resources / "legacy-players.plist").unlink(missing_ok=True)
+        if (resources / "managed").is_dir():
+            shutil.rmtree(resources / "managed")
         for player in helpers.glob("Unity*.app"):
             shutil.rmtree(player)
         (resources / "pack-id").unlink(missing_ok=True)
@@ -131,7 +133,7 @@ def stage_mac(app, cache, arch):
         (app / "Contents/Resources/aether-unity/pack-id").unlink(missing_ok=True)
         if (helpers / "EmuHost.app").is_dir():
             shutil.rmtree(helpers / "EmuHost.app")
-        print("AetherUnity: Unity 2017/2018 macOS players staged. Supply AETHER_UNITY_MAC_HOST or AETHER_UNITY_EDITOR to include the Unity 2022 macOS engine pack.")
+        print("AetherUnity: Standalone macOS Mono players staged. Supply AETHER_UNITY_MAC_HOST or AETHER_UNITY_EDITOR to include the 2022.3.62f3 HybridCLR pack.")
         return
     data = host / "Contents/Resources/Data"
     verify_host_assemblies(data)

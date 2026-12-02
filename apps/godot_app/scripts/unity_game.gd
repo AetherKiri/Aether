@@ -44,14 +44,39 @@ static func directory(root: String, selection: String = "") -> String:
     var selected := ""
     if selection.get_extension().to_lower() == "exe" and selection != root:
         selected = selection.get_file().get_basename().to_lower() + "_data"
-    var result := ""
+    var matches := _data_directories(root, selected)
+    if matches.size() == 1:
+        return matches[0]
+    if not matches.is_empty() or not selected.is_empty():
+        return ""
+    # Some distributions keep the installed player under Game/<product> beside a launcher.
+    var wrapper := root.path_join("Game")
+    if not DirAccess.dir_exists_absolute(wrapper):
+        return ""
+    var manager := DirAccess.open(root)
+    if manager == null or manager.is_link("Game"):
+        return ""
+    var candidates := _data_directories(wrapper, "")
+    for match_name in candidates:
+        matches.append("Game".path_join(match_name))
+    var children := DirAccess.open(wrapper)
+    for product in DirAccess.get_directories_at(wrapper):
+        if children == null or children.is_link(product) or product.to_lower().ends_with("_data"):
+            continue
+        for match_name in _data_directories(wrapper.path_join(product), ""):
+            matches.append("Game".path_join(product).path_join(match_name))
+        if matches.size() > 1:
+            return ""
+    return matches[0] if matches.size() == 1 else ""
+
+
+static func _data_directories(root: String, selected: String) -> PackedStringArray:
+    var matches := PackedStringArray()
     for name in DirAccess.get_directories_at(root):
         var lower := name.to_lower()
         if lower.ends_with("_data") and (selected.is_empty() or selected == lower) and _is_data(root.path_join(name)):
-            if not result.is_empty():
-                return ""
-            result = name
-    return result
+            matches.append(name)
+    return matches
 
 
 static func version(data: String) -> String:

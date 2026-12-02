@@ -108,7 +108,7 @@ static NSString *ImportKey(NSString *source, NSString *packID, NSError **failure
     return key;
 }
 
-static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *temporary, NSString *version) {
+static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *temporary, NSString *version, NSString *profile) {
     NSError *error = nil;
     NSString *data = Child(temporary, @"Data");
     if (![Files() createDirectoryAtPath:temporary withIntermediateDirectories:YES attributes:nil error:&error] ||
@@ -129,6 +129,20 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
         NSString *destination = Child(Child(data, @"Managed"), module);
         if (Exists(destination) && ![Files() removeItemAtPath:destination error:&error]) return error.localizedDescription;
         if (!CopyImport(Child(engine, module), destination, &error)) return error.localizedDescription;
+    }
+#else
+    if (profile.length) {
+        NSString *engine = Child(Child(Resources(), @"managed"), profile);
+        NSArray<NSString *> *modules = [Files() contentsOfDirectoryAtPath:engine error:&error];
+        if (!modules) return error.localizedDescription;
+        for (NSString *module in modules) {
+            NSString *destination = Child(Child(data, @"Managed"), module);
+            if (Exists(destination) && ![Files() removeItemAtPath:destination error:&error]) return error.localizedDescription;
+            if (!CopyImport(Child(engine, module), destination, &error)) return error.localizedDescription;
+        }
+        // Format 22 keeps the renderer list in the per-release BuildSettings type tree.
+        // emuimport converts it together with the shaders after installing these assemblies.
+        return nil;
     }
 #endif
     try {
@@ -321,7 +335,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
                 if (legacy) {
                     using LegacyImport = int (*)(const char *, char *, size_t);
                     auto shaders = handle ? reinterpret_cast<LegacyImport>(dlsym(handle, "EmuImportLegacyMetal")) : nullptr;
-                    problem = shaders ? PrepareLegacyData(input, [input isEqualToString:loose], temporary, version)
+                    problem = shaders ? PrepareLegacyData(input, [input isEqualToString:loose], temporary, version, legacy[@"managed"])
                                       : @"The legacy Unity Metal importer could not be loaded.";
                     char reason[1024] = {};
                     if (!problem && shaders(Child(temporary, @"Data").fileSystemRepresentation, reason, sizeof(reason)))
@@ -332,7 +346,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
                 if (handle) dlclose(handle);
 #else
                 if (legacy) {
-                    problem = PrepareLegacyData(input, [input isEqualToString:loose], temporary, version);
+                    problem = PrepareLegacyData(input, [input isEqualToString:loose], temporary, version, legacy[@"managed"]);
                     if (!problem) problem = Run(Child(Helpers(), @"emuimport"), @[@"legacy-metal-data", Child(temporary, @"Data")]);
                 } else {
                     problem = Run(Child(Helpers(), @"emuimport"), @[@"apple-import", input, host, temporary, @"2"]);

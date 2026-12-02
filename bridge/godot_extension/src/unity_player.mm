@@ -132,7 +132,8 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
     }
 #endif
     try {
-        aether::unity::SelectLegacyMetal(Child(data, @"globalgamemanagers").fileSystemRepresentation, version.UTF8String);
+        aether::unity::SelectLegacyRenderer(Child(data, @"globalgamemanagers").fileSystemRepresentation,
+                                           version.UTF8String, aether::unity::LegacyRenderer::Metal);
     } catch (const std::exception &e) { return [NSString stringWithUTF8String:e.what()]; }
     return nil;
 }

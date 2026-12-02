@@ -66,7 +66,7 @@ size_t RendererOffset(Reader settings, std::string_view version) {
 }
 }
 
-void SelectLegacyMetal(const std::filesystem::path &path, std::string_view version) {
+void SelectLegacyRenderer(const std::filesystem::path &path, std::string_view version, LegacyRenderer renderer) {
     if (version != "2017.4.8f1" && version != "2018.2.19f1")
         throw std::runtime_error("No format-17 BuildSettings layout for this player.");
     std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
@@ -115,9 +115,9 @@ void SelectLegacyMetal(const std::filesystem::path &path, std::string_view versi
     std::vector<uint8_t> settings(size);
     file.seekg(offset);
     if (!file.read(reinterpret_cast<char *>(settings.data()), settings.size())) Invalid();
-    const auto renderer = RendererOffset(Reader(settings.data(), settings.size()), version);
-    constexpr char metal[4] = {16, 0, 0, 0};
-    file.seekp(offset + renderer);
-    if (!file.write(metal, sizeof(metal)).flush()) throw std::runtime_error("Could not set the Metal renderer.");
+    const auto position = RendererOffset(Reader(settings.data(), settings.size()), version);
+    const char value[4] = {static_cast<char>(renderer), 0, 0, 0};
+    file.seekp(offset + position);
+    if (!file.write(value, sizeof(value)).flush()) throw std::runtime_error("Could not set the Unity renderer.");
 }
 }

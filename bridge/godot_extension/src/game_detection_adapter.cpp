@@ -5,6 +5,7 @@
 #include <godot_cpp/classes/class_db_singleton.hpp>
 #include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/file_access.hpp>
+#include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/variant/packed_string_array.hpp>
 
 namespace aether::godot_host {
@@ -148,7 +149,12 @@ godot::Dictionary ResolveGameLaunch(const godot::Dictionary &request,
     capabilities.native_sessions = native_sessions;
     if (ClassDBSingleton::get_singleton()->class_exists("AetherTyranoPlayer")) capabilities.dedicated_players.emplace_back("tyranoscript");
     if (ClassDBSingleton::get_singleton()->class_exists("AetherRenpyNativePlayer")) capabilities.dedicated_players.emplace_back("renpy");
-    if (ClassDBSingleton::get_singleton()->class_exists("AetherUnityPlayer")) capabilities.dedicated_players.emplace_back("unity");
+    const auto os = OS::get_singleton();
+    if (ClassDBSingleton::get_singleton()->class_exists("AetherUnityPlayer") ||
+        (os->get_name() == "Linux" && FileAccess::file_exists(
+            os->get_executable_path().get_base_dir().path_join("aether-unity/aether-unity-host")))) {
+        capabilities.dedicated_players.emplace_back("unity");
+    }
     if (ClassDBSingleton::get_singleton()->class_exists("AetherFlashPlayer")) capabilities.dedicated_players.emplace_back("flash");
 
     const GodotFiles files;

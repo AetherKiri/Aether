@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.19)
+project(AetherUnityLinux LANGUAGES CXX)
+find_package(pugixml CONFIG REQUIRED)
+find_package(LibLZMA REQUIRED)
+find_package(lz4 CONFIG QUIET)
+if(NOT TARGET lz4::lz4)
+    find_library(AETHER_LZ4_LIBRARY NAMES lz4 REQUIRED)
+endif()
+add_executable(aether-unity-host linux_host.cpp legacy_settings.cpp packed_data.cpp)
+target_compile_features(aether-unity-host PRIVATE cxx_std_17)
+target_link_libraries(aether-unity-host PRIVATE pugixml::pugixml LibLZMA::LibLZMA
+    $<IF:$<TARGET_EXISTS:lz4::lz4>,lz4::lz4,${AETHER_LZ4_LIBRARY}>)

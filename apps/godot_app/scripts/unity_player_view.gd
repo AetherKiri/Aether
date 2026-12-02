@@ -44,9 +44,12 @@ func open_entry(entry: Dictionary, route: Dictionary) -> String:
     if UnityGame.backend(data) != "Mono":
         return host._t("unity.backend")
     var revision := UnityGame.version(data)
-    if not ClassDB.class_exists("AetherUnityPlayer"):
+    if OS.get_name() == "Linux":
+        native = preload("res://scripts/unity_linux_player.gd").new()
+    elif ClassDB.class_exists("AetherUnityPlayer"):
+        native = ClassDB.instantiate("AetherUnityPlayer")
+    else:
         return host._t("unity.unavailable")
-    native = ClassDB.instantiate("AetherUnityPlayer")
     var versions: PackedStringArray = native.get_versions()
     if versions.is_empty():
         return host._t("unity.unavailable")

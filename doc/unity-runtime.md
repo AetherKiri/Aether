@@ -13,6 +13,12 @@ Unity 2017.4.8f1 和 2018.2.19f1 使用各自版本的官方 Intel Mono Player�
 
 《逆转裁判123 成步堂精选集》和《苍之彼方的四重奏》的 macOS 验证覆盖原版标题、开始游戏及对白推进。《逆转裁判123》核对了中文标题的背景颜色和第一章对白。《苍之彼方》用原版存档页写入存档，退出播放器后从标题页读回同一句对白。存档内的 480×270 JPEG 保留了当时的场景颜色。
 
+## Linux
+
+游戏库支持 Unity 2017.4.8f1 和 2018.2.19f1 的 Windows Mono 游戏。首次启动会在每款游戏的缓存中转换 D3D11 着色器和资源包。对应版本的 Linux Player 使用 OpenGL 渲染原版场景，通过 X11 或 XWayland 接收输入。游戏使用的桌面窗口、离线 Steam、WebP、Opus 和 GDI+ 接口由随包运行库提供。每款游戏有单独的存档目录，替换或重建导入缓存可以保留存档。
+
+x86-64 系统原生执行播放器。arm64 系统通过随包的 QEMU 和 x86-64 Linux 用户态库执行同一播放器。《逆转裁判123》的验证覆盖原版菜单、作品选择、第一案对白及音频输出。《苍之彼方的四重奏》的验证覆盖原版标题和开场对白。两款都使用玩家导入的 Windows 游戏数据。
+
 ## iPad
 
 发行包内置 Unity 2022.3.62f3 的 arm64 HybridCLR 播放器和导入器。这条路径在设备上解释导入的托管 IL。iPad 的原生插件解析器可以把 Steam 接口绑定到随包的离线服务。
@@ -28,3 +34,5 @@ iPad Air 模拟器已启动这两版播放器。《苍之彼方》的原版脚�
 `packages/AetherUnity/runtime/CMakeLists.txt` 提供导入器和桌面兼容库的构建入口。`tools/stage_aether_unity.py` 接入 macOS 和 iOS 真机的 Debug、Release 导出，校验固定版本的下载摘要并生成清单。默认缓存位于 `out/aether-unity`，也可用 `AETHER_UNITY_BUILD_CACHE` 指定。macOS 构建需要 7-Zip 解开 Unity 的目标平台模块，System.Drawing 的依赖取自签名的 Mono macOS 发行包。[Mono 官方发行包](https://www.mono-project.com/download/stable/)
 
 通过 `git submodule update --init packages/AetherUnity` 初始化私有包。Apple CI 可使用 `AETHER_UNITY_DEPLOY_KEY` 检出。macOS 的 Unity 2022 宿主可用 `AETHER_UNITY_MAC_HOST` 指定，也可以通过 `AETHER_UNITY_EDITOR` 和对应的 macOS IL2CPP 模块构建。首次构建旧版 iOS 解释器需要 autoconf、automake 和 GNU libtool。构建脚本固定 Unity Mono 及其垃圾回收器的源码版本。分发前运行 `tools/unity_legacy_sdk.py --macos-app` 或 `--ios-ipa` 对最终产物进行校验。
+
+Linux 的 Debug 和 Release 导出通过 `tools/stage_unity_linux.py` 校验并打包两版播放器。在 arm64 上构建时需要 Docker 来准备 Debian 的 x86-64 图形、音频依赖和许可证。这些文件随应用分发，玩家可以直接从游戏库启动。

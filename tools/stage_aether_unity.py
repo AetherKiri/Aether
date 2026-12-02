@@ -206,7 +206,7 @@ def offline_steam_framework(directory):
     run("xcrun", "--sdk", "iphoneos", "clang++", "-std=c++17", "-fobjc-arc", "-O2",
         "-target", "arm64-apple-ios16", "-isysroot", sdk, "-dynamiclib", "-framework", "Foundation",
         "-Wl,-install_name,@rpath/" + framework.name + "/" + name,
-        PACKAGE / "runtime/apple/steam_offline.mm", "-o", framework / name)
+        PACKAGE / "runtime/apple/steam_offline.mm", PACKAGE / "runtime/desktop/steam_client.cpp", "-o", framework / name)
     props = {"CFBundleIdentifier": "org.aetherkiri.unitysteam", "CFBundleExecutable": name,
              "CFBundleName": name, "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0",
              "CFBundlePackageType": "FMWK", "CFBundleSupportedPlatforms": ["iPhoneOS"], "MinimumOSVersion": "16.0"}

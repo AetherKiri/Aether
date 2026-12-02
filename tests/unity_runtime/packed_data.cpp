@@ -83,7 +83,7 @@ TEST_CASE("UnityFS rejects truncated data and path aliases without publishing pa
     }
 }
 
-TEST_CASE("Legacy Metal selection writes only BuildSettings in a version-matched copy") {
+TEST_CASE("Legacy renderer selection writes only BuildSettings in a version-matched copy") {
     auto little = [](std::string &s, uint32_t value) {
         for (int i = 0; i < 4; ++i) s.push_back(static_cast<char>(value >> (8 * i)));
     };
@@ -120,14 +120,17 @@ TEST_CASE("Legacy Metal selection writes only BuildSettings in a version-matched
         serialized.append(4, 0);
         serialized += table + settings;
         std::ofstream(path, std::ios::binary) << serialized;
-        REQUIRE_THROWS(aether::unity::SelectLegacyMetal(path, "2022.3.62f3"));
+        using aether::unity::LegacyRenderer;
+        REQUIRE_THROWS(aether::unity::SelectLegacyRenderer(path, "2022.3.62f3", LegacyRenderer::Metal));
         REQUIRE(Read(path) == serialized);
-        aether::unity::SelectLegacyMetal(path, version);
-        serialized[20 + table.size() + renderer] = 16;
-        REQUIRE(Read(path) == serialized);
+        for (auto api : {LegacyRenderer::Metal, LegacyRenderer::OpenGLCore, LegacyRenderer::OpenGLES3}) {
+            aether::unity::SelectLegacyRenderer(path, version, api);
+            serialized[20 + table.size() + renderer] = static_cast<char>(api);
+            REQUIRE(Read(path) == serialized);
+        }
         serialized[20 + table.size() + renderer - 4] = 12;
         std::ofstream(path, std::ios::binary) << serialized;
-        REQUIRE_THROWS(aether::unity::SelectLegacyMetal(path, version));
+        REQUIRE_THROWS(aether::unity::SelectLegacyRenderer(path, version, LegacyRenderer::Metal));
         REQUIRE(Read(path) == serialized);
     }
 }

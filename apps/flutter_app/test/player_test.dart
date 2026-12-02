@@ -13,6 +13,7 @@ void main() {
   const playButton = Key('play-$path');
   final calls = <MethodCall>[];
   String? stored;
+  var externalLinkOpens = true;
 
   setUp(() {
     final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -23,6 +24,7 @@ void main() {
     binding.platformDispatcher.localeTestValue = const Locale('en');
     calls.clear();
     stored = null;
+    externalLinkOpens = true;
     messenger.setMockMethodCallHandler(runtimeChannel, (call) async {
       calls.add(call);
       switch (call.method) {
@@ -31,6 +33,8 @@ void main() {
         case 'saveShell':
           stored = call.arguments as String;
           return null;
+        case 'openExternalUrl':
+          return externalLinkOpens;
         case 'chooseFolder':
           return {'path': path, 'bookmark': 'opaque-bookmark'};
         case 'inspect':
@@ -152,6 +156,61 @@ void main() {
     await tester.pumpAndSettle();
     expect((await ShellData.load()).games, isEmpty);
   });
+
+  testWidgets(
+    'opens the official community and App Store links from settings',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(402, 874));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('nav-settings')));
+      await tester.pumpAndSettle();
+
+      const links = {
+        'qq': 'https://aetherkiri.github.io/qq/',
+        'telegram': 'https://t.me/+dMcISRvOwx42MzQ1',
+        'review': 'https://apps.apple.com/app/id6796580469?action=write-review',
+      };
+      for (final link in links.entries) {
+        await tester.tap(find.byKey(Key('settings-link-${link.key}')));
+        await tester.pumpAndSettle();
+      }
+      expect(
+        calls
+            .where((call) => call.method == 'openExternalUrl')
+            .map((call) => call.arguments),
+        links.values,
+      );
+      expect(find.byKey(const Key('save-settings')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('settings-about')));
+      await tester.pumpAndSettle();
+      externalLinkOpens = false;
+      await tester.tap(find.byKey(const Key('about-link-qq')));
+      await tester.pumpAndSettle();
+      expect(find.text('Could not open link'), findsOneWidget);
+      expect(find.text(links['qq']!), findsOneWidget);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      Object? copied;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = call.arguments;
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tester.tap(find.text('Copy link'));
+      await tester.pumpAndSettle();
+      expect(copied, {'text': links['qq']});
+      expect(find.text('Could not open link'), findsNothing);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.macOS,
+    }),
+  );
 
   testWidgets(
     'saves or discards settings and uses category drill-down on narrow windows',

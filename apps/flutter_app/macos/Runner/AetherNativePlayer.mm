@@ -162,6 +162,11 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
                [call.arguments isKindOfClass:NSString.class]) {
         [NSUserDefaults.standardUserDefaults setObject:call.arguments forKey:@"AstryxShell"];
         result(nil);
+    } else if ([call.method isEqualToString:@"openExternalUrl"]) {
+        NSString *value = [call.arguments isKindOfClass:NSString.class] ? call.arguments : nil;
+        NSURL *url = value ? [NSURL URLWithString:value] : nil;
+        result(@([url.scheme isEqualToString:@"https"] && url.host.length > 0 &&
+                 [NSWorkspace.sharedWorkspace openURL:url]));
     } else if ([call.method isEqualToString:@"chooseFolder"]) {
         NSOpenPanel *panel = [NSOpenPanel openPanel];
         panel.title = NSLocalizedString(@"Import", nil);

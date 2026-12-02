@@ -33,6 +33,7 @@ flutter:
     - ../godot_app/assets/ui/astryx/back.svg
     - ../godot_app/assets/ui/astryx/cards.svg
     - ../godot_app/assets/ui/astryx/chevron_right.svg
+    - ../godot_app/assets/ui/astryx/community.svg
     - ../godot_app/assets/ui/astryx/compatibility.svg
     - ../godot_app/assets/ui/astryx/delete.svg
     - ../godot_app/assets/ui/astryx/diagnostics.svg
@@ -49,6 +50,8 @@ flutter:
     - ../godot_app/assets/ui/astryx/search.svg
     - ../godot_app/assets/ui/astryx/settings.svg
     - ../godot_app/assets/ui/astryx/settings_selected.svg
+    - ../godot_app/assets/ui/astryx/star.svg
+    - ../godot_app/assets/ui/astryx/telegram.svg
     - ../godot_app/assets/ui/astryx/video.svg
     - ../godot_app/assets/ui/astryx/video_selected.svg
   fonts:

@@ -22,6 +22,13 @@ import UIKit
         } else {
           result(FlutterError(code: "invalid_settings", message: nil, details: nil))
         }
+      case "openExternalUrl":
+        guard let value = call.arguments as? String, let url = URL(string: value),
+              url.scheme == "https", let host = url.host, !host.isEmpty else {
+          result(false)
+          return
+        }
+        UIApplication.shared.open(url, options: [:]) { result($0) }
       case "chooseFolder":
         let isChinese = Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
         result(FlutterError(

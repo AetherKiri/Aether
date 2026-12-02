@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'astryx.dart';
 import 'shell_model.dart';
@@ -16,6 +19,34 @@ enum _Section {
   final String icon;
   final String english;
   final String chinese;
+}
+
+enum _AboutLink {
+  qq(
+    'community',
+    'Join QQ group',
+    '加入 QQ 群',
+    'https://aetherkiri.github.io/qq/',
+  ),
+  telegram(
+    'telegram',
+    'Join Telegram',
+    '加入 Telegram',
+    'https://t.me/+dMcISRvOwx42MzQ1',
+  ),
+  review(
+    'star',
+    'Rate Aether',
+    '为 Aether 评分',
+    'https://apps.apple.com/app/id6796580469?action=write-review',
+  );
+
+  const _AboutLink(this.icon, this.english, this.chinese, this.url);
+
+  final String icon;
+  final String english;
+  final String chinese;
+  final String url;
 }
 
 class SettingsPage extends StatefulWidget {
@@ -56,6 +87,49 @@ class _SettingsPageState extends State<SettingsPage> {
   String _t(String en, String zh) => tr(context, en, zh);
   String _label(_Section item) => _t(item.english, item.chinese);
   bool get _iosPreview => Theme.of(context).platform == TargetPlatform.iOS;
+  Iterable<_AboutLink> get _aboutLinks {
+    final platform = Theme.of(context).platform;
+    return platform == TargetPlatform.iOS || platform == TargetPlatform.macOS
+        ? _AboutLink.values
+        : const [_AboutLink.qq, _AboutLink.telegram];
+  }
+
+  Future<void> _openAboutLink(_AboutLink link) async {
+    bool opened;
+    try {
+      opened =
+          await runtimeChannel.invokeMethod<bool>(
+            'openExternalUrl',
+            link.url,
+          ) ??
+          false;
+    } on PlatformException {
+      opened = false;
+    } on MissingPluginException {
+      opened = false;
+    }
+    if (opened || !mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(_t('Could not open link', '无法打开链接')),
+        content: SelectableText(link.url),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(_t('Close', '关闭')),
+          ),
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: link.url));
+              if (dialogContext.mounted) Navigator.pop(dialogContext);
+            },
+            child: Text(_t('Copy link', '复制链接')),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -190,6 +264,25 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           SizedBox(height: compact ? 4 : 8),
         ],
+        for (final link in _aboutLinks)
+          Padding(
+            padding: EdgeInsets.only(bottom: compact ? 4 : 8),
+            child: AstryxButton(
+              key: Key('settings-link-${link.name}'),
+              height: compact ? 44 : 56,
+              padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 16),
+              onPressed: () => unawaited(_openAboutLink(link)),
+              child: Row(
+                children: [
+                  AstryxIcon(link.icon),
+                  SizedBox(width: compact ? 10 : 16),
+                  Expanded(child: Text(_t(link.english, link.chinese))),
+                  if (!compact)
+                    Icon(Icons.open_in_new, size: 18, color: palette.secondary),
+                ],
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -273,6 +366,34 @@ class _SettingsPageState extends State<SettingsPage> {
             _t('Interface', '界面版本'),
             _t('Astryx · Flutter preview', 'Astryx · Flutter 预览版'),
           ),
+          _heading(_t('Community & support', '社区与支持')),
+          for (final link in _aboutLinks)
+            _row(
+              _t(link.english, link.chinese),
+              switch (link) {
+                _AboutLink.qq => _t(
+                  'Open the QQ group invite',
+                  '打开 Aether QQ 群邀请',
+                ),
+                _AboutLink.telegram => _t(
+                  'Get updates and chat with other players',
+                  '获取更新、反馈问题并和其他玩家交流',
+                ),
+                _AboutLink.review => _t(
+                  'Share your experience on the App Store',
+                  '前往 App Store 分享你的使用体验',
+                ),
+              },
+              action: TextButton(
+                key: Key('about-link-${link.name}'),
+                onPressed: () => unawaited(_openAboutLink(link)),
+                child: Text(
+                  link == _AboutLink.review
+                      ? _t('Rate', '评分')
+                      : _t('Join', '加入'),
+                ),
+              ),
+            ),
         ],
       },
     ],

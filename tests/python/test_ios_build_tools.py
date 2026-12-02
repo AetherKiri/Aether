@@ -52,6 +52,7 @@ shutil.copyfile(pathlib.Path(os.environ['GODOT_TEST_FIXTURES']) / source,
             archive.writestr("templates/linux_debug.x86_64", b"unused Linux template")
             archive.writestr("templates/android_debug.apk", b"unused Android template")
             archive.writestr("templates/macos.zip", b"unused macOS template")
+            archive.writestr("templates/web_nothreads_release.zip", b"guest player template")
             if ios is not None:
                 archive.writestr("templates/ios.zip", ios)
 
@@ -65,10 +66,11 @@ shutil.copyfile(pathlib.Path(os.environ['GODOT_TEST_FIXTURES']) / source,
         return subprocess.run(["bash", "-c", script], cwd=self.root, env=self.env,
                               capture_output=True, text=True)
 
-    def test_installs_only_ios_and_removes_downloads_before_native_build(self):
+    def test_installs_ios_and_guest_templates_and_removes_downloads_before_native_build(self):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual([path.name for path in self.installed.iterdir()], ["ios.zip"])
+        self.assertEqual({path.name for path in self.installed.iterdir()}, {"ios.zip", "web_nothreads_release.zip"})
+        self.assertEqual((self.installed / "web_nothreads_release.zip").read_bytes(), b"guest player template")
         self.assertEqual((self.installed / "ios.zip").read_bytes(), self.ios)
         self.assertEqual(list(self.downloads.iterdir()), [])
         self.assertTrue(os.access(self.root / ".godot/Godot.app/Contents/MacOS/Godot", os.X_OK))

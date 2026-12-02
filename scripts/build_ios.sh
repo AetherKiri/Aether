@@ -50,7 +50,6 @@ fi
 GODOT_BIN="${GODOT_BIN:-/Applications/Godot.app/Contents/MacOS/Godot}"
 GODOT_EXPORT_TEMPLATE="${GODOT_EXPORT_TEMPLATE:-$HOME/Library/Application Support/Godot/export_templates/4.7.2.stable/ios.zip}"
 GODOT_APP_DIR="$PROJECT_ROOT/apps/godot_app"
-python3 "$PROJECT_ROOT/tools/stage_godot_guest.py"
 GODOT_BIN_DIR="$GODOT_APP_DIR/bin/$GODOT_TRIPLET_DIR"
 RUNTIME_CJK_FONT_SOURCE="$GODOT_APP_DIR/assets/fonts/aetherkiri-runtime-cjk.otf"
 RUNTIME_SYMBOL_FONT_SOURCE="$GODOT_APP_DIR/assets/fonts/aetherkiri-runtime-symbols.ttf"
@@ -815,6 +814,7 @@ if [[ ! -x "$GODOT_BIN" ]]; then
 elif [[ ! -f "$GODOT_EXPORT_TEMPLATE" ]]; then
     echo "Warning: Godot iOS export template missing at $GODOT_EXPORT_TEMPLATE; native libraries were staged only." >&2
 else
+    python3 "$PROJECT_ROOT/tools/stage_godot_guest.py" --template-dir "$(dirname "$GODOT_EXPORT_TEMPLATE")"
     echo "==> Exporting Godot iOS project"
     mkdir -p "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER"
     EXPORT_PRESET="iOS Debug"

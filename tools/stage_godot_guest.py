@@ -11,6 +11,7 @@ PROJECT = ROOT / "apps/godot_app"
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--template-dir", type=Path, help="versioned directory containing the installed export templates")
     parser.add_argument("--web-output", type=Path)
     parser.add_argument("--if-installed", action="store_true", help="allow a native-only developer build without Godot export templates")
     args = parser.parse_args()
@@ -27,7 +28,7 @@ def main():
         data = Path(os.environ["APPDATA"]) / "Godot"
     else:
         data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "godot"
-    template_dir = Path(os.environ.get("GODOT_TEMPLATE_DIR", data / "export_templates/4.7.2.stable"))
+    template_dir = args.template_dir or Path(os.environ.get("GODOT_TEMPLATE_DIR", data / "export_templates/4.7.2.stable"))
     template = template_dir / "web_nothreads_release.zip"
     if not template.is_file():
         if args.if_installed:

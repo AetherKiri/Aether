@@ -15,7 +15,6 @@ if [[ "$BUILD_TYPE_LOWER" != "debug" && "$BUILD_TYPE_LOWER" != "release" ]]; the
 fi
 
 GODOT_APP_DIR="$PROJECT_ROOT/apps/godot_app"
-python3 "$PROJECT_ROOT/tools/stage_godot_guest.py"
 GODOT_TEMPLATE_VERSION="${GODOT_TEMPLATE_VERSION:-4.7.2.stable}"
 GODOT_EXPORT_TEMPLATE="${GODOT_EXPORT_TEMPLATE:-$GODOT_TEMPLATE_DIR/$GODOT_TEMPLATE_VERSION/linux_${BUILD_TYPE_LOWER}.${AETHERKIRI_LINUX_ARCH}}"
 CMAKE_CONFIG_PRESET="Linux ${BUILD_TYPE_CAP} Config"
@@ -293,6 +292,7 @@ if [[ ! -f "$GODOT_EXPORT_TEMPLATE" ]]; then
     exit 1
 fi
 
+python3 "$PROJECT_ROOT/tools/stage_godot_guest.py" --template-dir "$GODOT_TEMPLATE_DIR/$GODOT_TEMPLATE_VERSION"
 echo "==> Validating GDExtension in headless Godot"
 # Wait for background font/resource imports before shutting down the editor.
 # --editor --quit can tear down the scene tree while import workers still use it.

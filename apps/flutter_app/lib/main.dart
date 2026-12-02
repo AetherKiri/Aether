@@ -26,24 +26,23 @@ class AetherPlayerApp extends StatefulWidget {
 class _AetherPlayerAppState extends State<AetherPlayerApp> {
   final _messenger = GlobalKey<ScaffoldMessengerState>();
   ShellData _data = const ShellData();
-  Appearance? _draft;
+  Appearance _appearance = defaultAppearance;
+  late Future<void> _saveTail;
+  int _appearanceRevision = 0;
   ShellPage _page = ShellPage.games;
   GameEntry? _playing;
   bool _railExpanded = false;
   bool _loading = true;
   bool _busy = false;
-  bool _confirmingNavigation = false;
   bool _nativeGlassAvailable = false;
   bool _frontCameraOnRight = false;
   StreamSubscription<bool>? _cameraPosition;
   List<Uint8List>? _tabImages;
 
-  bool get _dirty => _draft != null && _draft != _data.appearance;
-
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    _saveTail = _load();
     unawaited(_loadTabImages());
   }
 
@@ -56,7 +55,12 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
   Future<void> _load() async {
     try {
       final data = await ShellData.load();
-      if (mounted) setState(() => _data = data);
+      if (mounted) {
+        setState(() {
+          _data = data;
+          if (_appearanceRevision == 0) _appearance = data.appearance;
+        });
+      }
     } on PlatformException catch (error) {
       _notify(error.message ?? error.code);
     } on FormatException {
@@ -86,37 +90,18 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     }
   }
 
-  void _notify(String message) {
+  void _notify(String message, {SnackBarAction? action}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _messenger.currentState
         ?..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(message)));
+        ..showSnackBar(SnackBar(content: Text(message), action: action));
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  Future<bool> _navigate(BuildContext context, ShellPage page) async {
-    if (_page == page) return true;
-    if (_busy || _confirmingNavigation) return false;
-    if (_dirty) {
-      _confirmingNavigation = true;
-      try {
-        final confirmed = await _confirm(
-          context,
-          tr(context, 'Discard changes?', '放弃更改？'),
-          tr(context, 'Your unsaved settings will be lost.', '尚未保存的设置将丢失。'),
-          tr(context, 'Discard', '放弃'),
-        );
-        if (!mounted || !confirmed) return false;
-      } finally {
-        _confirmingNavigation = false;
-      }
-    }
-    setState(() {
-      _draft = null;
-      _page = page;
-    });
+  Future<bool> _navigate(ShellPage page) async {
+    if (_page != page) setState(() => _page = page);
     return true;
   }
 
@@ -178,11 +163,9 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         lastPlayed: old?.lastPlayed ?? 0,
       );
       await _save(
-        ShellData(
-          appearance: _data.appearance,
-          cards: _data.cards,
+        (current) => current.copyWith(
           games: [
-            for (final entry in _data.games)
+            for (final entry in current.games)
               if (entry.path != path) entry,
             game,
           ],
@@ -195,23 +178,33 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     }
   }
 
-  Future<bool> _save(ShellData next) async {
-    try {
-      await next.save();
-      if (mounted) setState(() => _data = next);
-      return true;
-    } on PlatformException catch (error) {
-      _notify(error.message ?? error.code);
-      return false;
-    }
+  Future<bool> _save(
+    ShellData Function(ShellData) update, {
+    bool notifyOnFailure = true,
+  }) {
+    // The library and preferences share a document. Compute the next write
+    // only after the preceding write has settled.
+    final write = _saveTail.then((_) async {
+      try {
+        final next = update(_data);
+        if (identical(next, _data)) return true;
+        await next.save();
+        _data = next;
+        if (mounted) setState(() {});
+        return true;
+      } on PlatformException catch (error) {
+        if (notifyOnFailure) _notify(error.message ?? error.code);
+        return false;
+      }
+    });
+    _saveTail = write.then<void>((_) {});
+    return write;
   }
 
   Future<void> _changeDisplay(bool cards) async {
     if (_busy || _data.cards == cards) return;
     setState(() => _busy = true);
-    await _save(
-      ShellData(appearance: _data.appearance, cards: cards, games: _data.games),
-    );
+    await _save((current) => current.copyWith(cards: cards));
     if (mounted) setState(() => _busy = false);
   }
 
@@ -227,13 +220,11 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       ),
       tr(context, 'Remove', '移除'),
     );
-    if (!mounted || !confirmed) return;
+    if (!mounted || !confirmed || _busy) return;
     setState(() => _busy = true);
     await _save(
-      ShellData(
-        appearance: _data.appearance,
-        cards: _data.cards,
-        games: _data.games.where((entry) => entry.path != game.path).toList(),
+      (current) => current.copyWith(
+        games: current.games.where((entry) => entry.path != game.path).toList(),
       ),
     );
     if (mounted) setState(() => _busy = false);
@@ -259,10 +250,8 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     setState(() => _busy = true);
     try {
       return await _save(
-        ShellData(
-          appearance: _data.appearance,
-          cards: _data.cards,
-          games: _data.games
+        (current) => current.copyWith(
+          games: current.games
               .map((entry) => entry.path == game.path ? update(entry) : entry)
               .toList(),
         ),
@@ -276,21 +265,38 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     await _updateGame(game, (entry) => entry.played());
   }
 
-  Future<void> _saveAppearance(BuildContext context, Appearance draft) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    if (await _save(
-          ShellData(appearance: draft, cards: _data.cards, games: _data.games),
-        ) &&
-        context.mounted) {
-      _notify(tr(context, 'Settings saved', '设置已保存'));
+  void _changeAppearance(Appearance value) {
+    if (value == _appearance) return;
+    setState(() => _appearance = value);
+    unawaited(_persistAppearance(value, ++_appearanceRevision));
+  }
+
+  Future<void> _persistAppearance(Appearance value, int revision) async {
+    final saved = await _save((current) {
+      if (revision != _appearanceRevision || current.appearance == value) {
+        return current;
+      }
+      return current.copyWith(appearance: value);
+    }, notifyOnFailure: false);
+    final messengerContext = _messenger.currentContext;
+    if (saved ||
+        revision != _appearanceRevision ||
+        messengerContext == null ||
+        !messengerContext.mounted) {
+      return;
     }
-    if (mounted) setState(() => _busy = false);
+    _notify(
+      tr(messengerContext, 'Could not save settings.', '无法保存设置。'),
+      action: SnackBarAction(
+        label: tr(messengerContext, 'Retry', '重试'),
+        onPressed: () => unawaited(_persistAppearance(value, revision)),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final appearance = _draft ?? _data.appearance;
+    final appearance = _appearance;
     return MaterialApp(
       title: 'Aether Flutter Preview',
       debugShowCheckedModeBanner: false,
@@ -359,11 +365,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
             final content = _page == ShellPage.settings
                 ? SettingsPage(
                     value: appearance,
-                    changed: (value) => setState(() => _draft = value),
-                    dirty: _dirty,
-                    busy: _busy,
-                    save: () => unawaited(_saveAppearance(context, appearance)),
-                    cancel: () => setState(() => _draft = null),
+                    changed: _changeAppearance,
                     games: _data.games.length,
                     bottomInset: bottomInset,
                   )
@@ -433,9 +435,9 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                             .toList(),
                         selectedIndex: _page.index,
                         dark: palette.dark,
-                        deferSelection: _busy || _dirty,
+                        deferSelection: false,
                         onSelected: (index) =>
-                            _navigate(context, ShellPage.values[index]),
+                            _navigate(ShellPage.values[index]),
                       ),
                     ),
                 ],
@@ -575,7 +577,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
             selected: page == _page,
             background: page == _page ? palette.subtle : Colors.transparent,
             padding: EdgeInsets.symmetric(horizontal: landscape ? 12 : 10),
-            onPressed: () => unawaited(_navigate(context, page)),
+            onPressed: () => unawaited(_navigate(page)),
             child: Row(
               children: [
                 AstryxIcon(
@@ -648,7 +650,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
             labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
             selectedIndex: _page.index,
             onDestinationSelected: (index) =>
-                unawaited(_navigate(context, ShellPage.values[index])),
+                unawaited(_navigate(ShellPage.values[index])),
             destinations: [
               for (final page in ShellPage.values)
                 NavigationDestination(

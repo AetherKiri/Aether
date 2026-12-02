@@ -54,20 +54,12 @@ class SettingsPage extends StatefulWidget {
     super.key,
     required this.value,
     required this.changed,
-    required this.dirty,
-    required this.busy,
-    required this.save,
-    required this.cancel,
     required this.games,
     required this.bottomInset,
   });
 
   final Appearance value;
   final ValueChanged<Appearance> changed;
-  final bool dirty;
-  final bool busy;
-  final VoidCallback save;
-  final VoidCallback cancel;
   final int games;
   final double bottomInset;
 
@@ -85,8 +77,6 @@ class _SettingsPageState extends State<SettingsPage> {
   _Section _section = _Section.appearance;
   bool _details = false;
   String? _editor;
-
-  double get _scrollInset => widget.dirty ? 0.0 : widget.bottomInset;
 
   String _t(String en, String zh) => tr(context, en, zh);
   String _label(_Section item) => _t(item.english, item.chinese);
@@ -146,61 +136,47 @@ class _SettingsPageState extends State<SettingsPage> {
         final narrow = !compact && constraints.maxWidth <= 768;
         final menu = _menu(narrow, compact);
         if (narrow) {
-          return Column(
-            children: [
-              Expanded(
-                child: NavigatorPopHandler<Object?>(
-                  onPopWithResult: (_) => _navigator.currentState?.maybePop(),
-                  child: Navigator(
-                    key: _navigator,
-                    pages: [
-                      MaterialPage<void>(
-                        key: const ValueKey('settings-menu'),
-                        child: menu,
-                      ),
-                      if (_details)
-                        MaterialPage<void>(
-                          key: _detailKey,
-                          child: ColoredBox(
-                            color: AstryxPalette.of(context).surface,
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                if (widget.value.backgroundEffects &&
-                                    !MediaQuery.disableAnimationsOf(context))
-                                  const AstryxBackdrop(),
-                                _detail(narrow, compact),
-                              ],
-                            ),
-                          ),
-                        ),
-                    ],
-                    onDidRemovePage: (page) {
-                      if (page.key != _detailKey) return;
-                      setState(() {
-                        _details = false;
-                        _editor = null;
-                      });
-                    },
-                  ),
+          return NavigatorPopHandler<Object?>(
+            onPopWithResult: (_) => _navigator.currentState?.maybePop(),
+            child: Navigator(
+              key: _navigator,
+              pages: [
+                MaterialPage<void>(
+                  key: const ValueKey('settings-menu'),
+                  child: menu,
                 ),
-              ),
-              if (widget.dirty) _footer(),
-            ],
+                if (_details)
+                  MaterialPage<void>(
+                    key: _detailKey,
+                    child: ColoredBox(
+                      color: AstryxPalette.of(context).surface,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (widget.value.backgroundEffects &&
+                              !MediaQuery.disableAnimationsOf(context))
+                            const AstryxBackdrop(),
+                          _detail(narrow, compact),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+              onDidRemovePage: (page) {
+                if (page.key != _detailKey) return;
+                setState(() {
+                  _details = false;
+                  _editor = null;
+                });
+              },
+            ),
           );
         }
         return Row(
           children: [
             SizedBox(width: compact ? 164 : 256, child: menu),
             const VerticalDivider(width: 1, thickness: 1),
-            Expanded(
-              child: Column(
-                children: [
-                  Expanded(child: _detail(narrow, compact)),
-                  if (widget.dirty) _footer(),
-                ],
-              ),
-            ),
+            Expanded(child: _detail(narrow, compact)),
           ],
         );
       },
@@ -214,7 +190,7 @@ class _SettingsPageState extends State<SettingsPage> {
         compact ? 8 : (narrow ? 20 : 12),
         compact ? 12 : (narrow ? 24 : 16),
         compact ? 8 : (narrow ? 20 : 12),
-        16 + _scrollInset,
+        16 + widget.bottomInset,
       ),
       children: [
         Padding(
@@ -290,7 +266,12 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _detail(bool narrow, bool compact) => ListView(
     key: ValueKey(_section),
-    padding: EdgeInsets.fromLTRB(16, compact ? 12 : 16, 16, 32 + _scrollInset),
+    padding: EdgeInsets.fromLTRB(
+      16,
+      compact ? 12 : 16,
+      16,
+      32 + widget.bottomInset,
+    ),
     children: [
       Row(
         children: [
@@ -559,40 +540,4 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     );
   }
-
-  Widget _footer() => ColoredBox(
-    color: AstryxPalette.of(context).surface,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Divider(),
-        Padding(
-          padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + widget.bottomInset),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              AstryxButton(
-                key: const Key('cancel-settings'),
-                background: AstryxPalette.of(context).subtle,
-                onPressed: widget.busy
-                    ? null
-                    : () {
-                        setState(() => _editor = null);
-                        widget.cancel();
-                      },
-                child: Text(_t('Cancel', '取消')),
-              ),
-              const SizedBox(width: 12),
-              AstryxButton(
-                key: const Key('save-settings'),
-                primary: true,
-                onPressed: widget.busy ? null : widget.save,
-                child: Text(_t('Save changes', '保存更改')),
-              ),
-            ],
-          ),
-        ),
-      ],
-    ),
-  );
 }

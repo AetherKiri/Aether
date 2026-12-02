@@ -84,6 +84,16 @@ class ShellData {
   final bool cards;
   final List<GameEntry> games;
 
+  ShellData copyWith({
+    Appearance? appearance,
+    bool? cards,
+    List<GameEntry>? games,
+  }) => ShellData(
+    appearance: appearance ?? this.appearance,
+    cards: cards ?? this.cards,
+    games: games ?? this.games,
+  );
+
   static Future<ShellData> load() async {
     final raw = await runtimeChannel.invokeMethod<String>('loadShell');
     if (raw == null) return const ShellData();

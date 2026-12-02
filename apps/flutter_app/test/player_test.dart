@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:aether_player/main.dart';
@@ -14,6 +15,8 @@ void main() {
   final calls = <MethodCall>[];
   String? stored;
   var externalLinkOpens = true;
+  Completer<void>? pendingSave;
+  var failNextSave = false;
 
   setUp(() {
     final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -25,12 +28,21 @@ void main() {
     calls.clear();
     stored = null;
     externalLinkOpens = true;
+    pendingSave = null;
+    failNextSave = false;
     messenger.setMockMethodCallHandler(runtimeChannel, (call) async {
       calls.add(call);
       switch (call.method) {
         case 'loadShell':
           return stored;
         case 'saveShell':
+          final pending = pendingSave;
+          pendingSave = null;
+          await pending?.future;
+          if (failNextSave) {
+            failNextSave = false;
+            throw PlatformException(code: 'shell_storage');
+          }
           stored = call.arguments as String;
           return null;
         case 'openExternalUrl':
@@ -289,7 +301,7 @@ void main() {
   );
 
   testWidgets(
-    'saves or discards settings and uses category drill-down on narrow windows',
+    'applies and saves settings while preserving iOS edge back',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1100, 720));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -307,17 +319,8 @@ void main() {
       final anchor = find.byKey(const Key('edit-theme'));
       expect(Theme.of(tester.element(anchor)).brightness, Brightness.dark);
 
-      await tester.tap(find.byKey(const Key('cancel-settings')));
-      await tester.pumpAndSettle();
-      expect(Theme.of(tester.element(anchor)).brightness, Brightness.light);
-      expect(stored, isNull);
-
-      await tester.tap(find.byKey(const Key('edit-theme')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('theme-dark')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('save-settings')));
-      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('save-settings')), findsNothing);
+      expect(find.byKey(const Key('cancel-settings')), findsNothing);
       expect((jsonDecode(stored!) as Map)['dark'], true);
       await tester.pumpWidget(const AetherPlayerApp(key: Key('relaunch')));
       await tester.pumpAndSettle();
@@ -373,21 +376,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<CupertinoSwitch>(background).value, isFalse);
 
-      await tester.tap(find.byKey(const Key('nav-games')));
-      await tester.pumpAndSettle();
-      expect(find.text('Discard changes?'), findsOneWidget);
-      await tester.tap(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.text('Cancel'),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(tester.widget<CupertinoSwitch>(background).value, isFalse);
-      expect(
-        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-        3,
-      );
       final edge = Offset(2, tester.getCenter(background).dy);
       final originalPosition = tester.getTopLeft(background);
       final shortDrag = await tester.startGesture(edge);
@@ -408,14 +396,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(background, findsNothing);
       expect(find.byKey(const Key('settings-appearance')), findsOneWidget);
-      expect(find.byKey(const Key('save-settings')), findsOneWidget);
+      expect(find.byKey(const Key('save-settings')), findsNothing);
       await tester.tap(find.byKey(const Key('settings-appearance')));
       await tester.pumpAndSettle();
       expect(tester.widget<CupertinoSwitch>(background).value, isFalse);
       await tester.tap(find.byKey(const Key('settings-back')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('save-settings')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('save-settings')));
       await tester.pumpAndSettle();
       expect((await ShellData.load()).appearance.backgroundEffects, false);
 
@@ -439,4 +424,51 @@ void main() {
     },
     variant: const TargetPlatformVariant({TargetPlatform.iOS}),
   );
+
+  testWidgets('serializes settings and library writes and retries a failure', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1100, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AetherPlayerApp());
+    await tester.pumpAndSettle();
+
+    Future<void> tapKey(String key) async {
+      await tester.tap(find.byKey(Key(key)));
+      await tester.pumpAndSettle();
+    }
+
+    await tapKey('nav-settings');
+    await tapKey('edit-theme');
+    final firstWrite = Completer<void>();
+    pendingSave = firstWrite;
+    await tapKey('theme-dark');
+    final editor = find.byKey(const Key('edit-theme'));
+    expect(Theme.of(tester.element(editor)).brightness, Brightness.dark);
+    expect(stored, isNull);
+
+    await tapKey('nav-games');
+    await tapKey('import-game');
+    await tapKey('nav-settings');
+    await tapKey('edit-theme');
+    await tapKey('theme-light');
+    expect(Theme.of(tester.element(editor)).brightness, Brightness.light);
+    firstWrite.complete();
+    await tester.pumpAndSettle();
+
+    final saved = await ShellData.load();
+    expect(saved.appearance.dark, isFalse);
+    expect(saved.games.single.path, path);
+
+    failNextSave = true;
+    await tapKey('theme-dark');
+    expect(Theme.of(tester.element(editor)).brightness, Brightness.dark);
+    expect((await ShellData.load()).appearance.dark, isFalse);
+    expect(find.text('Could not save settings.'), findsOneWidget);
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    final retried = await ShellData.load();
+    expect(retried.appearance.dark, isTrue);
+    expect(retried.games.single.path, path);
+  });
 }

@@ -1,3 +1,26 @@
+static NSString *PrepareCatSystemConfig(NSString *config, NSString *data) {
+    NSString *destination = config;
+    NSString *metadata = [NSString stringWithContentsOfFile:Child(data,@"app.info")
+        encoding:NSUTF8StringEncoding error:nil];
+    NSArray<NSString *> *lines = [metadata componentsSeparatedByString:@"\n"];
+    if (lines.count >= 2) {
+        NSMutableCharacterSet *invalid = NSCharacterSet.controlCharacterSet.mutableCopy;
+        [invalid addCharactersInString:@"/\\:"];
+        for (NSUInteger i = 0; i < 2; ++i) {
+            NSString *name = [lines[i] stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet];
+            if (!name.length || [name isEqualToString:@"."] || [name isEqualToString:@".."] ||
+                [name rangeOfCharacterFromSet:invalid].location != NSNotFound) {
+                destination = config;
+                break;
+            }
+            destination = Child(destination,name);
+        }
+    }
+    NSError *error = nil;
+    [Files() createDirectoryAtPath:destination withIntermediateDirectories:YES attributes:nil error:&error];
+    return error.localizedDescription;
+}
+
 static BOOL IsSteamModule(NSString *name) {
     NSString *base = name.lowercaseString.lastPathComponent;
     if (!base.length) return NO;

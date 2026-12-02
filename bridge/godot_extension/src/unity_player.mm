@@ -520,11 +520,8 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         if (Exists(Child(app.bundlePath, @"CatSystem"))) {
             // Mono resolves ApplicationData through XDG on this platform.
             NSString *config = Child(self.saves, @"config");
-            NSError *error = nil;
-            if (![Files() createDirectoryAtPath:config withIntermediateDirectories:YES attributes:nil error:&error]) {
-                [self fail:error.localizedDescription];
-                return;
-            }
+            NSString *problem = PrepareCatSystemConfig(config,environment[@"EMU_GAME_DATA"]);
+            if (problem) { [self fail:problem]; return; }
             environment[@"XDG_CONFIG_HOME"] = config;
         }
     }

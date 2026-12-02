@@ -18,13 +18,33 @@ On a Mac with Xcode 26 or newer, Flutter 3.41.6 and CocoaPods:
 ```sh
 cd apps/flutter_app
 flutter pub get --enforce-lockfile
+flutter build ios --release --no-codesign --no-pub
+```
+
+The device build is at `build/ios/iphoneos/Runner.app`. Sign it before
+installing it on a device. For local simulator development:
+
+```sh
+cd apps/flutter_app
+flutter pub get --enforce-lockfile
 flutter build ios --simulator --debug --no-pub
 xcrun simctl install booted build/ios/iphonesimulator/Runner.app
 xcrun simctl launch booted org.github.krkr2.aetherFlutterIOSPreview
 ```
 
-This preview covers the iOS interface. Game import and playback on iOS are
-being added in separate steps.
+### Android interface preview
+
+Install Flutter 3.41.6, JDK 17 and Android SDK 36 with NDK 28.2.13676358.
+
+```sh
+cd apps/flutter_app
+flutter pub get --enforce-lockfile
+flutter build apk --debug --no-pub
+```
+
+The debug APK is at `build/app/outputs/flutter-apk/app-debug.apk`. The iOS
+and Android previews include the shell and settings. Game import and
+playback on those platforms are being added separately.
 
 ### macOS playback preview
 
@@ -47,11 +67,11 @@ preference. System 1–3 uses the same game-local
 `savedata` root as Godot. ONS prefers its game-local saves and can fall back
 to the preview app's sandbox. Use a game copy for compatibility testing.
 
-The [Flutter Host workflow](../../.github/workflows/flutter-host.yml) analyzes
-the Dart code, runs widget tests, builds the native libraries and the app, and
-runs the macOS integration test. The test uses asset-free fixtures to exercise
-library import, frame delivery, pause, resume, exit and reopening with both Providers. To run
-it locally after building the app:
+The [Flutter Host workflow](../../.github/workflows/flutter-host.yml) uploads a
+macOS arm64 app archive, an unsigned iOS device IPA, and an Android debug APK.
+The macOS job also analyzes Dart, runs widget tests, and uses asset-free
+fixtures to exercise import, frame delivery, pause, resume, exit and reopening
+with both Providers. To run that test locally after building the app:
 
 ```sh
 cd apps/flutter_app

@@ -55,6 +55,9 @@ on:
 permissions:
   contents: read
 
+env:
+  FLUTTER_BIN: ${{ github.workspace }}/.devtools/flutter-sdk/bin/flutter
+
 concurrency:
   group: flutter-host-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -65,7 +68,6 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     env:
-      FLUTTER_BIN: ${{ github.workspace }}/.devtools/flutter-sdk/bin/flutter
       VCPKG_ROOT: ${{ github.workspace }}/.devtools/vcpkg
       VCPKG_INSTALLED_DIR: ${{ github.workspace }}/out/flutter-dependencies
       VCPKG_MAX_CONCURRENCY: '3'
@@ -120,3 +122,93 @@ jobs:
           "$FLUTTER_BIN" -d macos test --no-pub \
             "--dart-define=AETHER_ONS_SMOKE_SCRIPT=$(base64 < ../../tests/fixtures/onscripter_smoke/0.txt | tr -d '\n')" \
             integration_test/playback_test.dart
+
+      - name: Archive the macOS preview
+        working-directory: apps/flutter_app
+        run: |
+          ditto -c -k --keepParent \
+            'build/macos/Build/Products/Debug/Aether Flutter Preview.app' \
+            build/macos/Aether-Flutter-Preview-macOS-arm64.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flutter-macos-arm64
+          path: apps/flutter_app/build/macos/Aether-Flutter-Preview-macOS-arm64.zip
+          if-no-files-found: error
+
+  ios:
+    name: Build Flutter Host (iOS device)
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check out Flutter 3.41.6
+        uses: actions/checkout@v7
+        with:
+          repository: flutter/flutter
+          ref: refs/tags/3.41.6
+          path: .devtools/flutter-sdk
+          persist-credentials: false
+
+      - name: Build and package the unsigned iOS preview
+        working-directory: apps/flutter_app
+        run: |
+          xcrun --sdk iphoneos --show-sdk-version
+          if ! command -v pod >/dev/null; then
+            brew install cocoapods
+          fi
+          "$FLUTTER_BIN" pub get --enforce-lockfile
+          "$FLUTTER_BIN" build ios --release --no-codesign --no-pub
+
+          staging=$(mktemp -d "$RUNNER_TEMP/flutter-ios.XXXXXX")
+          ipa="$PWD/build/ios/Aether-Flutter-Preview-Unsigned.ipa"
+          mkdir "$staging/Payload"
+          ditto build/ios/iphoneos/Runner.app "$staging/Payload/Runner.app"
+          (cd "$staging" && zip -qry "$ipa" Payload)
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flutter-ios-unsigned
+          path: apps/flutter_app/build/ios/Aether-Flutter-Preview-Unsigned.ipa
+          if-no-files-found: error
+
+  android:
+    name: Build Flutter Host (Android)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Check out Flutter 3.41.6
+        uses: actions/checkout@v7
+        with:
+          repository: flutter/flutter
+          ref: refs/tags/3.41.6
+          path: .devtools/flutter-sdk
+          persist-credentials: false
+
+      - name: Build the Android preview APK
+        working-directory: apps/flutter_app
+        run: |
+          sdkmanager_bin=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort | tail -1)
+          "$sdkmanager_bin" --install 'ndk;28.2.13676358'
+          "$FLUTTER_BIN" pub get --enforce-lockfile
+          "$FLUTTER_BIN" build apk --debug --no-pub
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flutter-android-debug
+          path: apps/flutter_app/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error

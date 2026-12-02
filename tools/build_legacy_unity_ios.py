@@ -71,14 +71,25 @@ def adapt_render_surface(source):
 def adapt_texture_upload(source):
     # Unity's upload loop converts each mip and slice from its serialized
     # format to the upload format returned through the third argument.
-    signature = "define hidden i64 @_ZN5metal11PixelFormatE13TextureFormatbPS0_(i32 %0, i1 zeroext %1, ptr nocapture %2)"
-    start = source.index(signature)
-    end = source.index("\n}", start)
-    body, count = re.subn(r"^  ret i64 (%\d+)", r"  %aetherUpload = call i64 @AetherUnityMetalUploadFormat(i64 \1, i1 zeroext %1, ptr %2)\n  ret i64 %aetherUpload",
-                          source[start:end], flags=re.MULTILINE)
+    # LLVM 21 prints captures(none) where older Clang printed nocapture. Match
+    # the SDK symbol, parameter types and SSA values, independent of attributes.
+    value = r"(%[-\w.$]+)"
+    function = re.search(
+        r"^define [^\n]*?\bi64 @_ZN5metal11PixelFormatE13TextureFormatbPS0_\("
+        r"i32 [^,\n]*?%[-\w.$]+, i1 [^,\n]*?" + value + r", ptr [^,\n]*?" + value +
+        r"\)[^\n]*\{\n.*?^}", source, re.MULTILINE | re.DOTALL)
+    if not function:
+        raise ValueError("Missing Unity Metal texture upload format resolver")
+    srgb, output = function.groups()
+
+    def resolve(match):
+        return (f"  %aetherUpload = call i64 @AetherUnityMetalUploadFormat(i64 {match[1]}, "
+                f"i1 zeroext {srgb}, ptr {output})\n  ret i64 %aetherUpload")
+
+    body, count = re.subn(r"^  ret i64 " + value, resolve, function.group(), flags=re.MULTILINE)
     if count != 1:
-        raise ValueError("Unexpected Unity Metal texture upload format resolver")
-    return source[:start] + body + source[end:] + "\ndeclare i64 @AetherUnityMetalUploadFormat(i64, i1 zeroext, ptr)\n"
+        raise ValueError("Unexpected Unity Metal texture upload return")
+    return source[:function.start()] + body + source[function.end():] + "\ndeclare i64 @AetherUnityMetalUploadFormat(i64, i1 zeroext, ptr)\n"
 
 
 def adapt_scene_references(source):

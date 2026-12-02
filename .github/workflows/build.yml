@@ -115,7 +115,8 @@ jobs:
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
-          AETHER_INIT_UNITY: '0'
+          AETHER_INIT_UNITY: '1'
+          AETHER_UNITY_DEPLOY_KEY: ${{ secrets.AETHER_UNITY_DEPLOY_KEY }}
           AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
         run: .github/scripts/initialize-private-runtime-submodules.sh
 
@@ -195,7 +196,7 @@ jobs:
       - name: Install Build Systems
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build pkg-config autoconf autoconf-archive automake libtool gettext bison flex curl unzip zip zstd ccache jq
+          sudo apt-get install -y 7zip cmake ninja-build pkg-config autoconf autoconf-archive automake libtool gettext bison flex curl unzip zip zstd ccache jq
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
 
       - name: Free unused Android SDK components
@@ -454,6 +455,10 @@ jobs:
           grep -Fq -- '-DAETHER_NATIVE_HOST_WITH_ONSCRIPTER' "$compile_commands"
           unzip -p "$release_apk" lib/arm64-v8a/libaether_kiri_godot.so > /dev/null
           unzip -p "$release_apk" lib/arm64-v8a/libsystemnnn.so > /dev/null
+          if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            python3 tools/stage_unity_android.py --verify "$release_apk"
+            python3 tools/stage_unity_android.py --verify out/godot/android/debug/Aether-debug.apk
+          fi
 
       - name: Upload Release APK
         if: success()

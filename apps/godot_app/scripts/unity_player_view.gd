@@ -46,6 +46,8 @@ func open_entry(entry: Dictionary, route: Dictionary) -> String:
     var revision := UnityGame.version(data)
     if OS.get_name() == "Linux":
         native = preload("res://scripts/unity_linux_player.gd").new()
+    elif OS.get_name() == "Android" and Engine.has_singleton("AndroidRuntime"):
+        native = preload("res://scripts/unity_android_player.gd").new()
     elif ClassDB.class_exists("AetherUnityPlayer"):
         native = ClassDB.instantiate("AetherUnityPlayer")
     else:

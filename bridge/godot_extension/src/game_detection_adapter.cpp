@@ -1,4 +1,7 @@
 #include "game_detection_adapter.h"
+#ifdef __ANDROID__
+#include <dlfcn.h>
+#endif
 
 #include "aether/native_host/launch_router.h"
 #include <godot_cpp/classes/project_settings.hpp>
@@ -150,7 +153,18 @@ godot::Dictionary ResolveGameLaunch(const godot::Dictionary &request,
     if (ClassDBSingleton::get_singleton()->class_exists("AetherTyranoPlayer")) capabilities.dedicated_players.emplace_back("tyranoscript");
     if (ClassDBSingleton::get_singleton()->class_exists("AetherRenpyNativePlayer")) capabilities.dedicated_players.emplace_back("renpy");
     const auto os = OS::get_singleton();
-    if (ClassDBSingleton::get_singleton()->class_exists("AetherUnityPlayer") ||
+    bool mobile_unity = false;
+#ifdef __ANDROID__
+    static const bool bundled_android_player = [] {
+        void *library = dlopen("libemuimport.so", RTLD_LAZY | RTLD_LOCAL);
+        if (!library) return false;
+        bool present = dlsym(library, "EmuImportLegacyAndroid") != nullptr;
+        dlclose(library);
+        return present;
+    }();
+    mobile_unity = bundled_android_player;
+#endif
+    if (mobile_unity || ClassDBSingleton::get_singleton()->class_exists("AetherUnityPlayer") ||
         (os->get_name() == "Linux" && FileAccess::file_exists(
             os->get_executable_path().get_base_dir().path_join("aether-unity/aether-unity-host")))) {
         capabilities.dedicated_players.emplace_back("unity");

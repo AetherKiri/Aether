@@ -2,6 +2,8 @@
 
 玩家从游戏库导入 Windows Unity 游戏。Aether 识别游戏目录、`*_Data` 或同名启动文件，从 `globalgamemanagers` 或 `data.unity3d` 读取 Unity 版本，随后根据随包清单选择播放器。发行包包含引擎和通用兼容库。场景、菜单、对白、贴图、游戏 DLL 和存档均来自玩家的游戏或存档目录。
 
+导入时按 Unity 版本和脚本后端选择播放器。使用相同版本和已支持接口的 Mono 游戏可以直接运行。新的引擎版本、原生插件接口或着色器特性可能需要补充支持。IL2CPP 游戏把逻辑编译成平台机器码，需要单独的运行路径。
+
 ## macOS
 
 Unity 2017.4.8f1 和 2018.2.19f1 使用各自版本的官方 Intel Mono Player。Apple Silicon 通过 Rosetta 运行。首次启动时，Aether 在私有缓存中复制散装资源或解开 UnityFS，保留原始目录。缓存标识包含资源信息、SDK、导入器和兼容库的指纹。
@@ -18,6 +20,12 @@ Unity 2017.4.8f1 和 2018.2.19f1 使用各自版本的官方 Intel Mono Player�
 游戏库支持 Unity 2017.4.8f1 和 2018.2.19f1 的 Windows Mono 游戏。首次启动会在每款游戏的缓存中转换 D3D11 着色器和资源包。对应版本的 Linux Player 使用 OpenGL 渲染原版场景，通过 X11 或 XWayland 接收输入。游戏使用的桌面窗口、离线 Steam、WebP、Opus 和 GDI+ 接口由随包运行库提供。每款游戏有单独的存档目录，替换或重建导入缓存可以保留存档。
 
 x86-64 系统原生执行播放器。arm64 系统通过随包的 QEMU 和 x86-64 Linux 用户态库执行同一播放器。《逆转裁判123》的验证覆盖原版菜单、作品选择、第一案对白及音频输出。《苍之彼方的四重奏》的验证覆盖原版标题和开场对白。两款都使用玩家导入的 Windows 游戏数据。
+
+## Android
+
+arm64 设备从游戏库导入完整的 Windows 游戏目录。Unity 2018.2.19f1 使用对应版本的 Android 播放器。2017.4.8f1 的官方 Android 模块仅提供 32 位播放器，Aether 使用支持相同游戏数据布局的 2017.4.16f1 arm64 播放器。
+
+游戏在独立的 Android Activity 中运行，触控事件交给原版 Unity 界面，系统返回键回到 Aether。Mono 加载玩家的游戏 DLL，导入器转换场景、图形程序和资源包。播放器与 Aether 的游戏库进程分开，每款游戏有独立的偏好和存档目录。
 
 ## iPad
 
@@ -36,3 +44,5 @@ iPad Air 模拟器已启动这两版播放器。《苍之彼方》的原版脚�
 通过 `git submodule update --init packages/AetherUnity` 初始化私有包。Apple CI 可使用 `AETHER_UNITY_DEPLOY_KEY` 检出。macOS 的 Unity 2022 宿主可用 `AETHER_UNITY_MAC_HOST` 指定，也可以通过 `AETHER_UNITY_EDITOR` 和对应的 macOS IL2CPP 模块构建。首次构建旧版 iOS 解释器需要 autoconf、automake 和 GNU libtool。构建脚本固定 Unity Mono 及其垃圾回收器的源码版本。分发前运行 `tools/unity_legacy_sdk.py --macos-app` 或 `--ios-ipa` 对最终产物进行校验。
 
 Linux 的 Debug 和 Release 导出通过 `tools/stage_unity_linux.py` 校验并打包两版播放器。在 arm64 上构建时需要 Docker 来准备 Debian 的 x86-64 图形、音频依赖和许可证。这些文件随应用分发，玩家可以直接从游戏库启动。
+
+Android 的 Debug 和 Release 导出通过 `tools/stage_unity_android.py` 从校验过的 Unity SDK 提取播放器，使用 NDK 编译 Mono、导入器及兼容库。Gradle 将运行时加入 APK。使用 `python3 tools/stage_unity_android.py --verify 应用.apk` 可以检查导出结果中的播放器、DEX 与基础类库。

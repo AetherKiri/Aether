@@ -47,8 +47,10 @@ public final class UnityLauncher extends Fragment {
         File file=new File(state);
         try {
             String last=file.isFile()?new String(Files.readAllBytes(file.toPath()),StandardCharsets.UTF_8):"";
-            if (last.equals("running") || last.equals("preparing"))
-                Files.write(file.toPath(),"error\nThe Android Unity player exited unexpectedly.".getBytes(StandardCharsets.UTF_8));
+            if (last.equals("running") || last.equals("preparing")) {
+                String status = result == Activity.RESULT_OK ? "closed" : "error\nThe Android Unity player exited unexpectedly.";
+                Files.write(file.toPath(), status.getBytes(StandardCharsets.UTF_8));
+            }
         } catch(IOException ignored) {}
         if (isAdded()) getFragmentManager().beginTransaction().remove(this).commitAllowingStateLoss();
     }

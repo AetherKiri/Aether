@@ -218,6 +218,15 @@ public final class UnityGameActivity extends Activity {
     @Override public boolean onKeyDown(int key, KeyEvent e) { return player == null || key == KeyEvent.KEYCODE_BACK ? super.onKeyDown(key,e) : Boolean.TRUE.equals(call("injectEvent",InputEvent.class,e)); }
     @Override public boolean onKeyUp(int key, KeyEvent e) { return player == null || key == KeyEvent.KEYCODE_BACK ? super.onKeyUp(key,e) : Boolean.TRUE.equals(call("injectEvent",InputEvent.class,e)); }
     @Override public void onBackPressed() { finish(); }
+    @Override public void finish() {
+        // The parent can receive its result before onDestroy or after Unity
+        // tears down this process during onPause. Publish a clean exit first.
+        if (!failed) {
+            write("closed");
+            setResult(RESULT_OK);
+        }
+        super.finish();
+    }
     @Override protected void onDestroy() {
         if (closeReceiver != null) unregisterReceiver(closeReceiver);
         if (handingOff && isChangingConfigurations()) {

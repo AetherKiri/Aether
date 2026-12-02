@@ -20,11 +20,8 @@ static func renderer(selection: String) -> String:
     return GODOT_RENDERER if selection in [NATIVE, GODOT] else selection
 
 
-static func uses_native_host(selection: String, runtime: String, player: Object, prerelease: bool) -> bool:
-    if player != null and player.has_method("uses_native_session"):
-        return player.uses_native_session(runtime, selection, prerelease)
-    var preview_requested := selection == NATIVE or (selection == AUTOMATIC and prerelease)
-    if not preview_requested or player == null:
-        return false
-    return runtime == "onscripter" \
-        and player.has_method("has_ons_native_host") and player.has_ons_native_host()
+static func host_preference(selection: String) -> String:
+    match selection:
+        AUTOMATIC: return "automatic"
+        NATIVE: return "native"
+    return "legacy"

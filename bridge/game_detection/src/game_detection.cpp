@@ -1,4 +1,5 @@
 #include "aether/game_detection.h"
+#include "path_utils.h"
 
 #include "engine_runtime_provider.h"
 #include <nlohmann/json.hpp>
@@ -11,39 +12,11 @@ namespace aether::game_detection {
 namespace {
 
 using namespace std::string_view_literals;
+using namespace paths;
 using Json = nlohmann::json;
 using Names = std::vector<std::string>;
 constexpr size_t kMaxText = 1024 * 1024;
 constexpr uint64_t kMaxAsarBytes = 32ull * 1024 * 1024 * 1024;
-
-std::string Join(const std::string &base, std::string_view relative) {
-    if (base.empty() || base.back() == '/' || base.back() == '\\') {
-        return base + std::string(relative);
-    }
-    return base + "/" + std::string(relative);
-}
-
-std::string_view FileName(std::string_view path) {
-    const auto slash = path.find_last_of("/\\");
-    return slash == path.npos ? path : path.substr(slash + 1);
-}
-
-std::string Parent(std::string_view path) {
-    const auto slash = path.find_last_of("/\\");
-    if (slash == path.npos) {
-        return {};
-    }
-    const auto scheme = path.find("://");
-    const bool root = slash == 0 || path[slash - 1] == ':' ||
-                      (scheme != path.npos && slash == scheme + 2);
-    return std::string(path.substr(0, slash + root));
-}
-
-std::string_view Extension(std::string_view name) {
-    name = FileName(name);
-    const auto dot = name.rfind('.');
-    return dot == name.npos ? ""sv : name.substr(dot + 1);
-}
 
 bool StartsWith(std::string_view value, std::string_view prefix) {
     return value.substr(0, prefix.size()) == prefix;
@@ -71,16 +44,6 @@ Names FileNames(const Files &files, const std::string &root) {
         }
     }
     return names;
-}
-
-std::string_view Trim(std::string_view text) {
-    while (!text.empty() && static_cast<unsigned char>(text.front()) <= 32) {
-        text.remove_prefix(1);
-    }
-    while (!text.empty() && static_cast<unsigned char>(text.back()) <= 32) {
-        text.remove_suffix(1);
-    }
-    return text;
 }
 
 std::string ValueAfter(const Files &files, std::string_view text, std::string_view key) {
@@ -536,6 +499,32 @@ std::string RenpyDirectory(const Files &files, const std::string &root) {
     return {};
 }
 
+std::string HcbEntry(const Files &files, const std::string &root) {
+    return HcbLaunchFile(files, root, root);
+}
+
+std::string GodotPackEntry(const Files &files, const std::string &root, const std::string &preferred_file) {
+    Names packs;
+    for (const auto &entry : files.List(root, false)) {
+        if (!entry.directory && files.Lower(Extension(entry.name)) == "pck") packs.push_back(entry.name);
+    }
+    std::sort(packs.begin(), packs.end());
+    std::stable_partition(packs.begin(), packs.end(), [&](const auto &name) {
+        const auto stem = name.substr(0, name.size() - 4);
+        return files.Lower(stem) == files.Lower(FileName(root)) ||
+                files.FileExists(Join(root, stem + ".exe"));
+    });
+    const auto preferred = std::find(packs.begin(), packs.end(), FileName(preferred_file));
+    if (preferred != packs.end()) std::rotate(packs.begin(), preferred, preferred + 1);
+    for (const auto &name : packs) {
+        auto file = files.Open(Join(root, name));
+        if (file && file->Size() >= 96 && file->Read(0, 4) == "GDPC") {
+            return name;
+        }
+    }
+    return {};
+}
+
 Result Inspect(const Files &files, const std::string &path) {
     Result result;
     result.root = files.FileExists(path) ? Parent(path) : path;
@@ -551,25 +540,11 @@ Result Inspect(const Files &files, const std::string &path) {
     const auto ini = Has(names, "system.ini") ? ReadText(files, Join(root, "system.ini")) : "";
     const bool pfs = HasExtension(names, "pfs");
     const bool artemis_boot = pfs && EndsWith(files.Lower(ValueAfter(files, ini, "boot")), ".iet");
-    Names packs;
-    for (const auto &entry : files.List(root, false)) {
-        if (!entry.directory && files.Lower(Extension(entry.name)) == "pck") packs.push_back(entry.name);
-    }
-    std::sort(packs.begin(), packs.end());
-    std::stable_partition(packs.begin(), packs.end(), [&](const auto &name) {
-        const auto stem = name.substr(0, name.size() - 4);
-        return files.Lower(stem) == files.Lower(FileName(root)) ||
-                files.FileExists(Join(root, stem + ".exe"));
-    });
-    const auto preferred = std::find(packs.begin(), packs.end(), FileName(path));
-    if (preferred != packs.end()) std::rotate(packs.begin(), preferred, preferred + 1);
-    for (const auto &name : packs) {
-        auto file = files.Open(Join(root, name));
-        if (file && file->Size() >= 96 && file->Read(0, 4) == "GDPC") {
-            Match(result, "godot", "godot-resource-pack");
-            result.launch_file = name;
-            return result;
-        }
+    const auto godot_pack = GodotPackEntry(files, root, path);
+    if (!godot_pack.empty()) {
+        Match(result, "godot", "godot-resource-pack");
+        result.launch_file = godot_pack;
+        return result;
     }
     if (!tyrano.empty()) {
         Match(result, "tyranoscript", EndsWith(tyrano, ".asar") ?

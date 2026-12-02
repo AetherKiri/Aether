@@ -1,4 +1,5 @@
 #include "aether/game_detection.h"
+#include "aether/native_host/launch_router.h"
 #include "engine_runtime_provider.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -114,4 +115,20 @@ TEST_CASE("Godot uses the selected game pack and ignores unrelated PCK formats")
     CHECK(result.engine == "godot");
     CHECK(result.launch_file == "Game.PCK");
     CHECK(detection::DetectGame((directory.root / "DLC.pck").u8string()).launch_file == "DLC.pck");
+
+    using namespace aether::native_host;
+    LaunchCapabilities capabilities;
+    LaunchEnvironment environment{detection::DiskFiles(), capabilities, {}, {}, {}};
+    LaunchRequest request;
+    request.path = directory.root.u8string();
+    CHECK(ResolveLaunch(environment, request).reason == LaunchReason::PlayerUnavailable);
+    capabilities.dedicated_players.emplace_back("godot");
+    auto route = ResolveLaunch(environment, request);
+    CHECK(route.host == LaunchHost::Dedicated);
+    CHECK(route.player == "godot");
+    CHECK(route.entry == "Game.PCK");
+    request.selected_file = "DLC.pck";
+    CHECK(ResolveLaunch(environment, request).entry == "DLC.pck");
+    request.path = (directory.root / "Game.PCK").u8string();
+    CHECK(ResolveLaunch(environment, request).entry == "Game.PCK");
 }

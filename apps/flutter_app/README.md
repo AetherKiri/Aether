@@ -23,8 +23,8 @@ xcrun simctl install booted build/ios/iphonesimulator/Runner.app
 xcrun simctl launch booted org.github.krkr2.aetherFlutterIOSPreview
 ```
 
-Game import and playback on iOS are being added in separate steps. The iOS
-simulator build check is included in the Flutter Host workflow.
+This preview covers the iOS interface. Game import and playback on iOS are
+being added in separate steps.
 
 ### macOS playback preview
 

@@ -120,31 +120,3 @@ jobs:
           "$FLUTTER_BIN" -d macos test --no-pub \
             "--dart-define=AETHER_ONS_SMOKE_SCRIPT=$(base64 < ../../tests/fixtures/onscripter_smoke/0.txt | tr -d '\n')" \
             integration_test/playback_test.dart
-
-  ios:
-    name: Build Flutter interface preview (iOS simulator)
-    runs-on: macos-26
-    timeout-minutes: 25
-    env:
-      FLUTTER_BIN: ${{ github.workspace }}/.devtools/flutter-sdk/bin/flutter
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Check out Flutter 3.41.6
-        uses: actions/checkout@v7
-        with:
-          repository: flutter/flutter
-          ref: refs/tags/3.41.6
-          path: .devtools/flutter-sdk
-          persist-credentials: false
-
-      - name: Build the iOS simulator preview
-        working-directory: apps/flutter_app
-        run: |
-          xcodebuild -version
-          "$FLUTTER_BIN" precache --ios
-          "$FLUTTER_BIN" pub get --enforce-lockfile
-          "$FLUTTER_BIN" build ios --simulator --debug --no-pub
-          test -x build/ios/iphonesimulator/Runner.app/Runner

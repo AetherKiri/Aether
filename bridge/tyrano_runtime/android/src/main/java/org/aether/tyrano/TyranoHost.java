@@ -61,23 +61,10 @@ public final class TyranoHost implements Application.ActivityLifecycleCallbacks 
         return new TyranoHost(activity, entry, storagePath);
     }
 
-    public static TyranoHost createLocalSession(Activity activity, String url) {
-        return new TyranoHost(activity, url, null);
-    }
-
     private TyranoHost(Activity activity, String entry, String storagePath) {
         this.activity = activity;
         try {
             if (activity == null) throw new IOException("The Android activity is unavailable");
-            if (storagePath == null) {
-                Uri uri = Uri.parse(entry);
-                if (!"http".equals(uri.getScheme()) || !"127.0.0.1".equals(uri.getHost()) ||
-                        uri.getPort() < 1 || uri.getUserInfo() != null) throw new IOException("Invalid local session");
-                origin = "http://" + uri.getEncodedAuthority();
-                entryURL = entry;
-                activity.runOnUiThread(this::attach);
-                return;
-            }
             File save = new File(storagePath).getCanonicalFile();
             if (!save.getParentFile().isDirectory() && !save.getParentFile().mkdirs()) throw new IOException("Cannot create the game save folder");
             storage = new AtomicFile(save);
@@ -160,10 +147,6 @@ public final class TyranoHost implements Application.ActivityLifecycleCallbacks 
             CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
             web.setWebViewClient(new WebViewClient() {
                 @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                    if (files == null) {
-                        if (request.getUrl().toString().startsWith(entryURL)) return null;
-                        return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", null, null);
-                    }
                     String range = null;
                     for (java.util.Map.Entry<String, String> header : request.getRequestHeaders().entrySet()) {
                         if (header.getKey().equalsIgnoreCase("Range")) range = header.getValue();
@@ -172,7 +155,7 @@ public final class TyranoHost implements Application.ActivityLifecycleCallbacks 
                     return new WebResourceResponse(response.mime, "UTF-8", response.status, reason(response.status), response.headers, response.body);
                 }
                 @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                    return !request.getUrl().toString().startsWith(files == null ? entryURL : origin + "/");
+                    return !request.getUrl().toString().startsWith(origin + "/");
                 }
                 @Override public void onPageFinished(WebView view, String url) { push("document_loaded", true); }
                 @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError failure) {
@@ -187,7 +170,7 @@ public final class TyranoHost implements Application.ActivityLifecycleCallbacks 
             });
             web.setWebChromeClient(new WebChromeClient() {
                 @Override public boolean onJsPrompt(WebView view, String url, String message, String text, JsPromptResult result) {
-                    if (files != null && url.startsWith(origin + "/")) {
+                    if (url.startsWith(origin + "/")) {
                         if (message.equals("__AETHER_TYRANO_STORAGE_READ__")) { result.confirm(storageJSON); return true; }
                         if (message.equals("__AETHER_TYRANO_STORAGE__")) {
                             String failure = persist(text);

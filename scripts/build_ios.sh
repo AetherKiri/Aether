@@ -534,11 +534,6 @@ patch_ios_export_project() {
     export_root="$(dirname "$1")"
     local dummy_cpp="$export_root/Aether/dummy.cpp"
     local info_plist="$export_root/Aether/Aether-Info.plist"
-    if [[ -f "$info_plist" ]]; then
-        /usr/libexec/PlistBuddy -c 'Add :NSAppTransportSecurity dict' "$info_plist" 2>/dev/null || true
-        /usr/libexec/PlistBuddy -c 'Set :NSAppTransportSecurity:NSAllowsLocalNetworking true' "$info_plist" 2>/dev/null ||
-            /usr/libexec/PlistBuddy -c 'Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true' "$info_plist"
-    fi
     local arch="$2"
     local export_build_type="$3"
     local flags
@@ -814,7 +809,7 @@ if [[ ! -x "$GODOT_BIN" ]]; then
 elif [[ ! -f "$GODOT_EXPORT_TEMPLATE" ]]; then
     echo "Warning: Godot iOS export template missing at $GODOT_EXPORT_TEMPLATE; native libraries were staged only." >&2
 else
-    python3 "$PROJECT_ROOT/tools/stage_godot_guest.py" --template-dir "$(dirname "$GODOT_EXPORT_TEMPLATE")"
+    python3 "$PROJECT_ROOT/tools/stage_godot_guest.py"
     echo "==> Exporting Godot iOS project"
     mkdir -p "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER"
     EXPORT_PRESET="iOS Debug"
@@ -824,6 +819,17 @@ else
         EXPORT_MODE="--export-release"
     fi
     with_ios_only_gdextension
+    host_slice="ios-arm64"
+    host_arch="arm64"
+    host_flags=()
+    if [[ "$SIMULATOR" == true ]]; then
+        host_slice="ios-arm64_x86_64-simulator"
+        host_arch="$SIMULATOR_ARCH"
+        host_flags+=(--simulator)
+    fi
+    python3 "$PROJECT_ROOT/tools/stage_godot_guest.py" --platform ios --arch "$host_arch" --mode "$BUILD_TYPE_LOWER" \
+        --output "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER/Aether.xcframework/$host_slice/libgodot.a" \
+        ${host_flags[@]+"${host_flags[@]}"}
     if [[ "$SIMULATOR" == true ]]; then
         verify_exported_simulator_template_arch "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER" "$SIMULATOR_ARCH"
     fi

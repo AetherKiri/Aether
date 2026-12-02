@@ -195,8 +195,9 @@ else
     export_root="$PROJECT_ROOT/out/godot/web/$BUILD_TYPE_LOWER"
     export_path="$export_root/index.html"
     mkdir -p "$export_root"
-    python3 "$PROJECT_ROOT/tools/stage_godot_guest.py" --template-dir "$GODOT_TEMPLATE_DIR" --web-output "$export_root"
+    python3 "$PROJECT_ROOT/tools/stage_godot_guest.py"
     with_web_only_gdextension "$export_path"
+    python3 "$PROJECT_ROOT/tools/stage_godot_guest.py" --platform web --arch wasm32 --mode "$BUILD_TYPE_LOWER" --output "$export_path"
     if command -v node >/dev/null; then
         node "$PROJECT_ROOT/scripts/patch_web_export.mjs" "$export_root"
     else

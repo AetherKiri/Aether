@@ -292,7 +292,7 @@ if [[ ! -f "$GODOT_EXPORT_TEMPLATE" ]]; then
     exit 1
 fi
 
-python3 "$PROJECT_ROOT/tools/stage_godot_guest.py" --template-dir "$GODOT_TEMPLATE_DIR/$GODOT_TEMPLATE_VERSION"
+python3 "$PROJECT_ROOT/tools/stage_godot_guest.py"
 echo "==> Validating GDExtension in headless Godot"
 # Wait for background font/resource imports before shutting down the editor.
 # --editor --quit can tear down the scene tree while import workers still use it.
@@ -317,6 +317,7 @@ LD_LIBRARY_PATH="$GODOT_BIN_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
 # the same SONAME. Keep the PCK external so relocating ELF sections cannot
 # damage embedded resources.
 test -f "$GODOT_EXPORT_DIR/AetherKiri.pck"
+python3 "$PROJECT_ROOT/tools/stage_godot_guest.py" --platform linuxbsd --arch "$AETHERKIRI_LINUX_ARCH" --mode "$BUILD_TYPE_LOWER" --output "$GODOT_EXPORT_APP"
 patchelf --set-rpath '$ORIGIN' "$GODOT_EXPORT_APP"
 stage_export_runtime_libraries
 if [[ "$BUILD_TYPE_LOWER" == "release" ]]; then

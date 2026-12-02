@@ -165,16 +165,17 @@ supported by the Flash player.
 
 ### Godot games
 
-Import the game folder containing its standalone Godot 4 `.pck`, or select the
-pack in the file importer. Builds with the private player run the game in an
-isolated Godot 4.7.2 Web runtime. macOS, iOS and Android present it inside
-Aether. Linux and Windows open a local session in the default browser. The Web
-launcher uses an embedded frame. Use the upper-left back button to return.
+Import a game folder containing a standalone Godot 4 `.pck`, or select the
+pack in the file importer. Aether builds with the private project player run
+the game's GDScript, scenes, graphics and audio in the launcher's own Godot
+4.7.2 engine and window. The upper-left Aether button returns to the library.
 
-The player reads packs on demand and keeps the game's `user://` files in its
-Aether save bank. It supports projects compatible with WebGL 2 and the stock
-single-threaded GDScript export template. Games requiring .NET, a native
-GDExtension or a private encryption key need additional runtime support.
+Game files are read directly from the pack. Each game's native `user://` files
+live in its Aether save bank. The player supports standalone GDScript projects
+through Godot 4.7 that can use the current platform's renderer and resource
+formats. .NET games, required external native extensions and encrypted project
+packs need additional support. Private builds compile and cache the matching
+host export binary during packaging. Source launches need this host as well.
 
 ## Repository Layout
 

@@ -54,13 +54,6 @@ def stage(build: Path):
     # A dedicated subclass prevents Android's manifest merger from combining
     # this restricted provider with Godot's separate file picker provider.
     provider.set(f"{{{android}}}name", "org.aether.mobile.SaveFileProvider")
-    config_key = f"{{{android}}}networkSecurityConfig"
-    if config_key not in application.attrib or application.get(config_key) == "@xml/aether_network_security":
-        application.set(config_key, "@xml/aether_network_security")
-        network = build / "src/main/res/xml/aether_network_security.xml"
-        network.parent.mkdir(parents=True, exist_ok=True)
-        network.write_text('<network-security-config><domain-config cleartextTrafficPermitted="true">'
-                           '<domain>127.0.0.1</domain></domain-config></network-security-config>\n')
     stage_android_icons(build, application)
     (build / "src/main/AndroidManifest.xml").write_text(ET.tostring(tree, encoding="unicode") + "\n")
     paths = build / "src/main/res/xml/aether_save_share_paths.xml"

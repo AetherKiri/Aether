@@ -1020,6 +1020,6 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Godot game player
 -------------------------------------------------------------------------------
-The optional game player bundles the official Godot 4.7.2 Web export template.
+The optional game player uses Aether’s host build of the Godot 4.7.2 SDK.
 Godot Engine is distributed under the MIT license. Its copyright notices and
 third-party attributions are available at https://godotengine.org/license/.

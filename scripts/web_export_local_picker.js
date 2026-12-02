@@ -517,7 +517,6 @@ available: available
 });
 };
 
-window.AetherKiriLocalPackFile = function (fileId) { return store.files[fileId] || null; };
 window.AetherKiriReadLocalFileSync = function (fileId, offset, length) {
 return readLocalFileSync(fileId, offset, length);
 };

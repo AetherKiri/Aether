@@ -9,6 +9,10 @@ const SETTINGS_KEY := "aether_kiri/render_backend"
 const GAME_PATH_KEY := "aether_kiri/game_path"
 const GAME_AUTO_COVER_SCANNED_FIELD := "_autoCoverScanned"
 const GAME_LIST_FILE := "user://aetherkiri_games.json"
+
+# Resolve launcher storage before a native guest receives its own user://.
+var launcher_data_dir := OS.get_user_data_dir()
+var launcher_game_list := ProjectSettings.globalize_path(GAME_LIST_FILE)
 const FLASH_LIST_FILE := "user://aether_flash.json"
 const FLASH_HIDDEN_FILE := "user://aether_flash_hidden.json"
 const FlashPlayerView = preload("res://scripts/flash_player_view.gd")
@@ -12654,7 +12658,7 @@ func _format_video_time(seconds: float) -> String:
     return "%02d:%02d" % [minutes, secs]
 
 func _load_game_list() -> Array[Dictionary]:
-    var file := FileAccess.open(GAME_LIST_FILE, FileAccess.READ)
+    var file := FileAccess.open(launcher_game_list, FileAccess.READ)
     if file == null:
         var fallback: String = _resolve_game_path(String(ProjectSettings.get_setting(GAME_PATH_KEY, "")))
         var initial_games: Array[Dictionary] = []
@@ -12683,7 +12687,7 @@ func _load_game_list() -> Array[Dictionary]:
     return games
 
 func _save_game_list(games: Array[Dictionary]) -> Error:
-    var file := FileAccess.open(GAME_LIST_FILE, FileAccess.WRITE)
+    var file := FileAccess.open(launcher_game_list, FileAccess.WRITE)
     if file == null:
         return FileAccess.get_open_error()
     file.store_string(JSON.stringify(games))
@@ -12874,10 +12878,12 @@ func _resolve_game_path(path: String) -> String:
         return normalized
     if OS.get_name() == "Android":
         normalized = _android_external_storage_path_from_tree_uri(normalized)
+    if normalized.begins_with("user://"):
+        normalized = launcher_data_dir.path_join(normalized.trim_prefix("user://"))
     if _path_exists(normalized) or OS.get_name() != "iOS":
         return normalized
 
-    var current_root := ProjectSettings.globalize_path("user://Games")
+    var current_root := launcher_data_dir.path_join("Games")
     var marker := "/Documents/Games/"
     var marker_index := normalized.find(marker)
     if marker_index >= 0:

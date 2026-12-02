@@ -232,7 +232,7 @@ elif [[ ! -f "$GODOT_EXPORT_TEMPLATE" ]]; then
     echo "Warning: Godot macOS export template missing at $GODOT_EXPORT_TEMPLATE; native libraries were staged only." >&2
 else
     echo "==> Exporting Godot macOS app"
-    python3 "$PROJECT_ROOT/tools/stage_godot_guest.py" --template-dir "$(dirname "$GODOT_EXPORT_TEMPLATE")"
+    python3 "$PROJECT_ROOT/tools/stage_godot_guest.py"
     GODOT_EXPORT_APP="$GODOT_EXPORT_ROOT/Aether.app"
     godot_export_command=("$GODOT_BIN")
     if [[ "$MACOS_ARCH" == "x86_64" ]]; then
@@ -294,6 +294,7 @@ else
         python3 "$PROJECT_ROOT/tools/stage_renpy_bundle.py" macos \
             --runtime "$RENPY_BUNDLE_DIR" --destination "$GODOT_EXPORT_APP"
         echo "==> Thinning exported macOS executable to $MACOS_ARCH"
+        python3 "$PROJECT_ROOT/tools/stage_godot_guest.py" --platform macos --arch "$MACOS_ARCH" --mode "$BUILD_TYPE_LOWER" --output "$GODOT_EXPORT_APP/Contents/MacOS/Aether"
         thin_macos_executable_to_arch "$GODOT_EXPORT_APP/Contents/MacOS/Aether"
         if [[ "$BUILD_TYPE_LOWER" == "release" ]]; then
             echo "==> Removing non-runtime symbols from exported macOS Release executable"

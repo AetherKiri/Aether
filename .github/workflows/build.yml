@@ -212,6 +212,14 @@ jobs:
         id: native-cache-key
         run: python3 .github/scripts/native-cache-key.py
 
+      - name: Restore Godot host binaries
+        if: env.AETHERKIRI_ENABLE_INTERNAL == 'true'
+        id: godot-host
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ runner.os }}-android-godot-host-v1-${{ env.ANDROID_NDK_VERSION }}-${{ hashFiles('packages/AetherInternal/src/godot_guest/native/**', 'packages/AetherInternal/src/godot_guest/prepare_source.py', 'packages/AetherInternal/src/godot_guest/sdk.py') }}
+
       - name: Restore ccache
         id: restore-ccache
         uses: actions/cache/restore@v6
@@ -269,7 +277,7 @@ jobs:
           mkdir -p "${template_dir}"
           # Extract only this platform's templates, without a second full copy.
           unzip -j -q "${RUNNER_TEMP}/godot-export-templates.tpz" \
-            'templates/android_*' 'templates/web_nothreads_release.zip' 'templates/version.txt' -d "${template_dir}"
+            'templates/android_*' 'templates/version.txt' -d "${template_dir}"
           rm -f "${RUNNER_TEMP}/godot-linux.zip" "${RUNNER_TEMP}/godot-export-templates.tpz"
 
           echo "GODOT_BIN=${GITHUB_WORKSPACE}/${godot_bin}" >> "$GITHUB_ENV"
@@ -476,6 +484,13 @@ jobs:
             ccache --show-stats
           fi
 
+      - name: Save Godot host binaries
+        if: success() && env.AETHERKIRI_ENABLE_INTERNAL == 'true' && github.ref_name == github.event.repository.default_branch && steps.godot-host.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ steps.godot-host.outputs.cache-primary-key }}
+
       - name: Save ccache
         if: success() && github.ref == 'refs/heads/main' && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-ccache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
@@ -667,9 +682,8 @@ jobs:
           unzip -tq "${RUNNER_TEMP}/godot-export-templates.tpz"
           template_dir="${HOME}/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_VERSION}"
           mkdir -p "${template_dir}"
-          # Keep the iOS export template and the small Web template used by the
-          # guest player while packaging the all-runtime Debug IPA.
-          unzip -j -q "${RUNNER_TEMP}/godot-export-templates.tpz" templates/web_nothreads_release.zip -d "${template_dir}"
+          # iOS only needs ios.zip. Extracting every platform twice and retaining
+          # the download exhausts disk while packaging the all-runtime Debug IPA.
           unzip -p "${RUNNER_TEMP}/godot-export-templates.tpz" templates/ios.zip > "${template_dir}/ios.zip"
           unzip -tq "${template_dir}/ios.zip"
           rm -f "${RUNNER_TEMP}/godot-export-templates.tpz"
@@ -680,6 +694,14 @@ jobs:
       - name: Resolve native compiler cache key
         id: native-cache-key
         run: python3 .github/scripts/native-cache-key.py
+
+      - name: Restore Godot host binaries
+        if: env.AETHERKIRI_ENABLE_INTERNAL == 'true'
+        id: godot-host
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ runner.os }}-ios-godot-host-v1-xcode27.1-${{ hashFiles('packages/AetherInternal/src/godot_guest/native/**', 'packages/AetherInternal/src/godot_guest/prepare_source.py', 'packages/AetherInternal/src/godot_guest/sdk.py') }}
 
       - name: Restore ccache
         id: restore-ccache
@@ -861,6 +883,13 @@ jobs:
           if command -v ccache >/dev/null 2>&1; then
             ccache --show-stats
           fi
+
+      - name: Save Godot host binaries
+        if: success() && env.AETHERKIRI_ENABLE_INTERNAL == 'true' && github.ref_name == github.event.repository.default_branch && steps.godot-host.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ steps.godot-host.outputs.cache-primary-key }}
 
       - name: Save ccache
         if: success() && github.ref == 'refs/heads/main' && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-ccache.outputs.cache-hit != 'true'
@@ -1068,6 +1097,14 @@ jobs:
         id: native-cache-key
         run: python3 .github/scripts/native-cache-key.py
 
+      - name: Restore Godot host binaries
+        if: env.AETHERKIRI_ENABLE_INTERNAL == 'true'
+        id: godot-host
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ runner.os }}-macos-godot-host-v1-xcode27.1-${{ hashFiles('packages/AetherInternal/src/godot_guest/native/**', 'packages/AetherInternal/src/godot_guest/prepare_source.py', 'packages/AetherInternal/src/godot_guest/sdk.py') }}
+
       - name: Restore ccache
         id: restore-ccache
         uses: actions/cache/restore@v6
@@ -1149,6 +1186,12 @@ jobs:
           ./build.sh macos debug --jobs=4
           grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/macos/debug/CMakeCache.txt
           test -s out/macos/debug/bridge/rfvp_runtime/libaether_rfvp_runtime.a
+
+      - name: Verify native Godot project switching
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        run: |
+          python3 packages/AetherInternal/tests/godot_guest/scopes/run.py \
+            --editor "$GODOT_BIN" --host out/godot/macos/debug/Aether.app/Contents/MacOS/Aether
 
       - name: Run OnscripterYuri Godot smoke test
         env:
@@ -1366,6 +1409,13 @@ jobs:
             ccache --show-stats
           fi
 
+      - name: Save Godot host binaries
+        if: success() && env.AETHERKIRI_ENABLE_INTERNAL == 'true' && github.ref_name == github.event.repository.default_branch && steps.godot-host.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ steps.godot-host.outputs.cache-primary-key }}
+
       - name: Save ccache
         if: success() && github.ref == 'refs/heads/main' && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-ccache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
@@ -1480,6 +1530,14 @@ jobs:
         id: native-cache-key
         run: python3 .github/scripts/native-cache-key.py
 
+      - name: Restore Godot host binaries
+        if: env.AETHERKIRI_ENABLE_INTERNAL == 'true'
+        id: godot-host
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ runner.os }}-linux-${{ matrix.arch }}-godot-host-v1-${{ hashFiles('packages/AetherInternal/src/godot_guest/native/**', 'packages/AetherInternal/src/godot_guest/prepare_source.py', 'packages/AetherInternal/src/godot_guest/sdk.py') }}
+
       - name: Restore ccache
         id: restore-ccache
         uses: actions/cache/restore@v6
@@ -1556,6 +1614,12 @@ jobs:
 
       - name: Build Linux Debug
         run: ./build.sh linux debug --jobs=2
+
+      - name: Verify native Godot project switching
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        run: |
+          python3 packages/AetherInternal/tests/godot_guest/scopes/run.py \
+            --editor "$GODOT_BIN" --host out/godot/linux/debug/AetherKiri.${{ matrix.arch }}
 
       - name: Run Linux access policy tests
         env:
@@ -1710,6 +1774,13 @@ jobs:
           if command -v ccache >/dev/null 2>&1; then
             ccache --show-stats
           fi
+
+      - name: Save Godot host binaries
+        if: success() && env.AETHERKIRI_ENABLE_INTERNAL == 'true' && github.ref_name == github.event.repository.default_branch && steps.godot-host.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ steps.godot-host.outputs.cache-primary-key }}
 
       - name: Save ccache
         if: success() && github.ref == 'refs/heads/main' && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-ccache.outputs.cache-hit != 'true'

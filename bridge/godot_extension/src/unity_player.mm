@@ -63,6 +63,24 @@ static NSString *PreparePacked(NSString *source, NSString *loose) {
 
 static NSString *Helpers() { return Child(NSBundle.mainBundle.bundlePath, @"Contents/Helpers/AetherUnity"); }
 
+static NSArray<NSString *> *DesktopSidecars(NSString *data) {
+    NSString *parent = data.stringByDeletingLastPathComponent;
+    NSString *archive = Child(parent, @"CatSystem");
+    if (!Exists(Child(data, @"Managed/CatSystem.File.dll")) || !Exists(archive)) return @[];
+    NSString *name = data.lastPathComponent;
+    NSMutableArray *paths = [NSMutableArray arrayWithObject:archive];
+    if ([name.lowercaseString hasSuffix:@"_data"]) {
+        NSString *exe = [[name substringToIndex:name.length-5] stringByAppendingString:@".exe"];
+        for (NSString *entry in [Files() contentsOfDirectoryAtPath:parent error:nil]) {
+            if ([entry caseInsensitiveCompare:exe] == NSOrderedSame) {
+                [paths addObject:Child(parent,entry)];
+                break;
+            }
+        }
+    }
+    return paths;
+}
+
 static NSString *Run(NSString *executable, NSArray<NSString *> *args) {
     NSTask *task = [NSTask new];
     task.executableURL = [NSURL fileURLWithPath:executable];
@@ -76,28 +94,40 @@ static NSString *Run(NSString *executable, NSArray<NSString *> *args) {
 
 // Identity includes loose scenes, streamed bundles and managed assemblies. Checking just
 // globalgamemanagers would silently reuse obsolete data after a translation or patch.
-static NSString *ImportKey(NSString *source, NSString *packID, NSError **failure) {
-    NSURL *base = [NSURL fileURLWithPath:source isDirectory:YES];
-    NSArray *keys = @[NSURLIsRegularFileKey, NSURLFileSizeKey, NSURLContentModificationDateKey, NSURLIsSymbolicLinkKey];
-    __block NSError *scanError = nil;
-    NSDirectoryEnumerator *entries = [Files() enumeratorAtURL:base includingPropertiesForKeys:keys options:0
-        errorHandler:^BOOL(NSURL *url, NSError *error) { scanError = error; return NO; }];
+static NSString *ImportKey(NSString *source, NSString *packID, NSArray<NSString *> *sidecars, NSError **failure) {
+    NSArray *keys = @[NSURLIsRegularFileKey, NSURLIsDirectoryKey, NSURLFileSizeKey, NSURLContentModificationDateKey, NSURLIsSymbolicLinkKey];
     NSMutableArray<NSString *> *records = [NSMutableArray arrayWithObject:packID];
-    for (NSURL *url in entries) {
-        NSDictionary *attributes = [url resourceValuesForKeys:keys error:failure];
-        if (!attributes) return nil;
+    BOOL (^record)(NSURL *, NSString *, NSError **) = ^BOOL(NSURL *url, NSString *relative, NSError **error) {
+        NSDictionary *attributes = [url resourceValuesForKeys:keys error:error];
+        if (!attributes) return NO;
         if ([attributes[NSURLIsSymbolicLinkKey] boolValue]) {
-            *failure = [NSError errorWithDomain:@"AetherUnity" code:1 userInfo:@{NSLocalizedDescriptionKey:
+            *error = [NSError errorWithDomain:@"AetherUnity" code:1 userInfo:@{NSLocalizedDescriptionKey:
                 [NSString stringWithFormat:@"Unity data contains a symbolic link: %@", url.lastPathComponent]}];
-            return nil;
+            return NO;
         }
         if ([attributes[NSURLIsRegularFileKey] boolValue]) {
-            NSString *relative = [url.path substringFromIndex:base.path.length + 1];
             [records addObject:[NSString stringWithFormat:@"%lu:%@:%@:%a", (unsigned long)relative.length, relative,
                 attributes[NSURLFileSizeKey], [attributes[NSURLContentModificationDateKey] timeIntervalSinceReferenceDate]]];
         }
+        return YES;
+    };
+    for (NSString *path in [@[source] arrayByAddingObjectsFromArray:sidecars]) {
+        NSURL *base = [NSURL fileURLWithPath:path];
+        BOOL sidecar = ![path isEqualToString:source];
+        NSString *prefix = sidecar ? Child(@"..",path.lastPathComponent) : @"";
+        if (sidecar && !record(base,prefix,failure)) return nil;
+        NSNumber *directory = nil;
+        if (![base getResourceValue:&directory forKey:NSURLIsDirectoryKey error:failure]) return nil;
+        if (!directory.boolValue) continue;
+        __block NSError *scanError = nil;
+        NSDirectoryEnumerator *entries = [Files() enumeratorAtURL:base includingPropertiesForKeys:keys options:0
+            errorHandler:^BOOL(NSURL *url, NSError *error) { scanError = error; return NO; }];
+        for (NSURL *url in entries) {
+            NSString *relative = [url.path substringFromIndex:base.path.length + 1];
+            if (!record(url, sidecar ? Child(prefix,relative) : relative,failure)) return nil;
+        }
+        if (scanError) { *failure = scanError; return nil; }
     }
-    if (scanError) { *failure = scanError; return nil; }
     [records sortUsingSelector:@selector(compare:)];
     NSData *bytes = [NSPropertyListSerialization dataWithPropertyList:records format:NSPropertyListBinaryFormat_v1_0 options:0 error:failure];
     if (!bytes) return nil;
@@ -311,7 +341,11 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     dispatch_async(queue, ^{
         if (self.cancelled) return;
         NSError *error = nil;
-        NSString *key = ImportKey(source, packID, &error);
+        NSArray *sidecars = @[];
+#if !TARGET_OS_IPHONE
+        if (legacy[@"managed"]) sidecars = DesktopSidecars(source);
+#endif
+        NSString *key = ImportKey(source, packID, sidecars, &error);
         NSString *root = key ? Child(cache, key) : nil;
         NSString *temporary = Child(cache, [@"preparing-" stringByAppendingString:NSUUID.UUID.UUIDString]);
         NSString *loose = [temporary stringByAppendingString:@"-source"];
@@ -369,7 +403,19 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
                 if (!problem && Exists(data) && ![Files() removeItemAtPath:data error:&error]) problem = error.localizedDescription;
                 if (!problem && ![Files() moveItemAtPath:Child(temporary, @"Data") toPath:data error:&error]) problem = error.localizedDescription;
                 if (!problem && legacy) problem = ConfigureLegacyMacApp(app);
+                for (NSString *sidecar in sidecars) {
+                    if (problem) break;
+                    NSString *dest = Child(temporary,sidecar.lastPathComponent);
+                    if ([sidecar.pathExtension.lowercaseString isEqualToString:@"exe"])
+                        problem = Run(Child(Helpers(), @"emuimport"), @[@"version-resource", sidecar, dest]);
+                    else if (!CopyImport(sidecar,dest,&error)) problem = error.localizedDescription;
+                }
                 if (!problem) problem = Run(@"/usr/bin/codesign", @[@"--force", @"--sign", @"-", app]);
+                if (!problem && sidecars.count) {
+                    // CatSystem locates its archives relative to the parent of Application.dataPath.
+                    if (![Files() createSymbolicLinkAtPath:Child(app,@"CatSystem") withDestinationPath:@"../CatSystem" error:&error])
+                        problem = error.localizedDescription;
+                }
             }
 #endif
             if (!problem && !self.cancelled && ![Files() moveItemAtPath:temporary toPath:root error:&error]) {
@@ -471,6 +517,16 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     if (self.legacySource) {
         environment[@"FONTCONFIG_FILE"] = Child(app.resourcePath, @"fonts.conf");
         environment[@"XDG_CACHE_HOME"] = Child(directory, @"Library/Caches");
+        if (Exists(Child(app.bundlePath, @"CatSystem"))) {
+            // Mono resolves ApplicationData through XDG on this platform.
+            NSString *config = Child(self.saves, @"config");
+            NSError *error = nil;
+            if (![Files() createDirectoryAtPath:config withIntermediateDirectories:YES attributes:nil error:&error]) {
+                [self fail:error.localizedDescription];
+                return;
+            }
+            environment[@"XDG_CONFIG_HOME"] = config;
+        }
     }
     task.environment = environment;
     task.terminationHandler = ^(NSTask *finished) {

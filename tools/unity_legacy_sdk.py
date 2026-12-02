@@ -145,6 +145,9 @@ def install_mono_window_api(player, build, drawing):
                                     target="@executable_path/../Frameworks/Drawing/libgdiplus.0.dylib")
             ET.SubElement(mapping, "dllentry", name="GdipCreateBitmapFromScan0", target="AetherCreateBitmapFromScan0",
                           dll="@executable_path/../Frameworks/Drawing/libAetherUnityDrawing.dylib")
+        for module in ("libwebp", "libwebpdecoder", "libwebpdemux"):
+            for name in (module, module + ".dll"):
+                ET.SubElement(doc.getroot(), "dllmap", dll="i:" + name, target=target)
         for module, functions in apis.items():
             for name in (module, module + ".dll"):
                 mapping = ET.SubElement(doc.getroot(), "dllmap", dll="i:" + name)

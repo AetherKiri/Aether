@@ -1,4 +1,5 @@
 #include "aether/native_host/runtime_session.h"
+#include "aether/native_host/launch_router.h"
 
 #if defined(AETHER_NATIVE_HOST_WITH_ONSCRIPTER)
 #include "onscripter_runtime.h"
@@ -8,6 +9,7 @@
 #include "systemnnn_runtime.h"
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <utility>
 
@@ -18,23 +20,29 @@ std::atomic<bool> session_active{false};
 
 } // namespace
 
-void RegisterProviders() {
+const std::vector<std::string> &RegisterProviders() {
+    static const auto ids = [] {
+        std::vector<std::string> candidates;
 #if defined(AETHER_NATIVE_HOST_WITH_ONSCRIPTER)
-    aetherkiri::onscripter::RegisterRuntimeProvider();
+        aetherkiri::onscripter::RegisterRuntimeProvider();
+        candidates.emplace_back("onscripter");
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEMNNN)
-    aether::systemnnn::RegisterProvider();
+        aether::systemnnn::RegisterProvider();
+        candidates.emplace_back("systemnnn");
 #endif
+        const auto registered = RegisteredLaunchProviders();
+        candidates.erase(std::remove_if(candidates.begin(), candidates.end(), [&](const auto &id) {
+            return std::find(registered.begin(), registered.end(), id) == registered.end();
+        }), candidates.end());
+        return candidates;
+    }();
+    return ids;
 }
 
 bool SupportsRuntime(std::string_view runtime) {
-#if defined(AETHER_NATIVE_HOST_WITH_ONSCRIPTER)
-    if (runtime == "onscripter") return true;
-#endif
-#if defined(AETHER_NATIVE_HOST_WITH_SYSTEMNNN)
-    if (runtime == "systemnnn") return true;
-#endif
-    return false;
+    const auto &ids = RegisterProviders();
+    return std::find(ids.begin(), ids.end(), runtime) != ids.end();
 }
 
 bool UseNativeSession(std::string_view runtime, std::string_view selection, bool prerelease) {

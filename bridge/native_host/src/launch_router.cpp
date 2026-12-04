@@ -77,6 +77,72 @@ detection::Result Inspect(const LaunchEnvironment &environment, const std::strin
     return result;
 }
 
+constexpr std::string_view kXp3Signature = "XP3\r\n \n\x1a\x8b\x67\x01";
+
+bool HasEmbeddedXp3(detection::File &file) {
+    if (file.Read(0, kXp3Signature.size()) == kXp3Signature) return true;
+    if (file.Read(0, 2) != "MZ") return false;
+
+    // KiriKiri looks for the XP3 signature at a 16-byte boundary in a bound EXE.
+    constexpr uint64_t chunk_size = 256 * 1024;
+    for (uint64_t offset = 16, size = file.Size(); offset < size; offset += chunk_size) {
+        const auto bytes = file.Read(offset, static_cast<size_t>(std::min(chunk_size, size - offset)));
+        if (bytes.empty()) break;
+        for (auto pos = bytes.find(kXp3Signature); pos != bytes.npos;
+             pos = bytes.find(kXp3Signature, pos + 1)) {
+            if (pos % 16 == 0) return true;
+        }
+    }
+    return false;
+}
+
+bool HasKirikiriProject(const detection::Files &files, const LaunchRoute &route) {
+    const bool file_entry = files.FileExists(route.entry);
+    if (file_entry) {
+        const auto extension = files.Lower(Extension(route.entry));
+        // The KiriKiri storage layer also opens explicitly selected archives.
+        if (extension == "xp3" || extension == "zip" || extension == "7z" || extension == "tar") return true;
+    }
+
+    const auto entries = files.List(route.root, true);
+    for (const auto &entry : entries) {
+        if (entry.directory) continue;
+        const auto name = files.Lower(entry.name);
+        if (name == "startup.tjs" || Extension(name) == "xp3") return true;
+    }
+    for (const auto &entry : files.List(Join(route.root, "data"), false)) {
+        if (!entry.directory && files.Lower(entry.name) == "startup.tjs") return true;
+    }
+
+    if (file_entry) {
+        if (auto file = files.Open(route.entry); file && HasEmbeddedXp3(*file)) return true;
+    }
+    // The storage loader also recognizes renamed XP3s and 7z repacks.
+    constexpr std::string_view seven_zip_signature = "7z\xbc\xaf\x27\x1c";
+    for (const auto &entry : entries) {
+        if (entry.directory) continue;
+        const auto path = Join(route.root, entry.name);
+        if (!files.FileExists(path)) continue;
+        const auto file = files.Open(path);
+        if (!file) continue;
+        const auto header = file->Read(0, kXp3Signature.size());
+        if (header == kXp3Signature) return true;
+        const auto extension = files.Lower(Extension(entry.name));
+        if ((extension == "bin" || extension == "dat") && header.compare(0, seven_zip_signature.size(), seven_zip_signature) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool HasAutomaticProvider(const LaunchEnvironment &environment, const std::string &entry) {
+    return std::any_of(environment.capabilities.providers.begin(), environment.capabilities.providers.end(),
+                       [&](const auto &provider) {
+        // Use the same entry and minimum score as engine-level auto dispatch.
+        return provider != "kirikiri" && engine_probe_runtime_provider(provider.c_str(), entry.c_str()) > 0;
+    });
+}
+
 std::string StartupScript(const LaunchEnvironment &environment, const LaunchRequest &request,
                           const LaunchRoute &route, const std::string &relative) {
     std::string script = Slashes(std::string{Trim(request.startup_script)});
@@ -203,7 +269,9 @@ LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequ
     route.player = "runtime";
     route.engine_option = route.runtime == "kirikiri" || route.runtime == "artemis" ||
                           route.runtime == "renpy" || route.runtime == "tyranoscript" ? "auto" : route.runtime;
-    if (route.engine_option == "auto") {
+    if (route.runtime == "artemis" && !Includes(environment.capabilities.providers, route.runtime)) {
+        route.provider = ProviderStatus::Missing;
+    } else if (route.engine_option == "auto") {
         route.provider = ProviderStatus::Deferred;
     } else {
         route.provider = Includes(environment.capabilities.providers, route.engine_option)
@@ -213,6 +281,9 @@ LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequ
         route.reason = LaunchReason::PlayerUnavailable;
     } else if (route.provider == ProviderStatus::Missing) {
         route.reason = LaunchReason::ProviderMissing;
+    } else if (route.provider == ProviderStatus::Deferred &&
+               !HasKirikiriProject(files, route) && !HasAutomaticProvider(environment, route.entry)) {
+        route.reason = LaunchReason::UnsupportedGame;
     } else if (route.native_requested && Includes(environment.capabilities.native_sessions, route.runtime)) {
         route.host = LaunchHost::Native;
     } else {
@@ -267,6 +338,7 @@ const char *LaunchReasonName(LaunchReason reason) {
         case LaunchReason::EntryOutsideGame: return "entry_outside_game";
         case LaunchReason::EntryMissing: return "entry_missing";
         case LaunchReason::InvalidProject: return "invalid_project";
+        case LaunchReason::UnsupportedGame: return "unsupported_game";
     }
     return "";
 }

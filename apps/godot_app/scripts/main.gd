@@ -631,6 +631,7 @@ const UI_TEXT := {
         "message.launch_file_outside_game": "启动文件必须位于当前游戏目录内",
         "message.launch_file_missing": "启动文件不存在：%s",
         "message.launch_provider_missing": "当前构建未包含运行时：%s",
+        "message.launch_unsupported_game": "无法识别此游戏的引擎。请确认游戏文件完整，且 Aether 支持该游戏的引擎。",
         "message.cover_file_missing": "无法读取所选封面图片：%s",
         "message.photo_picker_unavailable": "相册暂时无法打开，请稍后重试。",
         "message.cover_save_failed": "封面保存失败，请检查游戏目录及其配置文件。",
@@ -1116,6 +1117,7 @@ const UI_TEXT := {
         "message.launch_file_outside_game": "啟動檔案必須位於目前遊戲目錄內",
         "message.launch_file_missing": "啟動檔案不存在：%s",
         "message.launch_provider_missing": "目前版本未包含執行階段：%s",
+        "message.launch_unsupported_game": "無法辨識此遊戲的引擎。請確認遊戲檔案完整，且 Aether 支援該遊戲的引擎。",
         "message.cover_file_missing": "無法讀取所選封面圖片：%s",
         "message.photo_picker_unavailable": "相簿暫時無法開啟，請稍後再試。",
         "message.cover_save_failed": "封面儲存失敗，請檢查遊戲目錄及其設定檔。",
@@ -1603,6 +1605,7 @@ You can find it any time under Settings → QQ Group.",
         "message.launch_file_outside_game": "The launch file must be inside this game folder",
         "message.launch_file_missing": "Launch file does not exist: %s",
         "message.launch_provider_missing": "This build does not include the %s runtime.",
+        "message.launch_unsupported_game": "Could not identify this game's engine. Check that the game files are complete and that Aether supports its engine.",
         "message.cover_file_missing": "Could not read the selected cover image: %s",
         "message.photo_picker_unavailable": "The photo picker is unavailable. Please try again.",
         "message.cover_save_failed": "Could not save the cover. Check the game folder and its configuration file.",
@@ -2055,6 +2058,7 @@ You can find it any time under Settings → QQ Group.",
         "message.launch_file_outside_game": "起動ファイルは現在のゲームフォルダー内にある必要があります",
         "message.launch_file_missing": "起動ファイルが存在しません：%s",
         "message.launch_provider_missing": "このビルドには %s ランタイムが含まれていません。",
+        "message.launch_unsupported_game": "このゲームのエンジンを識別できませんでした。ゲームのファイルが揃っていることと、Aether がそのエンジンに対応していることを確認してください。",
         "message.cover_file_missing": "選択したカバー画像を読み込めません：%s",
         "message.photo_picker_unavailable": "写真を開けません。もう一度お試しください。",
         "message.cover_save_failed": "カバーを保存できません。ゲームフォルダーと設定ファイルを確認してください。",
@@ -2507,6 +2511,7 @@ You can find it any time under Settings → QQ Group.",
         "message.launch_file_outside_game": "실행 파일은 현재 게임 폴더 안에 있어야 합니다",
         "message.launch_file_missing": "실행 파일이 존재하지 않습니다: %s",
         "message.launch_provider_missing": "이 빌드에는 %s 런타임이 포함되어 있지 않습니다.",
+        "message.launch_unsupported_game": "이 게임의 엔진을 식별할 수 없습니다. 게임 파일이 모두 있고 Aether가 해당 엔진을 지원하는지 확인하세요.",
         "message.cover_file_missing": "선택한 표지 이미지를 읽을 수 없습니다: %s",
         "message.photo_picker_unavailable": "사진 선택기를 열 수 없습니다. 다시 시도해 주세요.",
         "message.cover_save_failed": "표지를 저장할 수 없습니다. 게임 폴더와 설정 파일을 확인해 주세요.",
@@ -2989,6 +2994,7 @@ You can find it any time under Settings → QQ Group.",
         "message.launch_file_outside_game": "El archivo de inicio debe estar dentro de la carpeta de este juego",
         "message.launch_file_missing": "El archivo de inicio no existe: %s",
         "message.launch_provider_missing": "Esta compilación no incluye el runtime %s.",
+        "message.launch_unsupported_game": "No se pudo identificar el motor del juego. Comprueba que los archivos del juego estén completos y que Aether sea compatible con su motor.",
         "message.cover_file_missing": "No se ha podido leer la imagen de portada seleccionada: %s",
         "message.photo_picker_unavailable": "El selector de fotos no está disponible. Vuelve a intentarlo.",
         "message.cover_save_failed": "No se ha podido guardar la portada. Comprueba la carpeta del juego y su archivo de configuración.",
@@ -13975,6 +13981,8 @@ func _check_launch_route(route: Dictionary) -> bool:
             message = _t("message.launch_file_missing", [route.error_entry])
         "provider_missing":
             message = _t("message.launch_provider_missing", [kind])
+        "unsupported_game":
+            message = _t("message.launch_unsupported_game")
         "invalid_project":
             message = _t("renpy.invalid_project" if kind == RUNTIME_RENPY else "tyrano.invalid_project")
         _:

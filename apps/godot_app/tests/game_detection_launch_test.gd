@@ -7,6 +7,7 @@ class TestApp extends "res://scripts/main.gd":
     var fail_runtime_switch := false
     var play_clock_msec := 1000
     var launch_message := ""
+    var launch_alert := ""
 
     func _play_session_now_msec() -> int:
         return play_clock_msec
@@ -39,6 +40,7 @@ class TestApp extends "res://scripts/main.gd":
         pass
 
     func _show_system_alert(message: String, _title: String = "Aether") -> void:
+        launch_alert = message
         printerr(message)
 
     func _on_open_game(route: Dictionary = {}) -> void:
@@ -75,6 +77,21 @@ func _run() -> void:
     await process_frame
     _expect(app._game_detection_mode() == args[1], "Read the selected detection mode after process startup")
     _expect(app._uses_native_game_detection() == (args[1] == "native"), "Use the requested detector")
+
+    var unsupported := ProjectSettings.globalize_path("user://unsupported-" + args[1])
+    DirAccess.make_dir_recursive_absolute(unsupported)
+    var executable := FileAccess.open(unsupported.path_join("Game.exe"), FileAccess.WRITE)
+    _expect(executable != null, "Create an executable without an embedded XP3")
+    if executable != null:
+        executable.store_string("MZ ordinary Windows launcher")
+        executable.close()
+        _expect(app._add_game_path(unsupported), "Import the unrecognized game")
+        app.selected_game = _game_record(app, unsupported)
+        _expect(app.selected_game.get("launchFile") == "Game.exe", "Use the saved executable hint")
+        app._start_selected_game_after_iap()
+        _expect(app.launch_alert == app._t("message.launch_unsupported_game"), "Show the unsupported game alert for a saved library entry")
+        _expect(app.captured_path.is_empty() and not app.game_running, "Reject the game before invoking a runtime")
+        _expect_unplayed(app, unsupported, "Unsupported game")
 
     var game := args[3]
     _expect(app._add_game_path(game), "Import through the production library entry point")

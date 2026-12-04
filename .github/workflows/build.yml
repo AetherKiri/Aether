@@ -1370,12 +1370,26 @@ jobs:
             out/godot/macos/release/Aether.app \
             out/godot/macos/app-store
 
+      # upload-artifact drops permissions, hidden files and symlinks, which
+      # breaks the signature of a bare .app. Upload a ditto archive instead.
+      - name: Archive Release App
+        run: |
+          set -euo pipefail
+          mkdir -p out/godot/macos/release-archive
+          ditto -c -k --keepParent out/godot/macos/release/Aether.app \
+            out/godot/macos/release-archive/Aether-macos.zip
+          check_dir="$(mktemp -d)"
+          ditto -x -k out/godot/macos/release-archive/Aether-macos.zip "$check_dir"
+          codesign --verify --deep --strict "$check_dir/Aether.app"
+
       - name: Upload Release App
         if: success()
         uses: actions/upload-artifact@v7
         with:
           name: macos-release-app
-          path: out/godot/macos/release/
+          path: out/godot/macos/release-archive/Aether-macos.zip
+          # The archive is already compressed by ditto.
+          compression-level: 0
           retention-days: 7
 
       - name: Upload Mac App Store installer

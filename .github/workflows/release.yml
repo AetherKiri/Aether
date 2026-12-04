@@ -92,6 +92,12 @@ jobs:
       GH_TOKEN: ${{ github.token }}
 
     steps:
+      - name: Checkout release verifier
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
       - name: Download release artifacts
         uses: actions/download-artifact@v8
         with:
@@ -139,6 +145,13 @@ jobs:
           )
 
           rm -rf "$download_dir"
+
+      - name: Verify NeXAS in final GitHub downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/verify-nexas-release.py \
+            release-assets/*.apk release-assets/*.ipa release-assets/*.zip release-assets/*.tar.gz
 
       - name: Create or update GitHub Release
         shell: bash

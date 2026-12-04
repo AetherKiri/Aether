@@ -543,6 +543,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         environment[@"AETHER_UNITY_IL2CPP_DATA"] = self.scriptData;
         environment[@"AETHER_UNITY_IL2CPP_ERROR_FILE"] = self.scriptError;
         environment[@"AETHER_UNITY_IL2CPP_READY_FILE"] = self.scriptReady;
+        environment[@"AETHER_UNITY_IL2CPP_HELPER"] = @"1";
     }
     if (self.legacySource) {
         environment[@"FONTCONFIG_FILE"] = Child(app.resourcePath, @"fonts.conf");

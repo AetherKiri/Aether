@@ -1386,25 +1386,28 @@ jobs:
             out/godot/macos/release/Aether.app \
             out/godot/macos/app-store
 
-      - name: Archive and verify the macOS app
-        shell: bash
+      # upload-artifact drops permissions, hidden files and symlinks, which
+      # breaks the signature of a bare .app. Upload a ditto archive instead.
+      - name: Archive Release App
         run: |
           set -euo pipefail
-          archive=out/godot/macos/Aether-macOS.zip
-          ditto -c -k --norsrc --keepParent out/godot/macos/release/Aether.app "$archive"
-          verification_dir="$(mktemp -d)"
-          trap 'rm -rf "$verification_dir"' EXIT
-          ditto -x -k "$archive" "$verification_dir"
-          test -x "$verification_dir/Aether.app/Contents/MacOS/Aether"
-          codesign --verify --strict --deep "$verification_dir/Aether.app"
+          mkdir -p out/godot/macos/release-archive
+          ditto -c -k --keepParent out/godot/macos/release/Aether.app \
+            out/godot/macos/release-archive/Aether-macos.zip
+          check_dir="$(mktemp -d)"
+          trap 'rm -rf "$check_dir"' EXIT
+          ditto -x -k out/godot/macos/release-archive/Aether-macos.zip "$check_dir"
+          test -x "$check_dir/Aether.app/Contents/MacOS/Aether"
+          codesign --verify --deep --strict "$check_dir/Aether.app"
 
       - name: Upload Release App
         if: success()
         uses: actions/upload-artifact@v7
         with:
           name: macos-release-app
-          path: out/godot/macos/Aether-macOS.zip
+          path: out/godot/macos/release-archive/Aether-macos.zip
           if-no-files-found: error
+          # The archive is already compressed by ditto.
           compression-level: 0
           retention-days: 7
 

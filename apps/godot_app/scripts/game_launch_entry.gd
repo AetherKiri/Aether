@@ -7,6 +7,7 @@ const SUPPORTED_EXTENSIONS := ["exe", "xp3", "hcb"]
 const DIRECTORY_RUNTIME_KINDS := [
     "advhd",
     "renpy",
+    "unity",
     "artemis",
     "exhibit",
     "bgi",

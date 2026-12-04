@@ -25,6 +25,8 @@ class Host extends Node:
         return tyrano
     func _is_renpy_active() -> bool:
         return false
+    func _is_unity_active() -> bool:
+        return false
     func launch() -> void:
         launches += 1
         game_running = true

@@ -17,7 +17,7 @@ bool Includes(const std::vector<std::string> &items, const std::string &value) {
 
 bool DirectoryRuntime(std::string_view runtime) {
     constexpr std::string_view directory_runtimes[] = {
-        "advhd", "renpy", "artemis", "exhibit", "bgi", "escude", "entisgls",
+        "advhd", "unity", "renpy", "artemis", "exhibit", "bgi", "escude", "entisgls",
         "catsystem2", "mages", "n2system", "minori", "cmvs", "onscripter",
         "yuris", "siglus", "softpal", "tyranoscript", "wa2", "xsystem4",
         "xsystem35", "system3", "systemc", "systemnnn", "kaguya", "majiro",
@@ -112,7 +112,9 @@ LaunchRoute DedicatedRoute(const LaunchEnvironment &environment, LaunchRoute rou
         route.root = Parent(route.entry);
     } else {
         route.root = globalize(route.root);
-        if (environment.special_entry) {
+        if (route.runtime == "unity") {
+            route.entry = detection::UnityDirectory(environment.files, route.root, path);
+        } else if (environment.special_entry) {
             route.entry = environment.special_entry(route.root, route.runtime);
         } else if (route.runtime == "renpy") {
             route.entry = detection::RenpyDirectory(environment.files, route.root);
@@ -161,9 +163,13 @@ LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequ
     }
     route.root = Root(files, path);
     route.detected_runtime = request.source == LaunchSource::Flash ? "flash" : Inspect(environment, route.root).engine;
+    if (request.source == LaunchSource::Library && path != route.root && files.Lower(Extension(path)) == "exe" &&
+        !detection::UnityDirectory(files, route.root, path).empty()) {
+        route.detected_runtime = "unity";
+    }
     route.runtime = route.detected_runtime;
     if (request.source == LaunchSource::Flash ||
-        (request.source == LaunchSource::Library && (route.runtime == "renpy" || route.runtime == "tyranoscript"))) {
+        (request.source == LaunchSource::Library && (route.runtime == "unity" || route.runtime == "renpy" || route.runtime == "tyranoscript"))) {
         return DedicatedRoute(environment, std::move(route), path);
     }
 

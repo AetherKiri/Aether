@@ -182,7 +182,13 @@ if(APPLE)
         PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
     target_link_libraries(aether_kiri_godot PRIVATE "-framework WebKit" "-framework CoreGraphics")
     endif()
-    target_sources(aether_kiri_godot PRIVATE src/native_controls_overlay.mm)
+    find_package(lz4 CONFIG REQUIRED)
+    find_package(LibLZMA REQUIRED)
+    target_sources(aether_kiri_godot PRIVATE src/native_controls_overlay.mm src/unity_player.mm
+        ../unity_runtime/packed_data.cpp ../unity_runtime/legacy_settings.cpp)
+    target_link_libraries(aether_kiri_godot PRIVATE lz4::lz4 LibLZMA::LibLZMA)
+    set_source_files_properties(src/unity_player.mm
+        PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
     set_source_files_properties(src/native_controls_overlay.mm
         PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
     target_sources(aether_kiri_godot PRIVATE src/apple_external_texture.mm)

@@ -61,3 +61,16 @@ export GIT_SSH_COMMAND="ssh -i $key_dir/exhibit -o IdentitiesOnly=yes -o StrictH
 git submodule update --init --recursive --depth 1 packages/AetherExHIBIT
 test -f packages/AetherExHIBIT/integrations/aether/CMakeLists.txt
 test "$(git -C packages/AetherExHIBIT rev-parse HEAD)" = "$(git rev-parse HEAD:packages/AetherExHIBIT)"
+
+if [[ "${AETHER_INIT_UNITY:-1}" == 1 ]]; then
+    unity_key="$key_dir/internal"
+    if [[ -n "${AETHER_UNITY_DEPLOY_KEY:-}" ]]; then
+        write_deploy_key unity "$AETHER_UNITY_DEPLOY_KEY"
+        unity_key="$key_dir/unity"
+    fi
+    GIT_SSH_COMMAND="ssh -i $unity_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+        git submodule update --init --recursive --depth 1 packages/AetherUnity || {
+        echo "CI needs read access to AetherUnity. Configure AETHER_UNITY_DEPLOY_KEY if the shared key lacks access." >&2
+        exit 1
+    }
+fi

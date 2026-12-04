@@ -2,6 +2,7 @@
 """Fetch pinned upstream inputs and prepare the native runtime used by Aether builds."""
 import argparse
 import hashlib
+import http.client
 import importlib.util
 import json
 import os
@@ -10,11 +11,14 @@ import platform
 import shutil
 import subprocess
 import tarfile
+import tempfile
+import urllib.error
 import urllib.request
 import zipfile
 
 REPO = Path(__file__).resolve().parents[1]
 VERSION = "8.5.3"
+RELEASE_TAG = "8.5.3.26051504"
 INPUTS = {
     "sdk.zip": ("https://www.renpy.org/dl/8.5.3/renpy-8.5.3-sdk.zip", "ff57648f9c04f27e381c48af6d8e3ee3cdec296bed4d3831f47f09b0a71b505e"),
     "sdkarm.tar.bz2": ("https://www.renpy.org/dl/8.5.3/renpy-8.5.3-sdkarm.tar.bz2", "0579782517f203ba3535dcc2dab54e34bfc318f2f2a7510a5130b6f809f901f6"),
@@ -36,13 +40,24 @@ def fetch(cache, name, url=None, checksum=None):
     target = cache / name
     if target.exists() and digest(target) == checksum:
         return target
-    temporary = target.with_suffix(target.suffix + ".part")
-    with urllib.request.urlopen(url, timeout=60) as source, temporary.open("wb") as output:
-        shutil.copyfileobj(source, output)
-    if digest(temporary) != checksum:
-        temporary.unlink()
-        raise RuntimeError("Upstream checksum mismatch: " + name)
-    temporary.replace(target)
+    sources = [url]
+    if url.startswith(f"https://www.renpy.org/dl/{VERSION}/"):
+        filename = url.rsplit("/", 1)[1]
+        sources.append(f"https://github.com/renpy/renpy/releases/download/{RELEASE_TAG}/{filename}")
+    with tempfile.TemporaryDirectory(dir=cache) as directory:
+        temporary = Path(directory) / "download"
+        for source_url in sources:
+            try:
+                with urllib.request.urlopen(source_url, timeout=60) as source, temporary.open("wb") as output:
+                    shutil.copyfileobj(source, output)
+            except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead):
+                if source_url == sources[-1]:
+                    raise
+                continue
+            if digest(temporary) != checksum:
+                raise RuntimeError("Upstream checksum mismatch: " + name)
+            temporary.replace(target)
+            break
     return target
 
 

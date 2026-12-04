@@ -20695,6 +20695,10 @@ func _handle_secondary_touch_press(pointer_id: int, mapped: Vector2) -> bool:
         _flush_pending_touch_press(true)
         return false
 
+    # A primary NeXAS press already sent to the runtime cannot be
+    # reclassified without performing both actions.
+    if active_runtime_kind == RUNTIME_NEXAS and not active_touch_points.is_empty():
+        return false
     if active_touch_points.size() == 1 and last_forwarded_touch_down_msec > 0:
         if now - last_forwarded_touch_down_msec <= TOUCH_SECONDARY_TAP_WINDOW_MS:
             _trace_touch_route(
@@ -20731,7 +20735,12 @@ func _flush_pending_touch_press(force: bool = false) -> bool:
         # A stationary hold can still become either a tap or a two-finger
         # gesture. Sending DOWN on a timer would advance BGI before release.
         return false
-    if not force and now - pending_touch_down_msec < TOUCH_SINGLE_TAP_DELAY_MS:
+    # NeXAS commits a page on DOWN. Keep a stationary press pending
+    # through the two-finger window. Releasing a short tap still clicks now.
+    var hold_delay := TOUCH_SINGLE_TAP_DELAY_MS
+    if active_runtime_kind == RUNTIME_NEXAS:
+        hold_delay = TOUCH_SECONDARY_TAP_WINDOW_MS + 1
+    if not force and now - pending_touch_down_msec < hold_delay:
         return false
 
     var pointer_id := pending_touch_index

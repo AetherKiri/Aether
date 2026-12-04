@@ -41,8 +41,9 @@ func open_entry(entry: Dictionary, route: Dictionary) -> String:
     if relative.is_empty():
         return host._t("unity.data_missing")
     var data := ProjectSettings.globalize_path(root.path_join(relative).simplify_path())
-    if UnityGame.backend(data) != "Mono":
-        return host._t("unity.backend")
+    var backend := UnityGame.backend(data)
+    if backend.is_empty():
+        return host._t("unity.data_missing")
     var revision := UnityGame.version(data)
     if OS.get_name() == "Linux":
         native = preload("res://scripts/unity_linux_player.gd").new()
@@ -52,12 +53,19 @@ func open_entry(entry: Dictionary, route: Dictionary) -> String:
         native = ClassDB.instantiate("AetherUnityPlayer")
     else:
         return host._t("unity.unavailable")
-    var versions: PackedStringArray = native.get_versions()
+    var versions: PackedStringArray
+    if backend == "IL2CPP":
+        if native.has_method("get_il2cpp_versions"):
+            versions = native.get_il2cpp_versions()
+        if versions.is_empty():
+            return host._t("unity.il2cpp_pack", [revision])
+    else:
+        versions = native.get_versions()
     if versions.is_empty():
         return host._t("unity.unavailable")
     if not versions.has(revision):
         return host._t("unity.version", [revision if not revision.is_empty() else "?", ", ".join(versions)])
-    if not native.can_load_mono(revision):
+    if backend == "Mono" and not native.can_load_mono(revision):
         return host._t("unity.interpreter", [revision])
     var cache: Dictionary = host._prepare_game_cache(entry, "unity")
     if cache.error != OK:

@@ -192,6 +192,10 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
 @property(nonatomic,copy) NSString *legacyFramework;
 #else
 @property(nonatomic,strong) NSTask *player;
+@property(nonatomic,copy) NSString *scriptData;
+@property(nonatomic,copy) NSString *scriptPlayer;
+@property(nonatomic,copy) NSString *scriptError;
+@property(nonatomic,copy) NSString *scriptReady;
 #endif
 - (void)start:(NSString *)source version:(NSString *)version cache:(NSString *)cache saves:(NSString *)saves;
 - (void)play:(NSString *)directory;
@@ -311,6 +315,25 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
 - (void)start:(NSString *)source version:(NSString *)version cache:(NSString *)cache saves:(NSString *)saves {
     self.saves = saves;
     self.state = @"preparing";
+#if !TARGET_OS_IPHONE
+    if (Exists(Child(source, @"il2cpp_data/Metadata/global-metadata.dat"))) {
+        auto packs = [NSDictionary dictionaryWithContentsOfFile:Child(Resources(), @"il2cpp-players.plist")];
+        NSString *player = packs[version][@"player"];
+        if (!player.length) { [self fail:@"This build has no matching native IL2CPP player."]; return; }
+        NSError *error = nil;
+        if (![Files() createDirectoryAtPath:cache withIntermediateDirectories:YES attributes:nil error:&error] ||
+            ![Files() createDirectoryAtPath:saves withIntermediateDirectories:YES attributes:nil error:&error]) {
+            [self fail:error.localizedDescription]; return;
+        }
+        self.scriptData = source;
+        self.scriptPlayer = Child(Helpers(), player);
+        NSString *session = Child(cache, NSUUID.UUID.UUIDString);
+        self.scriptError = [session stringByAppendingString:@".error"];
+        self.scriptReady = [session stringByAppendingString:@".ready"];
+        [self play:cache];
+        return;
+    }
+#endif
     NSDictionary *catalog = [NSDictionary dictionaryWithContentsOfFile:Child(Resources(), @"legacy-players.plist")];
     NSDictionary *legacy = catalog[version];
     self.legacySource = legacy ? source : nil;
@@ -498,7 +521,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         [returnButton.widthAnchor constraintGreaterThanOrEqualToConstant:78],
         [returnButton.heightAnchor constraintGreaterThanOrEqualToConstant:44]]];
 #else
-    NSBundle *app = [NSBundle bundleWithPath:Child(directory, @"Player.app")];
+    NSBundle *app = [NSBundle bundleWithPath:self.scriptPlayer ?: Child(directory, @"Player.app")];
     if (!app.executableURL) { [self fail:@"The prepared Unity player has no executable."]; return; }
     if (self.legacySource) {
         NSString *problem = MountPortableSaves(app.bundlePath, self.saves, self.legacySource);
@@ -514,6 +537,13 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     // Core Foundation. Scope those lookups to this game's child process.
     environment[@"CFFIXED_USER_HOME"] = self.saves;
     environment[@"EMU_GAME_DATA"] = Child(app.resourcePath, @"Data");
+    if (self.scriptData) {
+        task.arguments = @[@"-dataFolder", self.scriptData, @"-force-metal", @"-logFile", Child(directory, @"Player.log")];
+        task.currentDirectoryURL = [NSURL fileURLWithPath:self.saves isDirectory:YES];
+        environment[@"AETHER_UNITY_IL2CPP_DATA"] = self.scriptData;
+        environment[@"AETHER_UNITY_IL2CPP_ERROR_FILE"] = self.scriptError;
+        environment[@"AETHER_UNITY_IL2CPP_READY_FILE"] = self.scriptReady;
+    }
     if (self.legacySource) {
         environment[@"FONTCONFIG_FILE"] = Child(app.resourcePath, @"fonts.conf");
         environment[@"XDG_CACHE_HOME"] = Child(directory, @"Library/Caches");
@@ -529,7 +559,10 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     task.terminationHandler = ^(NSTask *finished) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self.cancelled) return;
-            if (finished.terminationStatus == 0) self.state = @"closed";
+            NSString *scriptFailure = self.scriptError ?
+                [NSString stringWithContentsOfFile:self.scriptError encoding:NSUTF8StringEncoding error:nil] : nil;
+            if (scriptFailure.length) [self fail:scriptFailure];
+            else if (finished.terminationStatus == 0 && (!self.scriptData || Exists(self.scriptReady))) self.state = @"closed";
             else [self fail:[NSString stringWithFormat:@"Unity player exited (%d). See %@", finished.terminationStatus, Child(directory, @"Player.log")]];
             self.player = nil;
         });
@@ -538,6 +571,9 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     if (![task launchAndReturnError:&error]) { [self fail:error.localizedDescription]; return; }
     self.player = task;
     [[NSRunningApplication runningApplicationWithProcessIdentifier:task.processIdentifier] activateWithOptions:0];
+#endif
+#if !TARGET_OS_IPHONE
+    if (self.scriptData) return;
 #endif
     self.state = @"running";
 }
@@ -555,6 +591,8 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
 #else
     if (self.player.running) [self.player terminate];
     self.player = nil;
+    if (self.scriptError) [Files() removeItemAtPath:self.scriptError error:nil];
+    if (self.scriptReady) [Files() removeItemAtPath:self.scriptReady error:nil];
 #endif
     self.state = @"closed";
 }
@@ -569,6 +607,7 @@ protected:
         ClassDB::bind_method(D_METHOD("open", "source", "version", "cache", "saves"), &AetherUnityPlayer::open);
         ClassDB::bind_method(D_METHOD("can_load_mono", "version"), &AetherUnityPlayer::can_load_mono);
         ClassDB::bind_method(D_METHOD("get_versions"), &AetherUnityPlayer::get_versions);
+        ClassDB::bind_method(D_METHOD("get_il2cpp_versions"), &AetherUnityPlayer::get_il2cpp_versions);
         ClassDB::bind_method(D_METHOD("get_state"), &AetherUnityPlayer::get_state);
         ClassDB::bind_method(D_METHOD("get_error"), &AetherUnityPlayer::get_error);
         ClassDB::bind_method(D_METHOD("close"), &AetherUnityPlayer::close);
@@ -580,6 +619,17 @@ public:
         for (NSString *version in [catalog.allKeys sortedArrayUsingSelector:@selector(compare:)])
             result.push_back(String::utf8(version.UTF8String));
         if (Exists(Child(Resources(), @"pack-id"))) result.push_back("2022.3.62f3");
+        return result;
+    }
+    PackedStringArray get_il2cpp_versions() const {
+        PackedStringArray result;
+#if !TARGET_OS_IPHONE
+        auto catalog = [NSDictionary dictionaryWithContentsOfFile:Child(Resources(), @"il2cpp-players.plist")];
+        for (NSString *version in [catalog.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+            NSString *app = Child(Helpers(), catalog[version][@"player"]);
+            if (Exists(Child(app, @"Contents/Frameworks/GameAssembly.dylib"))) result.push_back(String::utf8(version.UTF8String));
+        }
+#endif
         return result;
     }
     bool can_load_mono(const String &version) const {
@@ -598,7 +648,12 @@ public:
         session = [AetherUnitySession new];
         [session start:@(source.utf8().get_data()) version:@(version.utf8().get_data()) cache:@(cache.utf8().get_data()) saves:@(saves.utf8().get_data())];
     }
-    String get_state() const { return String::utf8(session.state.UTF8String ?: "closed"); }
+    String get_state() const {
+#if !TARGET_OS_IPHONE
+        if ([session.state isEqual:@"preparing"] && session.scriptReady && Exists(session.scriptReady)) return "running";
+#endif
+        return String::utf8(session.state.UTF8String ?: "closed");
+    }
     String get_error() const { return String::utf8(session.failure.UTF8String ?: ""); }
     void close() { [session close]; session = nil; }
     ~AetherUnityPlayer() override { close(); }

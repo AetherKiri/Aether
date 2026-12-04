@@ -67,6 +67,10 @@ extern "C" engine_result_t engine_read_frame_rgba(engine_handle_t h, void* out, 
     // 'pip' is the production host's own property, not a private Apple API.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3*NSEC_PER_SEC),dispatch_get_main_queue(),^{
         AVPictureInPictureController *pip = [(__bridge id)self->_host valueForKey:@"pip"];
+        if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+            NSTimer *timer = [(__bridge id)self->_host valueForKey:@"captureTimer"];
+            NSAssert(!timer.isValid, @"Foreground gameplay must not schedule preview captures");
+        }
         [pip startPictureInPicture];
     });
     [self report];
@@ -77,6 +81,7 @@ extern "C" engine_result_t engine_read_frame_rgba(engine_handle_t h, void* out, 
         @"ticks":@(fixture.ticks), @"background_ticks":@(fixture.background_ticks),
         @"story_ms":@(fixture.elapsed_ms), @"paused":@(fixture.paused),
         @"background_mode":@(fixture.background), @"pauses":@(fixture.pauses), @"resumes":@(fixture.resumes),
+        @"capture_timer":@([[(__bridge id)_host valueForKey:@"captureTimer"] isValid]),
         @"pip_active":@(aether_mobile_window_in_pip(_host)),
         @"owns_lifecycle":@(aether_mobile_window_handles_lifecycle(_host)),
         @"app_state":@(UIApplication.sharedApplication.applicationState)};

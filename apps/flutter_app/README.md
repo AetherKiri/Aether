@@ -13,6 +13,9 @@ also serves as the fallback for earlier iOS versions and the other platforms.
 
 ### iOS interface preview
 
+The Flutter preview requires iOS 15.0 or later, the minimum deployment target
+supported by the Xcode toolchain used in CI.
+
 On a Mac with Xcode 26 or newer, Flutter 3.41.6 and CocoaPods:
 
 ```sh

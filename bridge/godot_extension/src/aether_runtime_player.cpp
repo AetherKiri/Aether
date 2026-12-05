@@ -137,6 +137,7 @@ void RegisterAetherInternalRuntimeGpuBridge(const TVPGodotGpuBridgeCallbacks *,
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/texture2d.hpp>
 #include <godot_cpp/classes/texture2drd.hpp>
+#include <godot_cpp/classes/theme.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/viewport.hpp>
 #include <godot_cpp/core/binder_common.hpp>
@@ -13450,6 +13451,14 @@ private:
         finish_runtime_text_input(false);
         runtime_text_input_dialog_ = memnew(ConfirmationDialog);
         runtime_text_input_edit_ = memnew(LineEdit);
+        const Ref<Font> font = ResourceLoader::get_singleton()->load(
+            "res://assets/fonts/aetherkiri-runtime-cjk.otf");
+        if (font.is_valid()) {
+            Ref<Theme> theme;
+            theme.instantiate();
+            theme->set_default_font(font);
+            runtime_text_input_dialog_->set_theme(theme);
+        }
         runtime_text_input_dialog_->set_title(fields[0]);
         runtime_text_input_dialog_->set_text(fields[1]);
         runtime_text_input_dialog_->set_size(Vector2i(460, 190));

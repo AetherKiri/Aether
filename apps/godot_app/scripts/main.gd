@@ -15629,8 +15629,6 @@ func _ensure_player_initialized(launch_root: String = "", route: Dictionary = {}
             _show_message(message)
             return false
         wa2_flags = String(flags.path)
-    elif current_player_runtime_kind == RUNTIME_KAGUYA:
-        user_dir = user_dir.path_join("kaguya").path_join(launch_root.sha256_text())
     elif current_player_runtime_kind == RUNTIME_MAJIRO:
         user_dir = user_dir.path_join("majiro").path_join(launch_root.sha256_text())
     elif current_player_runtime_kind == RUNTIME_SYSTEMC:

@@ -6,6 +6,7 @@
 #include "emberfall/sdl_system_menu.hpp"
 #include "emberfall/sdl_story_pages.hpp"
 #include "emberfall/system_progress.hpp"
+#include "sadistic_blood_patch.h"
 #include "save_bank.h"
 #include <SDL.h>
 #include <nlohmann/json.hpp>
@@ -35,7 +36,9 @@ enum class Menu { None, System, Save, Load, Settings = 5, Backlog, Extras, Notic
 
 class Runtime {
 public:
-    explicit Runtime(const engine_runtime_host_v1_t &host) : host_(host) {}
+    Runtime(const engine_runtime_host_v1_t &host, const engine_create_desc_t *desc) : host_(host) {
+        if (desc && desc->cache_path_utf8) cache_ = fs::u8path(desc->cache_path_utf8);
+    }
     ~Runtime() {
         if (progress_loaded_) {
             try { SaveProgress(); }
@@ -53,16 +56,25 @@ public:
         if (!fs::is_directory(root_)) root_ = root_.parent_path();
         const auto scripts = nnn::resource::find_directory(root_, "spt");
         if (nnn::resource::find_file(scripts, "sys.spt").empty()) throw std::runtime_error("Missing spt/sys.spt");
+        const auto game_root = root_;
+        patch_ = SadisticBloodPatch::Prepare(game_root, cache_);
+        if (patch_) {
+            root_ = patch_->root();
+            if (host_.log) host_.log(host_.user_data, ENGINE_RUNTIME_LOG_INFO, "systemnnn",
+                                      "Loaded SaDistic BlooD Chinese patch (0110)");
+        }
 #ifdef __ANDROID__
         if (android_player && (!entry || !*entry)) {
             static std::atomic<uint64_t> next{0};
             ticket_ = std::to_string(++next);
-            const auto request = nlohmann::json{{"path", root_.string()}, {"ticket", ticket_}}.dump();
-            host_.platform_request(host_.user_data, "systemnnn_player", request.c_str());
+            nlohmann::json request{{"path", game_root.u8string()}, {"ticket", ticket_}};
+            if (patch_) request["assets_path"] = root_.u8string();
+            const auto argument = request.dump();
+            host_.platform_request(host_.user_data, "systemnnn_player", argument.c_str());
             return;
         }
 #endif
-        saves_ = std::make_unique<SaveBank>(root_);
+        saves_ = std::make_unique<SaveBank>(game_root, root_);
         presentation_ = std::make_unique<Presentation>(root_, font);
         game_notice_ = std::make_unique<emberfall::sdl::GameNotice>(root_);
         options_.queue_audio_events = false;
@@ -70,7 +82,7 @@ public:
         options_.filename_encoder = GameText::Filename;
         if (entry && *entry) {
             fs::path selected = fs::u8path(entry);
-            if (selected.is_relative()) selected = selected.has_parent_path() ? root_ / selected : scripts / selected;
+            if (selected.is_relative()) selected = selected.has_parent_path() ? game_root / selected : scripts / selected;
             selected = fs::canonical(selected);
             if (selected.parent_path() != scripts || nnn::game_config::ascii_lower(selected.extension().string()) != ".spt")
                 throw std::invalid_argument("SystemNNN startup script must be in the game's spt directory");
@@ -945,6 +957,8 @@ private:
     }
 
     engine_runtime_host_v1_t host_;
+    fs::path cache_;
+    std::unique_ptr<SadisticBloodPatch> patch_;
     fs::path root_;
     std::string ticket_;
     std::unique_ptr<SaveBank> saves_;
@@ -1008,10 +1022,14 @@ engine_runtime_provider_v1_t Provider() {
             return nnn::resource::find_file(nnn::resource::find_directory(root, "spt"), "sys.spt").empty() ? 0 : 95;
         } catch (...) { return 0; }
     };
-    v.create = [](void *, const engine_runtime_host_v1_t *host, const engine_create_desc_t *, void **out) {
+    v.create = [](void *, const engine_runtime_host_v1_t *host, const engine_create_desc_t *desc, void **out) {
         if (!host || !out) return ENGINE_RESULT_INVALID_ARGUMENT;
-        *out = new(std::nothrow) Runtime(*host);
-        return *out ? ENGINE_RESULT_OK : ENGINE_RESULT_INTERNAL_ERROR;
+        try {
+            *out = new Runtime(*host, desc);
+            return ENGINE_RESULT_OK;
+        } catch (...) {
+            return ENGINE_RESULT_INTERNAL_ERROR;
+        }
     };
     v.destroy = [](void *p) { delete static_cast<Runtime *>(p); };
     v.open_game = [](void *p, const char *root, const char *entry) {

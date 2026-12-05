@@ -94,6 +94,18 @@ func _initialize() -> void:
     var user := root.path_join("user")
     var resolved := Locations.resolve(root.path_join("game"), "catsystem2", {}, user)
     check(resolved.main.path == game, "Game-local saves use the current game directory")
+    var clannad := root.path_join("clannad")
+    var chinese_bank := clannad.path_join("savedata_zh")
+    var default_bank := clannad.path_join("savedata")
+    put(chinese_bank.path_join("0000.sav"), bytes)
+    put(default_bank.path_join("krkr.console.log"), bytes)
+    for for_write in [false, true]:
+        check(Locations.resolve(clannad, "siglus", {}, user, for_write).main.path == chinese_bank, "Siglus uses the installed Chinese save bank")
+    put(default_bank.path_join("0009.sav"), bytes)
+    check(Locations.resolve(clannad, "siglus", {}, user, true).main.path == default_bank, "Siglus keeps existing Aether slots in the selected bank")
+    var kanon := root.path_join("kanon")
+    var kanon_route := Locations.launch_location(kanon, "siglus", {"runtime": "avg32", "root": kanon})
+    check(Locations.resolve(kanon_route.root, kanon_route.engine, {}, user).main.path == kanon.path_join("savedata/avg32"), "An older Kanon entry exports from the AVG32 bank")
     put(root.path_join("alice/Game.ain"), bytes)
     resolved = Locations.resolve(root.path_join("alice"), "xsystem4", {}, user)
     var alice_bank: String = resolved.main.path

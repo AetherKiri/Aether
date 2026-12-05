@@ -12083,7 +12083,6 @@ func _open_unity_game(entry: Dictionary, route: Dictionary) -> void:
         _show_message(error)
         return
     _set_game_runtime_orientation(true)
-    shell_root.visible = false
 
 func _is_renpy_active() -> bool:
     return is_instance_valid(renpy_view) and renpy_view.visible

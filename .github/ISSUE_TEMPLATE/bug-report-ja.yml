@@ -1,0 +1,65 @@
+name: 不具合報告
+description: アプリの不具合やゲームの互換性に関する問題を報告します。
+title: "[不具合] "
+type: Bug
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 問題の詳細
+      description: 実際に何が起きたかを説明してください。
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: アプリのバージョン
+      description: バージョン番号を省略せずに入力してください。確認できない場合は「不明」と記入してください。
+    validations:
+      required: true
+  - type: checkboxes
+    id: platform
+    attributes:
+      label: 動作環境
+      description: 問題が発生するプラットフォームをすべて選択してください。
+      options:
+        - label: Android
+        - label: iOS/iPadOS
+        - label: macOS
+        - label: Linux
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: OS と端末
+      description: OS のバージョンと端末の機種名を記入してください。
+    validations:
+      required: true
+  - type: textarea
+    id: game
+    attributes:
+      label: ゲーム情報
+      description: ゲームに関する問題の場合のみ記入してください。ゲーム名、バージョン、適用したパッチや翻訳、分かる場合は使用エンジンを記載してください。
+    validations:
+      required: false
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 再現手順
+      description: 行った操作を順番に説明してください。ときどき発生する場合は、発生時の状況を記載してください。
+    validations:
+      required: false
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期待した動作
+      description: 本来はどのように動作すると思いましたか？
+    validations:
+      required: false
+  - type: textarea
+    id: evidence
+    attributes:
+      label: ログと添付資料
+    validations:
+      required: false

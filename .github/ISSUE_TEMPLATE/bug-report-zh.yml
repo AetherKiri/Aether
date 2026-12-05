@@ -1,0 +1,65 @@
+name: Bug 反馈
+description: 报告应用 Bug 或游戏兼容问题。
+title: "[Bug] "
+type: Bug
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 问题描述
+      description: 请描述实际发生了什么。
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: 应用版本
+      description: 请填写完整版本号。找不到时请填写「不清楚」。
+    validations:
+      required: true
+  - type: checkboxes
+    id: platform
+    attributes:
+      label: 运行平台
+      description: 请选择出现问题的平台，可多选。
+      options:
+        - label: Android
+        - label: iOS/iPadOS
+        - label: macOS
+        - label: Linux
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 系统与设备
+      description: 请填写系统版本和设备型号。
+    validations:
+      required: true
+  - type: textarea
+    id: game
+    attributes:
+      label: 游戏信息
+      description: 仅游戏问题填写。请提供游戏名、版本、补丁或汉化情况，以及引擎（如果知道）。
+    validations:
+      required: false
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 复现步骤
+      description: 请说明操作经过。偶发问题可以描述触发时的情况。
+    validations:
+      required: false
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期行为
+      description: 你原本希望发生什么？
+    validations:
+      required: false
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 日志与附件
+    validations:
+      required: false

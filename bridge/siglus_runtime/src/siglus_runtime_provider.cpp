@@ -2,6 +2,10 @@
 
 #include "engine_runtime_provider.h"
 #include "siglus_audio_output.h"
+#include "siglus_media.h"
+#ifdef AETHERKIRI_SIGLUS_PACKED_IMAGES
+#include "siglus_localized_images.h"
+#endif
 #include "siglus_ffi.h"
 #include "siglus_shared_frame.h"
 #include "siglus_emote_backend.h"
@@ -95,6 +99,9 @@ namespace aetherkiri::siglus {
             bool paused = false;
             bool terminated = false;
             SharedFrame shared_frame;
+#ifdef AETHERKIRI_SIGLUS_PACKED_IMAGES
+            LocalizedImages localized_images;
+#endif
             bool shared_current = false;
             int32_t ime_start = -1;
             int32_t ime_length = 0;
@@ -330,6 +337,10 @@ namespace aetherkiri::siglus {
             instance->shared_current = false;
             instance->ime_start = -1;
             instance->ime_length = 0;
+            InstallMedia(instance->ak, instance->host);
+#ifdef AETHERKIRI_SIGLUS_PACKED_IMAGES
+            instance->localized_images.Open(instance->ak, std::filesystem::u8path(game_root_path_utf8));
+#endif
             siglus_ak_set_platform_request_callback(instance->ak, PlatformRequest, instance);
             audio::SetPaused(false);
             instance->error.clear();

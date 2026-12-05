@@ -41,6 +41,7 @@ endif()
 add_library(aether_siglus_runtime STATIC
     src/siglus_runtime_provider.cpp
     src/siglus_audio_output.cpp
+    src/siglus_media.cpp
     src/siglus_jpeg_decoder.cpp
     src/visualarts_runtime_provider.cpp
 )
@@ -86,4 +87,10 @@ target_link_libraries(aether_siglus_runtime PRIVATE
 
 if(AETHERKIRI_INTERNAL_ENABLED AND COMMAND aetherinternal_extend_siglus)
     aetherinternal_extend_siglus(aether_siglus_runtime)
+endif()
+
+if(AETHERKIRI_INTERNAL_ENABLED AND TARGET aetherinternal_virtual_box)
+    target_sources(aether_siglus_runtime PRIVATE src/siglus_localized_images.cpp)
+    target_link_libraries(aether_siglus_runtime PRIVATE aetherinternal_virtual_box)
+    target_compile_definitions(aether_siglus_runtime PRIVATE AETHERKIRI_SIGLUS_PACKED_IMAGES=1)
 endif()

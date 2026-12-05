@@ -1,4 +1,5 @@
 #include "aether/game_detection.h"
+#include "aether/native_host/launch_router.h"
 #include "engine_runtime_provider.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -61,8 +62,10 @@ TEST_CASE("Native detection matches the legacy provider routing matrix") {
         });
         CHECK(result.engine == test["engine"]);
         CHECK(result.provider_score == test["score"]);
-        CHECK(result.launch_file == "recorded.xp3");
-        if (test.contains("direct")) {
+        const bool visualarts = result.engine == "avg32" || result.engine == "reallive" ||
+                                result.engine == "uk2";
+        CHECK(result.launch_file == (visualarts ? "" : "recorded.xp3"));
+        if (test.contains("direct") && test["direct"] != "siglus") {
             CHECK(calls == 0);
         }
     }
@@ -96,4 +99,49 @@ TEST_CASE("Standalone detection can inspect a path and reuse registered Provider
     CHECK(result.engine == "onscripter");
     CHECK(result.provider_score == 0);
     CHECK(result.root == directory.root.u8string());
+}
+
+TEST_CASE("Launch routing requires evidence before falling back to KiriKiri") {
+    using namespace aether::native_host;
+    TestDirectory directory;
+    const auto root = directory.root.u8string();
+    const auto executable = directory.root / "Game.exe";
+    const auto &files = detection::DiskFiles();
+    LaunchCapabilities capabilities{{}, {}, {}, true};
+    const LaunchEnvironment environment{files, capabilities, [&](const std::string &path) {
+        return detection::Inspect(files, path);
+    }, {}, {}};
+    LaunchRequest request{LaunchSource::Library, root, "Game.exe"};
+    std::ofstream(executable, std::ios::binary) << "MZ ordinary Windows launcher";
+
+    for (const auto source : {LaunchSource::Library, LaunchSource::Direct, LaunchSource::Probe}) {
+        request.source = source;
+        request.path = source == LaunchSource::Library ? root : executable.u8string();
+        const auto route = ResolveLaunch(environment, request);
+        CHECK(route.host == LaunchHost::None);
+        CHECK(route.reason == LaunchReason::UnsupportedGame);
+    }
+
+    SECTION("XP3 bound to the selected executable") {
+        std::ofstream(executable, std::ios::binary) << "MZ" << std::string(14, '\0') << "XP3\r\n \n\x1a\x8b\x67\x01";
+    }
+    SECTION("Loose project under data") {
+        REQUIRE(fs::create_directory(directory.root / "data"));
+        std::ofstream(directory.root / "data" / "startup.tjs") << "// KiriKiri";
+        request.path = root;
+    }
+    SECTION("XP3 with a custom extension") {
+        std::ofstream(directory.root / "data.bin", std::ios::binary) << "XP3\r\n \n\x1a\x8b\x67\x01";
+        request.path = root;
+    }
+    SECTION("Provider eligible for automatic dispatch") {
+        static int32_t score = 1;
+        static const auto provider = TestProvider("auto-only", score);
+        REQUIRE(engine_register_runtime_provider(&provider) == ENGINE_RESULT_OK);
+        capabilities.providers = {"auto-only"};
+    }
+
+    const auto route = ResolveLaunch(environment, request);
+    CHECK(route.host == LaunchHost::Legacy);
+    CHECK(route.engine_option == "auto");
 }

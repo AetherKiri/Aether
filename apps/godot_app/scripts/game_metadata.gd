@@ -122,6 +122,8 @@ static func inspect(path: String) -> Dictionary:
         files.has("gameexe.ini")
         or files.has("gameexe.dat")
         or files.has("scene.pck")
+        or files.has("gameexezh.dat")
+        or files.has("scenezh.pck")
     ):
         result.engine = RUNTIME_SIGLUS
         result.signals.append("siglus-marker")

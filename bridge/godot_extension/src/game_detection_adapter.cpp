@@ -88,7 +88,8 @@ godot::Dictionary InspectGame(const godot::String &path, const godot::String &pr
     const GodotFiles files;
     auto result = detection::Inspect(files, ToUtf8(path));
     if (!probe_root.is_empty()) {
-        detection::ApplyProviderProbes(result, ToUtf8(probe_root));
+        const auto disk_root = ProjectSettings::get_singleton()->globalize_path(probe_root);
+        detection::ApplyProviderProbes(result, ToUtf8(disk_root));
     }
     PackedStringArray signals;
     for (const auto &signal : result.signals) {

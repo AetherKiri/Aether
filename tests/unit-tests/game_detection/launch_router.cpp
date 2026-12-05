@@ -51,7 +51,7 @@ TEST_CASE("Shared launch routing preserves all runtime families and engine auto 
     for (const std::string id : {
         "kirikiri", "artemis", "onscripter", "renpy", "tyranoscript", "flash",
         "advhd", "exhibit", "bgi", "escude", "entisgls", "catsystem2", "mages", "n2system",
-        "minori", "cmvs", "yuris", "siglus", "nexas", "softpal", "wa2", "xsystem4", "xsystem35",
+        "minori", "cmvs", "yuris", "siglus", "avg32", "reallive", "uk2", "nexas", "softpal", "wa2", "xsystem4", "xsystem35",
         "system3", "systemc", "rfvp", "systemnnn", "kaguya", "majiro",
     }) {
         CAPTURE(id);
@@ -193,7 +193,9 @@ TEST_CASE("Direct and probe routing preserve virtual and Windows paths") {
 
     fixture.detected = "kirikiri";
     fixture.capabilities.providers.clear();
-    CHECK(fixture.Resolve().entry == "C:/games/Example/Game.EXE");
+    fixture.files.files = {"C:/games/Example/Game.XP3"};
+    fixture.request.path = "C:\\games\\Example\\Game.XP3";
+    CHECK(fixture.Resolve().entry == "C:/games/Example/Game.XP3");
     CHECK(fixture.Resolve().provider == ProviderStatus::Deferred);
     CHECK(fixture.Resolve().reason == LaunchReason::NativeUnavailable);
 }

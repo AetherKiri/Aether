@@ -1,6 +1,7 @@
 extends Node
 
 const Config := preload("res://scripts/game_render_config.gd")
+const Locations := preload("res://scripts/game_save_locations.gd")
 var host
 var busy := false
 var pending: Dictionary = {}
@@ -16,21 +17,13 @@ func _ready() -> void:
 func supported() -> bool:
     return OS.get_name() == "iOS"
 
-func supports_game(game: Dictionary) -> bool:
-    if not supported() or String(game.get("engine", "")) == "reallive":
-        return false
-    # The native sync service replaces the whole savedata directory.
-    # RealLive writes to savedata_rs and may still be listed as Siglus.
-    var route: Dictionary = host._resolve_launch(game)
-    return route.get("runtime", "") != "reallive"
-
 func _root(game: Dictionary) -> String:
     return String(host._game_runtime_root(String(game.get("path", "")))).trim_suffix("/")
 
 func enabled(game: Dictionary) -> bool:
     var loaded := Config.read(_root(game))
     var saves = loaded.document.get("saves", {})
-    return loaded.error == OK and saves is Dictionary and saves.get("icloud_auto_sync", false) == true and supports_game(game)
+    return loaded.error == OK and saves is Dictionary and saves.get("icloud_auto_sync", false) == true
 
 func _persist(game: Dictionary, value: bool) -> Error:
     var loaded := Config.read(_root(game))
@@ -58,12 +51,19 @@ func _notice(message: String) -> void:
 
 func _native(operation: String, game: Dictionary = {}) -> bool:
     var player = host.player
-    return player != null and player.has_method("native_cloud_save_sync_begin") and \
-        player.native_cloud_save_sync_begin(operation, _root(game).path_join("savedata") if not game.is_empty() else "", \
-            _root(game).get_file() if not game.is_empty() else "")
+    if player == null or not player.has_method("native_cloud_save_sync_begin"):
+        return false
+    if game.is_empty():
+        return player.native_cloud_save_sync_begin(operation, "", "")
+    var root := _root(game)
+    var location := Locations.launch_location(root, String(game.get("engine", "")), host._resolve_launch(game))
+    var bank := root.path_join("savedata")
+    if location.engine == "reallive":
+        bank = String(Locations.resolve(location.root, location.engine, game).main.path)
+    return player.native_cloud_save_sync_begin(operation, bank, root.get_file())
 
 func set_enabled(game: Dictionary, value: bool) -> void:
-    if busy or _running() or host.game_storage_busy or not supports_game(game):
+    if busy or _running() or host.game_storage_busy or not supported():
         return
     var transfer = host.get_node_or_null("GameSaveTransfer")
     if transfer != null and transfer.busy:

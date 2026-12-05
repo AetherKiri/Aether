@@ -23,6 +23,10 @@ class Host extends Node:
         return game.name
     func _game_runtime_root(path: String) -> String:
         return path
+    func _resolve_launch(game: Dictionary) -> Dictionary:
+        if game.engine == "siglus":
+            return {"runtime": "reallive", "root": String(game.path).path_join("game-files")}
+        return {"runtime": game.engine, "root": game.path}
 
 class Service extends "res://scripts/game_save_transfer.gd":
     var storage := ""
@@ -85,11 +89,13 @@ func run() -> void:
     service = Service.new()
     service.storage = path.path_join("storage")
     host.add_child(service)
-    var game := {"name": "Game A", "engine": "catsystem2", "path": path.path_join("A")}
+    var game := {"name": "Game A", "engine": "siglus", "path": path.path_join("A")}
     var other := {"name": "Game B", "engine": "catsystem2", "path": path.path_join("B")}
-    var save := String(game.path).path_join("savedata/slot.dat")
+    var save := String(game.path).path_join("game-files/savedata_rs/save000.sav")
+    var old_bank := String(game.path).path_join("savedata/slot.dat")
     var other_save := String(other.path).path_join("savedata/slot.dat")
     put(save, "cloud state")
+    put(old_bank, "old bank")
     put(other_save, "other game")
     service.start("share", game)
     host.selected_game = other
@@ -105,6 +111,8 @@ func run() -> void:
         return
     var manifest = JSON.parse_string(zip.read_file(Archive.MANIFEST).get_string_from_utf8())
     check(manifest is Dictionary and manifest.get("game_name") == "Game A", "Export snapshots the game before asynchronous work")
+    check(manifest is Dictionary and manifest.get("engine") == "reallive", "Export uses the detected RealLive engine")
+    check(zip.read_file("main/save000.sav").get_string_from_utf8() == "cloud state", "Export reads the RealLive bank")
     zip.close()
     var exported := host.player.path
     host.player.result = '{"status":"presented"}'
@@ -124,6 +132,7 @@ func run() -> void:
         await finish()
         return
     check(FileAccess.get_file_as_string(save) == "cloud state", "Downloaded saves restore the original game despite navigation")
+    check(FileAccess.get_file_as_string(old_bank) == "old bank", "Restore leaves the game's regular savedata directory intact")
     check(FileAccess.get_file_as_string(other_save) == "other game", "Navigation never redirects restore into another game")
     var backups := DirAccess.open(path.path_join("storage/save_backups").path_join(Archive.folder_name("Game A")))
     check(backups != null and backups.get_files().size() == 1, "Sync retains an automatic local backup")

@@ -2442,14 +2442,13 @@ func _detail_save_actions(section: Control, game: Dictionary, runtime: String) -
     if OS.get_name() == "iOS":
         var sync = host._game_save_sync()
         export_button.disabled = transfer.busy or sync.busy or host.game_storage_busy
-        if sync.supports_game(snapshot):
-            var toggle = SWITCH.new()
-            toggle.name = "AstryxAutomaticSaveSync"
-            toggle.configure(sync.enabled(snapshot), design, _reduced_motion())
-            toggle.disabled = sync.busy or host.game_running
-            toggle.toggled.connect(func(value: bool): sync.set_enabled(snapshot, value))
-            _switch_row(section, _text("iCloud 自动同步", "Automatic iCloud sync", "iCloud 自動同期", "iCloud 自動同步", "Sincronización automática con iCloud"),
-                _text("开启时用 iCloud 中此游戏的存档替换本地存档。游戏运行时每秒检查变化，退出时再次同步。", "Enabling replaces local saves with this game's iCloud saves. Changes are checked every second while playing and again on exit.", "有効にすると、このゲームの iCloud セーブでローカルを置き換えます。プレイ中は毎秒、終了時にも同期します。", "開啟時以 iCloud 中此遊戲的存檔取代本機存檔。遊戲執行時每秒檢查變更，離開時再次同步。", "Al activarla, las partidas guardadas locales se sustituyen por las de este juego en iCloud. Los cambios se comprueban cada segundo durante el juego y de nuevo al salir."), toggle)
+        var toggle = SWITCH.new()
+        toggle.name = "AstryxAutomaticSaveSync"
+        toggle.configure(sync.enabled(snapshot), design, _reduced_motion())
+        toggle.disabled = sync.busy or host.game_running
+        toggle.toggled.connect(func(value: bool): sync.set_enabled(snapshot, value))
+        _switch_row(section, _text("iCloud 自动同步", "Automatic iCloud sync", "iCloud 自動同期", "iCloud 自動同步", "Sincronización automática con iCloud"),
+            _text("开启时用 iCloud 中此游戏的存档替换本地存档。游戏运行时每秒检查变化，退出时再次同步。", "Enabling replaces local saves with this game's iCloud saves. Changes are checked every second while playing and again on exit.", "有効にすると、このゲームの iCloud セーブでローカルを置き換えます。プレイ中は毎秒、終了時にも同期します。", "開啟時以 iCloud 中此遊戲的存檔取代本機存檔。遊戲執行時每秒檢查變更，離開時再次同步。", "Al activarla, las partidas guardadas locales se sustituyen por las de este juego en iCloud. Los cambios se comprueban cada segundo durante el juego y de nuevo al salir."), toggle)
         if sync.busy:
             section.add_child(_label(_text("正在同步存档…", "Syncing saves…", "同期しています…", "正在同步存檔…", "Sincronizando partidas guardadas…"), 14, true))
     elif OS.get_name() == "macOS":

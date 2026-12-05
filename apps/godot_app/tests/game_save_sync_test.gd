@@ -19,11 +19,12 @@ class Host extends Node:
     var tyrano := false
     var launches := 0
     var runtime := "kirikiri"
+    var runtime_root := ""
     var player := Player.new()
     func _game_runtime_root(path: String) -> String:
         return path
-    func _resolve_launch(_game: Dictionary) -> Dictionary:
-        return {"runtime": runtime}
+    func _resolve_launch(game: Dictionary) -> Dictionary:
+        return {"runtime": runtime, "root": game.path if runtime_root.is_empty() else runtime_root}
     func _is_tyrano_active() -> bool:
         return tyrano
     func _is_renpy_active() -> bool:
@@ -94,24 +95,31 @@ func run() -> void:
 
     # A game imported before RealLive detection can still be listed as Siglus.
     var reallive := {"path": path.path_join("RealLive"), "engine": "siglus"}
-    DirAccess.make_dir_recursive_absolute(reallive.path)
+    host.runtime_root = String(reallive.path).path_join("game-files")
+    DirAccess.make_dir_recursive_absolute(host.runtime_root)
     assert(service._persist(reallive, true) == OK)
     host.runtime = "reallive"
-    var calls := host.player.calls.size()
-    assert(not service.supports_game(reallive))
+    var bank := host.runtime_root.path_join("savedata_rs")
+    service.prepare_start(reallive, host.launch)
+    assert(service.busy and host.launches == 1)
+    assert(host.player.calls.back() == ["start", bank, "RealLive"])
+    host.player.result = JSON.stringify({"status": "ready"})
+    service._process(0)
+    assert(host.launches == 2 and service.tracking)
+    service.flush()
+    assert(host.player.calls.back()[0] == "flush")
+    service.stop()
+    assert(host.player.calls.back()[0] == "stop")
+    host.game_running = false
+    service.set_enabled(reallive, false)
     assert(not service.enabled(reallive))
     service.set_enabled(reallive, true)
-    service.prepare_start(reallive, host.launch)
-    service.flush()
-    service.stop()
-    assert(host.launches == 2 and not service.busy and not service.tracking)
-    assert(host.player.calls.size() == calls)
-    # The library can identify the engine even when routing is unavailable.
-    host.runtime = ""
-    reallive["engine"] = "reallive"
-    assert(not service.supports_game(reallive))
+    assert(host.player.calls.back() == ["enable", bank, "RealLive"])
+    host.player.result = JSON.stringify({"status": "ready"})
+    service._process(0)
+    assert(service.enabled(reallive))
 
     host.free()
     preload("res://scripts/game_library_storage.gd")._remove_entry(path)
-    print("GAME_SAVE_SYNC_OK: defaults, failed download, persistence, launch gate, lifecycle, game isolation, RealLive bypass")
+    print("GAME_SAVE_SYNC_OK: defaults, failed download, persistence, launch gate, lifecycle, game isolation, RealLive routing")
     quit()

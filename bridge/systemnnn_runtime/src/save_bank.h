@@ -11,13 +11,13 @@ namespace aether::systemnnn {
 
 class SaveBank {
 public:
-    explicit SaveBank(const std::filesystem::path &root) {
+    SaveBank(const std::filesystem::path &root, const std::filesystem::path &assets) {
         directory = nnn::resource::find_directory(root, "sav");
         if (directory.empty()) directory = root / "sav";
         if (std::filesystem::is_symlink(directory))
             throw std::runtime_error("SystemNNN save directory must be inside the game");
         std::filesystem::create_directories(directory);
-        const nnn::game_config::NameListSetup data(nnn::game_config::read(root, "init", "dataFile.xtx"));
+        const nnn::game_config::NameListSetup data(nnn::game_config::read(assets, "init", "dataFile.xtx"));
         quick = std::clamp(data.integer("quickSlotNumber", 1) - 1, 0, 999);
     }
 

@@ -1,34 +1,60 @@
-extends ColorRect
+extends Control
 
 signal closed
 signal game_ready
 
 const UnityGame = preload("res://scripts/unity_game.gd")
 const SaveLocations = preload("res://scripts/game_save_locations.gd")
+const EmbeddedSurface = preload("res://scripts/unity_embedded_surface.gd")
 var native: RefCounted
 var host
+var surface: EmbeddedSurface
+var surface_background: ColorRect
+var scrim: ColorRect
+var center: CenterContainer
 var status: Label
+var progress: ProgressBar
+var stop_button: Button
 var timer: Timer
 var playing := false
 var closing := false
+var player_started_at := -1
 
 
 func setup(app) -> void:
     host = app
     set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-    color = Color("#16181d")
-    var center := CenterContainer.new()
+    scrim = host._modal_scrim(0.32)
+    add_child(scrim)
+    center = CenterContainer.new()
     add_child(center)
     center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    var panel := PanelContainer.new()
+    panel.add_theme_stylebox_override("panel", host._dialog_style())
+    center.add_child(panel)
+    var fit_panel := func():
+        panel.custom_minimum_size.x = clampf(size.x - 32.0, 0.0, 420.0)
+    resized.connect(fit_panel)
+    fit_panel.call()
     var actions := VBoxContainer.new()
-    center.add_child(actions)
+    actions.add_theme_constant_override("separation", 16)
+    panel.add_child(actions)
     status = Label.new()
-    status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    status.add_theme_font_size_override("font_size", 18)
+    status.add_theme_color_override("font_color", host.ui_tokens.text_primary)
     actions.add_child(status)
-    var back := Button.new()
-    back.text = host._t("dialog.cancel")
-    back.pressed.connect(close)
-    actions.add_child(back)
+    progress = ProgressBar.new()
+    progress.indeterminate = true
+    progress.show_percentage = false
+    progress.custom_minimum_size.y = 6
+    actions.add_child(progress)
+    var buttons: HBoxContainer = host._dialog_button_row()
+    actions.add_child(buttons)
+    stop_button = host._secondary_dialog_button(host._t("dialog.cancel"))
+    stop_button.pressed.connect(close)
+    buttons.add_child(stop_button)
+    stop_button.grab_focus()
     timer = Timer.new()
     timer.wait_time = 0.25
     timer.timeout.connect(_poll)
@@ -63,7 +89,25 @@ func open_entry(entry: Dictionary, route: Dictionary) -> String:
     if cache.error != OK:
         return error_string(cache.error)
     var banks: Dictionary = SaveLocations.resolve(root, "unity", entry)
-    native.open(data, revision, String(cache.path).path_join("unity"), String(banks.main.path))
+    var import_cache := String(cache.path).path_join("unity")
+    if OS.get_name() == "macOS":
+        surface_background = ColorRect.new()
+        surface_background.color = Color.BLACK
+        add_child(surface_background)
+        move_child(surface_background, 0)
+        surface_background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+        surface_background.hide()
+        surface = EmbeddedSurface.new()
+        add_child(surface)
+        move_child(surface, 1)
+        surface.hide()
+        var error := surface.start(ProjectSettings.globalize_path(import_cache))
+        if error != OK:
+            return error_string(error)
+        surface.first_frame.connect(_poll)
+        surface.failed.connect(_failed)
+        surface.exit_requested.connect(close)
+    native.open(data, revision, import_cache, String(banks.main.path))
     if native.get_state() == "error":
         return native.get_error()
     status.text = host._t("unity.preparing")
@@ -72,18 +116,40 @@ func open_entry(entry: Dictionary, route: Dictionary) -> String:
 
 
 func _poll() -> void:
+    if closing or native == null:
+        return
     match String(native.get_state()):
         "running":
-            if not playing:
+            var now := Time.get_ticks_msec()
+            if player_started_at < 0:
+                player_started_at = now
+            if surface != null and ((not surface.authenticated and now - player_started_at > 30000)
+                    or (surface.disconnected_at > 0 and now - surface.disconnected_at > 2000)):
+                _failed(host._t("unity.window_unavailable"))
+                return
+            if not playing and (surface == null or surface.image_texture != null):
                 playing = true
+                progress.indeterminate = false
+                progress.hide()
                 status.text = host._t("unity.running")
+                stop_button.text = host._t("dialog.exit_game_confirm")
+                if surface != null:
+                    scrim.hide()
+                    center.hide()
+                    host.shell_root.hide()
+                    surface_background.show()
+                    surface.show()
+                    surface.grab_focus()
                 game_ready.emit()
         "closed":
             close()
         "error":
-            var error := String(native.get_error())
-            close()
-            host._show_message(error)
+            _failed(String(native.get_error()))
+
+
+func _failed(message: String) -> void:
+    close()
+    host._show_message(message)
 
 
 func close() -> void:
@@ -91,6 +157,8 @@ func close() -> void:
         return
     closing = true
     timer.stop()
+    if surface != null:
+        surface.close()
     if native != null:
         native.close()
         native = null

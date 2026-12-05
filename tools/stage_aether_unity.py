@@ -12,7 +12,8 @@ import tempfile
 import zipfile
 
 from build_legacy_unity_ios import stage_players
-from unity_legacy_sdk import install_mac_players, ios_sdks, verify_managed_host
+from unity_legacy_sdk import (build_mac_presentation, install_mac_players, install_mac_presentation,
+                              ios_sdks, verify_managed_host)
 from stage_ios_game_import import app_target, read_project, write_project
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -127,7 +128,8 @@ def stage_mac(app, cache, arch):
     build = build_importer(cache, "macos", arch)
     shutil.copy2(build / "emuimport", importer)
     run("codesign", "--force", "--sign", "-", importer)
-    install_mac_players(helpers, resources, cache)
+    presentation = build_mac_presentation(cache)
+    install_mac_players(helpers, resources, cache, presentation)
     host = mac_host(cache)
     if host is None:
         (app / "Contents/Resources/aether-unity/pack-id").unlink(missing_ok=True)
@@ -146,7 +148,11 @@ def stage_mac(app, cache, arch):
     if dest.exists():
         shutil.rmtree(dest)
     shutil.copytree(host, dest, symlinks=True)
+    install_mac_presentation(dest, presentation)
+    run("codesign", "--force", "--sign", "-", dest)
     identity = hashlib.sha256(digest(importer).encode())
+    for name in ("AetherUnityLauncher", "libAetherUnityPresentation.dylib"):
+        identity.update(digest(presentation / name).encode())
     for path in sorted(host.rglob("*")):
         if path.is_file():
             identity.update(os.fsencode(path.relative_to(host)) + b"\0" + digest(path).encode())

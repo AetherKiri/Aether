@@ -14712,7 +14712,7 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
             _finish_systemnnn_android.call_deferred("systemnnn_closed", ticket))
         var failed = android.createRunnableFromGodotCallable(func():
             _finish_systemnnn_android.call_deferred("systemnnn_launch_failed", ticket))
-        launcher.launch(android.getActivity(), String(request.path), finished, failed)
+        launcher.launch(android.getActivity(), String(request.path), String(request.get("assets_path", "")), finished, failed)
         return
     if operation == "runtime_end":
         call_deferred("_return_to_library_after_runtime_exit")

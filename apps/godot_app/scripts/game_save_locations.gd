@@ -6,6 +6,15 @@ const LOCAL_WRITABLE_RUNTIMES := ["system3", "xsystem35", "xsystem4", "mages", "
 ## Keep this mapping aligned with runtime storage contracts. Never scan the
 ## whole application user directory: it contains other games and credentials.
 
+static func launch_location(root: String, engine: String, route: Dictionary) -> Dictionary:
+    # Older library entries can list RealLive as Siglus or KiriKiri.
+    var runtime := String(route.get("runtime", ""))
+    if runtime == "reallive":
+        return {"root": String(route.get("root", root)), "engine": runtime}
+    if engine == "reallive" and not runtime.is_empty():
+        engine = runtime
+    return {"root": root, "engine": engine}
+
 static func _bank(path: String, files: Array = []) -> Dictionary:
     return {"path": path, "files": files, "exclude": ["cache", "font-faces"]}
 
@@ -288,6 +297,10 @@ static func resolve(root: String, engine: String, game: Dictionary, user_root: S
         "siglus":
             if DirAccess.dir_exists_absolute(root.path_join("save_chs")):
                 banks.main = _bank(root.path_join("save_chs"))
+        "avg32", "uk2":
+            banks.main = _bank(local.path_join(engine))
+        "reallive":
+            banks.main = _bank(root.path_join("savedata_rs"))
         "onscripter":
             var safe := ""
             for byte in root.get_file().to_utf8_buffer():

@@ -51,7 +51,7 @@ TEST_CASE("Shared launch routing preserves all runtime families and engine auto 
     for (const std::string id : {
         "kirikiri", "artemis", "onscripter", "renpy", "tyranoscript", "flash",
         "advhd", "exhibit", "bgi", "escude", "entisgls", "catsystem2", "mages", "n2system",
-        "minori", "cmvs", "yuris", "siglus", "softpal", "wa2", "xsystem4", "xsystem35",
+        "minori", "cmvs", "yuris", "siglus", "avg32", "reallive", "uk2", "softpal", "wa2", "xsystem4", "xsystem35",
         "system3", "systemc", "rfvp", "systemnnn", "kaguya", "majiro",
     }) {
         CAPTURE(id);

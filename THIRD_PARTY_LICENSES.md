@@ -40,6 +40,11 @@ The packages/ReMajiro submodule pins the source revision used for each build.
 and [upstream project](https://github.com/luoyily/ReMajiro).
 
 ----------------------------------------------------------------------------
+siglus_rs
+----------------------------------------------------------------------------
+Aether uses the MPL-2.0 VisualArts runtimes for SiglusEngine, AVG32, RealLive and UK2. The source revision and license are recorded in the `packages/AetherSiglus` submodule. The UK2 runtime includes the public-domain Shinonome font. [Upstream source](https://github.com/xmoezzz/siglus_rs)
+
+----------------------------------------------------------------------------
 Ruffle
 ----------------------------------------------------------------------------
 Source: https://github.com/ruffle-rs/ruffle

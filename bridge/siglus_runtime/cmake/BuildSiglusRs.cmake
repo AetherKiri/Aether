@@ -5,7 +5,7 @@
 #   * locates a Rust toolchain (cargo/rustc),
 #   * maps the active CMake platform to a Rust target triple,
 #   * schedules an always-run `cargo rustc --crate-type staticlib` build of the
-#     `siglus_scene_vm` crate (cargo itself stays incremental),
+#     shared VisualArts launcher and its runtimes (cargo stays incremental),
 #   * creates a GLOBAL IMPORTED STATIC target pointing at the archive so plain
 #     target_link_libraries() propagation carries it through intermediate
 #     static libraries up to the final GDExtension shared object.
@@ -151,8 +151,8 @@ function(aetherkiri_add_siglus_rs imported_target)
         set(rust_profile_flag "--release")
     endif()
 
-    set(SIGLUS_RS_ROOT "${CMAKE_SOURCE_DIR}/packages/AetherSiglus")
-    set(SIGLUS_RS_MANIFEST "${SIGLUS_RS_ROOT}/crates/siglus_scene_vm/Cargo.toml")
+    set(SIGLUS_RS_ROOT "${AETHERKIRI_SIGLUS_DIR}")
+    set(SIGLUS_RS_MANIFEST "${SIGLUS_RS_ROOT}/crates/game_launcher/Cargo.toml")
     if(NOT EXISTS "${SIGLUS_RS_MANIFEST}")
         message(FATAL_ERROR
             "siglus_rs submodule is unavailable. Run "
@@ -164,7 +164,7 @@ function(aetherkiri_add_siglus_rs imported_target)
     # and cargo builds from the workspace copy.
     set(SIGLUS_RS_WORKSPACE "${CMAKE_BINARY_DIR}/siglus-rs-workspace")
     set(SIGLUS_RS_MANIFEST
-        "${SIGLUS_RS_WORKSPACE}/crates/siglus_scene_vm/Cargo.toml")
+        "${SIGLUS_RS_WORKSPACE}/crates/game_launcher/Cargo.toml")
 
     set(SIGLUS_CARGO_TARGET_DIR "${CMAKE_BINARY_DIR}/siglus-rs-target")
     # Rust names the staticlib `lib<crate>.a` on Unix/macOS but `<crate>.lib`
@@ -172,10 +172,10 @@ function(aetherkiri_add_siglus_rs imported_target)
     # imported target resolves and the Godot extension can link it.
     if(WIN32 AND NOT MINGW)
         set(SIGLUS_STATIC_LIB
-            "${SIGLUS_CARGO_TARGET_DIR}/${rust_triple}/${rust_profile}/siglus_scene_vm.lib")
+            "${SIGLUS_CARGO_TARGET_DIR}/${rust_triple}/${rust_profile}/game_launcher.lib")
     else()
         set(SIGLUS_STATIC_LIB
-            "${SIGLUS_CARGO_TARGET_DIR}/${rust_triple}/${rust_profile}/libsiglus_scene_vm.a")
+            "${SIGLUS_CARGO_TARGET_DIR}/${rust_triple}/${rust_profile}/libgame_launcher.a")
     endif()
 
     # Directories prepended to PATH for the cargo invocation. Kept as a single
@@ -319,6 +319,7 @@ function(aetherkiri_add_siglus_rs imported_target)
             "${CARGO_EXECUTABLE}" rustc
                 --manifest-path "${SIGLUS_RS_MANIFEST}"
                 --target "${rust_triple}"
+                --no-default-features --features aether
                 --lib
                 ${rust_profile_flag}
                 --crate-type staticlib

@@ -12991,6 +12991,15 @@ func _inspect_game_metadata(path: String, probe_root: String = "") -> Dictionary
     var metadata := GameMetadata.inspect(path)
     if not probe_root.is_empty():
         metadata.engine = _probe_game_runtime_kind(probe_root, String(metadata.engine))
+        if metadata.engine in GameLaunchEntry.VISUALARTS_LEGACY_RUNTIMES:
+            var signals: PackedStringArray = metadata.signals
+            var old_marker := signals.find("siglus-marker")
+            if old_marker < 0:
+                old_marker = signals.find("kirikiri-xp3-or-default")
+            if old_marker >= 0:
+                signals[old_marker] = "visualarts-scenario"
+            metadata.signals = signals
+            metadata.launchFile = ""
     return metadata
 
 func _tyrano_entry_file(root: String) -> String:
@@ -13018,6 +13027,10 @@ func _game_runtime_kind(path: String) -> String:
     return _probe_game_runtime_kind(root, runtime_kind)
 
 func _probe_game_runtime_kind(root: String, runtime_kind: String) -> String:
+    if runtime_kind in [RUNTIME_SIGLUS, RUNTIME_KIRIKIRI] and player != null and player.has_method("probe_runtime"):
+        for engine in GameLaunchEntry.VISUALARTS_LEGACY_RUNTIMES:
+            if int(player.probe_runtime(engine, root)) > 0:
+                return engine
     if runtime_kind != RUNTIME_KIRIKIRI:
         return runtime_kind
     if player != null and player.has_method("probe_runtime"):
@@ -14648,6 +14661,9 @@ func _switch_runtime_player(runtime_kind: String, route: Dictionary = {}) -> boo
         if normalized == RUNTIME_CATSYSTEM2
         else "Siglus"
         if normalized == RUNTIME_SIGLUS
+        else "AVG32" if normalized == "avg32"
+        else "RealLive" if normalized == "reallive"
+        else "UK2" if normalized == "uk2"
         else "BGI/Ethornell"
         if normalized == RUNTIME_BGI
         else "MAGES."
@@ -15728,6 +15744,9 @@ func _ensure_player_initialized(launch_root: String = "", route: Dictionary = {}
         if current_player_runtime_kind == RUNTIME_CATSYSTEM2
         else "Siglus"
         if current_player_runtime_kind == RUNTIME_SIGLUS
+        else "AVG32" if current_player_runtime_kind == "avg32"
+        else "RealLive" if current_player_runtime_kind == "reallive"
+        else "UK2" if current_player_runtime_kind == "uk2"
         else "BGI/Ethornell"
         if current_player_runtime_kind == RUNTIME_BGI
         else "SystemNNN / Emberfall"

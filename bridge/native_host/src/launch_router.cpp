@@ -19,7 +19,7 @@ bool DirectoryRuntime(std::string_view runtime) {
     constexpr std::string_view directory_runtimes[] = {
         "advhd", "renpy", "artemis", "exhibit", "bgi", "escude", "entisgls",
         "catsystem2", "mages", "n2system", "minori", "cmvs", "onscripter",
-        "yuris", "siglus", "softpal", "tyranoscript", "wa2", "xsystem4",
+        "yuris", "siglus", "avg32", "reallive", "uk2", "softpal", "tyranoscript", "wa2", "xsystem4",
         "xsystem35", "system3", "systemc", "systemnnn", "kaguya", "majiro",
     };
     return std::find(std::begin(directory_runtimes), std::end(directory_runtimes), runtime)
@@ -73,7 +73,7 @@ std::string Root(const detection::Files &files, const std::string &path) {
 detection::Result Inspect(const LaunchEnvironment &environment, const std::string &root) {
     if (environment.inspect) return environment.inspect(root);
     auto result = detection::Inspect(environment.files, root);
-    detection::ApplyProviderProbes(result, root);
+    detection::ApplyProviderProbes(result, environment.globalize ? environment.globalize(root) : root);
     return result;
 }
 

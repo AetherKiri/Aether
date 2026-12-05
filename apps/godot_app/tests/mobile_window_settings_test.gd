@@ -45,7 +45,7 @@ func _run() -> void:
         for key in ["settings.picture_in_picture", "settings.picture_in_picture_desc",
                 "detail.delete_game", "dialog.delete_game_body", "message.game_delete_failed"]:
             assert(app._t(key) != key)
-    app.free()
+    _free_host(app)
     _test_system_bars()
     print("MOBILE_WINDOW_SETTINGS_OK: default, draft, apply, localization, shell/game system bars")
     quit(0)
@@ -77,4 +77,10 @@ func _test_system_bars() -> void:
     app._apply_style_mode(false)
     assert(bridge.background == app.color_bg)
     assert(not bridge.active)
+    _free_host(app)
+
+func _free_host(app) -> void:
+    # These fixtures skip _ready(), which normally parents the animation node.
+    if app.ui_motion.get_parent() == null:
+        app.add_child(app.ui_motion)
     app.free()

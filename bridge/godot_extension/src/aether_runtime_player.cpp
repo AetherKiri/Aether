@@ -80,6 +80,9 @@ extern "C" engine_result_t aetherkiri_minori_register_runtime_provider();
 #if defined(AETHERKIRI_WITH_SOFTPAL)
 extern "C" void AetherSoftPalRegisterRuntime(void);
 #endif
+#if defined(AETHERKIRI_WITH_NEXAS)
+extern "C" void AetherNeXASRegisterRuntime(void);
+#endif
 #if defined(AETHERKIRI_INTERNAL_RUNTIME_PROVIDERS)
 void RegisterAetherInternalRuntimeProviders();
 #endif
@@ -10391,6 +10394,7 @@ public:
         engine_create_desc_t desc{};
         desc.struct_size = sizeof(desc);
         desc.api_version = ENGINE_API_VERSION;
+        desc.reserved_u64[0] = ENGINE_CREATE_FEATURE_MOVIE_OPTIONS_V1;
         desc.writable_path_utf8 = writable_utf8.get_data();
         desc.cache_path_utf8 = cache_utf8.get_data();
         mages_cache_path_ = cache_path;
@@ -13484,9 +13488,30 @@ private:
                 }
             } else if (name == "minori_movie" || name == "runtime_movie") {
                 const PackedStringArray fields = value.split("\t");
-                if ((fields.size() != 6 && fields.size() != 7 && fields.size() != 8) ||
+                const bool compact = name == "runtime_movie" &&
+                    (fields.size() == 3 || fields.size() == 4);
+                double gain = 1.0;
+                int64_t start_ms = 0;
+                if (compact) {
+                    const bool attenuation = fields.size() == 4;
+                    const int64_t level = fields[1].to_int();
+                    if (fields[0].is_empty() || !fields[1].is_valid_int() ||
+                        (fields[2] != "0" && fields[2] != "1") ||
+                        level < (attenuation ? -10000 : 0) || level > (attenuation ? 0 : 100) ||
+                        (attenuation && (!fields[3].is_valid_int() || fields[3].to_int() < 0 ||
+                                         fields[3].to_int() > INT32_MAX))) {
+                        submit_platform_response(name, "result=error&message=invalid_movie_request");
+                        continue;
+                    }
+                    gain = attenuation ? (level == -10000 ? 0.0 : std::pow(10.0, level / 2000.0))
+                                       : level / 100.0;
+                    if (attenuation) start_ms = fields[3].to_int();
+                }
+                if ((!compact && fields.size() != 6 && fields.size() != 7 && fields.size() != 8) ||
                     (fields.size() == 8 && (!fields[7].is_valid_int() || fields[7].to_int() < 0 || fields[7].to_int() > 100)) ||
                     !media_open(fields[0]) ||
+                    (compact && engine_media_set_volume(media_, gain) != ENGINE_RESULT_OK) ||
+                    (start_ms > 0 && engine_media_seek(media_, start_ms) != ENGINE_RESULT_OK) ||
                     media_play() != ENGINE_RESULT_OK) {
                     const String message = last_error_.replace("\n", " ");
                     submit_platform_response(
@@ -13498,7 +13523,7 @@ private:
                     if (fields.size() == 8)
                         engine_media_set_volume(media_, fields[7].to_int() / 100.0);
                     runtime_movie_active_ = true;
-                    runtime_movie_skippable_ = fields[5] == "1";
+                    runtime_movie_skippable_ = fields[compact ? 2 : 5] == "1";
                     update_runtime_movie();
                 }
             } else if (name == "runtime_movie_gain") {
@@ -14669,6 +14694,9 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
 #endif
 #if defined(AETHERKIRI_WITH_SOFTPAL)
     AetherSoftPalRegisterRuntime();
+#endif
+#if defined(AETHERKIRI_WITH_NEXAS)
+    AetherNeXASRegisterRuntime();
 #endif
     const engine_result_t shader_result =
         engine_set_runtime_fragment_shader_executor(

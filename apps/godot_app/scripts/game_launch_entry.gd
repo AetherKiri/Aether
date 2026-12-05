@@ -23,6 +23,7 @@ const DIRECTORY_RUNTIME_KINDS := [
     "onscripter",
     "yuris",
     "siglus",
+    "nexas",
     "softpal",
     "tyranoscript",
     "wa2",

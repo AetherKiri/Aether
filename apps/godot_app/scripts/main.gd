@@ -3038,6 +3038,7 @@ const RUNTIME_KIRIKIRI := "kirikiri"
 const RUNTIME_ONSCRIPTER := "onscripter"
 const RUNTIME_MINORI := "minori"
 const RUNTIME_CMVS := "cmvs"
+const RUNTIME_NEXAS := "nexas"
 const RUNTIME_SOFTPAL := "softpal"
 const RUNTIME_CATSYSTEM2 := "catsystem2"
 const RUNTIME_SIGLUS := "siglus"
@@ -3133,6 +3134,7 @@ var backend: OptionButton
 var game_path: LineEdit
 var restart_notice: Label
 var viewport: TextureRect
+var nexas_desktop_pointer := Vector2.INF
 var softpal_aspect_mode := 1
 var runtime_display_state = RuntimeDisplayState.new()
 var runtime_display_settings = RuntimeDisplaySettings.new()
@@ -11110,6 +11112,8 @@ func _record_selected_cover(library_path: String, cover_path: String) -> void:
     CoverIndex.save_index(index)
 
 func _game_launch_entry_label(game: Dictionary) -> String:
+    if game.get("engine", "") == RUNTIME_NEXAS:
+        return _t("detail.default_launch_entry")
     var relative_path := GameLaunchEntry.configured_relative_path(game)
     if relative_path.is_empty():
         return _t("detail.default_launch_entry")
@@ -11118,7 +11122,7 @@ func _game_launch_entry_label(game: Dictionary) -> String:
 func _can_configure_launch_file(game: Dictionary, runtime: String = "") -> bool:
     return OS.get_name() != "Web" \
         and not builtin_demo.is_game(game) \
-        and (runtime if not runtime.is_empty() else _game_runtime_kind(String(game.get("path", "")))) not in [RUNTIME_ONSCRIPTER, RUNTIME_N2SYSTEM, RUNTIME_XSYSTEM4, RUNTIME_XSYSTEM35, RUNTIME_SYSTEM3] \
+        and (runtime if not runtime.is_empty() else _game_runtime_kind(String(game.get("path", "")))) not in [RUNTIME_NEXAS, RUNTIME_ONSCRIPTER, RUNTIME_N2SYSTEM, RUNTIME_XSYSTEM4, RUNTIME_XSYSTEM35, RUNTIME_SYSTEM3] \
         and String(game.get("type", "Directory")).to_lower() == "directory"
 
 func _set_launch_file_for_selected() -> void:
@@ -13045,6 +13049,8 @@ func _probe_game_runtime_kind(root: String, runtime_kind: String) -> String:
             return RUNTIME_YURIS
         if int(player.probe_runtime(RUNTIME_CATSYSTEM2, root)) > 0:
             return RUNTIME_CATSYSTEM2
+        if int(player.probe_runtime(RUNTIME_NEXAS, root)) >= 100:
+            return RUNTIME_NEXAS
         if int(player.probe_runtime(RUNTIME_SOFTPAL, root)) > 0:
             return RUNTIME_SOFTPAL
         if int(player.probe_runtime(RUNTIME_MINORI, root)) > 0:
@@ -14757,7 +14763,18 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
         softpal_aspect_mode = clampi(int(argument), 0, 3)
         _layout_game_viewport(get_viewport_rect().size)
         return
-    if operation in ["softpal_cursor_visible", "runtime_cursor_visible"]:
+    if operation == "window_mode" and active_runtime_kind == RUNTIME_NEXAS:
+        if not _is_touch_platform():
+            match argument:
+                "fullscreen": DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+                "windowed": DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+                "minimized": DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED)
+        return
+    if operation == "joy_vibration" and argument == "stop=all" and active_runtime_kind == RUNTIME_NEXAS:
+        for device in Input.get_connected_joypads():
+            Input.stop_joy_vibration(device)
+        return
+    if operation in ["cursor_visible", "softpal_cursor_visible", "runtime_cursor_visible"]:
         if not _is_touch_platform() and game_running:
             var fields := _parse_platform_form(argument)
             runtime_cursor_state.request(String(fields.get("visible", "1")) == "1")
@@ -17697,6 +17714,9 @@ func _process(delta: float) -> void:
             var previous_startup_state := cached_startup_state
             cached_startup_state = player.get_startup_state()
             if cached_startup_state == STARTUP_SUCCEEDED and previous_startup_state != STARTUP_SUCCEEDED:
+                if active_runtime_kind == RUNTIME_NEXAS and not _is_touch_platform():
+                    nexas_desktop_pointer = Vector2.INF
+                    _set_nexas_window_focus(DisplayServer.get_name() == "headless" or get_window().has_focus())
                 _configure_mobile_window()
             startup_state = cached_startup_state
             if startup_state != previous_startup_state:
@@ -18327,6 +18347,9 @@ func _notification(what: int) -> void:
             _resume_active_game_session()
     if player == null:
         return
+    if game_running and cached_startup_state == STARTUP_SUCCEEDED and active_runtime_kind == RUNTIME_NEXAS and not _is_touch_platform():
+        if what in [NOTIFICATION_APPLICATION_FOCUS_IN, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+            _set_nexas_window_focus(what == NOTIFICATION_APPLICATION_FOCUS_IN)
     if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
         if diagnostic_session != null:
             diagnostic_session.record("godot", "lifecycle", "info", "application_paused", 0, {"notification": what})
@@ -18460,6 +18483,12 @@ func _quit_app_for_go_back() -> void:
 func _mobile_window_owns_lifecycle() -> bool:
     return mobile_window != null and mobile_window.has_method("handles_game_lifecycle") \
         and mobile_window.handles_game_lifecycle()
+
+func _set_nexas_window_focus(focused: bool) -> void:
+    player.set_engine_option("nexas.window_focused", "1" if focused else "0")
+    if focused:
+        var held := int(Input.is_physical_key_pressed(KEY_F2)) | (int(Input.is_physical_key_pressed(KEY_CTRL)) << 1)
+        player.set_engine_option("nexas.focus_held_keys", str(held))
 
 func _pause_game_for_lifecycle(reason: String) -> void:
     var sync := get_node_or_null("GameSaveSync")
@@ -18996,6 +19025,8 @@ func _update_frame() -> void:
             last_source_texture_size = last_texture_size
         _sync_game_surface_to_texture(last_source_texture_size)
         _layout_game_viewport(get_viewport_rect().size)
+        if active_runtime_kind == RUNTIME_NEXAS:
+            _sample_nexas_desktop_pointer()
         _present_frame_upscale(texture)
         if not auto_probe_clicks.is_empty() and not auto_probe_running and not auto_probe_done:
             auto_probe_running = true
@@ -20664,6 +20695,10 @@ func _handle_secondary_touch_press(pointer_id: int, mapped: Vector2) -> bool:
         _flush_pending_touch_press(true)
         return false
 
+    # A primary NeXAS press already sent to the runtime cannot be
+    # reclassified without performing both actions.
+    if active_runtime_kind == RUNTIME_NEXAS and not active_touch_points.is_empty():
+        return false
     if active_touch_points.size() == 1 and last_forwarded_touch_down_msec > 0:
         if now - last_forwarded_touch_down_msec <= TOUCH_SECONDARY_TAP_WINDOW_MS:
             _trace_touch_route(
@@ -20700,7 +20735,12 @@ func _flush_pending_touch_press(force: bool = false) -> bool:
         # A stationary hold can still become either a tap or a two-finger
         # gesture. Sending DOWN on a timer would advance BGI before release.
         return false
-    if not force and now - pending_touch_down_msec < TOUCH_SINGLE_TAP_DELAY_MS:
+    # NeXAS commits a page on DOWN. Keep a stationary press pending
+    # through the two-finger window. Releasing a short tap still clicks now.
+    var hold_delay := TOUCH_SINGLE_TAP_DELAY_MS
+    if active_runtime_kind == RUNTIME_NEXAS:
+        hold_delay = TOUCH_SECONDARY_TAP_WINDOW_MS + 1
+    if not force and now - pending_touch_down_msec < hold_delay:
         return false
 
     var pointer_id := pending_touch_index
@@ -20855,10 +20895,21 @@ func _send_touch_secondary_click(pointer_id: int, mapped: Vector2) -> void:
 func _touch_engine_pointer_id(pointer_id: int) -> int:
     return TOUCH_POINTER_ID_OFFSET + pointer_id
 
+# Refresh the software cursor after a resize or a move of the window, even
+# when the desktop mouse itself has not moved.
+func _sample_nexas_desktop_pointer() -> void:
+    if _is_touch_platform() or DisplayServer.get_name() == "headless" or not get_window().has_focus() or not _can_forward_game_input():
+        return
+    var mapped := _map_viewport_point(get_viewport().get_mouse_position(), not active_mouse_buttons.is_empty())
+    if mapped.floor() != nexas_desktop_pointer:
+        _send_game_pointer_event(POINTER_MOVE, 0, mapped.x, mapped.y, 0.0, 0.0, 0)
+
 func _send_game_pointer_event(event_type: int, pointer_id: int, x: float, y: float, delta_x: float, delta_y: float, button: int, modifiers: int = 0) -> void:
     if _is_touch_platform() and event_type == POINTER_DOWN and button == 0:
         game_text_input_reopen_requested = true
     var result := int(player.send_pointer_event(event_type, pointer_id, x, y, delta_x, delta_y, button, modifiers))
+    if result == ENGINE_RESULT_OK and active_runtime_kind == RUNTIME_NEXAS and pointer_id == 0:
+        nexas_desktop_pointer = Vector2(x, y).floor()
     if _android_input_debug_enabled():
         print("android_input fwd type=%d pid=%d x=%.1f y=%.1f dx=%.1f dy=%.1f button=%d mods=%d result=%d" % [
             event_type,

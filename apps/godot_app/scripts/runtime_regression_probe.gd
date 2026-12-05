@@ -391,6 +391,8 @@ func _sample_frame_pacing(action: Dictionary, label: String) -> bool:
         previous = now
     var ended := Time.get_unix_time_from_system()
     var metrics := FrameMetrics.summarize(intervals, target)
+    if action.get("record_frame_intervals", false):
+        metrics["frame_intervals_ms"] = intervals
     metrics["continuous_presentation"] = continuous
     metrics["focused_at_sample_end"] = app.get_window().has_focus()
     metrics["presented_frames"] = Engine.get_frames_drawn() - presented_before

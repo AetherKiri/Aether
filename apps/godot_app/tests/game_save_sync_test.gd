@@ -18,9 +18,12 @@ class Host extends Node:
     var cached_startup_state := 0
     var tyrano := false
     var launches := 0
+    var runtime := "kirikiri"
     var player := Player.new()
     func _game_runtime_root(path: String) -> String:
         return path
+    func _resolve_launch(_game: Dictionary) -> Dictionary:
+        return {"runtime": runtime}
     func _is_tyrano_active() -> bool:
         return tyrano
     func _is_renpy_active() -> bool:
@@ -88,7 +91,27 @@ func run() -> void:
     assert(not service.tracking)
     service.set_enabled(game, false)
     assert(not service.enabled(game))
+
+    # A game imported before RealLive detection can still be listed as Siglus.
+    var reallive := {"path": path.path_join("RealLive"), "engine": "siglus"}
+    DirAccess.make_dir_recursive_absolute(reallive.path)
+    assert(service._persist(reallive, true) == OK)
+    host.runtime = "reallive"
+    var calls := host.player.calls.size()
+    assert(not service.supports_game(reallive))
+    assert(not service.enabled(reallive))
+    service.set_enabled(reallive, true)
+    service.prepare_start(reallive, host.launch)
+    service.flush()
+    service.stop()
+    assert(host.launches == 2 and not service.busy and not service.tracking)
+    assert(host.player.calls.size() == calls)
+    # The library can identify the engine even when routing is unavailable.
+    host.runtime = ""
+    reallive["engine"] = "reallive"
+    assert(not service.supports_game(reallive))
+
     host.free()
     preload("res://scripts/game_library_storage.gd")._remove_entry(path)
-    print("GAME_SAVE_SYNC_OK: defaults, failed download, persistence, launch gate, lifecycle, game isolation")
+    print("GAME_SAVE_SYNC_OK: defaults, failed download, persistence, launch gate, lifecycle, game isolation, RealLive bypass")
     quit()

@@ -6,6 +6,7 @@
 #include "siglus_shared_frame.h"
 #include "siglus_emote_backend.h"
 #include "siglus_jpeg_decoder.h"
+#include "visualarts_runtime.h"
 
 #include <algorithm>
 #include <cstring>
@@ -51,7 +52,7 @@ namespace aetherkiri::siglus {
                                          "Gameexe.dat", "gameexe.dat",
                                          "Scene.pck", "scene.pck"}) {
                     if(std::filesystem::exists(root / name, ec)) {
-                        return 90;
+                        return visualarts::Probe(game_root_path) == visualarts::Engine::Unknown ? 90 : 0;
                     }
                 }
                 return 0;

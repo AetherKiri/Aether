@@ -602,6 +602,22 @@ Result InspectFlash(const Files &files, const std::string &path) {
 }
 
 void ApplyProviderProbes(Result &result, const std::string &root, const ProviderProbe &probe) {
+    // Gameexe.ini is shared with Siglus, so allow the legacy providers to
+    // identify the scenario format before accepting that fallback.
+    if (result.engine == "siglus" || result.engine == "kirikiri") {
+        for (const char *engine : {"avg32", "reallive", "uk2"}) {
+            const auto score = probe(engine, root.c_str());
+            if (score > 0) {
+                const auto old_signal = result.engine == "siglus" ? "siglus-marker" : "kirikiri-xp3-or-default";
+                result.signals.erase(std::remove(result.signals.begin(), result.signals.end(), old_signal),
+                                     result.signals.end());
+                Match(result, engine, "visualarts-scenario");
+                result.launch_file.clear();
+                result.provider_score = score;
+                return;
+            }
+        }
+    }
     if (result.engine != "kirikiri") {
         return;
     }

@@ -61,6 +61,7 @@ extern "C" void AetherInternalRegisterWa2Runtime(void);
 #endif
 #if defined(AETHERKIRI_WITH_SIGLUS)
 #include "siglus_runtime.h"
+#include "visualarts_runtime.h"
 #endif
 #if defined(AETHERKIRI_WITH_MAGES)
 #include "mages_runtime.h"
@@ -13142,7 +13143,8 @@ void main() {
     int64_t probe_runtime(const String &runtime_id,
                           const String &game_root_path) const {
         const CharString runtime_utf8 = runtime_id.utf8();
-        const CharString path_utf8 = game_root_path.utf8();
+        const CharString path_utf8 =
+            ProjectSettings::get_singleton()->globalize_path(game_root_path).utf8();
         return static_cast<int64_t>(engine_probe_runtime_provider(
             runtime_utf8.get_data(), path_utf8.get_data()));
     }
@@ -14633,6 +14635,7 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
 #endif
 #if defined(AETHERKIRI_WITH_SIGLUS)
     aetherkiri::siglus::RegisterRuntimeProvider();
+    aetherkiri::visualarts::RegisterRuntimeProviders();
 #endif
 #if defined(AETHERKIRI_WITH_MAGES)
     aetherkiri::mages::RegisterRuntimeProvider();

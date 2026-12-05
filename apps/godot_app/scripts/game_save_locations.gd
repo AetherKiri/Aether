@@ -288,6 +288,10 @@ static func resolve(root: String, engine: String, game: Dictionary, user_root: S
         "siglus":
             if DirAccess.dir_exists_absolute(root.path_join("save_chs")):
                 banks.main = _bank(root.path_join("save_chs"))
+        "avg32", "uk2":
+            banks.main = _bank(local.path_join(engine))
+        "reallive":
+            banks.main = _bank(root.path_join("savedata_rs"))
         "onscripter":
             var safe := ""
             for byte in root.get_file().to_utf8_buffer():

@@ -136,7 +136,8 @@ def stage_mac(app, cache, arch):
         if (helpers / "IL2CPP").is_dir():
             shutil.rmtree(helpers / "IL2CPP")
         (resources / "il2cpp-players.plist").unlink(missing_ok=True)
-        (resources / "Blink-LICENSE.txt").unlink(missing_ok=True)
+        for name in ("Blink-LICENSE.txt", "Dyncall-LICENSE.txt", "BearSSL-LICENSE.txt"):
+            (resources / name).unlink(missing_ok=True)
         (resources / "pack-id").unlink(missing_ok=True)
         if (helpers / "EmuHost.app").is_dir():
             shutil.rmtree(helpers / "EmuHost.app")

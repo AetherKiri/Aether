@@ -315,32 +315,28 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
 - (void)start:(NSString *)source version:(NSString *)version cache:(NSString *)cache saves:(NSString *)saves {
     self.saves = saves;
     self.state = @"preparing";
+    NSString *packID = nil;
+    BOOL script = NO;
 #if !TARGET_OS_IPHONE
     if (Exists(Child(source, @"il2cpp_data/Metadata/global-metadata.dat"))) {
         auto packs = [NSDictionary dictionaryWithContentsOfFile:Child(Resources(), @"il2cpp-players.plist")];
         NSString *player = packs[version][@"player"];
         if (!player.length) { [self fail:@"This build has no matching native IL2CPP player."]; return; }
-        NSError *error = nil;
-        if (![Files() createDirectoryAtPath:cache withIntermediateDirectories:YES attributes:nil error:&error] ||
-            ![Files() createDirectoryAtPath:saves withIntermediateDirectories:YES attributes:nil error:&error]) {
-            [self fail:error.localizedDescription]; return;
-        }
+        script = YES;
+        packID = [NSString stringWithFormat:@"il2cpp-metal/1/%@/%@/%@", version, packs[version][@"sdk"], packs[version][@"importer"]];
         self.scriptData = source;
         self.scriptPlayer = Child(Helpers(), player);
         NSString *session = Child(cache, NSUUID.UUID.UUIDString);
         self.scriptError = [session stringByAppendingString:@".error"];
         self.scriptReady = [session stringByAppendingString:@".ready"];
-        [self play:cache];
-        return;
     }
 #endif
     NSDictionary *catalog = [NSDictionary dictionaryWithContentsOfFile:Child(Resources(), @"legacy-players.plist")];
-    NSDictionary *legacy = catalog[version];
+    NSDictionary *legacy = script ? nil : catalog[version];
     self.legacySource = legacy ? source : nil;
-    NSString *packID = nil;
     if (legacy) {
         packID = [NSString stringWithFormat:@"legacy-metal/5/%@/%@/%@/%@/%@", version, legacy[@"sdk"], legacy[@"compat"] ?: @"", legacy[@"importer"] ?: @"", legacy[@"drawing"] ?: @""];
-    } else if ([version isEqualToString:@"2022.3.62f3"]) {
+    } else if (!script && [version isEqualToString:@"2022.3.62f3"]) {
         packID = [NSString stringWithContentsOfFile:Child(Resources(), @"pack-id") encoding:NSUTF8StringEncoding error:nil];
     }
     if (!packID.length) { [self fail:@"This Aether build has no matching Unity player."]; return; }
@@ -405,11 +401,18 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
                 if (legacy) {
                     problem = PrepareLegacyData(input, [input isEqualToString:loose], temporary, version, legacy[@"managed"]);
                     if (!problem) problem = Run(Child(Helpers(), @"emuimport"), @[@"legacy-metal-data", Child(temporary, @"Data")]);
+                } else if (script) {
+                    NSString *data = Child(temporary, @"Data");
+                    if ([input isEqualToString:loose]) {
+                        if (![Files() createDirectoryAtPath:temporary withIntermediateDirectories:YES attributes:nil error:&error] ||
+                            ![Files() moveItemAtPath:loose toPath:data error:&error]) problem = error.localizedDescription;
+                        else problem = Run(Child(Helpers(), @"emuimport"), @[@"il2cpp-metal-data", data]);
+                    } else problem = Run(Child(Helpers(), @"emuimport"), @[@"il2cpp-metal-import", input, data]);
                 } else {
                     problem = Run(Child(Helpers(), @"emuimport"), @[@"apple-import", input, host, temporary, @"2"]);
                 }
 #endif
-                if (legacy && !problem && ![@"{}" writeToFile:Child(temporary, @"complete.json") atomically:YES encoding:NSUTF8StringEncoding error:&error])
+                if ((legacy || script) && !problem && ![@"{}" writeToFile:Child(temporary, @"complete.json") atomically:YES encoding:NSUTF8StringEncoding error:&error])
                     problem = error.localizedDescription;
                 if (problem) {
                     NSString *reason = [NSString stringWithContentsOfFile:Child(temporary, @"error.txt") encoding:NSUTF8StringEncoding error:nil];
@@ -419,7 +422,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
                 }
             }
 #if !TARGET_OS_IPHONE
-            if (!problem && !self.cancelled) {
+            if (!script && !problem && !self.cancelled) {
                 NSString *app = Child(temporary, @"Player.app");
                 if (![Files() copyItemAtPath:hostApp toPath:app error:&error]) problem = error.localizedDescription;
                 NSString *data = Child(app, @"Contents/Resources/Data");
@@ -541,6 +544,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         task.arguments = @[@"-dataFolder", self.scriptData, @"-force-metal", @"-logFile", Child(directory, @"Player.log")];
         task.currentDirectoryURL = [NSURL fileURLWithPath:self.saves isDirectory:YES];
         environment[@"AETHER_UNITY_IL2CPP_DATA"] = self.scriptData;
+        environment[@"AETHER_UNITY_IL2CPP_OVERLAY"] = Child(directory, @"Data");
         environment[@"AETHER_UNITY_IL2CPP_ERROR_FILE"] = self.scriptError;
         environment[@"AETHER_UNITY_IL2CPP_READY_FILE"] = self.scriptReady;
         environment[@"AETHER_UNITY_IL2CPP_HELPER"] = @"1";

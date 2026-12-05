@@ -18,6 +18,7 @@ var stop_button: Button
 var timer: Timer
 var playing := false
 var closing := false
+var player_started_at := -1
 
 
 func setup(app) -> void:
@@ -97,7 +98,7 @@ func open_entry(entry: Dictionary, route: Dictionary) -> String:
         return error_string(cache.error)
     var banks: Dictionary = SaveLocations.resolve(root, "unity", entry)
     var import_cache := String(cache.path).path_join("unity")
-    if OS.get_name() == "macOS" and backend == "IL2CPP":
+    if OS.get_name() == "macOS":
         surface_background = ColorRect.new()
         surface_background.color = Color.BLACK
         add_child(surface_background)
@@ -127,6 +128,13 @@ func _poll() -> void:
         return
     match String(native.get_state()):
         "running":
+            var now := Time.get_ticks_msec()
+            if player_started_at < 0:
+                player_started_at = now
+            if surface != null and ((not surface.authenticated and now - player_started_at > 30000)
+                    or (surface.disconnected_at > 0 and now - surface.disconnected_at > 2000)):
+                _failed(host._t("unity.window_unavailable"))
+                return
             if not playing and (surface == null or surface.image_texture != null):
                 playing = true
                 progress.indeterminate = false

@@ -157,11 +157,68 @@ def install_mono_window_api(player, build, drawing):
         doc.write(config, encoding="utf-8", xml_declaration=False)
 
 
-def stage_mono_player(source, helpers, version, checksum, importer, build, drawing):
+def build_mac_presentation(cache):
+    source = Path(__file__).resolve().parents[1] / "packages/AetherUnity/runtime/apple"
+    out = cache / "mac-presentation"
+    out.mkdir(parents=True, exist_ok=True)
+    # The four standalone Mono SDKs are Intel-only. HybridCLR also ships as arm64.
+    compiler = ["xcrun", "--sdk", "macosx", "clang++", "-std=c++17", "-O2", "-fobjc-arc",
+                "-arch", "x86_64", "-arch", "arm64", "-mmacosx-version-min=10.15"]
+    adapter = out / "libAetherUnityPresentation.dylib"
+    subprocess.run([*compiler, "-dynamiclib", source / "embedded_player.mm", source / "mono_presentation.mm",
+                    "-framework", "AppKit", "-framework", "Metal", "-framework", "MetalPerformanceShaders",
+                    "-framework", "QuartzCore", "-framework", "CoreGraphics",
+                    "-install_name", "@rpath/" + adapter.name, "-o", adapter], check=True)
+    launcher = out / "AetherUnityLauncher"
+    subprocess.run([*compiler, source / "mono_launcher.mm", "-framework", "Foundation", "-o", launcher], check=True)
+    for binary in (adapter, launcher):
+        subprocess.run(["codesign", "--force", "--sign", "-", binary], check=True)
+    return out
+
+
+def install_mac_presentation(player, presentation):
+    contents = player / "Contents"
+    info_path = contents / "Info.plist"
+    info = plistlib.loads(info_path.read_bytes())
+    engine = info.get("AetherUnityEngineExecutable", info["CFBundleExecutable"])
+    if Path(engine).name != engine or not (contents / "MacOS" / engine).is_file():
+        raise ValueError("Missing Unity SDK executable")
+    for folder, name in [("MacOS", "AetherUnityLauncher"), ("Frameworks", "libAetherUnityPresentation.dylib")]:
+        shutil.copy2(presentation / name, contents / folder / name)
+    info.update(CFBundleExecutable="AetherUnityLauncher", AetherUnityEngineExecutable=engine, LSBackgroundOnly=True)
+    info_path.write_bytes(plistlib.dumps(info))
+    # The SDK binary is now nested code. Its previous signature sealed it as
+    # the bundle's main executable, including the original Info.plist.
+    executable = contents / "MacOS" / engine
+    executable.chmod(0o755)
+    subprocess.run(["codesign", "--force", "--sign", "-", executable], check=True)
+
+
+def verify_mac_presentation(player):
+    contents = player / "Contents"
+    info = plistlib.loads((contents / "Info.plist").read_bytes())
+    engine = info.get("AetherUnityEngineExecutable", "")
+    if (info.get("CFBundleExecutable") != "AetherUnityLauncher" or not info.get("LSBackgroundOnly")
+            or not engine or Path(engine).name != engine or not (contents / "MacOS" / engine).is_file()):
+        raise ValueError(f"Missing embedded Unity player entry in {player.name}")
+    for path in (contents / "MacOS/AetherUnityLauncher", contents / "Frameworks/libAetherUnityPresentation.dylib"):
+        subprocess.run(["lipo", path, "-verify_arch", "x86_64", "arm64"], check=True)
+        subprocess.run(["codesign", "--verify", "--strict", path], check=True)
+
+
+def mac_compatibility_fingerprint(player):
+    contents = player / "Contents"
+    files = (contents / "Frameworks/libAetherUnityCompatibility.dylib",
+             contents / "Frameworks/libAetherUnityPresentation.dylib", contents / "MacOS/AetherUnityLauncher")
+    return hashlib.sha256("".join(sha256(path) for path in files).encode()).hexdigest()
+
+
+def stage_mono_player(source, helpers, version, checksum, importer, build, drawing, presentation):
     install_mono_window_api(source, build, drawing)
+    install_mac_presentation(source, presentation)
     exe = source / "Contents/MacOS/UnityPlayer"
     subprocess.run(["lipo", exe, "-verify_arch", "x86_64"], check=True)
-    for lib in (*sorted(source.rglob("*.dylib")), exe):
+    for lib in sorted(source.rglob("*.dylib")):
         lib.chmod(0o755)
         subprocess.run(["codesign", "-f", "-s", "-", lib], check=True)
     subprocess.run(["codesign", "-f", "-s", "-", source], check=True)
@@ -172,7 +229,7 @@ def stage_mono_player(source, helpers, version, checksum, importer, build, drawi
         shutil.rmtree(dest)
     shutil.move(source, dest)
     return {"sdk": checksum, "backend": "mono", "architecture": "x86_64", "player": dest.name,
-                        "drawing": drawing_fingerprint(dest), "compat": sha256(dest / "Contents/Frameworks/libAetherUnityCompatibility.dylib"), "importer": importer}
+                        "drawing": drawing_fingerprint(dest), "compat": mac_compatibility_fingerprint(dest), "importer": importer}
 
 
 def modern_mac_packs():
@@ -186,7 +243,7 @@ def modern_mac_packs():
     return packs
 
 
-def install_mac_players(helpers, resources, cache):
+def install_mac_players(helpers, resources, cache, presentation):
     seven = shutil.which("7zz") or shutil.which("7z")
     if not seven:
         raise RuntimeError("Install 7-Zip to unpack Unity's macOS target modules (brew install sevenzip).")
@@ -208,7 +265,7 @@ def install_mac_players(helpers, resources, cache):
                 raise ValueError(f"Unexpected engine inside {package.name}")
             props.update(CFBundleExecutable="UnityPlayer", CFBundleIdentifier="org.aetherkiri.unity." + revision)
             info.write_bytes(plistlib.dumps(props))
-            catalog[version] = stage_mono_player(source, helpers, version, checksum, importer, build, drawing)
+            catalog[version] = stage_mono_player(source, helpers, version, checksum, importer, build, drawing, presentation)
     for version, (archive, checksum) in modern_mac_packs().items():
         if sha256(archive) != checksum:
             raise ValueError(f"Unexpected macOS Mono pack content for {version}")
@@ -221,7 +278,7 @@ def install_mac_players(helpers, resources, cache):
             if modules.exists():
                 shutil.rmtree(modules)
             (source / "Managed").rename(modules)
-            entry = stage_mono_player(source, helpers, version, checksum, importer, build, drawing)
+            entry = stage_mono_player(source, helpers, version, checksum, importer, build, drawing, presentation)
             entry["managed"] = version
             catalog[version] = entry
     resources.mkdir(parents=True, exist_ok=True)
@@ -299,9 +356,8 @@ def verify_package(app=None, ipa=None):
         for version, checksum in checksums.items():
             name = "Unity" + version.replace(".", "_") + ".app"
             expected.add(name)
-            library = helpers / name / "Contents/Frameworks/libAetherUnityCompatibility.dylib"
             record = {"sdk": checksum, "backend": "mono", "architecture": "x86_64",
-                                         "player": name, "drawing": drawing_fingerprint(helpers / name), "compat": sha256(library), "importer": sha256(helpers / "emuimport")}
+                                         "player": name, "drawing": drawing_fingerprint(helpers / name), "compat": mac_compatibility_fingerprint(helpers / name), "importer": sha256(helpers / "emuimport")}
             if version in modern:
                 record["managed"] = version
                 with zipfile.ZipFile(modern[version][0]) as pack:
@@ -315,12 +371,14 @@ def verify_package(app=None, ipa=None):
             if catalog.get(version) != record:
                 raise ValueError(f"Unexpected macOS player record for {version}")
             player = helpers / name
+            verify_mac_presentation(player)
             if (player / "Contents/Resources/Data").exists():
                 raise ValueError(f"Found imported game data in the bundled {name}")
             subprocess.run(["lipo", player / "Contents/MacOS/UnityPlayer", "-verify_arch", "x86_64"], check=True)
         if set(catalog) != set(checksums) or {p.name for p in helpers.glob("Unity*.app")} != expected:
             raise ValueError("Unexpected legacy macOS player set")
         if (resources / "pack-id").exists():
+            verify_mac_presentation(helpers / "EmuHost.app")
             verify_managed_host((helpers / "EmuHost.app/Contents/Resources/Data/ScriptingAssemblies.json").read_bytes())
         return
     with zipfile.ZipFile(ipa) as archive, tempfile.TemporaryDirectory() as tmp:

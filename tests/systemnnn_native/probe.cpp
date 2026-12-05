@@ -30,7 +30,11 @@ nlohmann::json Info(engine_handle_t handle) {
 }
 
 std::string Position(const nlohmann::json &info) {
-    return info.at("script").get<std::string>() + ":" + info.at("word").dump() + "/" + info.at("message").dump();
+    auto script = info.at("script").get<std::string>();
+    // PC saves fold ASCII script names before resolving them on load.
+    std::transform(script.begin(), script.end(), script.begin(),
+                   [](char ch) { return ch >= 'A' && ch <= 'Z' ? char(ch - 'A' + 'a') : ch; });
+    return script + ":" + info.at("word").dump() + "/" + info.at("message").dump();
 }
 
 engine_frame_desc_t Frame(engine_handle_t handle, const fs::path &capture = {}) {

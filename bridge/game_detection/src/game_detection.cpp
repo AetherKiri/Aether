@@ -631,7 +631,8 @@ Result Inspect(const Files &files, const std::string &path) {
         }
     } else if (pfs && !HasExtension(names, "xp3")) {
         Match(result, "artemis", "artemis-pfs-archive");
-    } else if (Has(names, "gameexe.ini") || Has(names, "gameexe.dat") || Has(names, "scene.pck")) {
+    } else if (Has(names, "gameexe.ini") || Has(names, "gameexe.dat") || Has(names, "scene.pck") ||
+               Has(names, "gameexezh.dat") || Has(names, "scenezh.pck")) {
         Match(result, "siglus", "siglus-marker");
     } else if (Has(names, "script.mpk") && Has(names, "system.mpk") &&
                (Has(names, "bg1.mpk") || Has(names, "chara.mpk") || Has(names, "model.mpk"))) {
@@ -662,6 +663,22 @@ Result InspectFlash(const Files &files, const std::string &path) {
 }
 
 void ApplyProviderProbes(Result &result, const std::string &root, const ProviderProbe &probe) {
+    // Gameexe.ini is shared with Siglus, so allow the legacy providers to
+    // identify the scenario format before accepting that fallback.
+    if (result.engine == "siglus" || result.engine == "kirikiri") {
+        for (const char *engine : {"avg32", "reallive", "uk2"}) {
+            const auto score = probe(engine, root.c_str());
+            if (score > 0) {
+                const auto old_signal = result.engine == "siglus" ? "siglus-marker" : "kirikiri-xp3-or-default";
+                result.signals.erase(std::remove(result.signals.begin(), result.signals.end(), old_signal),
+                                     result.signals.end());
+                Match(result, engine, "visualarts-scenario");
+                result.launch_file.clear();
+                result.provider_score = score;
+                return;
+            }
+        }
+    }
     if (result.engine != "kirikiri") {
         return;
     }

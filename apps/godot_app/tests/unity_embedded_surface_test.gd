@@ -53,6 +53,21 @@ func _run() -> void:
             break
     _expect(surface.image_texture != null, "The first complete frame was never presented")
     _expect(surface.frame_region.region == Rect2(0, 0, 2, 2), "Metal row padding was displayed as part of the game")
+    surface.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+    surface.size = Vector2(100, 80)
+    var click := InputEventMouseButton.new()
+    click.button_index = MOUSE_BUTTON_LEFT
+    click.pressed = true
+    click.position = Vector2(4, 40)
+    surface._gui_input(click)
+    _expect(surface.pressed_buttons.is_empty(), "A click in the letterbox reached the game")
+    click.position = Vector2(30, 40)
+    surface._gui_input(click)
+    _expect(surface.pressed_buttons.get(MOUSE_BUTTON_LEFT) == Vector2(0.25, 0.5), "Click did not map to the resized game frame")
+    surface._release_input()
+    _expect(surface.pressed_buttons.is_empty(), "Leaving the Aether window kept a game button pressed")
+    surface._gui_input(click)
+    _expect(surface.input_focused, "The first click after refocusing did not reach Unity")
     surface.close()
     _expect(not FileAccess.file_exists(endpoint), "Closing the game left an active launch ticket")
     client.disconnect_from_host()

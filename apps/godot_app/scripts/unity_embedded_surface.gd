@@ -11,7 +11,9 @@ var peer: StreamPeerTCP
 var token := PackedByteArray()
 var endpoint := ""
 var authenticated := false
+var input_focused := false
 var accepted_at := 0
+var disconnected_at := 0
 var frame_size := Vector2i.ZERO
 var stride := 0
 var channel_order := 0
@@ -50,7 +52,7 @@ func start(cache: String) -> Error:
     file.store_buffer(token)
     file.close()
     set_process(true)
-    focus_entered.connect(func(): _event(FOCUS, 1))
+    focus_entered.connect(_focus_game)
     focus_exited.connect(_release_input)
     return OK
 
@@ -76,8 +78,8 @@ func _process(_delta: float) -> void:
         peer = null
         return
     if peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
-        # The native session reports normal exits and includes the original
-        # player's diagnostic when it fails during startup or playback.
+        # Let the native session report an orderly exit or its own startup error.
+        disconnected_at = Time.get_ticks_msec()
         set_process(false)
         return
     if stride == 0:
@@ -134,6 +136,11 @@ func _notification(what: int) -> void:
     if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
         _release_input()
     elif what == NOTIFICATION_APPLICATION_FOCUS_IN and has_focus():
+        _focus_game()
+
+func _focus_game() -> void:
+    if authenticated and not input_focused:
+        input_focused = true
         _event(FOCUS, 1)
 
 func _event(kind: int, flags: int = 0, code: int = 0, point: Vector2 = Vector2.ZERO, delta: Vector2 = Vector2.ZERO, character: int = 0) -> void:
@@ -165,6 +172,7 @@ func _gui_input(event: InputEvent) -> void:
             return
         var key: int = event.physical_keycode if event.physical_keycode else event.keycode
         if event.pressed:
+            _focus_game()
             pressed_keys[key] = true
         else:
             pressed_keys.erase(key)
@@ -189,6 +197,7 @@ func _gui_input(event: InputEvent) -> void:
         elif button in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
             if event.pressed:
                 grab_focus()
+                _focus_game()
                 pressed_buttons[button] = local
             else:
                 pressed_buttons.erase(button)
@@ -202,6 +211,7 @@ func _release_input() -> void:
         _event(POINTER_BUTTON, 0, button, pressed_buttons[button])
     pressed_keys.clear()
     pressed_buttons.clear()
+    input_focused = false
     _event(FOCUS)
 
 func close() -> void:
@@ -210,7 +220,11 @@ func close() -> void:
     if peer != null:
         peer.disconnect_from_host()
         peer = null
+    authenticated = false
     server.stop()
     if not endpoint.is_empty():
         DirAccess.remove_absolute(endpoint)
         endpoint = ""
+
+func _exit_tree() -> void:
+    close()

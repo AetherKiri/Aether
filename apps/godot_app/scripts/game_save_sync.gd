@@ -58,7 +58,7 @@ func _native(operation: String, game: Dictionary = {}) -> bool:
     var root := _root(game)
     var location := Locations.launch_location(root, String(game.get("engine", "")), host._resolve_launch(game))
     var bank := root.path_join("savedata")
-    if location.engine == "reallive":
+    if location.engine in ["reallive", "siglus"]:
         bank = String(Locations.resolve(location.root, location.engine, game).main.path)
     return player.native_cloud_save_sync_begin(operation, bank, root.get_file())
 

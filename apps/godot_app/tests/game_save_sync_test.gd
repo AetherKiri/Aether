@@ -119,6 +119,14 @@ func run() -> void:
     service._process(0)
     assert(service.enabled(reallive))
 
+    var clannad := {"path": path.path_join("CLANNAD"), "engine": "kirikiri"}
+    host.runtime_root = String(clannad.path).path_join("game-files")
+    host.runtime = "siglus"
+    var chinese_bank := host.runtime_root.path_join("savedata_zh")
+    DirAccess.make_dir_recursive_absolute(chinese_bank)
+    service.set_enabled(clannad, true)
+    assert(host.player.calls.back() == ["enable", chinese_bank, "CLANNAD"])
+
     host.free()
     preload("res://scripts/game_library_storage.gd")._remove_entry(path)
     print("GAME_SAVE_SYNC_OK: defaults, failed download, persistence, launch gate, lifecycle, game isolation, RealLive routing")

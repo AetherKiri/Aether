@@ -97,6 +97,12 @@ import Foundation
         check(!fm.fileExists(atPath: abandoned.path))
         try check(fm.contentsOfDirectory(atPath: local.deletingLastPathComponent().path) == ["savedata"])
         try checkRealLiveBank(in: root.appendingPathComponent("RealLiveTests"))
+        let siglusGame = root.appendingPathComponent("local/Games/CLANNAD")
+        for name in ["savedata_zh", "save_chs"] {
+            let bank = try AetherSaveSyncStore.Bank(path: siglusGame.appendingPathComponent(name).path,
+                                                  game: "CLANNAD", gamesDirectory: siglusGame.deletingLastPathComponent())
+            check(bank.remote(in: root).path == root.appendingPathComponent("Documents/Games/CLANNAD/\(name)").path)
+        }
         print("SAVE_SYNC_STORE_OK: upload, unchanged files, nested saves, deletions, replace, game isolation, links, cleanup, RealLive bank")
     }
 }

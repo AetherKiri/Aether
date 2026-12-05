@@ -16,7 +16,7 @@ enum AetherSaveSyncStore {
             }
             let requested = URL(fileURLWithPath: path, isDirectory: true)
             let name = requested.lastPathComponent
-            guard name == "savedata" || name == "savedata_rs" else {
+            guard ["savedata", "savedata_rs", "savedata_zh", "save_chs"].contains(name) else {
                 throw failure("Invalid game save directory.")
             }
             let parent = requested.deletingLastPathComponent().resolvingSymlinksInPath()

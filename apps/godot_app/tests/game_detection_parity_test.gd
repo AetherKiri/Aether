@@ -83,6 +83,7 @@ func _initialize() -> void:
         ["siglus-ini", "siglus", {"GameExe.INI": ""}],
         ["siglus-data", "siglus", {"GameExe.DAT": ""}],
         ["siglus-scene", "siglus", {"Scene.pck": ""}],
+        ["siglus-zh-steam", "siglus", {"GameexeZH.dat": "", "SceneZH.pck": ""}],
         ["mages", "mages", {"Script.MPK": "", "SYSTEM.MPK": "", "chara.mpk": ""}],
         ["mages-incomplete", "kirikiri", {"script.mpk": "", "system.mpk": ""}],
         ["n2-explicit", "n2system", {"AETHER-N2SYSTEM.JSON": "", "0.txt": ""}],

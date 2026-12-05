@@ -39,23 +39,16 @@ namespace aetherkiri::siglus {
                 return 0;
             }
             try {
+                const auto engine = visualarts::Probe(game_root_path);
+                if(engine != visualarts::Engine::Unknown) {
+                    return engine == visualarts::Engine::Siglus ? 90 : 0;
+                }
                 const std::filesystem::path root(game_root_path);
                 std::error_code ec;
-                if(!std::filesystem::is_directory(root, ec)) {
-                    return 0;
-                }
-                // SiglusEngine games are identified by their data files at
-                // the game root: Gameexe.ini/.dat (the latter is the
-                // encrypted form shipped by many trials/retail builds) and
-                // Scene.pck (unique to Siglus).
-                for(const char *name : {"Gameexe.ini", "gameexe.ini",
-                                         "Gameexe.dat", "gameexe.dat",
-                                         "Scene.pck", "scene.pck"}) {
-                    if(std::filesystem::exists(root / name, ec)) {
-                        return visualarts::Probe(game_root_path) == visualarts::Engine::Unknown ? 90 : 0;
-                    }
-                }
-                return 0;
+                // Some Siglus layouts have only Gameexe.ini at the root.
+                const bool has_gameexe_ini = std::filesystem::exists(root / "Gameexe.ini", ec) ||
+                    std::filesystem::exists(root / "gameexe.ini", ec);
+                return has_gameexe_ini ? 90 : 0;
             } catch(...) {
                 return 0;
             }

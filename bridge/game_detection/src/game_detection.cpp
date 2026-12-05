@@ -571,7 +571,8 @@ Result Inspect(const Files &files, const std::string &path) {
         }
     } else if (pfs && !HasExtension(names, "xp3")) {
         Match(result, "artemis", "artemis-pfs-archive");
-    } else if (Has(names, "gameexe.ini") || Has(names, "gameexe.dat") || Has(names, "scene.pck")) {
+    } else if (Has(names, "gameexe.ini") || Has(names, "gameexe.dat") || Has(names, "scene.pck") ||
+               Has(names, "gameexezh.dat") || Has(names, "scenezh.pck")) {
         Match(result, "siglus", "siglus-marker");
     } else if (Has(names, "script.mpk") && Has(names, "system.mpk") &&
                (Has(names, "bg1.mpk") || Has(names, "chara.mpk") || Has(names, "model.mpk"))) {

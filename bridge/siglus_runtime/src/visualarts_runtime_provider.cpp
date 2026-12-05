@@ -283,6 +283,11 @@ void RegisterRuntimeProviders() {
             provider.pause = [](void *opaque) { return SetPaused(opaque, true); };
             provider.resume = [](void *opaque) { return SetPaused(opaque, false); };
             provider.set_option = SetOption;
+            provider.set_surface_size = [](void *opaque, uint32_t width, uint32_t height) {
+                // The host scales the frame from the game's native resolution.
+                return opaque != nullptr && width != 0 && height != 0
+                    ? ENGINE_RESULT_OK : ENGINE_RESULT_INVALID_ARGUMENT;
+            };
             provider.get_frame_desc = GetFrameDesc;
             provider.read_frame_rgba = ReadFrame;
             provider.get_frame_rendered_flag = GetFrameRendered;

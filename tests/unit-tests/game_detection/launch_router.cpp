@@ -193,7 +193,9 @@ TEST_CASE("Direct and probe routing preserve virtual and Windows paths") {
 
     fixture.detected = "kirikiri";
     fixture.capabilities.providers.clear();
-    CHECK(fixture.Resolve().entry == "C:/games/Example/Game.EXE");
+    fixture.files.files = {"C:/games/Example/Game.XP3"};
+    fixture.request.path = "C:\\games\\Example\\Game.XP3";
+    CHECK(fixture.Resolve().entry == "C:/games/Example/Game.XP3");
     CHECK(fixture.Resolve().provider == ProviderStatus::Deferred);
     CHECK(fixture.Resolve().reason == LaunchReason::NativeUnavailable);
 }

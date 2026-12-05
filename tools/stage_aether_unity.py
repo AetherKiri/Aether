@@ -8,6 +8,7 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -66,6 +67,18 @@ def build_importer(cache, platform, arch):
     return build
 
 
+def install_il2cpp_players(helpers, resources, cache, arch):
+    build = cache / ("il2cpp-macos-" + arch)
+    settings = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF",
+                "-DAETHER_UNITY_COMPONENT=il2cpp", "-DCMAKE_OSX_ARCHITECTURES=" + arch,
+                "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0"]
+    if arch == "arm64":
+        run("cmake", "-S", PACKAGE / "runtime", "-B", build, *settings)
+        run("cmake", "--build", build, "--target", "aether_unity_gameassembly", "--parallel", "6")
+    run(sys.executable, PACKAGE / "runtime/apple/stage_il2cpp_player.py", helpers, resources, PACKAGE / "dist",
+        build / "GameAssembly.dylib", build / "Blink-LICENSE.txt", arch)
+
+
 def host_version(data):
     with (data / "globalgamemanagers").open("rb") as stream:
         header = stream.read(160)
@@ -120,6 +133,11 @@ def stage_mac(app, cache, arch):
             shutil.rmtree(resources / "managed")
         for player in helpers.glob("Unity*.app"):
             shutil.rmtree(player)
+        if (helpers / "IL2CPP").is_dir():
+            shutil.rmtree(helpers / "IL2CPP")
+        (resources / "il2cpp-players.plist").unlink(missing_ok=True)
+        for name in ("Blink-LICENSE.txt", "Dyncall-LICENSE.txt", "BearSSL-LICENSE.txt"):
+            (resources / name).unlink(missing_ok=True)
         (resources / "pack-id").unlink(missing_ok=True)
         if (helpers / "EmuHost.app").is_dir():
             shutil.rmtree(helpers / "EmuHost.app")
@@ -128,6 +146,7 @@ def stage_mac(app, cache, arch):
     shutil.copy2(build / "emuimport", importer)
     run("codesign", "--force", "--sign", "-", importer)
     install_mac_players(helpers, resources, cache)
+    install_il2cpp_players(helpers, resources, cache, arch)
     host = mac_host(cache)
     if host is None:
         (app / "Contents/Resources/aether-unity/pack-id").unlink(missing_ok=True)

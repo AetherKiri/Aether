@@ -66,6 +66,8 @@ func _run() -> void:
     _expect(surface.pressed_buttons.get(MOUSE_BUTTON_LEFT) == Vector2(0.25, 0.5), "Click did not map to the resized game frame")
     surface._release_input()
     _expect(surface.pressed_buttons.is_empty(), "Leaving the Aether window kept a game button pressed")
+    surface._gui_input(click)
+    _expect(surface.input_focused, "The first click after refocusing did not reach Unity")
     surface.close()
     _expect(not FileAccess.file_exists(endpoint), "Closing the game left an active launch ticket")
     client.disconnect_from_host()

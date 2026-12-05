@@ -1203,6 +1203,10 @@ jobs:
             "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/game_detection_launch_test.gd \
               -- "${fixture##*/}" legacy native "$fixture/legacy"
 
+      - name: Test embedded Unity frames and input
+        run: |
+          "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/unity_embedded_surface_test.gd
+
       - name: Test N2System session hosts and WA2 audio
         env:
           ALSOFT_DRIVERS: 'null'

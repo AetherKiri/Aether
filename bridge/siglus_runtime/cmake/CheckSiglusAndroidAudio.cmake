@@ -5,7 +5,8 @@ execute_process(
     COMMAND "${CARGO_EXECUTABLE}" tree --locked --offline
         --manifest-path "${SIGLUS_RS_MANIFEST}"
         --target "${SIGLUS_RUST_TARGET}"
-        --package siglus_scene_vm --edges normal,build --prefix none
+        --package game_launcher --no-default-features --features aether
+        --edges normal,build --prefix none
     RESULT_VARIABLE tree_result
     OUTPUT_VARIABLE dependency_tree
     ERROR_VARIABLE tree_error)

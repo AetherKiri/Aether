@@ -62,8 +62,10 @@ TEST_CASE("Native detection matches the legacy provider routing matrix") {
         });
         CHECK(result.engine == test["engine"]);
         CHECK(result.provider_score == test["score"]);
-        CHECK(result.launch_file == "recorded.xp3");
-        if (test.contains("direct")) {
+        const bool visualarts = result.engine == "avg32" || result.engine == "reallive" ||
+                                result.engine == "uk2";
+        CHECK(result.launch_file == (visualarts ? "" : "recorded.xp3"));
+        if (test.contains("direct") && test["direct"] != "siglus") {
             CHECK(calls == 0);
         }
     }

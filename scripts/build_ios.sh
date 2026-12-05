@@ -364,11 +364,11 @@ combine_ios_static_extension() {
     if [[ -f "$siglus_runtime_lib" ]]; then
         libs+=("$siglus_runtime_lib")
     fi
-    while IFS= read -r siglus_vm_lib; do
-        if [[ -n "$siglus_vm_lib" && -f "$siglus_vm_lib" ]]; then
-            libs+=("$siglus_vm_lib")
+    while IFS= read -r siglus_launcher_lib; do
+        if [[ -n "$siglus_launcher_lib" && -f "$siglus_launcher_lib" ]]; then
+            libs+=("$siglus_launcher_lib")
         fi
-    done < <(find "$CMAKE_BUILD_DIR/siglus-rs-target" -name 'libsiglus_scene_vm.a' 2>/dev/null || true)
+    done < <(find "$CMAKE_BUILD_DIR/siglus-rs-target" -name 'libgame_launcher.a' 2>/dev/null || true)
 
     if [[ "$triplet" == "x64-ios-simulator" ]]; then
         godot_cpp_arch="x86_64"

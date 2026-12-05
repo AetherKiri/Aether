@@ -49,6 +49,30 @@ class RuntimeSelectionTests(unittest.TestCase):
         self.check_runtime("EXHIBIT", True, "-DAETHERKIRI_RUNTIMES_DEFAULT=OFF",
                            "-DAETHERKIRI_ENABLE_EXHIBIT=ON")
 
+    def test_nexas_app_cache_can_be_reused_for_standalone_tests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package = root / "packages/AetherNeXAS/cmake"
+            package.mkdir(parents=True)
+            (package / "AetherNeXASConfig.cmake").touch()
+            (root / "CMakeLists.txt").write_text(
+                'cmake_minimum_required(VERSION 3.28)\n'
+                'project(selection NONE)\n'
+                f'include("{(REPO / "cmake/AetherKiriRuntimes.cmake").as_posix()}")\n',
+                encoding="utf-8",
+            )
+            build = root / "build"
+            for host, flags in [("ON", []), ("OFF", ["-U", "AETHERKIRI_ENABLE_NEXAS"]),
+                                ("ON", ["-DAETHERKIRI_ENABLE_NEXAS=ON"])]:
+                result = subprocess.run(
+                    [CMAKE, "-S", str(root), "-B", str(build),
+                     f"-DBUILD_ENGINE_API={host}", f"-DBUILD_GODOT_EXTENSION={host}", *flags],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"AETHERKIRI_ENABLE_NEXAS:BOOL={host}",
+                              (build / "CMakeCache.txt").read_text(encoding="utf-8").splitlines())
+
     def test_explicit_disable_is_preserved(self):
         self.check_runtime("CMVS", False, "-DAETHERKIRI_ENABLE_CMVS=OFF")
 

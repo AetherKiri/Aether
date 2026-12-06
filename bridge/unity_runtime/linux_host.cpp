@@ -298,6 +298,10 @@ int main(int argc, char **argv) {
         }
         setenv("HOME", (bank / "home").c_str(), 1);
         setenv("XDG_CONFIG_HOME", (bank / "config").c_str(), 1);
+        setenv("XDG_DATA_HOME", (bank / "data").c_str(), 1);
+        setenv("USERPROFILE", (bank / "home").c_str(), 1);
+        setenv("APPDATA", (bank / "AppData/Roaming").c_str(), 1);
+        setenv("LOCALAPPDATA", (bank / "AppData/Local").c_str(), 1);
         setenv("AETHER_UNITY_SAVE_ROOT", bank.c_str(), 1);
         fs::current_path(active);
         auto log = (cache / "Player.log").string();
@@ -310,6 +314,8 @@ int main(int argc, char **argv) {
             args = { (guest / "qemu-x86_64").string(),
                      "-L",
                      sysroot.string(),
+                     "-E",
+                     "LD_PRELOAD=libAetherUnityCompatibility.so",
                      "-E",
                      "LD_LIBRARY_PATH=" + lib + ":" + lib +
                          "/pulseaudio:" + mono,
@@ -324,6 +330,10 @@ int main(int argc, char **argv) {
                original && *original)
                 libraries += ":" + std::string(original);
             setenv("LD_LIBRARY_PATH", libraries.c_str(), 1);
+            auto preload = (root / "lib/libAetherUnityCompatibility.so").string();
+            if (const auto *existing = std::getenv("LD_PRELOAD"); existing && *existing)
+                preload += ":" + std::string(existing);
+            setenv("LD_PRELOAD", preload.c_str(), 1);
         }
         args.insert(args.end(),
                     { "./Player", "-force-glcore", "-show-screen-selector", "0",

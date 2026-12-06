@@ -198,7 +198,16 @@ final class GameImport {
             move(seed, saveData);
         }
         File link = new File(active,"SaveData");
-        if (!Files.isSymbolicLink(link.toPath())) Files.createSymbolicLink(link.toPath(), saveData.toPath());
+        if (!Files.isSymbolicLink(link.toPath()) || !Files.readSymbolicLink(link.toPath()).equals(saveData.toPath())) {
+            File temporary = new File(active, ".save-link-" + java.util.UUID.randomUUID());
+            Files.createSymbolicLink(temporary.toPath(), saveData.toPath());
+            try {
+                Files.move(temporary.toPath(), link.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(temporary.toPath());
+            }
+        }
         return active;
     }
 }

@@ -103,6 +103,19 @@ def drawing_fingerprint(player):
     return hashlib.sha256("".join(p.name + ":" + sha256(p) for p in files).encode()).hexdigest()
 
 
+def build_mac_cubism(packages, build):
+    core = packages / "AetherInternal/third_party/cubism/Core/lib/macos/x86_64/libLive2DCubismCore.a"
+    library = build / "libLive2DCubismCore.dylib"
+    if not core.is_file():
+        library.unlink(missing_ok=True)
+        return
+    # Unity SDKs for pre-offscreen models use the original drawable-only export.
+    subprocess.run(["xcrun", "--sdk", "macosx", "clang++", "-dynamiclib", "-arch", "x86_64",
+                    "-mmacosx-version-min=10.15", "-Wl,-force_load," + str(core),
+                    "-Wl,-alias,_csmGetRenderOrders,_csmGetDrawableRenderOrders",
+                    "-install_name", "@rpath/" + library.name, "-o", library], check=True)
+
+
 def mac_compatibility(cache, drawing):
     packages = Path(__file__).resolve().parents[1] / "packages"
     source = packages / "AetherUnity/runtime"
@@ -114,6 +127,7 @@ def mac_compatibility(cache, drawing):
                     "-DCMAKE_OSX_ARCHITECTURES=x86_64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=10.15"], check=True)
     subprocess.run(["cmake", "--build", build, "--target", "AetherUnityCompatibility", "AetherUnityDrawing",
                     "--parallel", "6"], check=True)
+    build_mac_cubism(packages, build)
     return build
 
 
@@ -121,6 +135,9 @@ def install_mono_window_api(player, build, drawing):
     library = build / "libAetherUnityCompatibility.dylib"
     target = "@executable_path/../Frameworks/" + library.name
     shutil.copy2(library, player / "Contents/Frameworks" / library.name)
+    cubism = build / "libLive2DCubismCore.dylib"
+    if cubism.is_file():
+        shutil.copy2(cubism, player / "Contents/Frameworks" / cubism.name)
     shutil.copytree(drawing / "Drawing", player / "Contents/Frameworks/Drawing")
     drawing_dir = player / "Contents/Frameworks/Drawing"
     shutil.copy2(build / "libAetherUnityDrawing.dylib", drawing_dir)
@@ -145,7 +162,11 @@ def install_mono_window_api(player, build, drawing):
                                     target="@executable_path/../Frameworks/Drawing/libgdiplus.0.dylib")
             ET.SubElement(mapping, "dllentry", name="GdipCreateBitmapFromScan0", target="AetherCreateBitmapFromScan0",
                           dll="@executable_path/../Frameworks/Drawing/libAetherUnityDrawing.dylib")
-        for module in ("libwebp", "libwebpdecoder", "libwebpdemux"):
+        if cubism.is_file():
+            for name in ("Live2DCubismCore", "Live2DCubismCore.dll"):
+                ET.SubElement(doc.getroot(), "dllmap", dll="i:" + name,
+                              target="@executable_path/../Frameworks/" + cubism.name)
+        for module in ("libwebp", "libwebpdecoder", "libwebpdemux", "nekonyanproc"):
             for name in (module, module + ".dll"):
                 ET.SubElement(doc.getroot(), "dllmap", dll="i:" + name, target=target)
         for module, functions in apis.items():
@@ -194,6 +215,13 @@ def install_mac_presentation(player, presentation):
     subprocess.run(["codesign", "--force", "--sign", "-", executable], check=True)
 
 
+def verify_architectures(binary, *required):
+    actual = subprocess.check_output(["lipo", "-archs", binary], text=True).split()
+    missing = set(required).difference(actual)
+    if missing:
+        raise ValueError(f"{binary} is missing architecture(s) {', '.join(sorted(missing))}")
+
+
 def verify_mac_presentation(player):
     contents = player / "Contents"
     info = plistlib.loads((contents / "Info.plist").read_bytes())
@@ -202,7 +230,7 @@ def verify_mac_presentation(player):
             or not engine or Path(engine).name != engine or not (contents / "MacOS" / engine).is_file()):
         raise ValueError(f"Missing embedded Unity player entry in {player.name}")
     for path in (contents / "MacOS/AetherUnityLauncher", contents / "Frameworks/libAetherUnityPresentation.dylib"):
-        subprocess.run(["lipo", path, "-verify_arch", "x86_64", "arm64"], check=True)
+        verify_architectures(path, "x86_64", "arm64")
         subprocess.run(["codesign", "--verify", "--strict", path], check=True)
 
 
@@ -210,6 +238,11 @@ def mac_compatibility_fingerprint(player):
     contents = player / "Contents"
     files = (contents / "Frameworks/libAetherUnityCompatibility.dylib",
              contents / "Frameworks/libAetherUnityPresentation.dylib", contents / "MacOS/AetherUnityLauncher")
+    cubism = contents / "Frameworks/libLive2DCubismCore.dylib"
+    if cubism.is_file():
+        files += (cubism,)
+    files += tuple(config for name in ("Mono", "MonoBleedingEdge")
+                   if (config := contents / name / "etc/mono/config").is_file())
     return hashlib.sha256("".join(sha256(path) for path in files).encode()).hexdigest()
 
 
@@ -217,7 +250,7 @@ def stage_mono_player(source, helpers, version, checksum, importer, build, drawi
     install_mono_window_api(source, build, drawing)
     install_mac_presentation(source, presentation)
     exe = source / "Contents/MacOS/UnityPlayer"
-    subprocess.run(["lipo", exe, "-verify_arch", "x86_64"], check=True)
+    verify_architectures(exe, "x86_64")
     for lib in sorted(source.rglob("*.dylib")):
         lib.chmod(0o755)
         subprocess.run(["codesign", "-f", "-s", "-", lib], check=True)
@@ -374,7 +407,7 @@ def verify_package(app=None, ipa=None):
             verify_mac_presentation(player)
             if (player / "Contents/Resources/Data").exists():
                 raise ValueError(f"Found imported game data in the bundled {name}")
-            subprocess.run(["lipo", player / "Contents/MacOS/UnityPlayer", "-verify_arch", "x86_64"], check=True)
+            verify_architectures(player / "Contents/MacOS/UnityPlayer", "x86_64")
         if set(catalog) != set(checksums) or {p.name for p in helpers.glob("Unity*.app")} != expected:
             raise ValueError("Unexpected legacy macOS player set")
         if (resources / "pack-id").exists():
@@ -434,7 +467,7 @@ def verify_package(app=None, ipa=None):
                     raise ValueError(f"Unexpected content in {name}: {p}")
             binary = Path(tmp) / name
             binary.write_bytes(archive.read(directory + name))
-            subprocess.run(["lipo", binary, "-verify_arch", "arm64"], check=True)
+            verify_architectures(binary, "arm64")
             dependencies = subprocess.check_output(["otool", "-L", binary], text=True)
             for component in ("AetherUnityManaged", "AetherUnityCompatibility"):
                 if f"@rpath/{component}.framework/{component} (" not in dependencies:

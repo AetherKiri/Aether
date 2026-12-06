@@ -52,6 +52,8 @@ inline bool HasMediaAdapterABI(std::string_view file) {
                 found |= 1u<<j;
         }
     }
-    return found == (1u << (sizeof(required)/sizeof(required[0]))) - 1;
+    // Earlier releases of this plug-in only exported the window and WebP entry points.
+    // Newer assemblies can still declare the optional Opus imports.
+    return (found & 3u) == 3u;
 }
 }

@@ -129,6 +129,37 @@ func _check_rfvp_alias(base: String, app: String) -> void:
     _expect(Locations.prepare_import(game, "rfvp", alias, app) == "", "HCB alias imports into the existing bank without another launch")
     _expect(Locations.resolve(game, "rfvp", {"launchFile": "outside.hcb"}, app).is_empty(), "An out-of-game HCB alias has no save bank")
 
+func _check_unity(base: String, app: String) -> void:
+    var game := base.path_join("unity-game")
+    var bank := game.path_join("savedata/unity")
+    DirAccess.make_dir_recursive_absolute(game)
+    var identity := preload("res://scripts/game_cache.gd").directory(app, game).get_file()
+    var previous := app.path_join("unity/saves").path_join(identity)
+    var slot := "SaveData/slot1.dat"
+    _write(previous.path_join(slot), "previous")
+    _expect(Locations.resolve(game, "unity", {}, app).main.path == previous, "Export existing Unity saves before first launch")
+    _expect(Locations.prepare_import(game, "unity", {}, app).is_empty(), "Migrate before restoring a Unity archive")
+    var prepared := Locations.prepare_unity(game, app)
+    _expect(prepared.error == "" and prepared.path == bank, "Open the migrated Unity bank in the game folder")
+    _expect(FileAccess.get_file_as_string(bank.path_join(slot)) == "previous", "Preserve the original Unity slot tree")
+    _write(bank.path_join(slot), "edited by user")
+    _expect(Locations.prepare_unity(game, app).path == bank, "Reopen the portable bank")
+    _expect(FileAccess.get_file_as_string(bank.path_join(slot)) == "edited by user", "Preserve edited Unity slots")
+    _expect(FileAccess.get_file_as_string(previous.path_join(slot)) == "previous", "Preserve the previous Unity bank")
+    _expect(Locations.resolve(game, "unity", {}, app, true).main.path == bank, "Import and play share one Unity bank")
+    var pc_game := base.path_join("unity-with-pc-saves")
+    _write(pc_game.path_join("SaveData/slot02.dat"), "Windows progress")
+    var pc_bank := Locations.prepare_unity(pc_game, app)
+    var pc_slot := String(pc_bank.path).path_join("SaveData/slot02.dat")
+    _expect(FileAccess.get_file_as_string(pc_slot) == "Windows progress", "Seed an existing Windows SaveData folder")
+    _expect(not DirAccess.dir_exists_absolute(String(pc_bank.path).path_join("SaveData/unity")), "Do not recursively import the game's own bank")
+    _write(pc_slot, "changed after import")
+    Locations.prepare_unity(pc_game, app)
+    _expect(FileAccess.get_file_as_string(pc_slot) == "changed after import", "Keep edits on the next launch")
+    var blocked := base.path_join("unity-readonly")
+    _write(blocked.path_join("savedata"), "existing file")
+    _expect(not String(Locations.prepare_unity(blocked, app).error).is_empty(), "Report an unavailable game-local Unity bank")
+
 func _initialize() -> void:
     var temp := DirAccess.create_temp("aether-game-local-saves")
     if temp == null:
@@ -141,6 +172,7 @@ func _initialize() -> void:
     _check_tyrano(base, app)
     _check_blocked_and_wa2(base, app)
     _check_rfvp_alias(base, app)
+    _check_unity(base, app)
     if failures == 0:
         print("Game-local save migration checks passed")
     quit(0 if failures == 0 else 1)

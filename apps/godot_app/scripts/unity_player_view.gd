@@ -88,7 +88,9 @@ func open_entry(entry: Dictionary, route: Dictionary) -> String:
     var cache: Dictionary = host._prepare_game_cache(entry, "unity")
     if cache.error != OK:
         return error_string(cache.error)
-    var banks: Dictionary = SaveLocations.resolve(root, "unity", entry)
+    var save_bank := SaveLocations.prepare_unity(root)
+    if not String(save_bank.error).is_empty():
+        return String(save_bank.error)
     var import_cache := String(cache.path).path_join("unity")
     if OS.get_name() == "macOS":
         surface_background = ColorRect.new()
@@ -107,7 +109,7 @@ func open_entry(entry: Dictionary, route: Dictionary) -> String:
         surface.first_frame.connect(_poll)
         surface.failed.connect(_failed)
         surface.exit_requested.connect(close)
-    native.open(data, revision, import_cache, String(banks.main.path))
+    native.open(data, revision, import_cache, String(save_bank.path))
     if native.get_state() == "error":
         return native.get_error()
     status.text = host._t("unity.preparing")
@@ -123,7 +125,7 @@ func _poll() -> void:
             var now := Time.get_ticks_msec()
             if player_started_at < 0:
                 player_started_at = now
-            if surface != null and ((not surface.authenticated and now - player_started_at > 30000)
+            if surface != null and ((not surface.authenticated and now - player_started_at > 120000)
                     or (surface.disconnected_at > 0 and now - surface.disconnected_at > 2000)):
                 _failed(host._t("unity.window_unavailable"))
                 return

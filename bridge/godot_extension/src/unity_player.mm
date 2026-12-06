@@ -510,8 +510,8 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     task.arguments = @[@"-logFile", Child(directory, @"Player.log")];
     NSMutableDictionary *environment = NSProcessInfo.processInfo.environment.mutableCopy;
     environment[@"EMU_APPLE_SAVE_ROOT"] = self.saves;
-    // Desktop Unity also resolves persistentDataPath and PlayerPrefs through
-    // Core Foundation. Scope those lookups to this game's child process.
+    // Core Foundation resolves persistentDataPath from the child home.
+    // The standalone Mono adapter opens PlayerPrefs in the same game directory.
     environment[@"CFFIXED_USER_HOME"] = self.saves;
     environment[@"EMU_GAME_DATA"] = Child(app.resourcePath, @"Data");
     if (self.legacySource) {

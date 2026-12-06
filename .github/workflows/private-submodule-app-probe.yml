@@ -1,0 +1,44 @@
+name: Probe private submodule GitHub App access
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Mint a read-only token for the two probe repositories
+        uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          client-id: ${{ vars.AETHER_RUNTIME_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AETHER_RUNTIME_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: |
+            AetherLeafTtt
+            AetherExHIBIT
+          permission-contents: read
+
+      - name: Read tracking refs without touching any pins
+        env:
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          : "${APP_TOKEN:?App token is missing}"
+          auth="$(printf 'x-access-token:%s' "$APP_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          unset APP_TOKEN
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=2
+          export GIT_CONFIG_KEY_0="url.https://github.com/$OWNER/.insteadOf"
+          export GIT_CONFIG_VALUE_0="git@github.com:$OWNER/"
+          export GIT_CONFIG_KEY_1="http.https://github.com/$OWNER/.extraheader"
+          export GIT_CONFIG_VALUE_1="Authorization: Basic $auth"
+          for repo in AetherLeafTtt AetherExHIBIT; do
+            git ls-remote --exit-code "git@github.com:$OWNER/$repo.git" refs/heads/main
+            printf '%s: main readable\n' "$repo" >> "$GITHUB_STEP_SUMMARY"
+          done

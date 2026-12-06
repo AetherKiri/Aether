@@ -7,11 +7,36 @@ class DemoFixture extends "res://scripts/builtin_demo.gd":
     func reconcile_games(games: Array[Dictionary]) -> Array[Dictionary]:
         return games
 
+class IOSLibraryHost extends "res://scripts/main.gd":
+    var folder := ""
+    var index: Array[Dictionary] = []
+    var inspected := PackedStringArray()
+
+    func _library_uses_refresh_action() -> bool:
+        return true
+
+    func _load_game_list() -> Array[Dictionary]:
+        return index.duplicate(true)
+
+    func _save_game_list(games: Array[Dictionary]) -> Error:
+        index = games.duplicate(true)
+        return OK
+
+    func _scan_ios_games_dir(existing: Array[Dictionary], _root: String = "user://Games") -> Array[Dictionary]:
+        return super._scan_ios_games_dir(existing, folder)
+
+    func _inspect_game_metadata(path: String, probe_root: String = "") -> Dictionary:
+        inspected.append(probe_root)
+        return super._inspect_game_metadata(path, probe_root)
+
+    func _sync_cover_index(_games: Array[Dictionary]) -> void:
+        pass
+
 class StartupHost extends "res://scripts/main.gd":
     var stored_games: Array[Dictionary] = []
     var metadata_scans := 0
 
-    func _load_game_list() -> Array[Dictionary]:
+    func _read_game_list(_verify_paths: bool) -> Array[Dictionary]:
         return stored_games.duplicate(true)
 
     func _save_game_list(_games: Array[Dictionary]) -> Error:
@@ -151,6 +176,45 @@ func _check_discovered_games() -> void:
     await process_frame
     completed_cases += 1
 
+func _check_ios_directories() -> void:
+    var host := IOSLibraryHost.new()
+    host.add_child(host.ui_motion)
+    host.builtin_demo = DemoFixture.new()
+    var root_path := fixture.get_current_dir().path_join("Games")
+    host.folder = root_path
+    _expect(host._ios_rebased_library_path("/old/container/Documents/Games/Collection/Cached", root_path) == root_path.path_join("Collection/Cached"), "Cached iOS entries rebase without touching the previous app container")
+    for relative in ["Cached", "New/assets/deep", "Collection/Cached", ".hidden", "Extracting-temp"]:
+        DirAccess.make_dir_recursive_absolute(root_path.path_join(relative))
+    for relative in ["New/Gameexe.ini", "New/cover.png", "Extracting-temp/aether-import-in-progress.json", "single.xp3", "loose.zip"]:
+        FileAccess.open(root_path.path_join(relative), FileAccess.WRITE).close()
+    var cached := {"path": root_path.path_join("Cached"), "title": "My title", "launchFile": "custom.exe", "lastPlayed": 14}
+    var nested := {"path": root_path.path_join("Collection/Cached"), "archiveOwnedRelative": "Collection/Cached"}
+    var single := {"path": root_path.path_join("single.xp3"), "archiveOwnedRelative": "single.xp3", "archiveFileEntry": true}
+    var outside := {"path": fixture.get_current_dir(), "title": "External"}
+    host.index = [cached, nested, single, outside, {"path": root_path.path_join("Gone")}]
+    host._refresh_games()
+    var new_path := root_path.path_join("New")
+    var entry := host._find_known_game_by_path(new_path)
+    _expect(host.index.size() == 5 and not entry.is_empty(), "One game per immediate directory, plus existing archive entries and external games")
+    _expect(host._find_known_game_by_path(cached.path) == cached, "Refreshing preserves customized entries beside same-named nested archive entries")
+    _expect(nested in host.index and single in host.index and outside in host.index, "Archive ownership and external entries survive discovery")
+    _expect(host.inspected.is_empty() and not entry.has("engine"), "Fresh and incomplete cached entries require zero engine probes on refresh")
+    _expect(host._resolve_cover_path(entry) == new_path.path_join("cover.png"), "A newly visible directory can show its local cover before engine detection")
+    host._refresh_games()
+    # The first frame may retain cards bound to the previous copy of the index.
+    host._prepare_ios_library_game(entry)
+    var current := host._find_known_game_by_path(new_path)
+    _expect(host.inspected == PackedStringArray([new_path]) and current.get("engine") == "siglus", "Opening one game detects only that game and updates the current library")
+    _expect(current.get("coverPath") == "game://cover.png" and current in host.index, "Detected metadata and the portable cover survive a relaunch")
+    host._prepare_ios_library_game(current)
+    host._refresh_games()
+    _expect(host.inspected.size() == 1, "Reopening and refreshing reuse the stored metadata")
+    host._prepare_ios_library_game(host._find_known_game_by_path(cached.path))
+    var custom := host._find_known_game_by_path(cached.path)
+    _expect(custom.title == cached.title and custom.launchFile == cached.launchFile and custom.lastPlayed == cached.lastPlayed, "Enriching an older entry preserves user choices and history")
+    host.free()
+    completed_cases += 1
+
 func _run() -> void:
     create_timer(45).timeout.connect(func(): quit(1))
     fixture = DirAccess.create_temp("aether-library-startup")
@@ -159,6 +223,7 @@ func _run() -> void:
             for cached in [true, false]:
                 await _check_startup(astryx, viewport_size, cached)
     await _check_discovered_games()
-    _expect(completed_cases == 9, "All startup cases completed without script errors")
+    _check_ios_directories()
+    _expect(completed_cases == 10, "All startup cases completed without script errors")
     print("Library startup failures: ", failures)
     quit(0 if failures == 0 else 1)

@@ -19012,18 +19012,24 @@ func _update_frame() -> void:
     if texture != null:
         if _should_hold_suspect_black_frame():
             return
-        viewport.texture = texture
-        viewport.queue_redraw()
-        last_texture_size = Vector2i(texture.get_width(), texture.get_height())
-        if player.has_method("get_frame_source_size"):
-            var source_size: Vector2i = player.get_frame_source_size()
-            if source_size.x > 0 and source_size.y > 0:
-                last_source_texture_size = source_size
-        if last_source_texture_size.x <= 0 or last_source_texture_size.y <= 0:
-            last_source_texture_size = last_texture_size
-        _sync_game_surface_to_texture(last_source_texture_size)
-        _layout_game_viewport(get_viewport_rect().size)
-        _present_frame_upscale(texture)
+        # The YU-RIS VM still ticks for input, audio and timers while reading.
+        # Leave static pixels on screen so Godot can skip redundant swaps.
+        var unchanged: bool = OS.get_name() == "Android" and active_runtime_kind == RUNTIME_YURIS \
+            and viewport.texture == texture and player.has_method("is_frame_texture_unchanged") \
+            and bool(player.is_frame_texture_unchanged())
+        if not unchanged:
+            viewport.texture = texture
+            viewport.queue_redraw()
+            last_texture_size = Vector2i(texture.get_width(), texture.get_height())
+            if player.has_method("get_frame_source_size"):
+                var source_size: Vector2i = player.get_frame_source_size()
+                if source_size.x > 0 and source_size.y > 0:
+                    last_source_texture_size = source_size
+            if last_source_texture_size.x <= 0 or last_source_texture_size.y <= 0:
+                last_source_texture_size = last_texture_size
+            _sync_game_surface_to_texture(last_source_texture_size)
+            _layout_game_viewport(get_viewport_rect().size)
+            _present_frame_upscale(texture)
         if not auto_probe_clicks.is_empty() and not auto_probe_running and not auto_probe_done:
             auto_probe_running = true
             call_deferred("_run_auto_probe")

@@ -27,9 +27,10 @@ static func _directory_is_writable(directory: String) -> bool:
     return DirAccess.remove_absolute(path) == OK
 
 static func _migrate_legacy_files(
-    source: String, destination: String, migration_marker: String, excluded_directories: Array[String]
+    source: String, destination: String, migration_marker: String, excluded_directories: Array[String],
+    marker_path: String = ""
 ) -> bool:
-    var marker := destination.path_join(migration_marker)
+    var marker := destination.path_join(migration_marker) if marker_path.is_empty() else marker_path
     if FileAccess.file_exists(marker):
         return true
     var copied: Array[String] = []
@@ -112,7 +113,7 @@ const LOCAL_BANK_MARKER := ".aether-local-bank-v1"
 # selected maps a destination filename to its legacy filenames in priority order.
 static func require_local_bank(
     game_root: String, relative_bank: String, legacy: String = "", selected: Dictionary = {},
-    excluded_directories: Array[String] = [], require_empty: bool = false
+    excluded_directories: Array[String] = [], require_empty: bool = false, replace_legacy_bank: bool = false
 ) -> Dictionary:
     var parent := ProjectSettings.globalize_path(game_root).simplify_path().trim_suffix("/")
     if game_root.is_empty() or not parent.is_absolute_path() or not DirAccess.dir_exists_absolute(parent):
@@ -143,7 +144,8 @@ static func require_local_bank(
         existing.include_hidden = true
         # A local bank (including one with all saves deleted) is authoritative.
         if not existing.get_files().is_empty() or not existing.get_directories().is_empty():
-            return _local_bank_error(bank, ERR_ALREADY_EXISTS) if require_empty else {"path": bank, "error": ""}
+            if FileAccess.file_exists(bank.path_join(LOCAL_BANK_MARKER)) or not replace_legacy_bank:
+                return _local_bank_error(bank, ERR_ALREADY_EXISTS) if require_empty else {"path": bank, "error": ""}
 
     # No automatic source: keep a new bank empty so explicit recovery can be
     # requested later, until the game actually creates its first save.
@@ -181,12 +183,23 @@ static func require_local_bank(
             marker.flush()
             error = marker.get_error()
             marker.close()
+    var backup := ""
     if error == OK and already_exists:
-        # This succeeds only if the pre-existing bank is still empty.
-        error = DirAccess.remove_absolute(bank)
+        if replace_legacy_bank:
+            # A marked fallback can be newer than the original game bank.
+            # Keep the old bank intact while publishing the complete import.
+            backup = parent.path_join(".aether-save-backup-" + Crypto.new().generate_random_bytes(12).hex_encode())
+            error = DirAccess.rename_absolute(bank, backup)
+        else:
+            # This succeeds only if the pre-existing bank is still empty.
+            error = DirAccess.remove_absolute(bank)
     if error == OK:
         error = DirAccess.rename_absolute(stage, bank)
     if error != OK:
+        if not backup.is_empty() and not DirAccess.dir_exists_absolute(bank):
+            var rollback := DirAccess.rename_absolute(backup, bank)
+            if rollback != OK:
+                return {"path": "", "error": "Could not restore save bank from %s: %s" % [backup, error_string(rollback)]}
         _remove_save_stage(stage)
         return _local_bank_error(bank, error)
     return {"path": bank, "error": ""}

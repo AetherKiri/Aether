@@ -20,7 +20,7 @@ bool DirectoryRuntime(std::string_view runtime) {
         "advhd", "renpy", "artemis", "exhibit", "bgi", "escude", "entisgls",
         "catsystem2", "mages", "n2system", "minori", "cmvs", "onscripter",
         "yuris", "siglus", "avg32", "reallive", "uk2", "nexas", "softpal", "tyranoscript", "wa2", "xsystem4",
-        "xsystem35", "system3", "systemc", "systemnnn", "kaguya", "majiro",
+        "xsystem35", "system3", "systemc", "systemnnn", "kaguya", "majiro", "qlie",
     };
     return std::find(std::begin(directory_runtimes), std::end(directory_runtimes), runtime)
         != std::end(directory_runtimes);
@@ -151,7 +151,7 @@ std::string StartupScript(const LaunchEnvironment &environment, const LaunchRequ
         script = relative;
     }
     if (!script.empty()) {
-        return AbsolutePath(script) ? script : Join(route.entry, script);
+        return route.runtime == "qlie" || AbsolutePath(script) ? script : Join(route.entry, script);
     }
     if (request.source == LaunchSource::Probe || route.runtime != "yuris") return {};
     constexpr std::string_view candidates[] = {

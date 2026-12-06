@@ -6,6 +6,7 @@ set -euo pipefail
 : "${AETHER_SOFTPAL_DEPLOY_KEY:?Missing AetherSoftPal CI deploy key}"
 : "${AETHER_EXHIBIT_DEPLOY_KEY:?Missing AetherExHIBIT CI deploy key}"
 : "${AETHER_LEAFTTT_DEPLOY_KEY:?Missing AetherLeafTtt CI deploy key}"
+: "${AETHER_ELIQ_DEPLOY_KEY:?Missing AetherELIQ CI deploy key}"
 
 key_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/aether-submodules.XXXXXX")"
 trap 'rm -rf "$key_dir"' EXIT
@@ -26,6 +27,7 @@ write_deploy_key nexas "$AETHER_NEXAS_DEPLOY_KEY"
 write_deploy_key softpal "$AETHER_SOFTPAL_DEPLOY_KEY"
 write_deploy_key leafttt "$AETHER_LEAFTTT_DEPLOY_KEY"
 write_deploy_key exhibit "$AETHER_EXHIBIT_DEPLOY_KEY"
+write_deploy_key eliq "$AETHER_ELIQ_DEPLOY_KEY"
 
 # GitHub associates each deploy key with one private repository. The existing
 # key fetches the remaining runtimes. Each additional private repo has its own key.
@@ -67,3 +69,6 @@ test "$(git -C packages/AetherExHIBIT rev-parse HEAD)" = "$(git rev-parse HEAD:p
 export GIT_SSH_COMMAND="ssh -i $key_dir/nexas -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
 git submodule update --init --depth 1 packages/AetherNeXAS
 test "$(git -C packages/AetherNeXAS rev-parse HEAD)" = "$(git rev-parse HEAD:packages/AetherNeXAS)"
+
+GIT_SSH_COMMAND="ssh -i $key_dir/eliq -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+    git submodule update --init --recursive --depth 1 packages/AetherELIQ

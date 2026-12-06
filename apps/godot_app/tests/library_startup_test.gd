@@ -22,8 +22,8 @@ class IOSLibraryHost extends "res://scripts/main.gd":
         index = games.duplicate(true)
         return OK
 
-    func _scan_ios_games_dir(existing: Array[Dictionary], _root: String = "user://Games") -> Array[Dictionary]:
-        return super._scan_ios_games_dir(existing, folder)
+    func _scan_ios_games_dir(existing: Array[Dictionary], _root: String = "user://Games", inspect_imports: bool = false) -> Array[Dictionary]:
+        return super._scan_ios_games_dir(existing, folder, inspect_imports)
 
     func _inspect_game_metadata(path: String, probe_root: String = "") -> Dictionary:
         inspected.append(probe_root)

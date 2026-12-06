@@ -16,7 +16,7 @@ enum AetherSaveSyncStore {
             }
             let requested = URL(fileURLWithPath: path, isDirectory: true)
             let name = requested.lastPathComponent
-            guard ["savedata", "savedata_rs", "savedata_zh", "save_chs"].contains(name) else {
+            guard ["savedata", "savedata_rs", "savedata_zh", "save_chs", "SaveData"].contains(name) else {
                 throw failure("Invalid game save directory.")
             }
             let parent = requested.deletingLastPathComponent().resolvingSymlinksInPath()
@@ -40,7 +40,7 @@ enum AetherSaveSyncStore {
         func remote(in container: URL) -> URL {
             container.appendingPathComponent("Documents/Games", isDirectory: true)
                 .appendingPathComponent(game, isDirectory: true)
-                .appendingPathComponent(local.lastPathComponent, isDirectory: true)
+                .appendingPathComponent(local.lastPathComponent == "SaveData" ? "savedata" : local.lastPathComponent, isDirectory: true)
         }
     }
 

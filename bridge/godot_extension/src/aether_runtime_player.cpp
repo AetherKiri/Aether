@@ -11495,6 +11495,10 @@ public:
 
     String get_frame_texture_backend() const { return frame_texture_backend_; }
 
+    bool is_frame_texture_unchanged() const {
+        return frame_texture_reused_ && !frame_effect_active_;
+    }
+
     Dictionary read_frame_rgba() {
         Dictionary output;
         if (handle_ == nullptr) {
@@ -11529,6 +11533,7 @@ public:
     }
 
     Ref<Texture2D> update_frame_texture() {
+        frame_texture_reused_ = false;
         // A setting can be applied before the RenderingDevice is ready. Retry
         // only that availability transition; a real processing failure sets
         // the bypass flag and remains on the safe surface path.
@@ -11788,6 +11793,7 @@ public:
             if (prefer_rd_texture && frame_texture_backend_ == "rendering_device" &&
                 frame_rd_texture_.is_valid() && frame_rd_rid_.is_valid() &&
                 frame_rd_width_ == desc.width && frame_rd_height_ == desc.height) {
+                frame_texture_reused_ = true;
                 return frame_rd_texture_;
             }
             if (frame_texture_.is_valid() &&
@@ -11796,6 +11802,7 @@ public:
                 if (frame_texture_backend_ == "minori_movie") {
                     frame_texture_backend_ = "image_texture";
                 }
+                frame_texture_reused_ = true;
                 return frame_texture_;
             }
         }
@@ -13249,6 +13256,8 @@ protected:
                              &AetherRuntimePlayer::manage_xsystem_mods);
         ClassDB::bind_method(D_METHOD("get_frame_texture_backend"),
                              &AetherRuntimePlayer::get_frame_texture_backend);
+        ClassDB::bind_method(D_METHOD("is_frame_texture_unchanged"),
+                             &AetherRuntimePlayer::is_frame_texture_unchanged);
         ClassDB::bind_method(D_METHOD("is_frame_enhancement_built"),
                              &AetherRuntimePlayer::is_frame_enhancement_built);
         ClassDB::bind_method(D_METHOD("is_frame_upscale_available", "algorithm"),
@@ -14545,6 +14554,7 @@ private:
     uint64_t frame_present_pending_draw_frame_ = 0;
     uint64_t frame_present_serial_ = UINT64_MAX;
     uint64_t frame_texture_serial_ = UINT64_MAX;
+    bool frame_texture_reused_ = false;
     std::unique_ptr<FrameEffectProvider> frame_effect_provider_;
     String frame_upscale_algorithm_;
     String frame_upscale_error_;

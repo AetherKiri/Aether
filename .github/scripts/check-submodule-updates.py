@@ -159,12 +159,25 @@ def get_pinned_commit(commit: str, submodule_path: str) -> Optional[str]:
 
 
 def get_remote_branch_and_head(url: str, configured_branch: Optional[str] = None) -> Tuple[Optional[str], Optional[str]]:
-    """
-    Query the remote repository via git ls-remote to find the target branch and its latest commit SHA.
-    Returns (branch_name, latest_sha).
-    """
+    """Resolve the configured branch, or the remote's default if not configured."""
     if not url:
         return None, None
+
+    if configured_branch:
+        target_ref = f"refs/heads/{configured_branch}"
+        try:
+            branch_out = run_git(["ls-remote", "--exit-code", url, target_ref])
+        except subprocess.CalledProcessError as e:
+            detail = (e.stderr or "").strip()
+            print(f"Warning: could not read configured branch {target_ref} for {url}"
+                  + (f": {detail}" if detail else "."), file=sys.stderr)
+            return configured_branch, None
+        for line in branch_out.splitlines():
+            sha, _, ref = line.partition("\t")
+            if sha and ref == target_ref:
+                return configured_branch, sha
+        print(f"Warning: configured branch {target_ref} not found for {url}.", file=sys.stderr)
+        return configured_branch, None
 
     try:
         ls_out = run_git(["ls-remote", "--symref", url, "HEAD"])
@@ -175,27 +188,14 @@ def get_remote_branch_and_head(url: str, configured_branch: Optional[str] = None
     default_branch = None
     head_sha = None
     for line in ls_out.splitlines():
-        line = line.strip()
-        if line.startswith("ref: refs/heads/"):
-            # Format: ref: refs/heads/<branch>\tHEAD
-            ref_part = line.split("\t")[0]
-            default_branch = ref_part.replace("ref: refs/heads/", "").strip()
-        elif "\tHEAD" in line or line.endswith("HEAD"):
-            head_sha = line.split()[0]
-
-    target_branch = configured_branch or default_branch or "main"
-
-    # If configured_branch differs from remote default branch, resolve SHA specifically
-    if configured_branch and configured_branch != default_branch:
-        try:
-            branch_out = run_git(["ls-remote", url, f"refs/heads/{configured_branch}"])
-            for line in branch_out.splitlines():
-                if line.strip().endswith(f"refs/heads/{configured_branch}"):
-                    return configured_branch, line.strip().split()[0]
-        except subprocess.CalledProcessError:
-            return None, None
-
-    return target_branch, head_sha
+        value, _, ref = line.partition("\t")
+        if ref != "HEAD":
+            continue
+        if value.startswith("ref: refs/heads/"):
+            default_branch = value.removeprefix("ref: refs/heads/")
+        else:
+            head_sha = value or None
+    return default_branch or "main", head_sha
 
 
 def main():

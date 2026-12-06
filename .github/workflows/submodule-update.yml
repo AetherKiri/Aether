@@ -15,6 +15,10 @@ on:
         required: false
         type: boolean
         default: false
+      dry_run:
+        description: 'Check remote pins without changing gitlinks or opening a pull request'
+        type: boolean
+        default: false
       submodule_path:
         description: 'Explicit submodule path to inspect (optional, e.g. packages/AetherKrkr)'
         required: false
@@ -31,12 +35,11 @@ concurrency:
 jobs:
   check-and-update:
     name: Check & Update Submodules
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
       GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
-      HAS_AETHERSECRET: ${{ secrets.AETHERSECRET != '' }}
-      HAS_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY != '' }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -66,53 +69,45 @@ jobs:
             git fetch --depth=2 origin "$TARGET_COMMIT" || git fetch origin "$TARGET_COMMIT"
           fi
 
-      - name: Configure SSH for private submodules
-        if: env.HAS_AETHERSECRET == 'true' || env.HAS_SOFTPAL_DEPLOY_KEY == 'true'
+      - name: Mint a metadata-only token to list the App installation
+        id: submodule_inventory
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.AETHER_RUNTIME_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AETHER_RUNTIME_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-metadata: read
+
+      - name: Select authorized remotes from .gitmodules
+        id: submodule_remotes
         env:
-          AETHERSECRET: ${{ secrets.AETHERSECRET }}
-          AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
+          GH_TOKEN: ${{ steps.submodule_inventory.outputs.token }}
         run: |
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          touch ~/.ssh/config
-          chmod 600 ~/.ssh/config
-          ssh-keyscan -t rsa,ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
-          chmod 600 ~/.ssh/known_hosts
+          set -euo pipefail
+          plan="$RUNNER_TEMP/aether-app-remotes.tsv"
+          gh api --hostname github.com --paginate 'installation/repositories?per_page=100' \
+            --jq '.repositories[].full_name' |
+            python3 .github/scripts/select-submodule-app-remotes.py \
+              --owner "$GITHUB_REPOSITORY_OWNER" \
+              --exclude packages/rfvp --exclude packages/AetherNeXAS > "$plan"
+          printf 'repositories=%s\n' "$(cut -f1 "$plan" | sort -u | paste -sd,)" >> "$GITHUB_OUTPUT"
 
-          eval "$(ssh-agent -s)"
-
-          if [ -n "$AETHERSECRET" ]; then
-            echo "$AETHERSECRET" | tr -d '\r' > ~/.ssh/id_aether_internal
-            chmod 600 ~/.ssh/id_aether_internal
-            ssh-add ~/.ssh/id_aether_internal
-            printf '%s\n' \
-              'Host github.com' \
-              '  HostName github.com' \
-              '  User git' \
-              '  IdentityFile ~/.ssh/id_aether_internal' \
-              '  IdentitiesOnly yes' \
-              '  StrictHostKeyChecking accept-new' >> ~/.ssh/config
-          fi
-
-          if [ -n "$AETHER_SOFTPAL_DEPLOY_KEY" ]; then
-            echo "$AETHER_SOFTPAL_DEPLOY_KEY" | tr -d '\r' > ~/.ssh/id_aether_softpal
-            chmod 600 ~/.ssh/id_aether_softpal
-            printf '%s\n' \
-              'Host github-softpal' \
-              '  HostName github.com' \
-              '  User git' \
-              '  IdentityFile ~/.ssh/id_aether_softpal' \
-              '  IdentitiesOnly yes' \
-              '  StrictHostKeyChecking accept-new' >> ~/.ssh/config
-            git config --global url."git@github-softpal:AetherKiri/AetherSoftPal".insteadOf "git@github.com:AetherKiri/AetherSoftPal"
-          fi
-
-          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
-          echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
+      - name: Mint a read-only token for private submodules
+        if: steps.submodule_remotes.outputs.repositories != ''
+        id: submodule_app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.AETHER_RUNTIME_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AETHER_RUNTIME_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.submodule_remotes.outputs.repositories }}
+          permission-contents: read
 
       - name: Check submodule updates
         id: check
         env:
+          SUBMODULE_APP_TOKEN: ${{ steps.submodule_app.outputs.token }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_TARGET_COMMIT: ${{ inputs.target_commit }}
           INPUT_FORCE_ALL: ${{ inputs.force_all }}
           INPUT_SUBMODULE_PATH: ${{ inputs.submodule_path }}
@@ -121,6 +116,52 @@ jobs:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          plan="$RUNNER_TEMP/aether-app-remotes.tsv"
+          test -f "$plan"
+
+          # Keep the App credentials in this step and on selected URL paths only.
+          config_count=0
+          git_config_env() {
+            export "GIT_CONFIG_KEY_${config_count}=$1"
+            export "GIT_CONFIG_VALUE_${config_count}=$2"
+            config_count=$((config_count + 1))
+          }
+          git_config_env 'http.https://github.com/.extraheader' ''
+          git_config_env 'url.https://github.com/AetherKiri/.insteadOf' 'git@github.com:AetherKiri/'
+
+          if [[ -s "$plan" ]]; then
+            : "${SUBMODULE_APP_TOKEN:?Missing private submodule App token}"
+            auth="$(printf 'x-access-token:%s' "$SUBMODULE_APP_TOKEN" | base64 -w0)"
+            echo "::add-mask::$auth"
+            declare -A seen_urls=() seen_rewrites=()
+            while IFS=$'\t' read -r repo original https ref; do
+              if [[ "$original" != "$https" && ! -v "seen_rewrites[$original]" ]]; then
+                git_config_env "url.$https.insteadOf" "$original"
+                seen_rewrites["$original"]=1
+              fi
+              if [[ ! -v "seen_urls[$https]" ]]; then
+                git_config_env "http.$https.extraheader" "Authorization: Basic $auth"
+                seen_urls["$https"]=1
+              fi
+            done < "$plan"
+          fi
+          export GIT_CONFIG_COUNT="$config_count"
+          unset auth SUBMODULE_APP_TOKEN
+
+          # Verify the same refs the updater would read without moving any pins.
+          if [[ "$INPUT_DRY_RUN" == "true" && -s "$plan" ]]; then
+            while IFS=$'\t' read -r repo original https ref; do
+              if ! git ls-remote --exit-code "$original" "$ref" >/dev/null; then
+                printf '%s: failed to read %s\n' "$repo" "$ref" >&2
+                exit 1
+              fi
+              printf '%s: remote read passed (%s)\n' "$repo" "$ref" >> "$GITHUB_STEP_SUMMARY"
+            done < "$plan"
+          elif [[ "$INPUT_DRY_RUN" == "true" ]]; then
+            echo "No authorized App remotes matched .gitmodules." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
           # RFVP needs secretless compatibility checks and cross-PR deduplication.
           # Its dedicated daily workflow also handles manual requests.
           # Keep the validated NeXAS pin under manual review.
@@ -149,7 +190,9 @@ jobs:
             cmd+=(--submodule "$INPUT_SUBMODULE_PATH")
           fi
           cmd+=(--run-number "$GITHUB_RUN_NUMBER")
-          cmd+=(--apply)
+          if [[ "$INPUT_DRY_RUN" != "true" ]]; then
+            cmd+=(--apply)
+          fi
           cmd+=(--github-output "$GITHUB_OUTPUT")
           cmd+=(--github-summary "$GITHUB_STEP_SUMMARY")
           cmd+=(--pr-body-file "${RUNNER_TEMP}/submodule_pr_body.md")
@@ -157,7 +200,7 @@ jobs:
           "${cmd[@]}"
 
       - name: Close existing PR and open new pull request
-        if: steps.check.outputs.has_updates == 'true'
+        if: inputs.dry_run != true && steps.check.outputs.has_updates == 'true'
         env:
           BRANCH: ${{ steps.check.outputs.branch_name }}
           BRANCH_PREFIX: ${{ steps.check.outputs.branch_prefix }}

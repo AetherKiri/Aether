@@ -188,6 +188,25 @@ class SubmoduleUpdateTests(unittest.TestCase):
             else:
                 self.assertTrue(output.endswith("has_updates=false\n"))
 
+    def test_manual_uses_configured_branch_not_remote_default(self):
+        child = self.root / "A"
+        self.git(child, "branch", "aether", self.commits["A"][2])
+        self.git(child, "commit", "--allow-empty", "-qm", "Default branch is newer")
+        self.git(self.repo, "config", "-f", ".gitmodules",
+                 "submodule.packages/A.branch", "aether")
+        output = self.run_check(event="workflow_dispatch", INPUT_SUBMODULE_PATH="packages/A")
+        self.assertEqual(output["updated_submodules"], "packages/A")
+        staged = self.git(self.repo, "ls-files", "--stage", "packages/A").split()[1]
+        self.assertEqual(staged, self.commits["A"][2])
+
+    def test_manual_missing_configured_branch_does_not_use_default(self):
+        self.git(self.repo, "config", "-f", ".gitmodules",
+                 "submodule.packages/A.branch", "missing-branch")
+        output = self.run_check(event="workflow_dispatch", INPUT_SUBMODULE_PATH="packages/A")
+        self.assertEqual(output["has_updates"], "false")
+        staged = self.git(self.repo, "ls-files", "--stage", "packages/A").split()[1]
+        self.assertEqual(staged, self.commits["A"][1])
+
     def test_missing_push_range_is_rejected(self):
         env = dict(self.env, GITHUB_EVENT_NAME="push", PUSH_BEFORE="", PUSH_AFTER=self.after,
                    INPUT_DRY_RUN="false", SUBMODULE_APP_TOKEN="fixture-token")

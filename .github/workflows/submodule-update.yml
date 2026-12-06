@@ -121,8 +121,17 @@ jobs:
           # A failed remote read must not look like "nothing to update" in a dry run.
           if [[ "$INPUT_DRY_RUN" == "true" ]]; then
             for repo in AetherInternal AetherSoftPal AetherLeafTtt AetherExHIBIT; do
-              git ls-remote --exit-code "git@github.com:AetherKiri/$repo.git" HEAD >/dev/null
-              printf '%s: remote read passed\n' "$repo" >> "$GITHUB_STEP_SUMMARY"
+              url="$(git config -f .gitmodules --get "submodule.packages/$repo.url")"
+              branch="$(git config -f .gitmodules --get "submodule.packages/$repo.branch" || true)"
+              ref=HEAD
+              if [[ -n "$branch" ]]; then
+                ref="refs/heads/$branch"
+              fi
+              if ! git ls-remote --exit-code "$url" "$ref" >/dev/null; then
+                printf '%s: failed to read %s\n' "$repo" "$ref" >&2
+                exit 1
+              fi
+              printf '%s: remote read passed (%s)\n' "$repo" "$ref" >> "$GITHUB_STEP_SUMMARY"
             done
           fi
 

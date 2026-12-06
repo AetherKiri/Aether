@@ -71,7 +71,7 @@ You'll find our other community channels under **Join Community** on the
 
 ### 功能建议
 
-希望 Aether 多做点什么？欢迎用[功能建议模板](https://github.com/AetherKiri/Aether/issues/new?template=feature_request.yml)
+希望 Aether 多做点什么？欢迎用[功能建议模板](https://github.com/AetherKiri/Aether/issues/new?template=feature-request-zh.yml)
 说说你想做什么，或者在哪一步卡住了。只说需求就可以。如果已经有功能或操作流程的想法，也欢迎一起分享。
 
 ### 提交改动

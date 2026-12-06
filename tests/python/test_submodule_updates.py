@@ -85,7 +85,8 @@ class SubmoduleUpdateTests(unittest.TestCase):
         summary = self.root / "summary"
         env = dict(self.env, GITHUB_EVENT_NAME=event, PUSH_BEFORE=self.before,
                    PUSH_AFTER=self.after, TARGET_COMMIT="", INPUT_TARGET_COMMIT="",
-                   INPUT_FORCE_ALL="false", INPUT_SUBMODULE_PATH="", GITHUB_RUN_NUMBER="7",
+                   INPUT_FORCE_ALL="false", INPUT_SUBMODULE_PATH="", INPUT_DRY_RUN="false",
+                   SUBMODULE_APP_TOKEN="fixture-token", GITHUB_RUN_NUMBER="7",
                    GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(summary),
                    RUNNER_TEMP=str(self.root))
         env.update(overrides)
@@ -188,7 +189,8 @@ class SubmoduleUpdateTests(unittest.TestCase):
                 self.assertTrue(output.endswith("has_updates=false\n"))
 
     def test_missing_push_range_is_rejected(self):
-        env = dict(self.env, GITHUB_EVENT_NAME="push", PUSH_BEFORE="", PUSH_AFTER=self.after)
+        env = dict(self.env, GITHUB_EVENT_NAME="push", PUSH_BEFORE="", PUSH_AFTER=self.after,
+                   INPUT_DRY_RUN="false", SUBMODULE_APP_TOKEN="fixture-token")
         result = subprocess.run(["bash", "-euo", "pipefail", "-c",
                                  workflow_command("Check submodule updates")],
                                 cwd=self.repo, env=env, capture_output=True, text=True)

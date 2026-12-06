@@ -1,27 +1,27 @@
-name: Bug 反馈 / Bug report
-description: 报告应用 Bug 或游戏兼容问题 / Report an app bug or game compatibility issue.
+name: Bug report
+description: Report an app bug or a game compatibility issue.
 title: "[Bug] "
 type: Bug
 body:
   - type: textarea
     id: problem
     attributes:
-      label: 问题描述 / Problem description
-      description: 请描述实际发生了什么。 / Describe what actually happened.
+      label: Problem description
+      description: Describe what actually happened.
     validations:
       required: true
   - type: input
     id: app-version
     attributes:
-      label: 应用版本 / App version
-      description: 请填写完整版本号；找不到时填写“不清楚 / Unknown”。 / Enter the full version number, or “不清楚 / Unknown” if you cannot find it.
+      label: App version
+      description: Enter the full version number, or “Unknown” if you cannot find it.
     validations:
       required: true
   - type: checkboxes
     id: platform
     attributes:
-      label: 运行平台 / Platform
-      description: 请选择出现问题的平台，可多选。 / Select all platforms where the issue occurs.
+      label: Platform
+      description: Select all platforms where the issue occurs.
       options:
         - label: Android
         - label: iOS/iPadOS
@@ -32,34 +32,34 @@ body:
   - type: textarea
     id: environment
     attributes:
-      label: 系统与设备 / System and device
-      description: 请填写系统版本和设备型号。 / Include your OS version and device model.
+      label: System and device
+      description: Include your OS version and device model.
     validations:
       required: true
   - type: textarea
     id: game
     attributes:
-      label: 游戏信息 / Game details
-      description: 仅游戏问题填写。请提供游戏名、版本、补丁或汉化情况，以及引擎（如果知道）。 / For game issues only. Include the game name, version, patches or translation, and engine if known.
+      label: Game details
+      description: For game issues only. Include the game name, version, any patches or translations, and the engine if known.
     validations:
       required: false
   - type: textarea
     id: reproduction
     attributes:
-      label: 复现步骤 / Steps to reproduce
-      description: 请说明操作经过；偶发问题可描述触发时的情况。 / Describe the steps you took; for intermittent issues, explain what was happening when the issue occurred.
+      label: Steps to reproduce
+      description: Describe the steps you took. If the issue is intermittent, explain what you were doing when it occurred.
     validations:
       required: false
   - type: textarea
     id: expected
     attributes:
-      label: 预期行为 / Expected behavior
-      description: 你原本希望发生什么？ / What did you expect to happen?
+      label: Expected behavior
+      description: What did you expect to happen?
     validations:
       required: false
   - type: textarea
     id: evidence
     attributes:
-      label: 日志与附件 / Logs and attachments
+      label: Logs and attachments
     validations:
       required: false

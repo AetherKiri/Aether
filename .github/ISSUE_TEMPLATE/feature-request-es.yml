@@ -1,0 +1,33 @@
+name: Solicitud de función
+description: Comparte un problema que te gustaría resolver o un caso de uso.
+title: "[Solicitud de función] "
+type: Feature
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Necesidad o caso de uso
+      description: ¿Qué problema tienes o qué quieres hacer? Puedes describir la necesidad sin proponer una solución.
+    validations:
+      required: true
+  - type: textarea
+    id: proposed-feature
+    attributes:
+      label: Función propuesta
+      description: Si tienes alguna idea, describe la función o la forma de interacción que te gustaría añadir.
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternativas
+      description: ¿Cómo resuelves esta necesidad actualmente? ¿Has considerado otras opciones?
+    validations:
+      required: false
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Información adicional
+      description: Puedes incluir enlaces a material de referencia.
+    validations:
+      required: false

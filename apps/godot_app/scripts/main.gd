@@ -11541,7 +11541,7 @@ func _on_refresh_or_import() -> void:
             _open_video_import_dialog()
         return
     if _library_uses_refresh_action():
-        _refresh_game_library(true)
+        _refresh_games(true)
         return
     if OS.get_name() == "Web":
         _show_web_import_picker()
@@ -11995,10 +11995,7 @@ func _remember_import_directory(imported_path: String) -> void:
 func _game_library_is_loading() -> bool:
     return game_library_loading and known_games.is_empty()
 
-func _refresh_games() -> void:
-    _refresh_game_library(false)
-
-func _refresh_game_library(inspect_imports: bool) -> void:
+func _refresh_games(inspect_imports: bool = false) -> void:
     if is_instance_valid(archive_import):
         archive_import.refresh()
     var initial_refresh := game_library_loading

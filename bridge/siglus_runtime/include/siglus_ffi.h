@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 /*
  * C ABI contract between bridge/siglus_runtime (C++) and the siglus_rs
@@ -75,6 +76,26 @@ void siglus_ak_close(void *handle);
 
 /* Destroys the shell; the handle is invalid afterwards. */
 void siglus_ak_destroy(void *handle);
+
+typedef int64_t (*siglus_image_read_fn)(void *, const char *, uint8_t *, size_t);
+int32_t siglus_ak_set_image_reader(void *handle, void *context, siglus_image_read_fn read);
+
+typedef struct siglus_media_state_t {
+    uint32_t width, height, frame_ready, ended;
+    uint64_t position_ms, serial;
+} siglus_media_state_t;
+
+typedef struct siglus_media_backend_t {
+    void *context;
+    void *(*open)(void *, const char *, double);
+    void (*close)(void *, void *);
+    void (*pause)(void *, void *, bool);
+    void (*volume)(void *, void *, double);
+    bool (*state)(void *, void *, siglus_media_state_t *);
+    bool (*read)(void *, void *, uint8_t *, size_t, uint32_t, uint32_t);
+} siglus_media_backend_t;
+
+int32_t siglus_ak_set_media_backend(void *handle, const siglus_media_backend_t *backend);
 
 int32_t siglus_ak_resize(void *handle, uint32_t width, uint32_t height);
 

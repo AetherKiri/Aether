@@ -2,7 +2,7 @@ extends RefCounted
 
 const SaveStorage := preload("res://scripts/game_save_storage.gd")
 const LaunchEntry := preload("res://scripts/game_launch_entry.gd")
-const LOCAL_WRITABLE_RUNTIMES := ["system3", "xsystem35", "xsystem4", "mages", "minori"]
+const LOCAL_WRITABLE_RUNTIMES := ["system3", "xsystem35", "xsystem4", "mages", "minori", "kaguya"]
 ## Keep this mapping aligned with runtime storage contracts. Never scan the
 ## whole application user directory: it contains other games and credentials.
 
@@ -125,6 +125,13 @@ static func _native_bank(root: String, engine: String, base: String) -> Dictiona
             if not profile.is_empty():
                 var bank := "saves".path_join(profile)
                 return {"bank": "savedata/mages".path_join(bank), "legacy": base.path_join(bank), "writable": "savedata/mages"}
+        "kaguya":
+            var legacy := base.path_join("kaguya").path_join(root.sha256_text())
+            var game_dir := DirAccess.open(root)
+            if not DirAccess.dir_exists_absolute(legacy) and game_dir != null \
+                    and game_dir.dir_exists("Save") and not game_dir.is_link("Save"):
+                legacy = root.path_join("Save")
+            return {"bank": "savedata", "legacy": legacy, "writable": "savedata"}
         "minori":
             # The legacy files have no reliable installation identity. Never
             # expose the shared application-wide bank as this game's saves.
@@ -304,8 +311,6 @@ static func resolve(root: String, engine: String, game: Dictionary, user_root: S
             banks.main = _bank(_existing(local, base.path_join("yuris").path_join(root.sha256_text())))
         "majiro":
             banks.main = _bank(base.path_join("majiro").path_join(root.sha256_text()).path_join("savedata"))
-        "kaguya":
-            banks.main = _bank(base.path_join("kaguya").path_join(root.sha256_text()))
         "systemc":
             var legacy := base.path_join("systemc_games").path_join(root.sha256_text().left(24)).path_join("systemc")
             banks.main = _bank(_existing(local, legacy))
@@ -326,7 +331,7 @@ static func resolve(root: String, engine: String, game: Dictionary, user_root: S
             banks.main = _bank(_existing(local, base.path_join("catsystem2/savedata").path_join(key)))
         "bgi":
             banks.main = _bank(_existing(local, base.path_join("bgi").path_join("%x" % _fnv(root.to_utf8_buffer()))))
-        "xsystem4", "xsystem35", "system3", "mages", "minori":
+        "xsystem4", "xsystem35", "system3", "mages", "minori", "kaguya":
             var layout := _native_bank(root, engine, base)
             if layout.is_empty():
                 return {}

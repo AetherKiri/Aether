@@ -209,6 +209,19 @@ struct AsarIndex {
     }
 };
 
+// Some Artemis localizations store an external EVB under an XP3 name.
+// A real or unreadable XP3 must retain the existing engine precedence.
+bool HasOnlyVirtualXp3Files(const Files &files, const std::string &root) {
+    bool found = false;
+    for (const auto &entry : files.List(root, false)) {
+        if (entry.directory || files.Lower(Extension(entry.name)) != "xp3") continue;
+        auto file = files.Open(Join(root, entry.name));
+        if (!file || file->Read(0, 4) != "EVB\0"sv) return false;
+        found = true;
+    }
+    return found;
+}
+
 bool IsTyranoArchive(const Files &files, const std::string &path) {
     auto file = files.Open(path);
     if (!file || file->Size() < 16 || UnsignedLE(*file, 0, 4) != 4) {
@@ -569,7 +582,7 @@ Result Inspect(const Files &files, const std::string &path) {
         if (artemis_boot) {
             result.signals.emplace_back("artemis-pfs-boot");
         }
-    } else if (pfs && !HasExtension(names, "xp3")) {
+    } else if (pfs && (!HasExtension(names, "xp3") || HasOnlyVirtualXp3Files(files, root))) {
         Match(result, "artemis", "artemis-pfs-archive");
     } else if (Has(names, "gameexe.ini") || Has(names, "gameexe.dat") || Has(names, "scene.pck") ||
                Has(names, "gameexezh.dat") || Has(names, "scenezh.pck")) {

@@ -22,7 +22,8 @@ engine_register_runtime_provider(const engine_runtime_provider_v1_t *value) {
     return ENGINE_RESULT_OK;
 }
 fs::path game, output;
-std::string font;
+std::string font, dialog;
+bool completed = false;
 uint64_t sequence;
 void Check(engine_result_t result) {
     if(result == ENGINE_RESULT_OK)
@@ -45,6 +46,10 @@ void Open() {
     engine_runtime_host_v1_t host{};
     host.struct_size = sizeof(host);
     host.api_version = ENGINE_RUNTIME_PROVIDER_API_VERSION;
+    host.platform_request = [](void *, const char *operation, const char *argument) {
+        if(std::string(operation) == "dialog")
+            dialog = argument;
+    };
     host.log = [](void *, uint32_t, const char *, const char *message) {
         std::cerr << message << '\n';
     };
@@ -70,6 +75,8 @@ void Status(const char *error = nullptr) {
     provider->get_frame_desc(player, &frame);
     cJSON *json = cJSON_CreateObject();
     cJSON_AddNumberToObject(json, "ack", double(sequence));
+    cJSON_AddStringToObject(json, "dialog", dialog.c_str());
+    cJSON_AddBoolToObject(json, "completed", completed);
     cJSON_AddNumberToObject(json, "width", frame.width);
     cJSON_AddNumberToObject(json, "height", frame.height);
     cJSON_AddNumberToObject(json, "serial", double(frame.frame_serial));
@@ -119,7 +126,11 @@ bool Command(cJSON *json) {
         return false;
     if(action == "capture")
         Capture(String(json, "name", "frame"));
-    else if(action == "option") {
+    else if(action == "response") {
+        const std::string result = "result=" + std::to_string(int(Number(json, "result")));
+        Check(provider->submit_platform_response(player, "dialog", result.c_str()));
+        dialog.clear();
+    } else if(action == "option") {
         auto key = String(json, "key");
         auto value = String(json, "value");
         engine_option_t option{};
@@ -134,6 +145,7 @@ bool Command(cJSON *json) {
     else if(action == "reopen") {
         provider->destroy(player);
         player = nullptr;
+        dialog.clear();
         Open();
     } else if(action == "move") {
         engine_input_event_t event{};
@@ -202,7 +214,14 @@ int main(int argc, char **argv) {
                         cJSON_Delete(json);
                 }
             }
-            Check(provider->tick(player, 16));
+            const auto tick = provider->tick(player, 16);
+            if(tick != ENGINE_RESULT_OK &&
+               std::string(provider->get_last_error(player)) == "System 4 runtime requested termination") {
+                completed = true;
+                Status();
+                break;
+            }
+            Check(tick);
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
         }
         provider->destroy(player);

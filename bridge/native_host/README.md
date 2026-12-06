@@ -1,8 +1,10 @@
 # Native runtime host
 
 `aether_native_host` is a C++ library for frontend adapters. It owns one native
-engine session handle at a time and registers ONScripterYuri when that provider
-is built.
+engine session handle at a time and registers the linked providers that support
+shared sessions. The supported Providers are ONScripterYuri, AliceSoft System
+1–3, XSystem 3.5/3.9, WA2, Minori, N2System, and SystemNNN, when built for
+the current configuration.
 
 Create a `RuntimeSession` with an `engine_create_desc_t`, configure and open the
 game through the existing engine API, then call `Close()` to release the handle
@@ -10,6 +12,43 @@ before starting another session. The handle returned by `handle()` is borrowed.
 The caller serializes session operations on its host thread. This stage moves
 session creation and teardown. The Godot adapter still drives ticks, input,
 frame reads, audio, and platform services.
+
+## Shared launch routing
+
+`aether_launch_router` builds without a UI SDK. Call `ResolveLaunch` with
+the game path, source, selected entry, startup script, host preference, and
+release channel. Pass the capabilities of the running build. Standalone
+frontends using `RuntimeSession` can call `RegisterProviders()` once before
+routing. It returns the native session IDs that are backed by a registered
+Provider. It reuses Godot's existing registrations and registers any missing
+linked Providers for standalone hosts. Starting subsequent sessions reuses
+that capability list. `RegisteredLaunchProviders()` returns the full ABI
+registry, including Providers that use the existing Godot session.
+
+The result includes the detected and launch runtime IDs, target player,
+game root, final entry, engine option, startup script, provider status and
+host decision. Dedicated TyranoScript and Ren’Py entries are relative to the
+returned root. The Flash entry is a full SWF path. The `deferred` Provider
+status leaves engine-level `auto` dispatch to the ABI as before. A missing
+explicit Provider blocks the launch. A missing native session selects the
+same runtime’s existing host and records `native_session_unavailable`.
+
+Godot supplies virtual filesystem access and passes its legacy detector as
+an override when the user selects it. It handles file access authorization,
+save sync, and actual player startup. The independent route tests run in
+the game detection CTest suite. macOS and Linux Godot CI also launch ONS in
+both hosts, open a manually selected XP3, and launch a synthetic System3 game
+and a synthetic XSystem35 game through both session hosts. Both fixtures
+reopen their save on the other host.
+
+WA2 uses the existing audio command and completion adapter. Minori uses
+the existing movie presentation and platform replies. Both retain the same
+cache and writable paths across session hosts. On desktop, N2System loads
+its NativeAOT bundle from `n2system-runtime` beside the binary containing
+the Provider. Standalone desktop hosts can stage the bundle with
+`tools/stage_n2system_runtime.py` and the generated
+`n2system-runtime-publish.txt` manifest. Android packages the JNI libraries
+and iOS links the NativeAOT archive using the existing platform build rules.
 
 ## macOS arm64 contract test
 
@@ -33,17 +72,16 @@ keyboard input, and reopening within the same process. ONS script movies use
 media services installed by the Godot adapter via the KiriKiri integration.
 Script movie playback on the preview path still needs validation.
 
-## ONScripter in Godot
+## Native sessions in Godot
 
 The existing **Settings → Graphics & Rendering → Render Pipeline** selector
-temporarily also selects the session host. The choices below all use the Godot
-Native renderer and the same ONS provider and save locations. Changes apply
-on the next game launch.
+also selects the session host. The existing renderer, Provider, and save paths
+continue to apply. Changes take effect on the next game launch.
 
 | Selection | Session host |
 | --- | --- |
-| **Automatic Host** | Prerelease builds use the native session preview for ONS when the implementation is available. Stable builds and games without a supported native host use the existing Godot session. |
-| **Native Host (Preview)** | Explicitly opts into the ONS preview. Falls back to the existing Godot session if native support is unavailable. |
+| **Automatic Host** | Prerelease builds use the native session preview for runtimes advertised by the current build. Stable builds and games without a supported native host use the existing Godot session. |
+| **Native Host (Preview)** | Explicitly opts into the native session preview. Falls back to the existing Godot session if native support is unavailable. |
 | **Godot Host** | Always uses the existing Godot session. |
 
 Existing `Godot Native` settings select **Automatic Host**. Local probes can
@@ -52,9 +90,16 @@ force **Native Host (Preview)** with `Native Session` and **Godot Host** with
 Regression probes report the host as `host.engine_host`. A future dedicated
 **Execution Host** setting can leave Render Pipeline to renderer selection.
 
-| Platform | Playback verification in this change |
+| Platform | Session host coverage |
 | --- | --- |
-| macOS arm64 | Local Godot playback and reopening with both hosts. CI also runs the ONS smoke fixture with both selections. |
-| Linux x86_64 / arm64 | CI runs the headless ONS smoke fixture with both selections. |
+| macOS arm64 | CI runs both hosts for ONS, System3, XSystem35 and N2System. |
+| Linux x86_64 / arm64 | CI runs both hosts for ONS, System3 and XSystem35. |
 | iOS / iPadOS | CI checks the native session implementation and builds the IPA. Playback on a physical device is pending. |
 | Android | CI checks the native session implementation and packages the Godot extension in the APK. Playback on a physical device is pending. |
+
+Device playback checks cover launch, input, pause and resume, audio, loading
+a save created with the other host, and exit. WA2 needs a retail game pass
+for music, voice and audio completion. Minori needs a retail game pass for
+music, voice, movies, platform replies and cleanup on exit. The asset-free
+Minori test exercises startup failure and session release. The WA2 tests
+exercise its fallback UI and the Godot audio adapter.

@@ -56,11 +56,15 @@ extern "C" void AetherInternalRegisterQlieRuntime(void);
 #if defined(AETHERKIRI_WITH_ONSCRIPTER)
 #include "onscripter_runtime.h"
 #endif
-#if defined(AETHERKIRI_WITH_ONS_NATIVE_HOST)
+#if defined(AETHERKIRI_WITH_NATIVE_HOST)
 #include "aether/native_host/runtime_session.h"
+#endif
+#if defined(AETHERKIRI_WITH_SYSTEMNNN_PROVIDER)
+#include "systemnnn_runtime.h"
 #endif
 #if defined(AETHERKIRI_WITH_SIGLUS)
 #include "siglus_runtime.h"
+#include "visualarts_runtime.h"
 #endif
 #if defined(AETHERKIRI_WITH_MAGES)
 #include "mages_runtime.h"
@@ -10216,11 +10220,38 @@ public:
         destroy_engine();
     }
 
-    bool has_ons_native_host() const {
-#if defined(AETHERKIRI_WITH_ONS_NATIVE_HOST)
-        return true;
+    PackedStringArray get_native_session_runtimes() const {
+        PackedStringArray ids;
+        for (const auto &runtime : native_session_runtimes()) {
+            ids.append(String::utf8(runtime.c_str()));
+        }
+        return ids;
+    }
+
+    bool has_ons_native_host() const { return has_native_host("onscripter"); }
+
+    bool has_native_host(const String &runtime) const {
+#if defined(AETHERKIRI_WITH_NATIVE_HOST)
+        return aether::native_host::SupportsRuntime(runtime.utf8().get_data());
 #else
         return false;
+#endif
+    }
+
+    bool uses_native_session(const String &runtime, const String &selection, bool prerelease) const {
+#if defined(AETHERKIRI_WITH_NATIVE_HOST)
+        return aether::native_host::UseNativeSession(runtime.utf8().get_data(), selection.utf8().get_data(), prerelease);
+#else
+        return false;
+#endif
+    }
+
+    static const std::vector<std::string> &native_session_runtimes() {
+#if defined(AETHERKIRI_WITH_NATIVE_HOST)
+        return aether::native_host::RegisterProviders();
+#else
+        static const std::vector<std::string> ids;
+        return ids;
 #endif
     }
 
@@ -10228,8 +10259,8 @@ public:
         if (handle_ == nullptr) {
             return "";
         }
-#if defined(AETHERKIRI_WITH_ONS_NATIVE_HOST)
-        if (ons_session_.handle() != nullptr) {
+#if defined(AETHERKIRI_WITH_NATIVE_HOST)
+        if (native_session_.handle() != nullptr) {
             return "native";
         }
 #endif
@@ -10237,7 +10268,7 @@ public:
     }
 
     bool initialize_engine(const String &writable_path, const String &cache_path,
-                           bool use_ons_native_host = false) {
+                           bool use_native_host = false) {
         if (handle_ != nullptr) {
             AndroidBridgeLog("event=initialize_engine_already_initialized runtime=%s",
                              runtime_id_.utf8().get_data());
@@ -10322,10 +10353,10 @@ public:
         mages_cache_path_ = cache_path;
 
         engine_result_t result;
-#if defined(AETHERKIRI_WITH_ONS_NATIVE_HOST)
-        if (use_ons_native_host) {
-            result = ons_session_.Create(desc);
-            handle_ = ons_session_.handle();
+#if defined(AETHERKIRI_WITH_NATIVE_HOST)
+        if (use_native_host) {
+            result = native_session_.Create(desc);
+            handle_ = native_session_.handle();
         } else
 #endif
         {
@@ -10382,20 +10413,20 @@ public:
         }
         release_frame_texture();
         engine_result_t result;
-#if defined(AETHERKIRI_WITH_ONS_NATIVE_HOST)
-        if (ons_session_.handle() != nullptr) {
-            result = ons_session_.Close();
+#if defined(AETHERKIRI_WITH_NATIVE_HOST)
+        if (native_session_.handle() != nullptr) {
+            result = native_session_.Close();
         } else
 #endif
         {
             result = engine_destroy(handle_);
         }
         BridgeFlush();
+        handle_ = nullptr;
         if (result != ENGINE_RESULT_OK) {
             last_result_ = ResultToString(result);
-            last_error_ = LastError(handle_);
+            last_error_ = LastError(nullptr);
         }
-        handle_ = nullptr;
         runtime_response_tick_pending_ = false;
         game_open_ = false;
         runtime_id_ = "auto";
@@ -11420,6 +11451,10 @@ public:
 
     String get_frame_texture_backend() const { return frame_texture_backend_; }
 
+    bool is_frame_texture_unchanged() const {
+        return frame_texture_reused_ && !frame_effect_active_;
+    }
+
     Dictionary read_frame_rgba() {
         Dictionary output;
         if (handle_ == nullptr) {
@@ -11454,6 +11489,7 @@ public:
     }
 
     Ref<Texture2D> update_frame_texture() {
+        frame_texture_reused_ = false;
         // A setting can be applied before the RenderingDevice is ready. Retry
         // only that availability transition; a real processing failure sets
         // the bypass flag and remains on the safe surface path.
@@ -11713,6 +11749,7 @@ public:
             if (prefer_rd_texture && frame_texture_backend_ == "rendering_device" &&
                 frame_rd_texture_.is_valid() && frame_rd_rid_.is_valid() &&
                 frame_rd_width_ == desc.width && frame_rd_height_ == desc.height) {
+                frame_texture_reused_ = true;
                 return frame_rd_texture_;
             }
             if (frame_texture_.is_valid() &&
@@ -11721,6 +11758,7 @@ public:
                 if (frame_texture_backend_ == "minori_movie") {
                     frame_texture_backend_ = "image_texture";
                 }
+                frame_texture_reused_ = true;
                 return frame_texture_;
             }
         }
@@ -13059,10 +13097,17 @@ void main() {
         return aether::godot_host::InspectSpecialGame(path, runtime);
     }
 
+    Dictionary resolve_game_launch(const Dictionary &request, const Callable &legacy_inspect,
+                                   const Callable &legacy_special_entry) const {
+        return aether::godot_host::ResolveGameLaunch(request, native_session_runtimes(),
+                                                   legacy_inspect, legacy_special_entry);
+    }
+
     int64_t probe_runtime(const String &runtime_id,
                           const String &game_root_path) const {
         const CharString runtime_utf8 = runtime_id.utf8();
-        const CharString path_utf8 = game_root_path.utf8();
+        const CharString path_utf8 =
+            ProjectSettings::get_singleton()->globalize_path(game_root_path).utf8();
         return static_cast<int64_t>(engine_probe_runtime_provider(
             runtime_utf8.get_data(), path_utf8.get_data()));
     }
@@ -13070,8 +13115,12 @@ void main() {
 protected:
     static void _bind_methods() {
         ClassDB::bind_method(D_METHOD("initialize_engine", "writable_path", "cache_path",
-                                      "use_ons_native_host"),
+                                      "use_native_host"),
                              &AetherRuntimePlayer::initialize_engine, DEFVAL(false));
+        ClassDB::bind_method(D_METHOD("get_native_session_runtimes"),
+                             &AetherRuntimePlayer::get_native_session_runtimes);
+        ClassDB::bind_method(D_METHOD("uses_native_session", "runtime", "selection", "prerelease"), &AetherRuntimePlayer::uses_native_session);
+        ClassDB::bind_method(D_METHOD("has_native_host", "runtime"), &AetherRuntimePlayer::has_native_host);
         ClassDB::bind_method(D_METHOD("has_ons_native_host"),
                              &AetherRuntimePlayer::has_ons_native_host);
         ClassDB::bind_method(D_METHOD("get_engine_host"),
@@ -13163,6 +13212,8 @@ protected:
                              &AetherRuntimePlayer::manage_xsystem_mods);
         ClassDB::bind_method(D_METHOD("get_frame_texture_backend"),
                              &AetherRuntimePlayer::get_frame_texture_backend);
+        ClassDB::bind_method(D_METHOD("is_frame_texture_unchanged"),
+                             &AetherRuntimePlayer::is_frame_texture_unchanged);
         ClassDB::bind_method(D_METHOD("is_frame_enhancement_built"),
                              &AetherRuntimePlayer::is_frame_enhancement_built);
         ClassDB::bind_method(D_METHOD("is_frame_upscale_available", "algorithm"),
@@ -13269,6 +13320,8 @@ protected:
                              &AetherRuntimePlayer::inspect_game, DEFVAL(String()));
         ClassDB::bind_method(D_METHOD("inspect_special_game", "path", "runtime"),
                              &AetherRuntimePlayer::inspect_special_game);
+        ClassDB::bind_method(D_METHOD("resolve_game_launch", "request", "legacy_inspect", "legacy_special_entry"),
+                             &AetherRuntimePlayer::resolve_game_launch, DEFVAL(Callable()), DEFVAL(Callable()));
         ClassDB::bind_method(D_METHOD("probe_runtime", "runtime_id", "game_root_path"),
                              &AetherRuntimePlayer::probe_runtime);
         ADD_SIGNAL(MethodInfo(
@@ -14416,8 +14469,8 @@ private:
 #endif
     }
 
-#if defined(AETHERKIRI_WITH_ONS_NATIVE_HOST)
-    aether::native_host::RuntimeSession ons_session_;
+#if defined(AETHERKIRI_WITH_NATIVE_HOST)
+    aether::native_host::RuntimeSession native_session_;
 #endif
     engine_handle_t handle_ = nullptr;
     engine_media_handle_t media_ = nullptr;
@@ -14473,6 +14526,7 @@ private:
     uint64_t frame_present_pending_draw_frame_ = 0;
     uint64_t frame_present_serial_ = UINT64_MAX;
     uint64_t frame_texture_serial_ = UINT64_MAX;
+    bool frame_texture_reused_ = false;
     std::unique_ptr<FrameEffectProvider> frame_effect_provider_;
     String frame_upscale_algorithm_;
     String frame_upscale_error_;
@@ -14546,6 +14600,9 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
 #if defined(AETHERKIRI_WITH_ONSCRIPTER)
     aetherkiri::onscripter::RegisterRuntimeProvider();
 #endif
+#if defined(AETHERKIRI_WITH_SYSTEMNNN_PROVIDER)
+    aether::systemnnn::RegisterProvider();
+#endif
 #if defined(AETHERKIRI_WITH_SYSTEM3)
     if(aetherkiri_system3_register_runtime_provider() != ENGINE_RESULT_OK) {
         UtilityFunctions::printerr("Failed to register System 1/2/3 runtime provider");
@@ -14563,6 +14620,7 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
 #endif
 #if defined(AETHERKIRI_WITH_SIGLUS)
     aetherkiri::siglus::RegisterRuntimeProvider();
+    aetherkiri::visualarts::RegisterRuntimeProviders();
 #endif
 #if defined(AETHERKIRI_WITH_MAGES)
     aetherkiri::mages::RegisterRuntimeProvider();

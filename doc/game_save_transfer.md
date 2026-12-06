@@ -7,11 +7,13 @@ The browser preview only demonstrates the controls; native actions run in Godot.
 
 On iOS, **Automatic iCloud sync** is a per-game switch, off by default. It is
 stored as `saves.icloud_auto_sync` in that game's `aether_config.json`. Enabling
-it, or starting an enabled game, first opens the app's iCloud Documents container:
-`aether/Games/<game-folder-name>/savedata`. If that bank exists, a complete download
-replaces the local `Games/<game-folder-name>/savedata`; otherwise the local bank
-is uploaded. The folder name identifies the game, independently of its editable
-library display title. Standalone archives need their own game folder.
+it, or starting an enabled game, first looks for the game's save directory under
+`aether/Games/<game-folder-name>/` in the app's iCloud Documents container.
+RealLive uses `savedata_rs`, and the default directory is `savedata`. If that
+directory exists in iCloud, a complete download replaces the corresponding
+local directory. Otherwise the local saves are uploaded. The folder name
+identifies the game, independently of its editable library display title.
+Standalone archives need their own game folder.
 
 While a game is running, a utility worker checks local savedata every second.
 Only changed files are copied; local deletions propagate to this game's cloud
@@ -19,9 +21,8 @@ bank. Closing or backgrounding the game requests a final check. The OS performs
 the subsequent network upload. Missing accounts, unresolved conflicts and I/O
 errors are reported, not treated as an empty cloud bank. Downloads finish in a
 visible work folder before replacing local data, with recovery across the final
-rename. No other game's bank is enumerated or modified. Sync covers the game's
-`savedata` directory; engine-specific storage outside that directory remains
-available through ZIP export, not this automatic watcher.
+rename. No other game's bank is enumerated or modified. ZIP export covers
+engine-specific storage outside the directory used for automatic sync.
 
 On macOS, **Upload to iCloud** and **Sync from iCloud** retain the manual system
 folder picker and security-scoped bookmark. Each trimmed display name gets a

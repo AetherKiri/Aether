@@ -6,8 +6,32 @@ const LOCAL_WRITABLE_RUNTIMES := ["system3", "xsystem35", "xsystem4", "mages", "
 ## Keep this mapping aligned with runtime storage contracts. Never scan the
 ## whole application user directory: it contains other games and credentials.
 
+static func launch_location(root: String, engine: String, route: Dictionary) -> Dictionary:
+    # Use the active runtime for games imported before these engines were detected.
+    var runtime := String(route.get("runtime", ""))
+    if runtime in ["avg32", "reallive", "siglus", "uk2", "qlie"]:
+        return {"root": String(route.get("root", root)), "engine": runtime}
+    if engine == "reallive" and not runtime.is_empty():
+        engine = runtime
+    return {"root": root, "engine": engine}
+
 static func _bank(path: String, files: Array = []) -> Dictionary:
     return {"path": path, "files": files, "exclude": ["cache", "font-faces"]}
+
+static func _siglus_directory(root: String, default: String) -> String:
+    var fan_translation := root.path_join("save_chs")
+    if DirAccess.dir_exists_absolute(fan_translation):
+        return fan_translation
+    var localized := root.path_join("savedata_zh")
+    if not DirAccess.dir_exists_absolute(localized):
+        return default
+    if DirAccess.dir_exists_absolute(default):
+        for file in DirAccess.get_files_at(default):
+            if file.length() == 8 and file.to_lower().ends_with(".sav"):
+                var number := file.left(4)
+                if number.is_valid_int() and number[0] not in ["+", "-"]:
+                    return default
+    return localized
 
 static func _existing(primary: String, fallback: String) -> String:
     return fallback if not DirAccess.dir_exists_absolute(primary) and DirAccess.dir_exists_absolute(fallback) else primary
@@ -310,6 +334,14 @@ static func resolve(root: String, engine: String, game: Dictionary, user_root: S
                 banks.main = _bank(legacy)
             else:
                 banks.main = _migrated_bank(local, legacy, for_write)
+        "systemnnn":
+            var folder := "sav"
+            if not DirAccess.dir_exists_absolute(root.path_join(folder)):
+                for entry in DirAccess.get_directories_at(root):
+                    if entry.to_lower() == "sav":
+                        folder = entry
+                        break
+            banks.main = _bank(root.path_join(folder))
         "renpy":
             var legacy: String = preload("res://scripts/renpy_save_storage.gd").legacy_storage_path(root)
             banks.main = _bank(_existing(local, legacy))
@@ -325,8 +357,11 @@ static func resolve(root: String, engine: String, game: Dictionary, user_root: S
             var legacy := base.path_join("systemc_games").path_join(root.sha256_text().left(24)).path_join("systemc")
             banks.main = _bank(_existing(local, legacy))
         "siglus":
-            if DirAccess.dir_exists_absolute(root.path_join("save_chs")):
-                banks.main = _bank(root.path_join("save_chs"))
+            banks.main = _bank(_siglus_directory(root, local))
+        "avg32", "uk2":
+            banks.main = _bank(local.path_join(engine))
+        "reallive":
+            banks.main = _bank(root.path_join("savedata_rs"))
         "onscripter":
             var safe := ""
             for byte in root.get_file().to_utf8_buffer():

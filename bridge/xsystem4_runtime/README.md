@@ -37,6 +37,8 @@ VM errors are contained at the native host boundary instead of exiting Aether.
 The host supplies pointer/touch positions in the game's logical frame,
 zero-based engine mouse buttons, Windows virtual key codes and UTF-8 text.
 Press/release transitions remain observable to games that poll held state.
+System.MsgBox and System.MsgBoxOkCancel show their messages in Aether's UI.
+The VM waits for a button response while the host continues to process input.
 InputString IME requests activate the host's native keyboard. Pausing suspends
 the VM and SDL audio; shaders, fonts, movies, HLL bindings and input are reset
 when the session ends.

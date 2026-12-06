@@ -97,8 +97,9 @@ func _check_reopen(runtime_kind: String) -> void:
     app.current_player_runtime_kind = (
         app.RUNTIME_KIRIKIRI if runtime_kind == "rfvp" else runtime_kind
     )
-    _expect(app._ensure_player_initialized(), "Initialize the app's first engine")
-    _expect(app._switch_runtime_player(runtime_kind), "Reuse the initialized engine")
+    var route := {"host": "legacy", "engine_option": "auto" if runtime_kind == "rfvp" else runtime_kind}
+    _expect(app._ensure_player_initialized("", route), "Initialize the app's first engine")
+    _expect(app._switch_runtime_player(runtime_kind, route), "Reuse the initialized engine")
     _expect(player.initializations == 1, "An initialized engine is reused")
     _expect(app.backend_applications == 0, "Reuse preserves the active renderer")
 
@@ -106,7 +107,7 @@ func _check_reopen(runtime_kind: String) -> void:
     # Node and runtime kind. RFVP sets its encoding before _on_open_game().
     for launch in range(3):
         player.destroy_engine()
-        _expect(app._switch_runtime_player(runtime_kind), "Reopen after returning to the library")
+        _expect(app._switch_runtime_player(runtime_kind, route), "Reopen after returning to the library")
         _expect(player.is_initialized(), "Recreate the handle before launch options")
         _expect(player.initializations == launch + 2, "Initialize once per reopened session")
         _expect(player.options.get("runtime", "") == (
@@ -119,11 +120,11 @@ func _check_reopen(runtime_kind: String) -> void:
 
     player.destroy_engine()
     player.initialization_succeeds = false
-    _expect(not app._switch_runtime_player(runtime_kind), "Report reinitialization failure before launch")
+    _expect(not app._switch_runtime_player(runtime_kind, route), "Report reinitialization failure before launch")
     _expect(not player.is_initialized(), "A failed initialization stays unavailable")
     _expect(app.backend_applications == 3, "Do not configure a failed engine")
     player.initialization_succeeds = true
-    _expect(app._switch_runtime_player(runtime_kind), "Allow retry after reinitialization failure")
+    _expect(app._switch_runtime_player(runtime_kind, route), "Allow retry after reinitialization failure")
     _expect(player.is_initialized(), "Retry recreates the engine")
     app.player = null
     app.ui_motion.free()

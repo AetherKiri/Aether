@@ -29,6 +29,10 @@ class Host extends Node:
         if not startup_script.is_empty() and startup_script == startup_overrides.get(path):
             return "qlie"
         return _game_runtime_kind(path)
+    var runtime := "kirikiri"
+    var runtime_root := ""
+    func _resolve_launch(game: Dictionary) -> Dictionary:
+        return {"runtime": runtime, "root": game.path if runtime_root.is_empty() else runtime_root}
     func _is_tyrano_active() -> bool:
         return tyrano
     func _is_renpy_active() -> bool:
@@ -124,7 +128,43 @@ func run() -> void:
     host.player.result = JSON.stringify({"status": "ready"})
     service._process(0)
     service.stop()
+
+    # A game imported before RealLive detection can still be listed as Siglus.
+    var reallive := {"path": path.path_join("RealLive"), "engine": "siglus"}
+    host.runtime_root = String(reallive.path).path_join("game-files")
+    DirAccess.make_dir_recursive_absolute(host.runtime_root)
+    assert(service._persist(reallive, true) == OK)
+    host.runtime = "reallive"
+    var bank := host.runtime_root.path_join("savedata_rs")
+    var launches_before_sync := host.launches
+    service.prepare_start(reallive, host.launch)
+    assert(service.busy and host.launches == launches_before_sync)
+    assert(host.player.calls.back() == ["start", bank, "RealLive"])
+    host.player.result = JSON.stringify({"status": "ready"})
+    service._process(0)
+    assert(host.launches == launches_before_sync + 1 and service.tracking)
+    service.flush()
+    assert(host.player.calls.back()[0] == "flush")
+    service.stop()
+    assert(host.player.calls.back()[0] == "stop")
+    host.game_running = false
+    service.set_enabled(reallive, false)
+    assert(not service.enabled(reallive))
+    service.set_enabled(reallive, true)
+    assert(host.player.calls.back() == ["enable", bank, "RealLive"])
+    host.player.result = JSON.stringify({"status": "ready"})
+    service._process(0)
+    assert(service.enabled(reallive))
+
+    var clannad := {"path": path.path_join("CLANNAD"), "engine": "kirikiri"}
+    host.runtime_root = String(clannad.path).path_join("game-files")
+    host.runtime = "siglus"
+    var chinese_bank := host.runtime_root.path_join("savedata_zh")
+    DirAccess.make_dir_recursive_absolute(chinese_bank)
+    service.set_enabled(clannad, true)
+    assert(host.player.calls.back() == ["enable", chinese_bank, "CLANNAD"])
+
     host.free()
     preload("res://scripts/game_library_storage.gd")._remove_entry(path)
-    print("GAME_SAVE_SYNC_OK: defaults, failed download, persistence, launch gate, lifecycle, game isolation, QLIE save paths")
+    print("GAME_SAVE_SYNC_OK: defaults, failed download, persistence, launch gate, lifecycle, game isolation, QLIE and VisualArts routing")
     quit()

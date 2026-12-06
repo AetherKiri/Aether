@@ -40,6 +40,11 @@ The packages/ReMajiro submodule pins the source revision used for each build.
 and [upstream project](https://github.com/luoyily/ReMajiro).
 
 ----------------------------------------------------------------------------
+siglus_rs
+----------------------------------------------------------------------------
+Aether uses the MPL-2.0 VisualArts runtimes for SiglusEngine, AVG32, RealLive and UK2. The source revision and license are recorded in the `packages/AetherSiglus` submodule. The UK2 runtime includes the public-domain Shinonome font. [Upstream source](https://github.com/xmoezzz/siglus_rs)
+
+----------------------------------------------------------------------------
 Ruffle
 ----------------------------------------------------------------------------
 Source: https://github.com/ruffle-rs/ruffle
@@ -68,6 +73,12 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+----------------------------------------------------------------------------
+SystemNNN-Emberfall
+----------------------------------------------------------------------------
+
+SystemNNN-Emberfall is a port by PorisRora distributed under GPL-2.0-only. Source, the full license and component notices are included in [AetherSystemNNN](packages/AetherSystemNNN), [LICENSE](packages/AetherSystemNNN/LICENSE) and [THIRD_PARTY_NOTICES.md](packages/AetherSystemNNN/THIRD_PARTY_NOTICES.md).
 
 ----------------------------------------------------------------------------
 AetherN2System / NitroSharp

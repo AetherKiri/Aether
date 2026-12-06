@@ -2,7 +2,16 @@
 
 #include "engine_api.h"
 
+#include <string>
+#include <string_view>
+#include <vector>
+
 namespace aether::native_host {
+
+// Register linked Providers once and report the IDs available to this host.
+const std::vector<std::string> &RegisterProviders();
+bool SupportsRuntime(std::string_view runtime);
+bool UseNativeSession(std::string_view runtime, std::string_view selection, bool prerelease);
 
 // Owns an engine ABI handle. One native host session may be active in the
 // process at a time. The caller serializes operations on this session, and

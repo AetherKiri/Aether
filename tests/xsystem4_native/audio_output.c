@@ -9,7 +9,7 @@ static int refill(sts_mixer_sample_t *sample, void *userdata) {
     return 1;
 }
 
-// Exercise the real output callback without SDLActivity or game assets.
+// The host owns main. This stream is consumed only when the real output callback runs.
 static bool play_session(void) {
     float silence[512] = {0};
     SDL_atomic_t consumed = {0};

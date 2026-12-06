@@ -166,7 +166,7 @@ jobs:
           git submodule update --init --depth 1 packages/AetherSiglus
           git submodule update --init --depth 1 packages/AetherMinori
           git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS
-          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip
+          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN
           git submodule update --init --depth 1 packages/AetherKrkr
           git submodule update --init --depth 1 packages/AetherMAGES
           git submodule update --init --recursive --depth 1 packages/AetherN2System
@@ -452,9 +452,11 @@ jobs:
           release_apk=out/godot/android/release/Aether-release.apk
           test -f "$release_apk"
           test -f out/godot/android/debug/Aether-debug.apk
-          grep -Fq -- '-DAETHERKIRI_WITH_ONS_NATIVE_HOST=1' \
-            out/android/arm64-v8a/release/compile_commands.json
+          compile_commands=out/android/arm64-v8a/release/compile_commands.json
+          grep -Fq -- '-DAETHERKIRI_WITH_NATIVE_HOST=1' "$compile_commands"
+          grep -Fq -- '-DAETHER_NATIVE_HOST_WITH_ONSCRIPTER' "$compile_commands"
           unzip -p "$release_apk" lib/arm64-v8a/libaether_kiri_godot.so > /dev/null
+          unzip -p "$release_apk" lib/arm64-v8a/libsystemnnn.so > /dev/null
 
       - name: Upload Release APK
         if: success()
@@ -585,7 +587,7 @@ jobs:
           git submodule update --init --depth 1 packages/AetherSiglus
           git submodule update --init --depth 1 packages/AetherMinori
           git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS
-          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip
+          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN
           git submodule update --init --depth 1 packages/AetherKrkr
           git submodule update --init --depth 1 packages/AetherMAGES
           git submodule update --init --recursive --depth 1 packages/AetherN2System
@@ -732,6 +734,8 @@ jobs:
           ./build.sh ios release --jobs=4 --package-ipa 2>&1 | tee "${RUNNER_TEMP}/ios-release-build.log"
           grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/ios/release/CMakeCache.txt
           test -s out/ios/release/bridge/rfvp_runtime/libaether_rfvp_runtime.a
+          grep -Fq -- '-DAETHERKIRI_WITH_NATIVE_HOST=1' \
+            out/ios/release/compile_commands.json
           if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
             grep -Fx 'AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:BOOL=ON' \
               out/ios/release/CMakeCache.txt
@@ -822,6 +826,8 @@ jobs:
           ./build.sh ios debug --jobs=4 --package-ipa 2>&1 | tee "${RUNNER_TEMP}/ios-debug-build.log"
           grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/ios/debug/CMakeCache.txt
           test -s out/ios/debug/bridge/rfvp_runtime/libaether_rfvp_runtime.a
+          grep -Fq -- '-DAETHERKIRI_WITH_NATIVE_HOST=1' \
+            out/ios/debug/compile_commands.json
           if grep -E "SCRIPT ERROR|Failed to load script|Can't open GDExtension|Can't open dynamic library" "${RUNNER_TEMP}/ios-debug-build.log"; then
             echo "Godot iOS debug export logged script or GDExtension load errors." >&2
             exit 1
@@ -982,7 +988,7 @@ jobs:
           git submodule update --init --depth 1 packages/AetherSiglus
           git submodule update --init --depth 1 packages/AetherMinori
           git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS packages/ReMajiro
-          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip
+          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN
           git submodule update --init --depth 1 packages/AetherKrkr
           git submodule update --init --depth 1 packages/AetherMAGES
           git submodule update --init --recursive --depth 1 packages/AetherN2System
@@ -1175,13 +1181,35 @@ jobs:
               --script res://scripts/smoke_test.gd
           done
 
-      - name: Compare native and legacy game detection
+      - name: Verify game detection and shared launch routing
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/game-detection-parity.log"
           "$GODOT_BIN" --headless --path apps/godot_app \
             --script res://tests/game_detection_parity_test.gd 2>&1 | tee "$log"
           grep -E '^game_detection_parity_test: [0-9]+ filesystem cases, [0-9]+ provider cases, 0 failures$' "$log"
+          fixture="$(mktemp -d "$RUNNER_TEMP/launch-routing.XXXXXX")"
+          cp -R tests/fixtures/onscripter_smoke "$fixture/native"
+          cp -R tests/fixtures/onscripter_smoke "$fixture/legacy"
+          export AETHERKIRI_SIMULATE_VERSION=1.2.2-alpha.1
+          export AETHERKIRI_EXPECT_SYSTEM3=1 AETHERKIRI_EXPECT_XSYSTEM35=1
+          export SDL_AUDIODRIVER=dummy
+          AETHERKIRI_BACKEND="Native Session" AETHERKIRI_EXPECT_ONS_HOST=native \
+            "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/game_detection_launch_test.gd \
+              -- "${fixture##*/}" native legacy "$fixture/native"
+          AETHERKIRI_BACKEND=Godot AETHERKIRI_EXPECT_ONS_HOST=legacy \
+            "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/game_detection_launch_test.gd \
+              -- "${fixture##*/}" legacy native "$fixture/legacy"
+
+      - name: Test N2System session hosts and WA2 audio
+        env:
+          ALSOFT_DRIVERS: 'null'
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/n2system_runtime_smoke.gd
+          "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/wa2_audio_host_test.gd
 
       - name: Test Astryx UI and session statistics
         run: |
@@ -1228,6 +1256,8 @@ jobs:
             -D AETHERKIRI_BUILD_QLIE_TESTS="$AETHERKIRI_WITH_INTERNAL" \
             -D BUILD_NATIVE_HOST=ON \
             -D AETHERKIRI_ENABLE_ONSCRIPTER=ON \
+            -D AETHERKIRI_ENABLE_SYSTEM3=ON \
+            -D AETHERKIRI_ENABLE_XSYSTEM35=ON \
             -D AETHERKIRI_BUILD_ENTISGLS_TESTS=ON \
             -D AETHERKIRI_BUILD_SYSTEMC_TESTS=ON \
             -D AETHERKIRI_BUILD_ESCUDE_TESTS=ON \
@@ -1360,12 +1390,26 @@ jobs:
             out/godot/macos/release/Aether.app \
             out/godot/macos/app-store
 
+      # upload-artifact drops permissions, hidden files and symlinks, which
+      # breaks the signature of a bare .app. Upload a ditto archive instead.
+      - name: Archive Release App
+        run: |
+          set -euo pipefail
+          mkdir -p out/godot/macos/release-archive
+          ditto -c -k --keepParent out/godot/macos/release/Aether.app \
+            out/godot/macos/release-archive/Aether-macos.zip
+          check_dir="$(mktemp -d)"
+          ditto -x -k out/godot/macos/release-archive/Aether-macos.zip "$check_dir"
+          codesign --verify --deep --strict "$check_dir/Aether.app"
+
       - name: Upload Release App
         if: success()
         uses: actions/upload-artifact@v7
         with:
           name: macos-release-app
-          path: out/godot/macos/release/
+          path: out/godot/macos/release-archive/Aether-macos.zip
+          # The archive is already compressed by ditto.
+          compression-level: 0
           retention-days: 7
 
       - name: Upload Mac App Store installer
@@ -1396,20 +1440,8 @@ jobs:
       ${{ !startsWith(github.head_ref, 'rfvp-update/') &&
           !startsWith(github.ref_name, 'rfvp-update/') &&
           github.event.pull_request.user.login != 'github-actions[bot]' }}
-    name: Build Linux App (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-24.04
-            machine: x86_64
-            elf_machine: Advanced Micro Devices X86-64
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-            machine: aarch64
-            elf_machine: AArch64
+    name: Build Linux App (x86_64)
+    runs-on: ubuntu-24.04
     env:
       AETHERKIRI_ENABLE_N2SYSTEM: 'ON'
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
@@ -1424,7 +1456,7 @@ jobs:
 
     steps:
       - name: Verify native Linux runner
-        run: test "$(uname -m)" = '${{ matrix.machine }}'
+        run: test "$(uname -m)" = x86_64
 
       - name: Set up .NET for N2System NativeAOT
         uses: actions/setup-dotnet@v6
@@ -1461,7 +1493,7 @@ jobs:
           git submodule update --init --depth 1 packages/AetherSiglus
           git submodule update --init --depth 1 packages/AetherMinori
           git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS
-          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip
+          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN
           git submodule update --init --depth 1 packages/AetherKrkr
           git submodule update --init --depth 1 packages/AetherMAGES
           git submodule update --init --recursive --depth 1 packages/AetherN2System
@@ -1506,11 +1538,11 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .ccache/linux
-          key: ${{ runner.os }}-linux-${{ matrix.arch }}-ccache-v4-${{ steps.native-cache-key.outputs.key }}
+          key: ${{ runner.os }}-linux-x86_64-ccache-v4-${{ steps.native-cache-key.outputs.key }}
           restore-keys: |
-            ${{ runner.os }}-linux-${{ matrix.arch }}-ccache-v4-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-ccache-v3-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-ccache-
+            ${{ runner.os }}-linux-x86_64-ccache-v4-
+            ${{ runner.os }}-linux-x86_64-ccache-v3-
+            ${{ runner.os }}-linux-x86_64-ccache-
 
       - name: Setup ccache config
         run: |
@@ -1524,9 +1556,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .aetherkiri-cache/vcpkg-downloads
-          key: ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-downloads-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}
+          key: ${{ runner.os }}-linux-x86_64-vcpkg-downloads-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}
           restore-keys: |
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-downloads-
+            ${{ runner.os }}-linux-x86_64-vcpkg-downloads-
 
       - name: Set up Linux build environment
         id: linux-vcpkg-cache
@@ -1547,14 +1579,14 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .aetherkiri-cache/vcpkg-binaries
-          key: ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v4-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**', 'tools/linux_env.sh', 'tools/setup_linux.sh', '.github/scripts/configure-vcpkg-file-cache.py') }}-${{ steps.linux-vcpkg-cache.outputs.toolchain-key }}
+          key: ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v4-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**', 'tools/linux_env.sh', 'tools/setup_linux.sh', '.github/scripts/configure-vcpkg-file-cache.py') }}-${{ steps.linux-vcpkg-cache.outputs.toolchain-key }}
           restore-keys: |
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v4-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v3-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**', 'tools/linux_env.sh', 'tools/setup_linux.sh') }}-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v3-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v2-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v1-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v1-
+            ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v4-
+            ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v3-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**', 'tools/linux_env.sh', 'tools/setup_linux.sh') }}-
+            ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v3-
+            ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v2-
+            ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v1-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}-
+            ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v1-
 
       - name: Set application release version
         if: env.AETHERKIRI_RELEASE_VERSION != ''
@@ -1693,7 +1725,7 @@ jobs:
               --path apps/godot_app --script res://scripts/smoke_test.gd
           done
 
-      - name: Compare native and legacy game detection
+      - name: Verify game detection and shared launch routing
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}/apps/godot_app/bin/linux/debug
         run: |
@@ -1702,20 +1734,29 @@ jobs:
           "$GODOT_BIN" --headless --path apps/godot_app \
             --script res://tests/game_detection_parity_test.gd 2>&1 | tee "$log"
           grep -E '^game_detection_parity_test: [0-9]+ filesystem cases, [0-9]+ provider cases, 0 failures$' "$log"
+          fixture="$(mktemp -d "$RUNNER_TEMP/launch-routing.XXXXXX")"
+          cp -R tests/fixtures/onscripter_smoke "$fixture/native"
+          cp -R tests/fixtures/onscripter_smoke "$fixture/legacy"
+          export AETHERKIRI_SIMULATE_VERSION=1.2.2-alpha.1
+          export AETHERKIRI_EXPECT_SYSTEM3=1 AETHERKIRI_EXPECT_XSYSTEM35=1
+          export SDL_AUDIODRIVER=dummy
+          AETHERKIRI_BACKEND="Native Session" AETHERKIRI_EXPECT_ONS_HOST=native \
+            "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/game_detection_launch_test.gd \
+              -- "${fixture##*/}" native legacy "$fixture/native"
+          AETHERKIRI_BACKEND=Godot AETHERKIRI_EXPECT_ONS_HOST=legacy \
+            "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/game_detection_launch_test.gd \
+              -- "${fixture##*/}" legacy native "$fixture/legacy"
 
       - name: Verify and package Linux applications
-        env:
-          LINUX_ARCH: ${{ matrix.arch }}
-          ELF_MACHINE: ${{ matrix.elf_machine }}
         run: |
           for build_type in release debug; do
             app_dir="out/godot/linux/$build_type"
-            app="$app_dir/AetherKiri.$LINUX_ARCH"
+            app="$app_dir/AetherKiri.x86_64"
             test -x "$app"
             test -f "$app_dir/libaether_kiri_godot.so"
             test -f "$app_dir/libengine_api.so"
             for binary in "$app" "$app_dir"/*.so*; do
-              readelf -h "$binary" | grep -F "$ELF_MACHINE"
+              readelf -h "$binary" | grep -F 'Advanced Micro Devices X86-64'
             done
             log="$RUNNER_TEMP/linux-$build_type-startup.log"
             timeout 60 "$app" --headless --quit-after 5 \
@@ -1724,15 +1765,15 @@ jobs:
               exit 1
             fi
             # Tar preserves executable permissions through artifact downloads.
-            tar -czf "out/godot/linux/Aether-linux-$LINUX_ARCH-$build_type.tar.gz" \
+            tar -czf "out/godot/linux/Aether-linux-x86_64-$build_type.tar.gz" \
               -C "$app_dir" .
           done
 
       - name: Upload Release App
         uses: actions/upload-artifact@v7
         with:
-          name: linux-release-${{ matrix.arch }}-app
-          path: out/godot/linux/Aether-linux-${{ matrix.arch }}-release.tar.gz
+          name: linux-release-x86_64-app
+          path: out/godot/linux/Aether-linux-x86_64-release.tar.gz
           if-no-files-found: error
           retention-days: 7
 
@@ -1744,7 +1785,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: .aetherkiri-cache/vcpkg-downloads
-          key: ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-downloads-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}
+          key: ${{ runner.os }}-linux-x86_64-vcpkg-downloads-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}
 
       - name: Report compiler cache statistics
         if: always() && !cancelled()

@@ -1,4 +1,5 @@
 #include "aether/game_detection.h"
+#include "path_utils.h"
 
 #include "engine_runtime_provider.h"
 #include <nlohmann/json.hpp>
@@ -11,39 +12,11 @@ namespace aether::game_detection {
 namespace {
 
 using namespace std::string_view_literals;
+using namespace paths;
 using Json = nlohmann::json;
 using Names = std::vector<std::string>;
 constexpr size_t kMaxText = 1024 * 1024;
 constexpr uint64_t kMaxAsarBytes = 32ull * 1024 * 1024 * 1024;
-
-std::string Join(const std::string &base, std::string_view relative) {
-    if (base.empty() || base.back() == '/' || base.back() == '\\') {
-        return base + std::string(relative);
-    }
-    return base + "/" + std::string(relative);
-}
-
-std::string_view FileName(std::string_view path) {
-    const auto slash = path.find_last_of("/\\");
-    return slash == path.npos ? path : path.substr(slash + 1);
-}
-
-std::string Parent(std::string_view path) {
-    const auto slash = path.find_last_of("/\\");
-    if (slash == path.npos) {
-        return {};
-    }
-    const auto scheme = path.find("://");
-    const bool root = slash == 0 || path[slash - 1] == ':' ||
-                      (scheme != path.npos && slash == scheme + 2);
-    return std::string(path.substr(0, slash + root));
-}
-
-std::string_view Extension(std::string_view name) {
-    name = FileName(name);
-    const auto dot = name.rfind('.');
-    return dot == name.npos ? ""sv : name.substr(dot + 1);
-}
 
 bool StartsWith(std::string_view value, std::string_view prefix) {
     return value.substr(0, prefix.size()) == prefix;
@@ -71,16 +44,6 @@ Names FileNames(const Files &files, const std::string &root) {
         }
     }
     return names;
-}
-
-std::string_view Trim(std::string_view text) {
-    while (!text.empty() && static_cast<unsigned char>(text.front()) <= 32) {
-        text.remove_prefix(1);
-    }
-    while (!text.empty() && static_cast<unsigned char>(text.back()) <= 32) {
-        text.remove_suffix(1);
-    }
-    return text;
 }
 
 std::string ValueAfter(const Files &files, std::string_view text, std::string_view key) {
@@ -370,6 +333,15 @@ bool IsN2Profile(const Json &profile) {
            selected.value("designResolution", Json{}).is_string();
 }
 
+bool IsSystemNnnDirectory(const Files &files, const std::string &root) {
+    if (files.FileExists(Join(root, "spt/sys.spt"))) return true;
+    for (const auto &entry : files.List(root, false)) {
+        if (entry.directory && files.Lower(entry.name) == "spt" &&
+            Has(FileNames(files, Join(root, entry.name)), "sys.spt")) return true;
+    }
+    return false;
+}
+
 bool IsN2Directory(const Files &files, const std::string &root) {
     int npa = 0;
     int pak = 0;
@@ -527,6 +499,10 @@ std::string RenpyDirectory(const Files &files, const std::string &root) {
     return {};
 }
 
+std::string HcbEntry(const Files &files, const std::string &root) {
+    return HcbLaunchFile(files, root, root);
+}
+
 Result Inspect(const Files &files, const std::string &path) {
     Result result;
     result.root = files.FileExists(path) ? Parent(path) : path;
@@ -549,6 +525,8 @@ Result Inspect(const Files &files, const std::string &path) {
     } else if (!renpy.empty()) {
         Match(result, "renpy", "renpy-game-directory");
         result.renpy_directory = renpy;
+    } else if (IsSystemNnnDirectory(files, root)) {
+        Match(result, "systemnnn", "systemnnn-sys-spt");
     } else if (IsN2Directory(files, root)) {
         Match(result, "n2system", "n2system-profile-or-npa");
     } else if (((Has(names, "system40.ini") || Has(names, "alicestart.ini")) && HasExtension(names, "ain")) ||
@@ -593,7 +571,8 @@ Result Inspect(const Files &files, const std::string &path) {
         }
     } else if (pfs && !HasExtension(names, "xp3")) {
         Match(result, "artemis", "artemis-pfs-archive");
-    } else if (Has(names, "gameexe.ini") || Has(names, "gameexe.dat") || Has(names, "scene.pck")) {
+    } else if (Has(names, "gameexe.ini") || Has(names, "gameexe.dat") || Has(names, "scene.pck") ||
+               Has(names, "gameexezh.dat") || Has(names, "scenezh.pck")) {
         Match(result, "siglus", "siglus-marker");
     } else if (Has(names, "script.mpk") && Has(names, "system.mpk") &&
                (Has(names, "bg1.mpk") || Has(names, "chara.mpk") || Has(names, "model.mpk"))) {
@@ -629,6 +608,22 @@ void ApplyProviderProbes(Result &result, const std::string &root, const Provider
         result.engine = "qlie";
         result.provider_score = qlie_score;
         return;
+    }
+    // Gameexe.ini is shared with Siglus, so allow the legacy providers to
+    // identify the scenario format before accepting that fallback.
+    if (result.engine == "siglus" || result.engine == "kirikiri") {
+        for (const char *engine : {"avg32", "reallive", "uk2"}) {
+            const auto score = probe(engine, root.c_str());
+            if (score > 0) {
+                const auto old_signal = result.engine == "siglus" ? "siglus-marker" : "kirikiri-xp3-or-default";
+                result.signals.erase(std::remove(result.signals.begin(), result.signals.end(), old_signal),
+                                     result.signals.end());
+                Match(result, engine, "visualarts-scenario");
+                result.launch_file.clear();
+                result.provider_score = score;
+                return;
+            }
+        }
     }
     if (result.engine != "kirikiri") {
         return;

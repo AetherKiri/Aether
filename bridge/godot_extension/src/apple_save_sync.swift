@@ -39,31 +39,20 @@ private final class AetherCloudSaveSync: @unchecked Sendable {
             }
             self.reset()
             do {
-                guard path.hasPrefix("/"), !game.isEmpty, !game.hasPrefix("."), !game.contains("/"), !game.contains("\\"), !game.contains("\0") else { throw AetherSaveSyncStore.failure("Invalid game save path.") }
                 let fm = FileManager.default
+#if os(iOS)
+                let gamesDirectory: URL? = fm.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Games", isDirectory: true)
+#else
+                let gamesDirectory: URL? = nil
+#endif
+                let bank = try AetherSaveSyncStore.Bank(path: path, game: game, gamesDirectory: gamesDirectory)
                 guard let identifier = Bundle.main.object(forInfoDictionaryKey: "AetherSaveCloudContainer") as? String,
                       let account = fm.ubiquityIdentityToken,
                       let container = fm.url(forUbiquityContainerIdentifier: identifier) else {
                     throw AetherSaveSyncStore.failure("iCloud Drive is unavailable. Sign in to iCloud and enable iCloud Drive for Aether.")
                 }
-                let local = URL(fileURLWithPath: path, isDirectory: true)
-#if os(iOS)
-                let documents = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                let games = documents.appendingPathComponent("Games").resolvingSymlinksInPath().path
-                let fallbackRoot = documents.appendingPathComponent("qlie_saves").resolvingSymlinksInPath().path
-                let resolved = local.resolvingSymlinksInPath()
-                let parent = resolved.deletingLastPathComponent()
-                let insideGame = ["savedata", "SaveData"].contains(local.lastPathComponent)
-                    && parent.path.hasPrefix(games + "/")
-                let insideQlieBank = local.lastPathComponent == "SaveData"
-                    && parent.deletingLastPathComponent().path == fallbackRoot
-                    && parent.lastPathComponent.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
-                guard insideGame || insideQlieBank else {
-                    throw AetherSaveSyncStore.failure("The game must have its own save folder before enabling save sync.")
-                }
-#endif
-                let remote = container.appendingPathComponent("Documents/Games", isDirectory: true)
-                    .appendingPathComponent(game, isDirectory: true).appendingPathComponent("savedata", isDirectory: true)
+                let local = bank.local
+                let remote = bank.remote(in: container)
                 try AetherSaveSyncStore.recoverLocal(local)
                 var downloaded = false
                 if fm.fileExists(atPath: remote.path) {

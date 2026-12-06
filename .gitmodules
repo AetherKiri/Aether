@@ -90,3 +90,8 @@
 	path = packages/AetherSystemNNN
 	url = https://github.com/AetherKiri/AetherSystemNNN.git
 	branch = aether
+[submodule "packages/AetherNeXAS"]
+	path = packages/AetherNeXAS
+	url = git@github.com:AetherKiri/AetherNeXAS.git
+	branch = main
+	ignore = dirty

@@ -83,7 +83,7 @@ func _run() -> void:
     games[0]["startupScript"] = "Script/alternate.s"
     var new_root := library_root.path_join("New game")
     DirAccess.make_dir_recursive_absolute(new_root)
-    var scanned: Array[Dictionary] = app._scan_ios_games_dir(games, library_root)
+    var scanned: Array[Dictionary] = app._scan_ios_games_dir(games, library_root, true)
     var by_entry := app._games_by_library_entry(scanned, library_root)
     if app.discovered_paths != [new_root] or by_entry.get("Game", {}).get("startupScript") != "Script/alternate.s":
         _fail(app, test_root, "iOS rescan must probe only new entries and retain the existing QLIE startup")

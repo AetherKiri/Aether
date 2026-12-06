@@ -321,6 +321,9 @@ if(TARGET aether_exhibit_provider)
     target_compile_definitions(aether_kiri_godot PRIVATE AETHERKIRI_WITH_EXHIBIT=1)
 endif()
 
+if(AETHERKIRI_ENABLE_NEXAS)
+    aethernexas_extend_godot_extension(aether_kiri_godot)
+endif()
 if(AETHERKIRI_ENABLE_SOFTPAL_RUNTIME)
     # The provider registers alongside the other independent runtimes in the
     # Godot host. Its private sources stay in the AetherSoftPal submodule.
@@ -482,6 +485,10 @@ if(IOS)
     endif()
     if(TARGET aether_exhibit_provider)
         list(APPEND _runtime_targets_to_bundle aether_exhibit_provider aether_exhibit_core)
+    endif()
+    if(AETHERKIRI_ENABLE_NEXAS)
+        list(APPEND _runtime_targets_to_bundle
+            nexas_abi nexas_save_store nexas_runtime nexas_vm_core)
     endif()
     if(_runtime_targets_to_bundle)
         set(_runtime_archives)

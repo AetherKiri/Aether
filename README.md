@@ -180,6 +180,7 @@ supported by the Flash player.
 | | `packages/AetherSiglus/` | Public siglus_rs submodule (kept pristine). |
 | | `packages/ruffle/` | Pinned upstream Flash runtime submodule (kept pristine). |
 | | `packages/AetherInternal/` | Optional private runtimes, including Escude and SystemC, plus E-mote/Live2D support; public builds work without it. |
+| | `packages/AetherNeXAS/` | Optional private native NeXAS runtime submodule. |
 | | `packages/AetherSoftPal/` | Optional private native SoftPal runtime submodule. |
 | | `packages/AetherEntisGLS/` | Public EntisGLS / Cotopha runtime submodule and provider. |
 | | `packages/AetherN2System/` | Public NitroSharp / N2System runtime submodule. |
@@ -224,7 +225,7 @@ These public runtime submodules are used by the default build
 degrade gracefully without a Rust toolchain, but the checkouts must be
 present; Flash requires current stable Rust and Java). Set
 `AETHERKIRI_ENABLE_FLASH=OFF` to build without Flash playback.
-`AetherInternal`, `AetherELIQ`, `AetherSoftPal`, `tjs2Decompiler`, and `rfvp` are
+`AetherInternal`, `AetherELIQ`, `AetherNeXAS`, `AetherSoftPal`, `tjs2Decompiler`, and `rfvp` are
 optional — see [Optional Components](#optional-components). `AetherKrkr`,
 `psdfile`, and
 `AetherMinori` are recorded with SSH URLs in `.gitmodules`; without SSH
@@ -261,6 +262,14 @@ The N2System submodule pins a commit from its `aether` integration branch. N2Sys
   combination. Trusted runs of the `Build` workflow use the `AETHERSECRET`
   read-only SSH key; fork and Dependabot runs use the public fallback. Use
   `-DAETHERKIRI_ENABLE_INTERNAL=OFF` to test the public fallback explicitly.
+
+- **NeXAS** ships in native release builds. Import the game data directory
+  to let the provider identify the game. Maintainers can run
+  `git submodule update --init packages/AetherNeXAS` or set
+  `AETHERKIRI_NEXAS_DIR` to an existing checkout. Movies use the shared
+  KiriKiri media backend. Set `AETHERKIRI_ENABLE_NEXAS=OFF` for a public
+  build. Trusted CI uses the read-only `AETHER_NEXAS_DEPLOY_KEY` and checks
+  the native image inside each package before upload.
 
 - **QLIE runtime** — initialize `packages/AetherELIQ` with
   `git submodule update --init packages/AetherELIQ` for native builds. It

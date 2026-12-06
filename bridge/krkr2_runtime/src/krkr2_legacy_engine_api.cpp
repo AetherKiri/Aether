@@ -670,6 +670,11 @@ inline int ToStateValue(EngineState state) {
 
 std::recursive_mutex g_registry_mutex;
 std::unordered_set<engine_handle_t> g_live_handles;
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+// Guarded by g_registry_mutex. A media-only handle does not start a KiriKiri
+// session, but constructing a movie player initializes its shared mixer.
+bool g_standalone_mixer_used = false;
+#endif
 thread_local std::string g_thread_error;
 engine_handle_t g_runtime_owner = nullptr;
 bool g_runtime_active = false;
@@ -2138,6 +2143,18 @@ engine_result_t engine_destroy(engine_handle_t handle) {
     impl->state = ToStateValue(EngineState::kDestroyed);
     ClearHandleErrorLocked(impl);
     g_live_handles.erase(handle);
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    if (needs_session_cleanup) {
+      // TVPShutdownSoundForHost below owns this teardown.
+      g_standalone_mixer_used = false;
+    } else if (g_live_handles.empty() && g_standalone_mixer_used) {
+      // Dispatch has drained this handle's media and retirement workers.
+      // Closing a provider's SDL device can stop OpenAL on iOS. Keeping its
+      // renderer alive would leave the next game's movie waiting for audio.
+      TVPUninitDirectSound();
+      g_standalone_mixer_used = false;
+    }
+#endif
   }
 
   if (startup_worker.joinable()) {
@@ -3451,6 +3468,12 @@ engine_result_t engine_media_open(engine_handle_t engine,
   auto media = std::make_unique<engine_media_handle_s>();
   media->owner = engine;
   media->player = std::make_unique<StandaloneMediaPlayer>();
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+  {
+    std::lock_guard<std::recursive_mutex> registry_guard(g_registry_mutex);
+    g_standalone_mixer_used = true;
+  }
+#endif
   std::string error;
   if (!media->player->Open(path_utf8, &error)) {
     SetHandleErrorLocked(owner, error.c_str());

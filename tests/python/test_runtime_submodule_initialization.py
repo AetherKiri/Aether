@@ -56,6 +56,7 @@ class RuntimeSubmoduleInitializationTests(unittest.TestCase):
                 GIT_CALL_LOG=str(log),
                 AETHER_INTERNAL_DEPLOY_KEY=original.decode(),
                 AETHER_ELIQ_DEPLOY_KEY=original.decode(),
+                AETHER_NEXAS_DEPLOY_KEY=original.decode(),
                 AETHER_SOFTPAL_DEPLOY_KEY=original.decode().replace("\n", "\r\n"),
                 AETHER_EXHIBIT_DEPLOY_KEY=original.decode(),
                 AETHER_LEAFTTT_DEPLOY_KEY="\ufeff" + original.decode().replace("\n", "\r\n").rstrip("\r\n"),
@@ -72,7 +73,8 @@ class RuntimeSubmoduleInitializationTests(unittest.TestCase):
         self.assertEqual(initialized, expected)
         self.assertIn(["-C", "packages/AetherExHIBIT", "rev-parse", "HEAD"], calls)
         self.assertIn(["rev-parse", "HEAD:packages/AetherExHIBIT"], calls)
-        for runtime in expected - {"packages/AetherSoftPal"}:
+        self.assertIn(["rev-parse", "HEAD:packages/AetherNeXAS"], calls)
+        for runtime in expected - {"packages/AetherSoftPal", "packages/AetherNeXAS"}:
             with self.subTest(runtime=runtime):
                 self.assertTrue(any(
                     call[:2] == ["submodule", "update"]
@@ -84,6 +86,7 @@ class RuntimeSubmoduleInitializationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             environment = dict(os.environ, RUNNER_TEMP=Path(directory).as_posix(),
                                AETHER_INTERNAL_DEPLOY_KEY="invalid-test-key",
+                               AETHER_NEXAS_DEPLOY_KEY="invalid-test-key",
                                AETHER_SOFTPAL_DEPLOY_KEY="invalid-test-key",
                                AETHER_EXHIBIT_DEPLOY_KEY="invalid-test-key",
                                AETHER_LEAFTTT_DEPLOY_KEY="invalid-test-key",

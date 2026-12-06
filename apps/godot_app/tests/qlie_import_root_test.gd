@@ -7,6 +7,22 @@ const Main := preload("res://scripts/main.gd")
 const LaunchEntry := preload("res://scripts/game_launch_entry.gd")
 const SaveLocations := preload("res://scripts/game_save_locations.gd")
 
+class IOSLibrary extends Main:
+    var index: Array[Dictionary] = []
+
+    func _library_uses_refresh_action() -> bool:
+        return true
+
+    func _load_game_list() -> Array[Dictionary]:
+        return index.duplicate(true)
+
+    func _save_game_list(games: Array[Dictionary]) -> Error:
+        index = games.duplicate(true)
+        return OK
+
+    func _sync_cover_index(_games: Array[Dictionary]) -> void:
+        pass
+
 var failures := 0
 
 func _initialize() -> void:
@@ -48,12 +64,22 @@ func _run() -> void:
     _write_file(other_engine.path_join("0.txt"), PackedByteArray())
     _write_file(in_progress.path_join("aether-import-in-progress.json"), PackedByteArray())
 
-    var app := Main.new()
+    var app := IOSLibrary.new()
     app.player = ClassDB.instantiate("AetherRuntimePlayer")
     root.add_child(app.player)
     var previous: Array[Dictionary] = [{"path": wrapper, "engine": "kirikiri", "title": "Saved title",
         "lastPlayed": 123, "launchFile": "Config.exe"}]
-    var scanned: Array[Dictionary] = app._scan_ios_games_dir(previous, games)
+    app.index = app._scan_ios_games_dir(previous, games)
+    app.known_games = app.index.duplicate(true)
+    var card := app._find_known_game_by_path(wrapper)
+    var unopened := app._find_known_game_by_path(direct)
+    _expect(not unopened.has("engine"), "Automatic discovery defers engine detection")
+    app._prepare_ios_library_game(card, games)
+    _expect(card.get("path") == child and card.get("engine") == "qlie", "Opening one card resolves its verified child")
+    _expect(card.get("title") == "Saved title" and card.get("lastPlayed") == 123, "Opening preserves the saved title and play history")
+    _expect(app._games_by_library_entry(app.index, games).get(wrapper.get_file(), {}) == card, "The resolved card persists across launches")
+    _expect(not unopened.has("engine"), "Opening the wrapper leaves other cards unprobed")
+    var scanned: Array[Dictionary] = app._scan_ios_games_dir(previous, games, true)
     var by_entry: Dictionary = app._games_by_library_entry(scanned, games)
     var imported: Dictionary = by_entry.get(wrapper.get_file(), {})
     _expect(imported.get("path") == child and imported.get("engine") == "qlie", "A unique verified child becomes the library root")
@@ -66,13 +92,13 @@ func _run() -> void:
     _expect(not by_entry.has(in_progress.get_file()), "An in-progress import stays out of the library")
     _expect(by_entry.get(standalone_archive.get_file(), {}).get("path") == standalone_archive,
         "An existing standalone XP3 remains in the library after iOS rescan")
-    var fresh_by_entry: Dictionary = app._games_by_library_entry(app._scan_ios_games_dir([], games), games)
+    var fresh_by_entry: Dictionary = app._games_by_library_entry(app._scan_ios_games_dir([], games, true), games)
     _expect(fresh_by_entry.get(wrapper.get_file(), {}).get("path") == child, "A new import resolves the same wrapper")
 
-    var rescanned: Array[Dictionary] = app._scan_ios_games_dir(scanned, games)
+    var rescanned: Array[Dictionary] = app._scan_ios_games_dir(scanned, games, true)
     _expect(app._games_by_library_entry(rescanned, games).get(wrapper.get_file(), {}) == imported, "Rescanning retains the same nested record")
     _write_game(wrapper.path_join("Second game"), "startup.s")
-    var now_ambiguous: Array[Dictionary] = app._scan_ios_games_dir(rescanned, games)
+    var now_ambiguous: Array[Dictionary] = app._scan_ios_games_dir(rescanned, games, true)
     _expect(app._games_by_library_entry(now_ambiguous, games).get(wrapper.get_file(), {}).get("path") == wrapper,
         "A wrapper that becomes ambiguous is no longer collapsed")
 
@@ -80,13 +106,13 @@ func _run() -> void:
     # may already have saved the fallback engine and a Windows config utility.
     DirAccess.make_dir_recursive_absolute(delayed)
     _write_file(delayed.path_join("Config.exe"), "MZ".to_ascii_buffer())
-    var incomplete := app._scan_ios_games_dir([], games)
+    var incomplete := app._scan_ios_games_dir([], games, true)
     var incomplete_record: Dictionary = app._games_by_library_entry(incomplete, games)[delayed.get_file()]
     _expect(incomplete_record.get("engine") == "kirikiri", "An incomplete copy starts with fallback engine metadata")
     incomplete_record["title"] = "用户标题"
     incomplete_record["lastPlayed"] = 321
     _write_game(delayed, "startup.s")
-    var recovered: Dictionary = app._games_by_library_entry(app._scan_ios_games_dir(incomplete, games), games)[delayed.get_file()]
+    var recovered: Dictionary = app._games_by_library_entry(app._scan_ios_games_dir(incomplete, games, true), games)[delayed.get_file()]
     _expect(recovered.get("path") == delayed and recovered.get("engine") == "qlie", "A complete direct copy repairs the cached fallback engine")
     _expect(recovered.get("launchFile") == "", "A recovered direct QLIE entry uses its directory")
     _expect(recovered.get("title") == "用户标题" and recovered.get("lastPlayed") == 321,
@@ -137,7 +163,7 @@ func _test_tsuki_import(app: Main, test_root: String, fixture_generator: String)
     if status != 0:
         return
 
-    var scanned: Array[Dictionary] = app._scan_ios_games_dir([], games)
+    var scanned: Array[Dictionary] = app._scan_ios_games_dir([], games, true)
     var by_entry: Dictionary = app._games_by_library_entry(scanned, games)
     var starting_failures := failures
     for wrapper in ["Wrapped Tsuki", "Wrapped Tsuki Bad Overlay"]:
@@ -171,7 +197,7 @@ func _test_tsuki_import(app: Main, test_root: String, fixture_generator: String)
     # Tsuki fixture after the resource files arrive in the direct import.
     var delayed := games.path_join("近月 Direct Import")
     _expect(DirAccess.make_dir_recursive_absolute(delayed) == OK, "Create direct import before files arrive")
-    var incomplete := app._scan_ios_games_dir([], games)
+    var incomplete := app._scan_ios_games_dir([], games, true)
     var earlier: Dictionary = app._games_by_library_entry(incomplete, games).get(delayed.get_file(), {})
     _expect(earlier.get("engine") == "kirikiri", "Tsuki direct import initially has fallback metadata")
     var source := games.path_join("Wrapped Tsuki/近月")
@@ -182,7 +208,7 @@ func _test_tsuki_import(app: Main, test_root: String, fixture_generator: String)
     for name in source_dir.get_files() + source_dir.get_directories():
         _expect(DirAccess.rename_absolute(source.path_join(name), delayed.path_join(name)) == OK,
             "Complete direct import with " + name)
-    var recovered: Dictionary = app._games_by_library_entry(app._scan_ios_games_dir(incomplete, games), games).get(delayed.get_file(), {})
+    var recovered: Dictionary = app._games_by_library_entry(app._scan_ios_games_dir(incomplete, games, true), games).get(delayed.get_file(), {})
     _expect(recovered.get("engine") == "qlie", "Refresh recovers the Tsuki provider for the completed direct import")
     var launch_path := LaunchEntry.resolve_for_runtime(recovered, String(recovered.get("engine", "")))
     _expect(launch_path == delayed, "Launch the direct Tsuki import from its directory")

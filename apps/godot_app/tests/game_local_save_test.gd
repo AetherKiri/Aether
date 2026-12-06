@@ -71,6 +71,25 @@ func _check_native(base: String, app: String) -> void:
     _expect(Locations.recover_minori_legacy(minori, app).error != "", "Recovery refuses to merge an existing bank")
     _expect(FileAccess.get_file_as_string(bank.path_join("save/slot-02.sav")) == "current progress", "Recovery does not overwrite local progress")
 
+func _check_kaguya(base: String, app: String) -> void:
+    var game := base.path_join("kaguya")
+    var legacy := app.path_join("kaguya").path_join(game.sha256_text())
+    _write(game.path_join("Save/secret.ini"), "original progress")
+    _write(legacy.path_join("Save/qsave01.dat"), "previous quicksave")
+    _write(legacy.path_join("profile.json"), "previous profile")
+    var prepared := Locations.prepare_native_writable_root(game, "kaguya", app)
+    var bank := game.path_join("savedata")
+    _expect(prepared.error == "" and prepared.path == bank, "KaGuYa writes directly to game/savedata")
+    _expect(FileAccess.get_file_as_string(bank.path_join("Save/qsave01.dat")) == "previous quicksave", "KaGuYa keeps the previous installation's save bank")
+    _write(bank.path_join("secret.ini"), "imported full CG")
+    _expect(Locations.prepare_import(game, "kaguya", {}, app) == "", "KaGuYa prepares the local bank for cloud import")
+    _expect(Locations.resolve(game, "kaguya", {}, app).main.path == bank, "KaGuYa exports from the same bank as the player")
+    _expect(FileAccess.get_file_as_string(bank.path_join("secret.ini")) == "imported full CG", "An explicit local unlock file survives launch")
+    var other := base.path_join("kaguya-original")
+    _write(other.path_join("Save/save01_01.dat"), "original slot")
+    prepared = Locations.prepare_native_writable_root(other, "kaguya", app)
+    _expect(prepared.error == "" and FileAccess.get_file_as_string(other.path_join("savedata/save01_01.dat")) == "original slot", "A new KaGuYa bank imports native slots when there is no Aether profile")
+
 func _check_tyrano(base: String, app: String) -> void:
     var game := app.path_join("games/tyrano")
     var old := app.path_join("tyrano_saves").path_join("user://games/tyrano".sha256_text())
@@ -138,6 +157,7 @@ func _initialize() -> void:
     var base := temp.get_current_dir()
     var app := base.path_join("app")
     _check_native(base, app)
+    _check_kaguya(base, app)
     _check_tyrano(base, app)
     _check_blocked_and_wa2(base, app)
     _check_rfvp_alias(base, app)

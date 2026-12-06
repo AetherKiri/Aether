@@ -23,6 +23,8 @@ on:
     secrets:
       AETHERSECRET:
         required: false
+      AETHER_NEXAS_DEPLOY_KEY:
+        required: false
       AETHER_SOFTPAL_DEPLOY_KEY:
         required: false
       AETHER_LEAFTTT_DEPLOY_KEY:
@@ -113,6 +115,7 @@ jobs:
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'
         env:
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
+          AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
           AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
@@ -431,6 +434,8 @@ jobs:
           export NDK_CCACHE=ccache
           ./build.sh android release --jobs=4
           if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
+              out/android/arm64-v8a/release/CMakeCache.txt
             grep -Fx 'AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:BOOL=ON' \
               out/android/arm64-v8a/release/CMakeCache.txt
             grep -Fq 'packages/AetherSoftPal/aether_runtime/provider/SoftPalRuntimeProvider.cpp' \
@@ -457,6 +462,10 @@ jobs:
           grep -Fq -- '-DAETHER_NATIVE_HOST_WITH_ONSCRIPTER' "$compile_commands"
           unzip -p "$release_apk" lib/arm64-v8a/libaether_kiri_godot.so > /dev/null
           unzip -p "$release_apk" lib/arm64-v8a/libsystemnnn.so > /dev/null
+
+      - name: Verify NeXAS in Aether-release.apk
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/android/release/Aether-release.apk
 
       - name: Upload Release APK
         if: success()
@@ -533,6 +542,7 @@ jobs:
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'
         env:
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
+          AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
           AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
@@ -737,6 +747,8 @@ jobs:
           grep -Fq -- '-DAETHERKIRI_WITH_NATIVE_HOST=1' \
             out/ios/release/compile_commands.json
           if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
+              out/ios/release/CMakeCache.txt
             grep -Fx 'AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:BOOL=ON' \
               out/ios/release/CMakeCache.txt
             grep -Fq 'packages/AetherSoftPal/aether_runtime/provider/SoftPalRuntimeProvider.cpp' \
@@ -852,6 +864,10 @@ jobs:
             fi
           done
 
+      - name: Verify NeXAS in Aether-Release-Unsigned.ipa
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/ios/release/Aether-Release-Unsigned.ipa
+
       - name: Upload Release Unsigned IPA
         if: success()
         uses: actions/upload-artifact@v7
@@ -859,6 +875,10 @@ jobs:
           name: ios-release-unsigned-ipa
           path: out/godot/ios/release/Aether-Release-Unsigned.ipa
           retention-days: 7
+
+      - name: Verify NeXAS in Aether-App-Store.ipa
+        if: (env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != '') && env.IOS_APP_STORE_SIGNING == '1'
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/ios/release/Aether-App-Store.ipa
 
       - name: Upload App Store IPA
         if: success() && env.IOS_APP_STORE_SIGNING == '1'
@@ -934,6 +954,7 @@ jobs:
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'
         env:
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
+          AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
           AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
@@ -1139,6 +1160,8 @@ jobs:
           grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/macos/release/CMakeCache.txt
           test -s out/macos/release/bridge/rfvp_runtime/libaether_rfvp_runtime.a
           if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
+              out/macos/release/CMakeCache.txt
             grep -Fx 'AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:BOOL=ON' \
               out/macos/release/CMakeCache.txt
             grep -Fq 'packages/AetherSoftPal/aether_runtime/provider/SoftPalRuntimeProvider.cpp' \
@@ -1244,6 +1267,7 @@ jobs:
           python3 -m unittest discover -s tests/python -p 'test_runtime_selection.py' -v
           # Reuse Debug objects with the existing standalone-test link configuration.
           # Explicitly enable suites whose cached defaults were OFF for the app.
+          # Recompute NeXAS selection without the app's Godot host.
           test_build_dir="${GITHUB_WORKSPACE}/out/macos/debug"
           configure_log="${RUNNER_TEMP}/aetherkiri-test-configure.log"
 
@@ -1254,6 +1278,7 @@ jobs:
             -D BUILD_GODOT_EXTENSION=OFF \
             -D AETHERKIRI_ENABLE_QLIE=OFF \
             -D AETHERKIRI_BUILD_QLIE_TESTS="$AETHERKIRI_WITH_INTERNAL" \
+            -U AETHERKIRI_ENABLE_NEXAS \
             -D BUILD_NATIVE_HOST=ON \
             -D AETHERKIRI_ENABLE_ONSCRIPTER=ON \
             -D AETHERKIRI_ENABLE_SYSTEM3=ON \
@@ -1402,6 +1427,10 @@ jobs:
           ditto -x -k out/godot/macos/release-archive/Aether-macos.zip "$check_dir"
           codesign --verify --deep --strict "$check_dir/Aether.app"
 
+      - name: Verify NeXAS in the signed macOS archive
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/macos/release-archive/Aether-macos.zip
+
       - name: Upload Release App
         if: success()
         uses: actions/upload-artifact@v7
@@ -1411,6 +1440,10 @@ jobs:
           # The archive is already compressed by ditto.
           compression-level: 0
           retention-days: 7
+
+      - name: Verify NeXAS in Aether-Mac-App-Store.pkg
+        if: (env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != '') && env.MACOS_APP_STORE_SIGNING == '1'
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/macos/app-store/Aether-Mac-App-Store.pkg
 
       - name: Upload Mac App Store installer
         if: success() && env.MACOS_APP_STORE_SIGNING == '1'
@@ -1473,6 +1506,7 @@ jobs:
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'
         env:
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
+          AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
           AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
@@ -1601,6 +1635,8 @@ jobs:
         run: |
           ./build.sh linux release --jobs=2
           if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
+              out/linux/release/CMakeCache.txt
             grep -Fx 'AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:BOOL=ON' \
               out/linux/release/CMakeCache.txt
             grep -Fq 'packages/AetherSoftPal/aether_runtime/provider/SoftPalRuntimeProvider.cpp' \
@@ -1768,6 +1804,10 @@ jobs:
             tar -czf "out/godot/linux/Aether-linux-x86_64-$build_type.tar.gz" \
               -C "$app_dir" .
           done
+
+      - name: Verify NeXAS in Aether-linux-x86_64-release.tar.gz
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/linux/Aether-linux-x86_64-release.tar.gz
 
       - name: Upload Release App
         uses: actions/upload-artifact@v7

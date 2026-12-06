@@ -17,6 +17,19 @@ endif()
 option(AETHERKIRI_ENABLE_N2SYSTEM "Enable the N2System NativeAOT runtime" ${_aetherkiri_n2system_default})
 unset(_aetherkiri_n2system_default)
 
+# An authorized checkout enables NeXAS in full native builds. Public and
+# selective builds remain independent of the private package.
+set(AETHERKIRI_NEXAS_DIR "${CMAKE_SOURCE_DIR}/packages/AetherNeXAS"
+    CACHE PATH "Path to an AetherNeXAS package checkout")
+set(_nexas_default OFF)
+if(NOT WEB AND NOT EMSCRIPTEN AND AETHERKIRI_RUNTIMES_DEFAULT AND
+   AETHERKIRI_ENABLE_KRKR2 AND BUILD_ENGINE_API AND BUILD_GODOT_EXTENSION AND
+   EXISTS "${AETHERKIRI_NEXAS_DIR}/cmake/AetherNeXASConfig.cmake")
+    set(_nexas_default ON)
+endif()
+option(AETHERKIRI_ENABLE_NEXAS "Enable the NeXAS runtime" ${_nexas_default})
+unset(_nexas_default)
+
 # These providers were opt-in before runtime selection was introduced.
 option(AETHERKIRI_ENABLE_RFVP "Enable the experimental RFVP runtime" OFF)
 set(_majiro_default OFF)
@@ -55,7 +68,7 @@ set(_aetherkiri_enabled_runtimes "")
 foreach(_aetherkiri_runtime IN ITEMS
         KRKR2 ARTEMIS_RUNTIME CATSYSTEM2 WA2 ONSCRIPTER SYSTEMNNN SYSTEM3 XSYSTEM35
         XSYSTEM4 SIGLUS MAGES CMVS MINORI ENTISGLS BGI SYSTEMC KAGUYA ESCUDE YURIS ADVHD
-        EXHIBIT FLASH TYRANO RENPY N2SYSTEM RFVP SOFTPAL_RUNTIME MAJIRO QLIE)
+        EXHIBIT FLASH TYRANO RENPY N2SYSTEM RFVP SOFTPAL_RUNTIME MAJIRO NEXAS QLIE)
     if(AETHERKIRI_ENABLE_${_aetherkiri_runtime})
         list(APPEND _aetherkiri_enabled_runtimes ${_aetherkiri_runtime})
     endif()

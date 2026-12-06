@@ -1,4 +1,6 @@
 [
+  {"name":"NeXAS", "scores":{"nexas":100,"softpal":1}, "engine":"nexas", "score":100},
+  {"name":"Unconfirmed NeXAS", "scores":{"nexas":99,"softpal":1}, "engine":"softpal", "score":1},
   {"name":"ExHIBIT", "scores":{"exhibit":1}, "engine":"exhibit", "score":1},
   {"name":"SystemC", "scores":{"systemc":1}, "engine":"systemc", "score":1},
   {"name":"Majiro", "scores":{"majiro":100}, "engine":"majiro", "score":100},

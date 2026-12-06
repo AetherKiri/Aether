@@ -64,23 +64,28 @@ func _initialize() -> void:
         "cursor drag left a captured finger")
 
     # Two fingers generate only right click, even after the primary timeout.
-    for lead_ms in [0, 100, 170]:
-        _reset(shell, recorder)
-        _touch(shell, 0, point - Vector2(12, 0), true)
-        shell.pending_touch_down_msec -= lead_ms
-        shell._flush_pending_touch_press_if_ready()
-        _touch(shell, 1, point + Vector2(12, 0), true)
-        _touch(shell, 1, point + Vector2(12, 0), false)
-        _touch(shell, 0, point - Vector2(12, 0), false)
-        _check(recorder.events.size() == 3, "two-finger tap generated extra events")
-        _check(recorder.events[0][0] == shell.POINTER_MOVE and recorder.events[0][2] == point,
-            "two-finger tap did not position its right click")
-        _check(recorder.events[1][0] == shell.POINTER_DOWN and recorder.events[1][4] == 1,
-            "two-finger tap did not press right")
-        _check(recorder.events[2][0] == shell.POINTER_UP and recorder.events[2][4] == 1,
-            "two-finger tap did not release right")
-        _check(shell.active_touch_points.is_empty() and shell.suppressed_touch_points.is_empty(),
-            "two-finger release left captured fingers")
+    for gesture_engine in ["bgi", "nexas"]:
+        shell.active_runtime_kind = gesture_engine
+        _test_two_finger_tap(shell, recorder, point)
+
+    # Once a NeXAS hold has emitted DOWN a late second finger must not
+    # produce another action. Short taps continue to click on release.
+    shell.active_runtime_kind = "nexas"
+    _reset(shell, recorder)
+    _touch(shell, 0, point, true)
+    shell.pending_touch_down_msec -= 200
+    shell._flush_pending_touch_press_if_ready()
+    _touch(shell, 1, point, true)
+    _touch(shell, 1, point, false)
+    _touch(shell, 0, point, false)
+    _check(recorder.events.size() == 3 and recorder.events[1][4] == 0,
+        "late NeXAS second contact generated more than one action")
+    _reset(shell, recorder)
+    _touch(shell, 0, point, true)
+    _touch(shell, 0, point, false)
+    _check(recorder.events.size() >= 2 and recorder.events[1][0] == shell.POINTER_DOWN,
+        "short NeXAS tap waited for the two-finger deadline")
+    shell.active_runtime_kind = "bgi"
 
     # Reclassifying an already moving cursor must never invent a left UP.
     _reset(shell, recorder)
@@ -222,3 +227,22 @@ func _check(condition: bool, message: String) -> void:
     if not condition:
         failures += 1
         push_error("game_touch_input_test: " + message)
+
+func _test_two_finger_tap(shell: TouchShell, recorder: RecordingPlayer, point: Vector2) -> void:
+    for lead_ms in [0, 100, 170]:
+        _reset(shell, recorder)
+        _touch(shell, 0, point - Vector2(12, 0), true)
+        shell.pending_touch_down_msec -= lead_ms
+        shell._flush_pending_touch_press_if_ready()
+        _touch(shell, 1, point + Vector2(12, 0), true)
+        _touch(shell, 1, point + Vector2(12, 0), false)
+        _touch(shell, 0, point - Vector2(12, 0), false)
+        _check(recorder.events.size() == 3, "two-finger tap generated extra events")
+        _check(recorder.events[0][0] == shell.POINTER_MOVE and recorder.events[0][2] == point,
+            "two-finger tap did not position its right click")
+        _check(recorder.events[1][0] == shell.POINTER_DOWN and recorder.events[1][4] == 1,
+            "two-finger tap did not press right")
+        _check(recorder.events[2][0] == shell.POINTER_UP and recorder.events[2][4] == 1,
+            "two-finger tap did not release right")
+        _check(shell.active_touch_points.is_empty() and shell.suppressed_touch_points.is_empty(),
+            "two-finger release left captured fingers")

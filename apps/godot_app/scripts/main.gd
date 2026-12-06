@@ -3070,6 +3070,7 @@ const RUNTIME_KIRIKIRI := "kirikiri"
 const RUNTIME_ONSCRIPTER := "onscripter"
 const RUNTIME_MINORI := "minori"
 const RUNTIME_CMVS := "cmvs"
+const RUNTIME_NEXAS := "nexas"
 const RUNTIME_SOFTPAL := "softpal"
 const RUNTIME_CATSYSTEM2 := "catsystem2"
 const RUNTIME_SIGLUS := "siglus"
@@ -3167,6 +3168,7 @@ var backend: OptionButton
 var game_path: LineEdit
 var restart_notice: Label
 var viewport: TextureRect
+var nexas_desktop_pointer := Vector2.INF
 var softpal_aspect_mode := 1
 var runtime_display_state = RuntimeDisplayState.new()
 var runtime_display_settings = RuntimeDisplaySettings.new()
@@ -6482,9 +6484,9 @@ func _layout_home_view(window_size: Vector2) -> void:
         home_compact_layout = compact
         home_layout_initialized = true
         if home_library_mode != "game" and not _active_file_library().entries.is_empty():
-            call_deferred("_refresh_file_library")
+            call_deferred("_rebuild_video_cards")
         elif not known_games.is_empty():
-            call_deferred("_refresh_games")
+            call_deferred("_rebuild_game_cards")
 
 func _sync_home_header_text() -> void:
     if is_instance_valid(home_title_label):
@@ -9670,6 +9672,7 @@ func _show_detail(game: Dictionary, source: Control = null) -> void:
         Callable(self, "_show_detail").bind(game, source)
     ):
         return
+    _prepare_ios_library_game(game)
     var astryx := _astryx_shell_controller()
     if astryx != null:
         # Only the active presenter needs a detail tree. Synchronize now so
@@ -9685,7 +9688,7 @@ func _show_detail(game: Dictionary, source: Control = null) -> void:
         return
     var previous_route := shell_route
     var animate_hero := false
-    if source != null and is_instance_valid(source):
+    if is_instance_valid(source) and source.has_meta("hero_cover"):
         var source_cover: Control = source.get_meta("hero_cover", null)
         if source_cover != null and is_instance_valid(source_cover):
             hero_source_rect = source_cover.get_global_rect()
@@ -11172,6 +11175,8 @@ func _game_launch_entry_label(game: Dictionary, runtime: String = "") -> String:
     if runtime == RUNTIME_QLIE or String(game.get("engine", "")) == RUNTIME_QLIE:
         var script_path := String(game.get(GameLaunchEntry.STARTUP_SCRIPT_FIELD, ""))
         return "startup.s" if script_path.is_empty() else script_path
+    if game.get("engine", "") == RUNTIME_NEXAS:
+        return _t("detail.default_launch_entry")
     var relative_path := GameLaunchEntry.configured_relative_path(game)
     if relative_path.is_empty():
         return _t("detail.default_launch_entry")
@@ -11216,7 +11221,7 @@ func _show_qlie_startup_dialog(library_path: String) -> void:
 func _can_configure_launch_file(game: Dictionary, runtime: String = "") -> bool:
     return OS.get_name() != "Web" \
         and not builtin_demo.is_game(game) \
-        and (runtime if not runtime.is_empty() else _game_runtime_kind(String(game.get("path", "")))) not in [RUNTIME_ONSCRIPTER, RUNTIME_N2SYSTEM, RUNTIME_XSYSTEM4, RUNTIME_XSYSTEM35, RUNTIME_SYSTEM3, RUNTIME_QLIE] \
+        and (runtime if not runtime.is_empty() else _game_runtime_kind(String(game.get("path", "")))) not in [RUNTIME_NEXAS, RUNTIME_ONSCRIPTER, RUNTIME_N2SYSTEM, RUNTIME_XSYSTEM4, RUNTIME_XSYSTEM35, RUNTIME_SYSTEM3, RUNTIME_QLIE] \
         and String(game.get("type", "Directory")).to_lower() == "directory"
 
 func _set_launch_file_for_selected() -> void:
@@ -11536,7 +11541,7 @@ func _on_refresh_or_import() -> void:
             _open_video_import_dialog()
         return
     if _library_uses_refresh_action():
-        _refresh_games()
+        _refresh_game_library(true)
         return
     if OS.get_name() == "Web":
         _show_web_import_picker()
@@ -11991,23 +11996,27 @@ func _game_library_is_loading() -> bool:
     return game_library_loading and known_games.is_empty()
 
 func _refresh_games() -> void:
+    _refresh_game_library(false)
+
+func _refresh_game_library(inspect_imports: bool) -> void:
     if is_instance_valid(archive_import):
         archive_import.refresh()
     var initial_refresh := game_library_loading
     var initial_games := known_games.duplicate(true) if initial_refresh else []
     var loaded_games := _load_game_list()
     known_games = builtin_demo.reconcile_games(loaded_games)
-    var library_changed := JSON.stringify(known_games) != JSON.stringify(loaded_games)
-    if _backfill_game_metadata(known_games):
-        library_changed = true
-    if _backfill_default_game_covers(known_games):
-        library_changed = true
-    _sync_cover_index(known_games)
-    if OS.get_name() == "iOS":
-        known_games = _scan_ios_games_dir(known_games)
+    var library_changed := known_games != loaded_games
+    if _library_uses_refresh_action():
+        known_games = _scan_ios_games_dir(known_games, "user://Games", inspect_imports)
         _save_game_list(known_games)
-    elif library_changed:
-        _save_game_list(known_games)
+    else:
+        if _backfill_game_metadata(known_games):
+            library_changed = true
+        if _backfill_default_game_covers(known_games):
+            library_changed = true
+        _sync_cover_index(known_games)
+        if library_changed:
+            _save_game_list(known_games)
     if library_changed:
         _sync_web_user_fs("builtin_demo_reconciled")
     known_games = _sorted_games(known_games)
@@ -12720,19 +12729,34 @@ func _format_video_time(seconds: float) -> String:
     return "%02d:%02d" % [minutes, secs]
 
 func _load_game_list() -> Array[Dictionary]:
+    return _read_game_list(true)
+
+func _read_game_list(verify_paths: bool) -> Array[Dictionary]:
     var file := FileAccess.open(GAME_LIST_FILE, FileAccess.READ)
     if file == null:
+        if not verify_paths:
+            return []
         var fallback: String = _resolve_game_path(String(ProjectSettings.get_setting(GAME_PATH_KEY, "")))
         var initial_games: Array[Dictionary] = []
         if not fallback.is_empty() and _path_exists(fallback):
-            initial_games.append(_game_info_from_path(fallback))
+            if _library_uses_refresh_action() and DirAccess.dir_exists_absolute(fallback):
+                initial_games.append(_ios_directory_entry(fallback))
+            else:
+                initial_games.append(_game_info_from_path(fallback))
         return initial_games
     var parsed = JSON.parse_string(file.get_as_text())
     if not parsed is Array:
         return []
     var games: Array[Dictionary] = []
+    var ios_root := ProjectSettings.globalize_path("user://Games") if not verify_paths else ""
     for item in parsed:
         if item is Dictionary and item.has("path"):
+            if not verify_paths:
+                var path := String(item.path)
+                if not path.is_empty():
+                    item.path = _ios_rebased_library_path(path, ios_root)
+                    games.append(item)
+                continue
             var resolved_path := _resolve_game_path(String(item.get("path", "")))
             if not resolved_path.is_empty() and _path_exists(resolved_path) and _web_game_entry_available(item):
                 var game: Dictionary = item.duplicate(true)
@@ -12756,63 +12780,61 @@ func _save_game_list(games: Array[Dictionary]) -> Error:
     file.flush()
     return file.get_error()
 
-func _scan_ios_games_dir(existing: Array[Dictionary], games_root: String = "user://Games") -> Array[Dictionary]:
-    var root := ProjectSettings.globalize_path(games_root)
+func _ios_directory_entry(path: String) -> Dictionary:
+    return {"path": path, "name": path.get_file(), "type": "Directory"}
+
+func _scan_ios_games_dir(existing: Array[Dictionary], library_root: String = "user://Games", inspect_imports: bool = false) -> Array[Dictionary]:
+    var root := ProjectSettings.globalize_path(library_root).simplify_path().trim_suffix("/")
     DirAccess.make_dir_recursive_absolute(root)
+    var dir := DirAccess.open(root)
+    if dir == null or dir.list_dir_begin() != OK:
+        return existing
     var by_entry := _games_by_library_entry(existing, root)
-    var normalized_root := root.simplify_path().trim_suffix("/")
     var next: Array[Dictionary] = []
     var archive_parents := {}
     for game in existing:
         var existing_path := String(game.get("path", "")).simplify_path()
-        if not _path_exists(existing_path):
-            continue
-        if not existing_path.begins_with(normalized_root + "/"):
-            next.append(game)
+        if not existing_path.begins_with(root + "/"):
+            if _path_exists(existing_path):
+                next.append(game)
         elif game.has("archiveOwnedRelative"):
-            var relative := existing_path.trim_prefix(normalized_root + "/")
-            if relative.contains("/") or FileAccess.file_exists(existing_path):
+            var relative := existing_path.trim_prefix(root + "/")
+            if (relative.contains("/") or FileAccess.file_exists(existing_path)) and _path_exists(existing_path):
                 next.append(game)
                 archive_parents[relative.get_slice("/", 0)] = true
-    var dir := DirAccess.open(root)
-    if dir == null:
-        return next
-    dir.list_dir_begin()
     var entry := dir.get_next()
     while not entry.is_empty():
         if not entry.begins_with("."):
             var path := root.path_join(entry)
-            if (dir.current_is_dir() or entry.to_lower().ends_with(".xp3")) and (not archive_parents.has(entry) or by_entry.has(entry)) and not FileAccess.file_exists(path.path_join("aether-import-in-progress.json")):
+            var is_dir := dir.current_is_dir()
+            if (is_dir or entry.get_extension().to_lower() == "xp3") and (not archive_parents.has(entry) or by_entry.has(entry)) and not FileAccess.file_exists(path.path_join("aether-import-in-progress.json")):
                 var game: Dictionary = by_entry.get(entry, {})
-                var stored_path := String(game.get("path", "")).simplify_path()
-                var stored_engine := String(game.get("engine", ""))
-                var qlie_root := ""
-                if dir.current_is_dir() and not dir.is_link(entry):
-                    var cached_fallback := stored_path == path.simplify_path() and (
-                        stored_engine.is_empty() or stored_engine == RUNTIME_KIRIKIRI
-                    )
-                    # A manual copy in Files can complete after the first scan.
-                    # Retry the native probe on cached fallback entries.
-                    if cached_fallback and player != null and player.has_method("probe_runtime") \
-                            and int(player.probe_runtime(RUNTIME_QLIE, path)) >= QLIE_VERIFIED_STARTUP_SCORE:
-                        qlie_root = path
-                    elif game.is_empty() or stored_path != path.simplify_path() or cached_fallback:
-                        qlie_root = _ios_imported_qlie_child(path)
-                if not qlie_root.is_empty():
-                    if stored_path == path.simplify_path():
-                        # Keep user metadata when migrating an existing wrapper record.
-                        game = game.duplicate(true)
-                    elif stored_path != qlie_root.simplify_path():
-                        game = _game_info_from_path(qlie_root)
-                    path = qlie_root
-                    game["engine"] = RUNTIME_QLIE
-                    game[GameLaunchEntry.FIELD] = ""
-                elif game.is_empty() or stored_path != path.simplify_path():
-                    game = _game_info_from_path(path)
-                game["path"] = path
+                if inspect_imports:
+                    game = _inspect_ios_import(path, game, is_dir and not dir.is_link(entry))
+                elif game.is_empty():
+                    game = _ios_directory_entry(path) if is_dir else {"path": path, "name": entry.get_basename(), "type": "Archive"}
                 next.append(game)
         entry = dir.get_next()
+    dir.list_dir_end()
     return _dedupe_games(next)
+
+func _inspect_ios_import(path: String, cached: Dictionary, probe_directory: bool) -> Dictionary:
+    var stored_path := String(cached.get("path", ""))
+    var engine := String(cached.get("engine", ""))
+    var qlie_root := ""
+    if probe_directory and player != null and player.has_method("probe_runtime"):
+        var fallback := stored_path == path and engine in ["", RUNTIME_KIRIKIRI]
+        if fallback and int(player.probe_runtime(RUNTIME_QLIE, path)) >= QLIE_VERIFIED_STARTUP_SCORE:
+            qlie_root = path
+        elif stored_path != path or fallback:
+            qlie_root = _ios_imported_qlie_child(path)
+    if not qlie_root.is_empty():
+        var game := cached.duplicate(true) if stored_path in [path, qlie_root] else _game_info_from_path(qlie_root)
+        game["path"] = qlie_root
+        game["engine"] = RUNTIME_QLIE
+        game[GameLaunchEntry.FIELD] = ""
+        return game
+    return cached if stored_path == path else _game_info_from_path(path)
 
 func _ios_imported_qlie_child(path: String) -> String:
     if player == null or not player.has_method("probe_runtime"):
@@ -13006,18 +13028,19 @@ func _resolve_game_path(path: String) -> String:
         return normalized
 
     var current_root := ProjectSettings.globalize_path("user://Games")
-    var marker := "/Documents/Games/"
-    var marker_index := normalized.find(marker)
-    if marker_index >= 0:
-        var relative_path := normalized.substr(marker_index + marker.length())
-        var current_path := current_root.path_join(relative_path)
-        if _path_exists(current_path):
-            return current_path
+    var current_path := _ios_rebased_library_path(normalized, current_root)
+    if current_path != normalized and _path_exists(current_path):
+        return current_path
 
     var named_path := current_root.path_join(normalized.get_file())
     if _path_exists(named_path):
         return named_path
     return normalized
+
+func _ios_rebased_library_path(path: String, root: String) -> String:
+    const MARKER := "/Documents/Games/"
+    var offset := path.find(MARKER)
+    return root.path_join(path.substr(offset + MARKER.length())) if offset >= 0 else path
 
 func _android_external_storage_path_from_tree_uri(path: String) -> String:
     var prefix := "content://com.android.externalstorage.documents/tree/"
@@ -13238,6 +13261,8 @@ func _probe_game_runtime_kind(root: String, runtime_kind: String, startup_script
             return RUNTIME_YURIS
         if int(player.probe_runtime(RUNTIME_CATSYSTEM2, root)) > 0:
             return RUNTIME_CATSYSTEM2
+        if int(player.probe_runtime(RUNTIME_NEXAS, root)) >= 100:
+            return RUNTIME_NEXAS
         if int(player.probe_runtime(RUNTIME_SOFTPAL, root)) > 0:
             return RUNTIME_SOFTPAL
         if int(player.probe_runtime(RUNTIME_MINORI, root)) > 0:
@@ -13259,6 +13284,53 @@ func _probe_game_runtime_kind(root: String, runtime_kind: String, startup_script
             return RUNTIME_QLIE
     return runtime_kind
 
+func _has_game_metadata(game: Dictionary) -> bool:
+    return not String(game.get("engine", "")).is_empty() and not String(game.get("title", "")).is_empty() \
+        and game.has("titleCandidates") and game.has("launchFile")
+
+func _prepare_ios_library_game(game: Dictionary, library_root: String = "user://Games") -> void:
+    if not _library_uses_refresh_action() or game.is_empty() or builtin_demo.is_game(game):
+        return
+    var path := String(game.path)
+    var root := ProjectSettings.globalize_path(library_root).simplify_path().trim_suffix("/")
+    var import_root := ""
+    if player != null and player.has_method("probe_runtime") and not game.has("archiveOwnedRelative"):
+        var parent := path.get_base_dir()
+        var engine := String(game.get("engine", ""))
+        if parent == root and engine in ["", RUNTIME_KIRIKIRI] and DirAccess.dir_exists_absolute(path):
+            import_root = path
+        elif parent.get_base_dir() == root and engine == RUNTIME_QLIE:
+            import_root = parent
+    # Use the latest saved entry so a delayed launch also preserves edits and play history.
+    if not import_root.is_empty() or not _has_game_metadata(game) or not game.get(GAME_AUTO_COVER_SCANNED_FIELD, false):
+        var games := _load_game_list()
+        for stored in games:
+            if stored.path != path:
+                continue
+            var changed := false
+            if not import_root.is_empty():
+                var directory := DirAccess.open(root)
+                var can_probe := directory != null and not directory.is_link(import_root.get_file())
+                var resolved := _inspect_ios_import(import_root, stored, can_probe)
+                if resolved != stored:
+                    stored.merge(resolved, true)
+                    changed = true
+            var entry: Array[Dictionary] = [stored]
+            if _backfill_game_metadata(entry):
+                changed = true
+            if _backfill_default_game_covers(entry):
+                changed = true
+            if changed:
+                _save_game_list(games)
+            var indexed := _find_known_game_by_path(path)
+            game.merge(stored, true)
+            if not indexed.is_empty() and indexed != stored:
+                indexed.merge(stored, true)
+            if changed:
+                _sorted_games(known_games)
+            break
+    _sync_cover_index([game])
+
 func _backfill_game_metadata(games: Array[Dictionary]) -> bool:
     var changed := false
     for game in games:
@@ -13267,13 +13339,15 @@ func _backfill_game_metadata(games: Array[Dictionary]) -> bool:
             continue
         # Imported entries already have these fields. Reopening every game
         # directory on launch can block on a protected or unavailable folder.
-        if not String(game.get("engine", "")).is_empty() \
-                and not String(game.get("title", "")).is_empty() \
-                and game.has("titleCandidates") and game.has("launchFile"):
+        if _has_game_metadata(game):
             continue
         var configured_path := GameLaunchEntry.resolve(game)
-        var metadata := _inspect_game_metadata(configured_path if FileAccess.file_exists(configured_path) else path)
+        var inspect_path := configured_path if FileAccess.file_exists(configured_path) else path
+        var probe_root := _game_runtime_root(path) if _library_uses_refresh_action() else ""
+        var metadata := _inspect_game_metadata(inspect_path, probe_root)
         var engine := String(metadata.get("engine", RUNTIME_KIRIKIRI))
+        if not probe_root.is_empty() and GameLaunchEntry.runtime_uses_directory(engine):
+            metadata.launchFile = ""
         if String(game.get("engine", "")).is_empty() or String(game.get("engine", "")) == RUNTIME_KIRIKIRI:
             if String(game.get("engine", "")) != engine:
                 game["engine"] = engine
@@ -13368,15 +13442,24 @@ func _portable_cover_path(game_path: String, cover_path: String) -> String:
     return absolute_cover
 
 func _resolve_cover_path(game: Dictionary) -> String:
-    var configured := GameCoverConfig.read(_game_runtime_root(String(game.get("path", ""))))
+    var path := String(game.get("path", ""))
+    if path.is_empty():
+        return ""
+    var game_root := _game_runtime_root(path)
+    var configured := GameCoverConfig.read(game_root)
     if configured.configured:
         return configured.path
     var stored_path := String(game.get("coverPath", "")).strip_edges()
     if stored_path.is_empty():
+        if _library_uses_refresh_action() and not game.has("coverPath") and not game.get(GAME_AUTO_COVER_SCANNED_FIELD, false):
+            return _find_default_cover_in_directory(game_root)
         return ""
     if stored_path.begins_with(GAME_COVER_PATH_PREFIX):
         var relative_path := stored_path.substr(GAME_COVER_PATH_PREFIX.length())
-        return _game_runtime_root(String(game.get("path", ""))).path_join(relative_path).simplify_path()
+        var local_cover := game_root.path_join(relative_path).simplify_path()
+        if _library_uses_refresh_action() and not FileAccess.file_exists(local_cover):
+            return _find_default_cover_in_directory(game_root)
+        return local_cover
     var resolved_path := ProjectSettings.globalize_path(stored_path).simplify_path()
     if FileAccess.file_exists(resolved_path):
         return resolved_path
@@ -13395,15 +13478,16 @@ func _resolve_cover_path(game: Dictionary) -> String:
         ).simplify_path()
         if FileAccess.file_exists(migrated_path):
             return migrated_path
-    return resolved_path
+    return _find_default_cover_in_directory(game_root) if _library_uses_refresh_action() else resolved_path
 
 func _discover_default_cover_path(game_path: String) -> String:
-    var configured := GameCoverConfig.read(_game_runtime_root(game_path))
+    var root := _game_runtime_root(game_path)
+    var configured := GameCoverConfig.read(root)
     if configured.configured:
         return configured.path
-    var directory := game_path
-    if not DirAccess.dir_exists_absolute(directory):
-        directory = game_path.get_base_dir()
+    return _find_default_cover_in_directory(root)
+
+func _find_default_cover_in_directory(directory: String) -> String:
     var dir := DirAccess.open(directory)
     if dir == null:
         return ""
@@ -13657,18 +13741,45 @@ func _game_card(game: Dictionary) -> Button:
     button.focus_mode = Control.FOCUS_ALL
     button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
     button.text = ""
+    button.accessibility_name = String(game.name) if archive else _game_display_title(game)
+    if archive:
+        button.pressed.connect(_open_classic_archive.bind(String(game.path)))
+    else:
+        button.set_meta("game_path", String(game.get("path", "")))
+        button.pressed.connect(func(): _open_game_detail_with_iap(game, button))
+    _populate_library_card(button, game_list.get_child_count(), _fill_game_card.bind(button, game, archive))
+    return button
+
+func _populate_library_card(card: Button, index: int, populate: Callable) -> void:
+    # Keep the full scroll range, keyboard focus order and accessibility actions.
+    if not _library_uses_refresh_action() or DisplayServer.get_name() == "headless" or (index < 4 and not game_library_loading):
+        populate.call()
+        return
+    # Paint cached titles on the first frame, even with large cover images.
+    if index < 4:
+        card.clip_text = true
+        card.text = card.accessibility_name
+    var notifier := VisibleOnScreenNotifier2D.new()
+    var fit := func(): notifier.rect = Rect2(Vector2.ZERO, card.size.max(Vector2.ONE))
+    card.resized.connect(fit)
+    fit.call()
+    notifier.screen_entered.connect(func():
+        card.resized.disconnect(fit)
+        card.text = ""
+        populate.call()
+        notifier.queue_free()
+    , CONNECT_DEFERRED | CONNECT_ONE_SHOT)
+    card.add_child(notifier)
+
+func _fill_game_card(button: Button, game: Dictionary, archive: bool) -> void:
     _style_home_card_button(button, home_compact_layout)
     var poster: Control
     var caption: VBoxContainer
     var tint: Color = ui_tokens.accent
     if archive:
-        button.accessibility_name = String(game.name)
-        button.pressed.connect(_open_classic_archive.bind(String(game.path)))
         poster = _card_poster(button, {}, "res://assets/ui/astryx/archive.svg")
         caption = _card_caption(button, String(game.name), String.humanize_size(int(game.size)), _t("archive.kind"))
     else:
-        button.set_meta("game_path", String(game.get("path", "")))
-        button.pressed.connect(func(): _open_game_detail_with_iap(game, button))
         tint = _cover_tint(game)
         poster = _card_poster(button, game, ICON_GAMEPAD)
         caption = _card_caption(button, _game_display_title(game), _game_subtitle(game), _game_type_label(String(game.get("type", "Directory"))))
@@ -13677,7 +13788,6 @@ func _game_card(game: Dictionary) -> Button:
     else:
         _build_desktop_game_card(button, poster, caption)
     _bind_card_motion(button, tint)
-    return button
 
 func _home_card_minimum_size(compact: bool) -> Vector2:
     return Vector2(HOME_TILE_MIN_WIDTH, HOME_ROW_HEIGHT if compact else HOME_TILE_HEIGHT)
@@ -14033,6 +14143,8 @@ func _start_selected_game_after_iap() -> void:
     var library_path := String(selected_game.get("path", ""))
     if library_path.is_empty():
         return
+    _prepare_ios_library_game(selected_game)
+    library_path = String(selected_game.path)
     var selected_runtime_kind := _game_runtime_kind_for_launch(library_path, String(selected_game.get("startupScript", "")))
     if selected_runtime_kind == RUNTIME_RENPY:
         _start_selected_game_after_entitlements()
@@ -14460,10 +14572,11 @@ func _ready() -> void:
     # Restore the persisted index before either presenter draws its first frame.
     # Installation, directory scans and metadata/cover probing stay deferred.
     game_library_loading = true
-    known_games = _sorted_games(_load_game_list())
+    known_games = _sorted_games(_read_game_list(false) if OS.get_name() == "iOS" else _load_game_list())
     home_count_value = known_games.size()
     _rebuild_game_cards()
-    _stage_runtime_fonts()
+    if OS.get_name() != "iOS":
+        _stage_runtime_fonts()
 
     # Scene-test preview: scheduled before the optional runtime player init
     # so developer scene inspection works even without the native extension.
@@ -14965,7 +15078,18 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
         softpal_aspect_mode = clampi(int(argument), 0, 3)
         _layout_game_viewport(get_viewport_rect().size)
         return
-    if operation in ["softpal_cursor_visible", "runtime_cursor_visible"]:
+    if operation == "window_mode" and active_runtime_kind == RUNTIME_NEXAS:
+        if not _is_touch_platform():
+            match argument:
+                "fullscreen": DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+                "windowed": DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+                "minimized": DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED)
+        return
+    if operation == "joy_vibration" and argument == "stop=all" and active_runtime_kind == RUNTIME_NEXAS:
+        for device in Input.get_connected_joypads():
+            Input.stop_joy_vibration(device)
+        return
+    if operation in ["cursor_visible", "softpal_cursor_visible", "runtime_cursor_visible"]:
         if not _is_touch_platform() and game_running:
             var fields := _parse_platform_form(argument)
             runtime_cursor_state.request(String(fields.get("visible", "1")) == "1")
@@ -15870,8 +15994,6 @@ func _ensure_player_initialized(launch_root: String = "", route: Dictionary = {}
             _show_message(message)
             return false
         wa2_flags = String(flags.path)
-    elif current_player_runtime_kind == RUNTIME_KAGUYA:
-        user_dir = user_dir.path_join("kaguya").path_join(launch_root.sha256_text())
     elif current_player_runtime_kind == RUNTIME_MAJIRO:
         user_dir = user_dir.path_join("majiro").path_join(launch_root.sha256_text())
     elif current_player_runtime_kind == RUNTIME_SYSTEMC:
@@ -15991,7 +16113,12 @@ func _ensure_player_initialized(launch_root: String = "", route: Dictionary = {}
     return true
 
 func _finish_ready_after_first_frame() -> void:
+    if OS.get_name() == "iOS" and DisplayServer.get_name() != "headless":
+        # process_frame can fire before the shell has ever reached the display.
+        await RenderingServer.frame_post_draw
     await get_tree().process_frame
+    if OS.get_name() == "iOS":
+        _stage_runtime_fonts()
 
     var engine_initialized := _ensure_player_initialized()
 
@@ -16012,9 +16139,11 @@ func _finish_ready_after_first_frame() -> void:
     _append_log("Debug CPU is a fallback backend and is not part of performance acceptance.")
     _write_probe_marker("ready")
     _write_ui_probe_snapshot("ready")
-    video_progress_data = _load_video_progress()
     _refresh_games()
-    _refresh_videos()
+    if OS.get_name() == "iOS" and home_library_mode != "video":
+        DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://Video"))
+    else:
+        _refresh_videos()
     if _show_next_required_legal_document():
         if not OS.get_environment("AETHERKIRI_CAPTURE_UI").is_empty():
             call_deferred("_capture_ui_after_ready")
@@ -16325,8 +16454,10 @@ func _capture_ui_after_ready() -> void:
         var capture_video := OS.get_environment("AETHERKIRI_CAPTURE_UI_VIDEO")
         if not capture_video.is_empty() and FileAccess.file_exists(capture_video):
             _open_video_player(VideoLibrary.entry_info(capture_video))
-        elif not known_videos.is_empty():
-            _open_video_player(known_videos[0])
+        else:
+            _select_home_library("video")
+            if not known_videos.is_empty():
+                _open_video_player(known_videos[0])
         if action in [
             "video_player_controls",
             "video_player_rate",
@@ -16553,6 +16684,7 @@ func _apply_pending_scene_test() -> void:
         "video":
             _select_home_library("video")
         "video_player":
+            _select_home_library("video")
             if not known_videos.is_empty():
                 _open_video_player(known_videos[0])
         "game_loading":
@@ -17944,6 +18076,9 @@ func _process(delta: float) -> void:
             var previous_startup_state := cached_startup_state
             cached_startup_state = player.get_startup_state()
             if cached_startup_state == STARTUP_SUCCEEDED and previous_startup_state != STARTUP_SUCCEEDED:
+                if active_runtime_kind == RUNTIME_NEXAS and not _is_touch_platform():
+                    nexas_desktop_pointer = Vector2.INF
+                    _set_nexas_window_focus(DisplayServer.get_name() == "headless" or get_window().has_focus())
                 _configure_mobile_window()
             startup_state = cached_startup_state
             if startup_state != previous_startup_state:
@@ -18575,6 +18710,9 @@ func _notification(what: int) -> void:
             _resume_active_game_session()
     if player == null:
         return
+    if game_running and cached_startup_state == STARTUP_SUCCEEDED and active_runtime_kind == RUNTIME_NEXAS and not _is_touch_platform():
+        if what in [NOTIFICATION_APPLICATION_FOCUS_IN, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+            _set_nexas_window_focus(what == NOTIFICATION_APPLICATION_FOCUS_IN)
     if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
         if diagnostic_session != null:
             diagnostic_session.record("godot", "lifecycle", "info", "application_paused", 0, {"notification": what})
@@ -18708,6 +18846,12 @@ func _quit_app_for_go_back() -> void:
 func _mobile_window_owns_lifecycle() -> bool:
     return mobile_window != null and mobile_window.has_method("handles_game_lifecycle") \
         and mobile_window.handles_game_lifecycle()
+
+func _set_nexas_window_focus(focused: bool) -> void:
+    player.set_engine_option("nexas.window_focused", "1" if focused else "0")
+    if focused:
+        var held := int(Input.is_physical_key_pressed(KEY_F2)) | (int(Input.is_physical_key_pressed(KEY_CTRL)) << 1)
+        player.set_engine_option("nexas.focus_held_keys", str(held))
 
 func _pause_game_for_lifecycle(reason: String) -> void:
     var sync := get_node_or_null("GameSaveSync")
@@ -19268,6 +19412,8 @@ func _update_frame() -> void:
                 last_source_texture_size = last_texture_size
             _sync_game_surface_to_texture(last_source_texture_size)
             _layout_game_viewport(get_viewport_rect().size)
+            if active_runtime_kind == RUNTIME_NEXAS:
+                _sample_nexas_desktop_pointer()
             _present_frame_upscale(texture)
         if not auto_probe_clicks.is_empty() and not auto_probe_running and not auto_probe_done:
             auto_probe_running = true
@@ -20954,6 +21100,10 @@ func _handle_secondary_touch_press(pointer_id: int, mapped: Vector2) -> bool:
         _flush_pending_touch_press(true)
         return false
 
+    # A primary NeXAS press already sent to the runtime cannot be
+    # reclassified without performing both actions.
+    if active_runtime_kind == RUNTIME_NEXAS and not active_touch_points.is_empty():
+        return false
     if active_touch_points.size() == 1 and last_forwarded_touch_down_msec > 0:
         if now - last_forwarded_touch_down_msec <= TOUCH_SECONDARY_TAP_WINDOW_MS:
             _trace_touch_route(
@@ -20990,7 +21140,12 @@ func _flush_pending_touch_press(force: bool = false) -> bool:
         # Wait for release to classify the tap. A timer-triggered DOWN would
         # activate a control while the contact can still become a drag.
         return false
-    if not force and now - pending_touch_down_msec < TOUCH_SINGLE_TAP_DELAY_MS:
+    # NeXAS commits a page on DOWN. Keep a stationary press pending
+    # through the two-finger window. Releasing a short tap still clicks now.
+    var hold_delay := TOUCH_SINGLE_TAP_DELAY_MS
+    if active_runtime_kind == RUNTIME_NEXAS:
+        hold_delay = TOUCH_SECONDARY_TAP_WINDOW_MS + 1
+    if not force and now - pending_touch_down_msec < hold_delay:
         return false
 
     var pointer_id := pending_touch_index
@@ -21145,10 +21300,21 @@ func _send_touch_secondary_click(pointer_id: int, mapped: Vector2) -> void:
 func _touch_engine_pointer_id(pointer_id: int) -> int:
     return TOUCH_POINTER_ID_OFFSET + pointer_id
 
+# Refresh the software cursor after a resize or a move of the window, even
+# when the desktop mouse itself has not moved.
+func _sample_nexas_desktop_pointer() -> void:
+    if _is_touch_platform() or DisplayServer.get_name() == "headless" or not get_window().has_focus() or not _can_forward_game_input():
+        return
+    var mapped := _map_viewport_point(get_viewport().get_mouse_position(), not active_mouse_buttons.is_empty())
+    if mapped.floor() != nexas_desktop_pointer:
+        _send_game_pointer_event(POINTER_MOVE, 0, mapped.x, mapped.y, 0.0, 0.0, 0)
+
 func _send_game_pointer_event(event_type: int, pointer_id: int, x: float, y: float, delta_x: float, delta_y: float, button: int, modifiers: int = 0) -> void:
     if _is_touch_platform() and event_type == POINTER_DOWN and button == 0:
         game_text_input_reopen_requested = true
     var result := int(player.send_pointer_event(event_type, pointer_id, x, y, delta_x, delta_y, button, modifiers))
+    if result == ENGINE_RESULT_OK and active_runtime_kind == RUNTIME_NEXAS and pointer_id == 0:
+        nexas_desktop_pointer = Vector2(x, y).floor()
     if _android_input_debug_enabled():
         print("android_input fwd type=%d pid=%d x=%.1f y=%.1f dx=%.1f dy=%.1f button=%d mods=%d result=%d" % [
             event_type,

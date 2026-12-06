@@ -2,6 +2,7 @@
 
 #include <AL/al.h>
 #include <AL/alc.h>
+#include <AL/alext.h>
 
 #include <atomic>
 #include <chrono>
@@ -45,11 +46,11 @@ namespace aetherkiri::siglus::audio {
         std::mutex g_mutex;
 
         // Lifecycle objects owned between StartOutput and StopOutput. The
-        // pump thread keeps the context current for its lifetime because an
-        // AL context may be current on only one thread at a time.
+        // pump has its own context while the movie decoder can play on another.
         ALCdevice *g_device = nullptr;
         ALCcontext *g_context = nullptr;
-        ALCcontext *g_previous_context = nullptr;
+        PFNALCSETTHREADCONTEXTPROC g_set_context = alcMakeContextCurrent;
+        PFNALCGETTHREADCONTEXTPROC g_get_context = alcGetCurrentContext;
         ALuint g_source = 0;
         ALuint g_buffers[kBufferCount] = {};
         std::thread g_pump;
@@ -120,9 +121,8 @@ namespace aetherkiri::siglus::audio {
         }
 
         void PumpLoop() {
-            // An AL context is current on at most one thread; this pump owns
-            // it for the lifetime of the output.
-            alcMakeContextCurrent(g_context);
+            ALCcontext *previous = g_get_context();
+            g_set_context(g_context);
             alSourcePlay(g_source);
 
             while(!g_stop.load(std::memory_order_relaxed)) {
@@ -171,7 +171,7 @@ namespace aetherkiri::siglus::audio {
                 std::this_thread::sleep_for(std::chrono::milliseconds(8));
             }
 
-            alcMakeContextCurrent(nullptr);
+            if(g_get_context() == g_context) g_set_context(previous);
         }
 
         // Precondition: g_mutex held.
@@ -184,7 +184,8 @@ namespace aetherkiri::siglus::audio {
                 g_pump.join();
             }
             if(g_context != nullptr) {
-                alcMakeContextCurrent(g_context);
+                ALCcontext *previous = g_get_context();
+                g_set_context(g_context);
                 if(g_source != 0) {
                     alSourceStop(g_source);
                     alDeleteSources(1, &g_source);
@@ -194,7 +195,7 @@ namespace aetherkiri::siglus::audio {
                 for(ALuint &buffer : g_buffers) {
                     buffer = 0;
                 }
-                alcMakeContextCurrent(g_previous_context);
+                g_set_context(previous);
                 alcDestroyContext(g_context);
                 g_context = nullptr;
             }
@@ -219,7 +220,6 @@ namespace aetherkiri::siglus::audio {
             return false;
         }
 
-        g_previous_context = alcGetCurrentContext();
         g_device = alcOpenDevice(nullptr);
         if(g_device == nullptr) {
             error = "alcOpenDevice failed";
@@ -232,7 +232,18 @@ namespace aetherkiri::siglus::audio {
             g_device = nullptr;
             return false;
         }
-        alcMakeContextCurrent(g_context);
+        // A process-wide current context is also used by the host movie mixer.
+        // Pin Siglus calls to their calling thread when the device supports it.
+        auto set_thread = reinterpret_cast<PFNALCSETTHREADCONTEXTPROC>(
+            alcGetProcAddress(g_device, "alcSetThreadContext"));
+        auto get_thread = reinterpret_cast<PFNALCGETTHREADCONTEXTPROC>(
+            alcGetProcAddress(g_device, "alcGetThreadContext"));
+        bool use_thread_context = set_thread && get_thread &&
+            alcIsExtensionPresent(g_device, "ALC_EXT_thread_local_context");
+        g_set_context = use_thread_context ? set_thread : alcMakeContextCurrent;
+        g_get_context = use_thread_context ? get_thread : alcGetCurrentContext;
+        ALCcontext *previous = g_get_context();
+        g_set_context(g_context);
         alDistanceModel(AL_NONE);
         alGenBuffers(static_cast<ALsizei>(kBufferCount), g_buffers);
         alGenSources(1, &g_source);
@@ -246,7 +257,7 @@ namespace aetherkiri::siglus::audio {
             for(ALuint &buffer : g_buffers) {
                 buffer = 0;
             }
-            alcMakeContextCurrent(g_previous_context);
+            g_set_context(previous);
             alcDestroyContext(g_context);
             g_context = nullptr;
             alcCloseDevice(g_device);
@@ -261,6 +272,7 @@ namespace aetherkiri::siglus::audio {
         for(const ALuint buffer : g_buffers) {
             RefillBuffer(buffer);
         }
+        g_set_context(previous);
         g_stop.store(false, std::memory_order_relaxed);
         g_paused.store(false, std::memory_order_relaxed);
         g_pump = std::thread(PumpLoop);

@@ -633,7 +633,7 @@ void ApplyProviderProbes(Result &result, const std::string &root, const Provider
     constexpr std::pair<const char *, int32_t> order[] = {
         {"exhibit", 1}, {"systemc", 1}, {"kaguya", 90}, {"majiro", 90}, {"escude", 90}, {"entisgls", 90},
         {"advhd", 90}, {"bgi", 90}, {"yuris", 1}, {"catsystem2", 1},
-        {"softpal", 1}, {"minori", 1}, {"wa2", 1}, {"mages", 1}, {"n2system", 1},
+        {"nexas", 100}, {"softpal", 1}, {"minori", 1}, {"wa2", 1}, {"mages", 1}, {"n2system", 1},
     };
     for (const auto &[engine, minimum] : order) {
         const auto score = probe(engine, root.c_str());

@@ -225,7 +225,7 @@ These public runtime submodules are used by the default build
 degrade gracefully without a Rust toolchain, but the checkouts must be
 present; Flash requires current stable Rust and Java). Set
 `AETHERKIRI_ENABLE_FLASH=OFF` to build without Flash playback.
-`AetherInternal`, `AetherNeXAS`, `AetherSoftPal`, `tjs2Decompiler`, and `rfvp` are
+`AetherInternal`, `AetherELIQ`, `AetherNeXAS`, `AetherSoftPal`, `tjs2Decompiler`, and `rfvp` are
 optional — see [Optional Components](#optional-components). `AetherKrkr`,
 `psdfile`, and
 `AetherMinori` are recorded with SSH URLs in `.gitmodules`; without SSH
@@ -270,6 +270,13 @@ The N2System submodule pins a commit from its `aether` integration branch. N2Sys
   KiriKiri media backend. Set `AETHERKIRI_ENABLE_NEXAS=OFF` for a public
   build. Trusted CI uses the read-only `AETHER_NEXAS_DEPLOY_KEY` and checks
   the native image inside each package before upload.
+
+- **QLIE runtime** — initialize `packages/AetherELIQ` with
+  `git submodule update --init packages/AetherELIQ` for native builds. It
+  is enabled by default when the package is present and default runtimes are
+  enabled. Set `AETHERKIRI_ELIQ_DIR` to use a local checkout or
+  `AETHERKIRI_ENABLE_QLIE=OFF` to omit the provider. Trusted native builds
+  use the `AETHER_ELIQ_DEPLOY_KEY` read-only key. Web builds omit QLIE.
 
 - **SoftPal runtime** — maintainers with access to the private provider can
   initialize its pinned submodule before a native build:

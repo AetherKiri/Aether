@@ -23,6 +23,10 @@ target_link_libraries(engine-api-diagnostics PRIVATE
     fmt::fmt
     spdlog::spdlog
 )
+if(APPLE)
+    target_link_libraries(engine-api-diagnostics PRIVATE
+        "-framework CoreFoundation")
+endif()
 
 if(WIN32)
     target_link_libraries(engine-api-diagnostics PRIVATE dbghelp)

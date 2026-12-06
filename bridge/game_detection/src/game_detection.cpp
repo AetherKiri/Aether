@@ -616,6 +616,12 @@ Result InspectFlash(const Files &files, const std::string &path) {
 }
 
 void ApplyProviderProbes(Result &result, const std::string &root, const ProviderProbe &probe) {
+    const auto qlie_score = probe("qlie", root.c_str());
+    if (qlie_score >= 950) {
+        result.engine = "qlie";
+        result.provider_score = qlie_score;
+        return;
+    }
     // Gameexe.ini is shared with Siglus, so allow the legacy providers to
     // identify the scenario format before accepting that fallback.
     if (result.engine == "siglus" || result.engine == "kirikiri") {
@@ -649,6 +655,10 @@ void ApplyProviderProbes(Result &result, const std::string &root, const Provider
             result.provider_score = score;
             return;
         }
+    }
+    if (qlie_score >= 700) {
+        result.engine = "qlie";
+        result.provider_score = qlie_score;
     }
 }
 

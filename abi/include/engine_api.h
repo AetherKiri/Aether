@@ -57,6 +57,10 @@ typedef enum engine_result_t {
   ENGINE_RESULT_INTERNAL_ERROR = -5
 } engine_result_t;
 
+/* reserved_u64[0] bit 0 advertises compact runtime_movie requests with
+ * attenuation in hundredths of a decibel and a start position in ms. */
+#define ENGINE_CREATE_FEATURE_MOVIE_OPTIONS_V1 UINT64_C(1)
+
 typedef struct engine_create_desc_t {
   uint32_t struct_size;
   uint32_t api_version;

@@ -192,16 +192,21 @@ static NSHashTable<AetherMobileWindowHost *> *MobileHosts;
     [self.captureTimer invalidate];
     self.captureTimer = nil;
     if (!self.gameActive || !self.enabled || !self.pip) return;
-    const BOOL foreground = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
-    if (!foreground && UIApplication.sharedApplication.applicationState != UIApplicationStateBackground) return;
-    if (!foreground && !(self.pip.isPictureInPictureActive && self.playing && [self ownsLifecycle])) return;
+    const UIApplicationState state = UIApplication.sharedApplication.applicationState;
+    if (state == UIApplicationStateActive) {
+        // Prime AVKit once. willResign refreshes the preview for the handoff.
+        // Periodic drawViewHierarchy on the main thread interrupts gameplay.
+        [self capture];
+        return;
+    }
+    if (state != UIApplicationStateBackground ||
+        !(self.pip.isPictureInPictureActive && self.playing && [self ownsLifecycle])) return;
     _lastFrameTime = CACurrentMediaTime();
     __weak AetherMobileWindowHost *weakSelf = self;
-    self.captureTimer = [NSTimer timerWithTimeInterval:foreground ? 0.5 : 1.0/20.0 repeats:YES block:^(NSTimer *timer) {
+    self.captureTimer = [NSTimer timerWithTimeInterval:1.0/20.0 repeats:YES block:^(NSTimer *timer) {
         [weakSelf capture];
     }];
     [NSRunLoop.mainRunLoop addTimer:self.captureTimer forMode:NSRunLoopCommonModes];
-    if (foreground) [self capture];
 }
 - (void)configureGame:(BOOL)active enabled:(BOOL)enabled darkBackground:(BOOL)dark {
     if (self.closed) return;
@@ -286,7 +291,7 @@ static NSHashTable<AetherMobileWindowHost *> *MobileHosts;
     // Unsupported providers retain the existing preview. Do not call Godot,
     // UIKit snapshots, texture readback or arbitrary provider ticks in background.
     if (!self.gameActive || !self.enabled || !self.sourceView || self.pip.isPictureInPictureActive ||
-        UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+        UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
     UIWindow *window = self.gameView.window;
     if (!window || window.bounds.size.width < 1 || window.bounds.size.height < 1) return;
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
@@ -380,6 +385,8 @@ static NSHashTable<AetherMobileWindowHost *> *MobileHosts;
     [self startCaptureTimer];
 }
 - (void)pictureInPictureControllerWillStartPictureInPicture:(AVPictureInPictureController *)controller {
+    // Explicit PiP entry can precede willResign.
+    if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) [self capture];
     [self.sourceView.superview bringSubviewToFront:self.sourceView];
 }
 - (void)pictureInPictureController:(AVPictureInPictureController *)controller failedToStartPictureInPictureWithError:(NSError *)error {

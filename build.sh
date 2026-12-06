@@ -79,6 +79,23 @@ case "$(printf '%s' "$softpal_setting" | tr '[:upper:]' '[:lower:]')" in
         ;;
 esac
 export AETHERKIRI_ENABLE_SOFTPAL_RUNTIME
+# CI passes the trust decision explicitly. Developers can use a pinned
+# submodule or an external checkout and can opt out of either.
+if [[ -z "${AETHERKIRI_ENABLE_NEXAS:-}" ]]; then
+    if [[ -n "${AETHERKIRI_WITH_INTERNAL:-}" ]]; then
+        AETHERKIRI_ENABLE_NEXAS="$AETHERKIRI_WITH_INTERNAL"
+    elif [[ -f "${AETHERKIRI_NEXAS_DIR:-$SCRIPT_DIR/packages/AetherNeXAS}/cmake/AetherNeXASConfig.cmake" ]]; then
+        AETHERKIRI_ENABLE_NEXAS=ON
+    else
+        AETHERKIRI_ENABLE_NEXAS=OFF
+    fi
+fi
+case "$(printf '%s' "$AETHERKIRI_ENABLE_NEXAS" | tr '[:upper:]' '[:lower:]')" in
+    1|on|true|yes) export AETHERKIRI_ENABLE_NEXAS=ON ;;
+    0|off|false|no) export AETHERKIRI_ENABLE_NEXAS=OFF ;;
+    *) echo "[ERROR] Invalid AETHERKIRI_ENABLE_NEXAS" >&2; exit 1 ;;
+esac
+
 
 # WA2 also needs a private provider, which public CI does not check out.
 # Preserve explicit overrides and detect the provider for local builds.

@@ -7,11 +7,10 @@
 
 /*
  * C ABI contract between bridge/siglus_runtime (C++) and the siglus_rs
- * "aether host" (Rust, applied to packages/AetherSiglus sources at build time
- * from bridge/siglus_runtime/overlay/files/aether_host.rs).
+ * "aether host" in packages/AetherSiglus.
  *
- * The Rust side is headless: frames render offscreen via wgpu and are read
- * back over the CPU; input arrives through explicit calls. Error codes mirror
+ * The Rust side renders offscreen via wgpu and supports shared textures or
+ * CPU readback. Input arrives through explicit calls. Error codes mirror
  * engine_result_t from engine_api.h so they can be passed through directly.
  */
 
@@ -58,6 +57,13 @@ int32_t siglus_register_jpeg_decoder(siglus_jpeg_decode_fn decoder);
  * non-finite or non-positive values fall back to 1.0. */
 void *siglus_ak_create(float scale_factor);
 int32_t siglus_ak_set_cache_path(void *handle, const char *path);
+
+/* Optional synchronous log sink. Register before open to receive startup
+ * messages. The callback and user_data must remain valid until replaced or
+ * until handle destruction. Message text is borrowed for the call. The callback
+ * must not reenter the handle or unwind across the FFI boundary. */
+typedef void (*siglus_ak_log_fn)(void *user_data, const char *message_utf8);
+void siglus_ak_set_log_callback(void *handle, siglus_ak_log_fn callback, void *user_data);
 
 /* Builds the offscreen renderer and boots the scene VM synchronously.
  * Returns SIGLUS_AK_OK, or a negative code with details from

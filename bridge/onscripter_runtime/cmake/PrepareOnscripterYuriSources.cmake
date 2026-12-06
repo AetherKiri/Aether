@@ -594,6 +594,37 @@ int ScriptParser::readEffect( EffectLink *effect )
     file(WRITE "${generated_parser}" "${parser_source}")
 
     file(READ "${upstream_dir}/ScriptHandler.cpp" script_handler_source)
+    set(file_path_original [=[
+    char filename[256];
+    if (use_save_dir && save_dir)
+        sprintf( filename, "%s%s", save_dir, path );
+    else
+        sprintf( filename, "%s%s", archive_path, path );
+
+    for ( unsigned int i=0 ; i<strlen( filename ) ; i++ )
+        if ( filename[i] == '/' || filename[i] == '\\' )
+            filename[i] = DELIMITER;
+
+    return ::fopen( filename, mode );
+]=])
+    set(file_path_embedded [=[
+    std::string filename(use_save_dir && save_dir ? save_dir : archive_path);
+    filename += path;
+    for (char &character : filename) {
+        if (character == '/' || character == '\\')
+            character = DELIMITER;
+    }
+    return ::fopen(filename.c_str(), mode);
+]=])
+    string(FIND "${script_handler_source}" "${file_path_original}" file_path_position)
+    if(file_path_position EQUAL -1)
+        message(FATAL_ERROR
+            "OnscripterYuri file path handling changed; update the embedded-host overlay.")
+    endif()
+    string(REPLACE "${file_path_original}" "${file_path_embedded}"
+           script_handler_source "${script_handler_source}")
+    string(PREPEND script_handler_source "#include <string>\n")
+
     set(nscript_open_original [=[
     else if ((fp = fopen("nscript.dat", "rb")) != NULL){
 ]=])

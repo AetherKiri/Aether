@@ -71,6 +71,17 @@ TEST_CASE("Native detection matches the legacy provider routing matrix") {
     }
 }
 
+TEST_CASE("Artemis with an EVB translation and no real XP3 opens as a directory") {
+    TestDirectory dir;
+    std::ofstream(dir.root / "root.pfs", std::ios::binary) << "pf8";
+    const auto patch = dir.root / "Localized.XP3";
+    std::ofstream(patch, std::ios::binary).write("EVB\0", 4);
+    CHECK(detection::DetectGame(dir.root.u8string()).engine == "artemis");
+    CHECK(detection::DetectGame(patch.u8string()).engine == "artemis");
+    std::ofstream(dir.root / "data.xp3", std::ios::binary) << "XP3";
+    CHECK(detection::DetectGame(dir.root.u8string()).engine == "kirikiri");
+}
+
 TEST_CASE("Standalone detection can inspect a path and reuse registered Provider probes") {
     TestDirectory directory;
     auto result = detection::DetectGame(directory.root.u8string());

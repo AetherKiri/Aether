@@ -12,6 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/submodule-update.yml"
 CHECKER = ROOT / ".github/scripts/check-submodule-updates.py"
+APP_SELECTOR = ROOT / ".github/scripts/select-submodule-app-remotes.py"
 
 
 def workflow_command(name):
@@ -26,6 +27,7 @@ class SubmoduleUpdateTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        (self.root / "aether-app-remotes.tsv").touch()
         self.env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                         PYTHONDONTWRITEBYTECODE="1")
         self.commits = {}
@@ -207,9 +209,34 @@ class SubmoduleUpdateTests(unittest.TestCase):
         staged = self.git(self.repo, "ls-files", "--stage", "packages/A").split()[1]
         self.assertEqual(staged, self.commits["A"][1])
 
+    def test_app_remotes_require_both_installation_and_gitmodules_membership(self):
+        for name, path, url, branch in (
+            ("new", "packages/RenamedFolder", "git@github.com:AetherKiri/NewRuntime.git", "aether"),
+            ("default", "packages/Default", "ssh://git@github.com/aetherkiri/Default", ""),
+            ("uninstalled", "packages/Uninstalled", "https://github.com/AetherKiri/Uninstalled", ""),
+            ("other", "packages/Other", "https://github.com/OtherOrg/Other.git", ""),
+            ("excluded", "packages/AetherNeXAS", "git@github.com:AetherKiri/AetherNeXAS.git", "main"),
+            ("lookalike", "packages/Lookalike", "https://github.com.evil.invalid/AetherKiri/NewRuntime.git", ""),
+        ):
+            for field, value in (("path", path), ("url", url), ("branch", branch)):
+                self.git(self.repo, "config", "-f", ".gitmodules",
+                         f"submodule.{name}.{field}", value)
+        result = subprocess.run(
+            ["python3", str(APP_SELECTOR), "--owner", "AetherKiri",
+             "--exclude", "packages/AetherNeXAS"],
+            cwd=self.repo, env=self.env, text=True, capture_output=True, check=True,
+            input="AetherKiri/NewRuntime\nAetherKiri/Default\nAetherKiri/NotASubmodule\n"
+                  "OtherOrg/Other\nAetherKiri/AetherNeXAS\n",
+        )
+        self.assertEqual(result.stdout.splitlines(), [
+            "Default\tssh://git@github.com/aetherkiri/Default\thttps://github.com/aetherkiri/Default\tHEAD",
+            "NewRuntime\tgit@github.com:AetherKiri/NewRuntime.git\thttps://github.com/AetherKiri/NewRuntime.git\trefs/heads/aether",
+        ])
+
     def test_missing_push_range_is_rejected(self):
         env = dict(self.env, GITHUB_EVENT_NAME="push", PUSH_BEFORE="", PUSH_AFTER=self.after,
-                   INPUT_DRY_RUN="false", SUBMODULE_APP_TOKEN="fixture-token")
+                   INPUT_DRY_RUN="false", SUBMODULE_APP_TOKEN="fixture-token",
+                   RUNNER_TEMP=str(self.root))
         result = subprocess.run(["bash", "-euo", "pipefail", "-c",
                                  workflow_command("Check submodule updates")],
                                 cwd=self.repo, env=env, capture_output=True, text=True)

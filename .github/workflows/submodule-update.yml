@@ -69,18 +69,38 @@ jobs:
             git fetch --depth=2 origin "$TARGET_COMMIT" || git fetch origin "$TARGET_COMMIT"
           fi
 
+      - name: Mint a metadata-only token to list the App installation
+        id: submodule_inventory
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.AETHER_RUNTIME_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AETHER_RUNTIME_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-metadata: read
+
+      - name: Select authorized remotes from .gitmodules
+        id: submodule_remotes
+        env:
+          GH_TOKEN: ${{ steps.submodule_inventory.outputs.token }}
+        run: |
+          set -euo pipefail
+          plan="$RUNNER_TEMP/aether-app-remotes.tsv"
+          gh api --hostname github.com --paginate 'installation/repositories?per_page=100' \
+            --jq '.repositories[].full_name' |
+            python3 .github/scripts/select-submodule-app-remotes.py \
+              --owner "$GITHUB_REPOSITORY_OWNER" \
+              --exclude packages/rfvp --exclude packages/AetherNeXAS > "$plan"
+          printf 'repositories=%s\n' "$(cut -f1 "$plan" | sort -u | paste -sd,)" >> "$GITHUB_OUTPUT"
+
       - name: Mint a read-only token for private submodules
+        if: steps.submodule_remotes.outputs.repositories != ''
         id: submodule_app
         uses: actions/create-github-app-token@v3
         with:
           client-id: ${{ vars.AETHER_RUNTIME_APP_CLIENT_ID }}
           private-key: ${{ secrets.AETHER_RUNTIME_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: |
-            AetherInternal
-            AetherSoftPal
-            AetherLeafTtt
-            AetherExHIBIT
+          repositories: ${{ steps.submodule_remotes.outputs.repositories }}
           permission-contents: read
 
       - name: Check submodule updates
@@ -96,14 +116,11 @@ jobs:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          : "${SUBMODULE_APP_TOKEN:?Missing private submodule App token}"
-          auth="$(printf 'x-access-token:%s' "$SUBMODULE_APP_TOKEN" | base64 -w0)"
-          echo "::add-mask::$auth"
-          unset SUBMODULE_APP_TOKEN
           export GIT_TERMINAL_PROMPT=0
+          plan="$RUNNER_TEMP/aether-app-remotes.tsv"
+          test -f "$plan"
 
-          # This config lives only in this step. Discard checkout's persisted
-          # GitHub header before using the App header for the four repos.
+          # Keep the App credentials in this step and on selected URL paths only.
           config_count=0
           git_config_env() {
             export "GIT_CONFIG_KEY_${config_count}=$1"
@@ -112,27 +129,37 @@ jobs:
           }
           git_config_env 'http.https://github.com/.extraheader' ''
           git_config_env 'url.https://github.com/AetherKiri/.insteadOf' 'git@github.com:AetherKiri/'
-          for repo in AetherInternal AetherSoftPal AetherLeafTtt AetherExHIBIT; do
-            git_config_env "http.https://github.com/AetherKiri/$repo.git.extraheader" "Authorization: Basic $auth"
-          done
-          export GIT_CONFIG_COUNT="$config_count"
-          unset auth
 
-          # A failed remote read must not look like "nothing to update" in a dry run.
-          if [[ "$INPUT_DRY_RUN" == "true" ]]; then
-            for repo in AetherInternal AetherSoftPal AetherLeafTtt AetherExHIBIT; do
-              url="$(git config -f .gitmodules --get "submodule.packages/$repo.url")"
-              branch="$(git config -f .gitmodules --get "submodule.packages/$repo.branch" || true)"
-              ref=HEAD
-              if [[ -n "$branch" ]]; then
-                ref="refs/heads/$branch"
+          if [[ -s "$plan" ]]; then
+            : "${SUBMODULE_APP_TOKEN:?Missing private submodule App token}"
+            auth="$(printf 'x-access-token:%s' "$SUBMODULE_APP_TOKEN" | base64 -w0)"
+            echo "::add-mask::$auth"
+            declare -A seen_urls=() seen_rewrites=()
+            while IFS=$'\t' read -r repo original https ref; do
+              if [[ "$original" != "$https" && ! -v "seen_rewrites[$original]" ]]; then
+                git_config_env "url.$https.insteadOf" "$original"
+                seen_rewrites["$original"]=1
               fi
-              if ! git ls-remote --exit-code "$url" "$ref" >/dev/null; then
+              if [[ ! -v "seen_urls[$https]" ]]; then
+                git_config_env "http.$https.extraheader" "Authorization: Basic $auth"
+                seen_urls["$https"]=1
+              fi
+            done < "$plan"
+          fi
+          export GIT_CONFIG_COUNT="$config_count"
+          unset auth SUBMODULE_APP_TOKEN
+
+          # Verify the same refs the updater would read without moving any pins.
+          if [[ "$INPUT_DRY_RUN" == "true" && -s "$plan" ]]; then
+            while IFS=$'\t' read -r repo original https ref; do
+              if ! git ls-remote --exit-code "$original" "$ref" >/dev/null; then
                 printf '%s: failed to read %s\n' "$repo" "$ref" >&2
                 exit 1
               fi
               printf '%s: remote read passed (%s)\n' "$repo" "$ref" >> "$GITHUB_STEP_SUMMARY"
-            done
+            done < "$plan"
+          elif [[ "$INPUT_DRY_RUN" == "true" ]]; then
+            echo "No authorized App remotes matched .gitmodules." >> "$GITHUB_STEP_SUMMARY"
           fi
 
           # RFVP needs secretless compatibility checks and cross-PR deduplication.

@@ -1,10 +1,14 @@
 #include "game_detection_adapter.h"
+#ifdef __ANDROID__
+#include <dlfcn.h>
+#endif
 
 #include "aether/native_host/launch_router.h"
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/class_db_singleton.hpp>
 #include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/file_access.hpp>
+#include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/variant/packed_string_array.hpp>
 
 namespace aether::godot_host {
@@ -101,6 +105,9 @@ godot::Dictionary InspectGame(const godot::String &path, const godot::String &pr
     metadata["signals"] = signals;
     metadata["launchFile"] = ToGodot(result.launch_file);
     metadata["renpyDirectory"] = ToGodot(result.renpy_directory);
+    if (!result.unity_directory.empty()) {
+        metadata["unityDirectory"] = ToGodot(result.unity_directory);
+    }
     if (result.provider_score > 0) {
         metadata["providerScore"] = result.provider_score;
     }
@@ -146,6 +153,23 @@ godot::Dictionary ResolveGameLaunch(const godot::Dictionary &request,
     capabilities.native_sessions = native_sessions;
     if (ClassDBSingleton::get_singleton()->class_exists("AetherTyranoPlayer")) capabilities.dedicated_players.emplace_back("tyranoscript");
     if (ClassDBSingleton::get_singleton()->class_exists("AetherRenpyNativePlayer")) capabilities.dedicated_players.emplace_back("renpy");
+    const auto os = OS::get_singleton();
+    bool mobile_unity = false;
+#ifdef __ANDROID__
+    static const bool bundled_android_player = [] {
+        void *library = dlopen("libemuimport.so", RTLD_LAZY | RTLD_LOCAL);
+        if (!library) return false;
+        bool present = dlsym(library, "EmuImportLegacyAndroid") != nullptr;
+        dlclose(library);
+        return present;
+    }();
+    mobile_unity = bundled_android_player;
+#endif
+    if (mobile_unity || ClassDBSingleton::get_singleton()->class_exists("AetherUnityPlayer") ||
+        (os->get_name() == "Linux" && FileAccess::file_exists(
+            os->get_executable_path().get_base_dir().path_join("aether-unity/aether-unity-host")))) {
+        capabilities.dedicated_players.emplace_back("unity");
+    }
     if (ClassDBSingleton::get_singleton()->class_exists("AetherFlashPlayer")) capabilities.dedicated_players.emplace_back("flash");
 
     const GodotFiles files;

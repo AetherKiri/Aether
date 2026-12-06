@@ -109,7 +109,7 @@ func stop() -> void:
         was_running = false
 
 func _running() -> bool:
-    return host.game_running or host._is_tyrano_active() or host._is_renpy_active()
+    return host.game_running or host._is_tyrano_active() or host._is_renpy_active() or host._is_unity_active()
 
 func cancel_for_storage() -> void:
     if not supported():

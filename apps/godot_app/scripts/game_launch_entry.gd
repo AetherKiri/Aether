@@ -8,6 +8,7 @@ const VISUALARTS_LEGACY_RUNTIMES := ["avg32", "reallive", "uk2"]
 const DIRECTORY_RUNTIME_KINDS := [
     "advhd",
     "renpy",
+    "unity",
     "artemis",
     "exhibit",
     "bgi",

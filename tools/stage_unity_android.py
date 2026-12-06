@@ -1,0 +1,183 @@
+"""Stage the two built-in arm64 Mono players into the Godot Android Gradle template."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
+
+from stage_aether_unity import compiler_source, digest
+from unity_legacy_sdk import download
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNTIME = ROOT / "packages/AetherUnity/runtime"
+HOST = ROOT / "bridge/unity_runtime"
+PROFILE = "mono-desktop-profile-2022.3.62f2.zip"
+PROFILE_SHA = "42b808f2ad8c97161ffeec96e9831371c1da227b53e52d1665706462b3208dc5"
+PLAYERS = {
+    # 2017.4.8f1 only shipped a 32-bit Android player. The 2017.4.16 patch
+    # supports arm64 and retains the on-disk player class layouts used by 4.8.
+    "2017.4.8f1": ("2017.4.16f1", "7f7bdd1ef02b", "93c7220bb0978fb564ef81a6d0c88f0f1b8d9c8ffec9b3eacd6c6eba18f7f764"),
+    "2018.2.19f1": ("2018.2.19f1", "06990f28ba00", "8f776778c8aef511ce24308d88cd1cb427ed4d8e6028b83e739c53112eb9e0f1"),
+}
+LIBRARIES = ["libemuimport.so", "libil2cpp.so", "libaetherunitycompat.so"]
+NS = "{http://schemas.android.com/apk/res/android}"
+
+
+def run(*args, env=None):
+    subprocess.run(args, check=True, env=env)
+
+
+def android_tools(sdk):
+    def latest(paths):
+        return max(paths, key=lambda p: tuple(int(v) for v in p.name.split(".")))
+    build = latest(p for p in (sdk / "build-tools").iterdir() if all(v.isdigit() for v in p.name.split(".")) and (p / "d8").is_file())
+    platform = max((p for p in (sdk / "platforms").glob("android-*") if p.name[8:].isdigit()), key=lambda p: int(p.name[8:]))
+    return build, platform / "android.jar"
+
+
+def sdk_pack(cache, assets, libs, sdk, name, recipe):
+    version, revision, checksum = PLAYERS[name]
+    seven = shutil.which("7zz") or shutil.which("7z")
+    if not seven:
+        raise RuntimeError("7-Zip is required to extract Unity Android build modules")
+    package = download(cache, revision, f"TargetSupportInstaller/UnitySetup-Android-Support-for-Editor-{version}.exe", checksum)
+    output = assets / name
+    output.mkdir()
+    with tempfile.TemporaryDirectory(dir=cache) as tmp:
+        work = Path(tmp)
+        prefix = "*/Variations/il2cpp/"
+        run(seven, "x", "-y", "-bso0", "-bsp0", "-o" + tmp, package, prefix + "Release/Classes/classes.jar",
+            prefix + "Release/Libs/arm64-v8a/*.so", prefix + "Managed/UnityEngine*.dll", "*/Data/unity default resources")
+        kit, = [p.parents[2] for p in work.glob("*/Variations/il2cpp/Release")]
+        variation = kit / "Variations/il2cpp"
+        player = variation / "Release"
+        for lib in ("main", "unity"):
+            shutil.copy2(player / f"Libs/arm64-v8a/lib{lib}.so", libs / f"libaetherunity{name[:4]}{lib}.so")
+        classes = player / "Classes/classes.jar"
+        bt, platform = android_tools(sdk)
+        compiled = work / "classes"
+        compiled.mkdir()
+        run("javac", "-encoding", "UTF-8", "-source", "8", "-target", "8", "-classpath", os.pathsep.join(map(str, (platform, classes))),
+            "-d", compiled, RUNTIME / "android/bridge/LegacyPlayerActivity.java")
+        # These SDK jars predate Java's mandatory stack-map frames. D8 rebuilds
+        # them and otherwise repeats the same warning for every method in CI.
+        dex = subprocess.run([bt / "d8", "--min-api", "26", "--lib", platform, "--output",
+                              output / "player.jar", classes, *sorted(compiled.rglob("*.class"))],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if dex.returncode:
+            sys.stderr.write(dex.stdout)
+            dex.check_returncode()
+        managed = sorted((variation / "Managed").glob("UnityEngine*.dll"))
+        if not any(p.name == "UnityEngine.CoreModule.dll" for p in managed):
+            raise ValueError(f"{version} has no managed Android bindings")
+        with zipfile.ZipFile(output / "data.zip", "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(kit / "Data/unity default resources", "unity default resources")
+            for file in managed: z.write(file, "Managed/" + file.name)
+        stamp = hashlib.sha256((checksum + recipe + digest(output / "player.jar")).encode()).hexdigest()
+        (output / "pack-id").write_text(stamp + "\n")
+
+
+def native(cache, ndk, prefix, libs):
+    flags = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_TOOLCHAIN_FILE=" + str(ndk / "build/cmake/android.toolchain.cmake"),
+             "-DANDROID_ABI=arm64-v8a", "-DANDROID_PLATFORM=android-26", "-DANDROID_STL=c++_static",
+             "-DCMAKE_FIND_ROOT_PATH=" + str(prefix), "-DCMAKE_PREFIX_PATH=" + str(prefix)]
+    env = dict(os.environ, PKG_CONFIG_PATH="", PKG_CONFIG_LIBDIR=os.pathsep.join(str(prefix / p) for p in ("lib/pkgconfig", "share/pkgconfig")))
+    tools, = (ndk / "toolchains/llvm/prebuilt").glob("*/bin")
+    for name, source, extra in [
+        ("emuimport", RUNTIME, ["-DHLSLCC=" + str(compiler_source(cache)), "-DAETHER_UNITY_ANDROID_BRIDGE=" + str(HOST),
+                                "-DLIBLZMA_INCLUDE_DIR=" + str(prefix / "include"), "-DLIBLZMA_LIBRARY=" + str(prefix / "lib/liblzma.a")]),
+        ("aetherunitycompat", RUNTIME / "android", [])]:
+        build = cache / ("android-native-" + name)
+        run("cmake", "-S", source, "-B", build, *flags, *extra, env=env)
+        run("cmake", "--build", build, "--target", name, "--parallel", "6", env=env)
+        library = "lib" + name + ".so"
+        run(tools / "llvm-strip", "--strip-unneeded", "-o", libs / library, build / library)
+    run(sys.executable, RUNTIME / "android/build_mono.py", "--cache", cache, "--ndk", ndk,
+        "--api", RUNTIME / "android/sdk-api", "--importer", libs / "libemuimport.so", "--output", libs / "libil2cpp.so")
+
+
+def configure(build, enabled):
+    manifest = build / "src/main/AndroidManifest.xml"
+    ET.register_namespace("android", NS[1:-1])
+    ET.register_namespace("tools", "http://schemas.android.com/tools")
+    tree = ET.parse(manifest)
+    app = tree.getroot().find("application")
+    activity = "org.aether.unity.UnityGameActivity"
+    for item in app.findall("activity"):
+        if item.get(NS + "name") == activity: app.remove(item)
+    script = build / "aether_unity.gradle"
+    marker = "apply from: 'aether_unity.gradle'"
+    gradle = build / "build.gradle"
+    body = gradle.read_text().replace("\n" + marker, "").rstrip() + "\n"
+    if enabled:
+        node = ET.SubElement(app, "activity", {
+            NS+"name": activity, NS+"process": ":aether_unity", NS+"exported": "false",
+            NS+"screenOrientation": "sensorLandscape", NS+"theme": "@android:style/Theme.Black.NoTitleBar.Fullscreen",
+            NS+"configChanges": "density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"})
+        ET.SubElement(node, "meta-data", {NS+"name":"unityplayer.UnityActivity", NS+"value":"true"})
+        def quoted(path):
+            return "'" + str(path).replace("\\", "\\\\").replace("'", "\\'") + "'"
+        script.write_text("android.sourceSets.main.java.srcDir " + quoted(HOST / "android") + "\n"
+                          "android.sourceSets.main.assets.srcDir file('aether_unity/assets')\n"
+                          "android.sourceSets.main.jniLibs.srcDir file('aether_unity/jni')\n"
+                          "android.packagingOptions.jniLibs.useLegacyPackaging = true\n"
+                          "android.buildTypes.release.proguardFile " + quoted(HOST / "android/aether.pro") + "\n")
+        body += "\n" + marker + "\n"
+    else:
+        script.unlink(missing_ok=True)
+    gradle.write_text(body)
+    tree.write(manifest, encoding="utf-8", xml_declaration=True)
+
+
+def stage(build, cache, sdk, ndk, prefix):
+    dest = build / "aether_unity"
+    if not (RUNTIME / "android/build_mono.py").exists():
+        if dest.exists(): shutil.rmtree(dest)
+        configure(build, False)
+        return
+    cache.mkdir(parents=True, exist_ok=True)
+    profile = RUNTIME.parent / "dist" / PROFILE
+    if digest(profile) != PROFILE_SHA: raise ValueError("Incorrect Android Mono profile")
+    with tempfile.TemporaryDirectory(dir=build) as tmp:
+        next_pack = Path(tmp) / "pack"
+        assets = next_pack / "assets/aether-unity"
+        libs = next_pack / "jni/arm64-v8a"
+        assets.mkdir(parents=True); libs.mkdir(parents=True)
+        native(cache, ndk, prefix, libs)
+        shutil.copy2(profile, assets / "profile.zip")
+        shutil.copy2(RUNTIME / "android/Unity-Builtin-Shaders-LICENSE.txt", assets / "Unity-Builtin-Shaders-LICENSE.txt")
+        recipe = digest(Path(__file__)) + digest(HOST / "android/GameImport.java") + PROFILE_SHA + "".join(digest(libs / lib) for lib in LIBRARIES)
+        for version in PLAYERS:
+            sdk_pack(cache, assets, libs, sdk, version, recipe)
+        if dest.exists(): dest.rename(Path(tmp) / "previous")
+        next_pack.rename(dest)
+    configure(build, True)
+
+
+def verify(apk):
+    with zipfile.ZipFile(apk) as z:
+        libs = LIBRARIES + [f"libaetherunity{v[:4]}{lib}.so" for v in PLAYERS for lib in ("main", "unity")]
+        for lib in libs:
+            if z.getinfo("lib/arm64-v8a/" + lib).file_size < 4096: raise ValueError("Incomplete library " + lib)
+        for name in PLAYERS:
+            for item in ("pack-id", "player.jar", "data.zip"):
+                if not z.getinfo(f"assets/aether-unity/{name}/{item}").file_size: raise ValueError("Empty player component")
+        if hashlib.sha256(z.read("assets/aether-unity/profile.zip")).hexdigest() != PROFILE_SHA:
+            raise ValueError("Wrong class library in exported APK")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verify", type=Path, metavar="APK")
+    for name in ("build-dir", "cache", "sdk", "ndk", "prefix"):
+        parser.add_argument("--" + name, type=Path)
+    a = parser.parse_args()
+    if a.verify: verify(a.verify)
+    elif all((a.build_dir, a.cache, a.sdk, a.ndk, a.prefix)):
+        stage(*(p.resolve() for p in (a.build_dir, a.cache, a.sdk, a.ndk, a.prefix)))
+    else: parser.error("supply --verify APK or all five staging paths")

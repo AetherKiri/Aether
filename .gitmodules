@@ -86,3 +86,7 @@
 	path = packages/AetherSystemNNN
 	url = https://github.com/AetherKiri/AetherSystemNNN.git
 	branch = aether
+[submodule "packages/AetherUnity"]
+	path = packages/AetherUnity
+	url = git@github.com:AetherKiri/AetherUnity.git
+	branch = main

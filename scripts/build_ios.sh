@@ -842,6 +842,9 @@ else
         --project "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER/Aether.xcodeproj" --runtime "$RENPY_BUNDLE_DIR"
     python3 "$PROJECT_ROOT/tools/stage_ios_game_import.py" \
         --project "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER/Aether.xcodeproj"
+    if [[ "$SIMULATOR" == false ]]; then
+        python3 "$PROJECT_ROOT/tools/stage_aether_unity.py" --ios-project "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER/Aether.xcodeproj"
+    fi
     if [[ "$PACKAGE_IPA" == true && "$SIMULATOR" == false ]]; then
         package_ios_unsigned_ipa "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER" "$BUILD_TYPE_LOWER"
     elif [[ "$PACKAGE_IPA" == true && "$SIMULATOR" == true ]]; then

@@ -120,7 +120,7 @@ jobs:
           test -n "$android_apk"
           test -n "$ios_unsigned_ipa"
           macos_release_zip="$download_dir/macos-release-app/Aether-macos.zip"
-          test -f "$macos_release_zip"
+          test -s "$macos_release_zip"
 
           cp "$android_apk" "$asset_dir/AetherKiri-${tag}-android.apk"
           cp "$ios_unsigned_ipa" "$asset_dir/AetherKiri-${tag}-ios-unsigned.ipa"

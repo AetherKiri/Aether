@@ -22,6 +22,9 @@ extern "C" void AetherInternalRegisterWa2Runtime(void);
 #include "tyrano_player.h"
 #endif
 #include "native_controls_overlay.h"
+#ifdef __APPLE__
+namespace godot { void RegisterAetherUnityPlayer(); }
+#endif
 #include "mobile_window.h"
 #include "app_icon.h"
 #if defined(AETHERKIRI_HOST_RENPY)
@@ -14692,6 +14695,9 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
     RegisterAetherTyranoPlayer();
 #endif
     RegisterAetherNativeControls();
+#ifdef __APPLE__
+    RegisterAetherUnityPlayer();
+#endif
     RegisterAetherMobileWindow();
     RegisterAetherAppIcon();
 #if defined(AETHERKIRI_HOST_RENPY)

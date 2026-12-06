@@ -55,7 +55,7 @@ struct LaunchRoute {
     std::string engine_option;
     std::string player;
     std::string root;
-    // Dedicated TyranoScript and Ren’Py entries are relative to root.
+    // Dedicated Unity, TyranoScript and Ren’Py entries are relative to root.
     std::string entry;
     std::string startup_script;
     ProviderStatus provider = ProviderStatus::NotApplicable;

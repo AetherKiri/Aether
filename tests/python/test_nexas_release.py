@@ -11,7 +11,7 @@ import zipfile
 CHECKER = runpy.run_path(str(Path(__file__).resolve().parents[2] /
                              ".github/scripts/verify-nexas-release.py"))
 VERIFY = CHECKER["verify"]
-MARKERS = b"".join(CHECKER["OPTIONS"])
+MARKERS = b"".join(CHECKER["REQUIRED_MARKERS"])
 
 
 class ReleaseImages(unittest.TestCase):
@@ -50,6 +50,11 @@ class ReleaseImages(unittest.TestCase):
         VERIFY(path)
 
     def test_rejects_non_native_file_or_incomplete_image(self):
-        for data in (MARKERS, CHECKER["MACHO"] + CHECKER["OPTIONS"][0]):
+        for data in (MARKERS, CHECKER["MACHO"] + CHECKER["REQUIRED_MARKERS"][0]):
             with self.assertRaises(ValueError):
                 CHECKER["require_image"](io.BytesIO(data), CHECKER["MACHO"])
+
+    def test_rejects_a_provider_predating_full_kiss(self):
+        old_image = CHECKER["MACHO"] + b"nexas.window_focused\0nexas.focus_held_keys\0"
+        with self.assertRaisesRegex(ValueError, "furukiss"):
+            CHECKER["require_image"](io.BytesIO(old_image), CHECKER["MACHO"])

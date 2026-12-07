@@ -1,0 +1,154 @@
+name: CodeQL Advanced
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: codeql-advanced-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    # Preview PRs and manual runs without uploading while default setup is active.
+    if: vars.AETHER_CODEQL_ADVANCED_UPLOAD == 'true' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.head_ref == 'duet/codeql-advanced-preview')
+    name: Analyze (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: actions, language: actions, mode: none, runner: ubuntu-latest}
+          - {name: c-cpp, language: c-cpp, mode: none, runner: ubuntu-latest}
+          - {name: javascript-typescript, language: javascript-typescript, mode: none, runner: ubuntu-latest}
+          - {name: python, language: python, mode: none, runner: ubuntu-latest}
+          - {name: rust, language: rust, mode: none, runner: macos-15}
+          - {name: java-kotlin, language: java-kotlin, mode: manual, runner: ubuntu-latest}
+          - {name: swift-macos, language: swift, mode: manual, runner: macos-15}
+          - {name: swift-ios, language: swift, mode: manual, runner: macos-15}
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/.devtools/vcpkg
+      VCPKG_INSTALLED_DIR: ${{ github.workspace }}/out/flutter-dependencies
+      VCPKG_MAX_CONCURRENCY: '3'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - uses: actions/setup-java@v6
+        if: matrix.language == 'java-kotlin'
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Check out Flutter 3.41.6
+        if: matrix.mode == 'manual'
+        uses: actions/checkout@v7
+        with:
+          repository: flutter/flutter
+          ref: refs/tags/3.41.6
+          path: .codeql-flutter-sdk
+          persist-credentials: false
+
+      - name: Move Flutter SDK outside the source tree
+        if: matrix.mode == 'manual'
+        run: |
+          mv .codeql-flutter-sdk "$RUNNER_TEMP/flutter-sdk"
+          echo "FLUTTER_BIN=$RUNNER_TEMP/flutter-sdk/bin/flutter" >> "$GITHUB_ENV"
+
+      - name: Prepare Android SDK
+        if: matrix.language == 'java-kotlin'
+        run: |
+          sdkmanager_bin=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort | tail -1)
+          "$sdkmanager_bin" --install 'ndk;28.2.13676358'
+          "$FLUTTER_BIN" precache --android
+
+      - name: Prepare CocoaPods and platform SDK
+        if: matrix.language == 'swift'
+        env:
+          PLATFORM: ${{ matrix.name == 'swift-ios' && 'ios' || 'macos' }}
+        run: |
+          if ! command -v pod >/dev/null; then
+            brew install cocoapods
+          fi
+          "$FLUTTER_BIN" precache "--$PLATFORM"
+
+      - name: Prepare native macOS host dependencies
+        if: matrix.name == 'swift-macos'
+        run: |
+          test "$(uname -m)" = arm64
+          for formula in cmake ninja pkgconf; do
+            if ! brew list --versions "$formula" >/dev/null; then
+              brew install "$formula"
+            fi
+          done
+          git submodule update --init --depth 1 packages/AetherONScripterYuri
+          git submodule update --init --recursive --depth 1 packages/AetherSystem3
+          python3 .github/scripts/bootstrap-ci-vcpkg.py "$VCPKG_ROOT"
+          "$VCPKG_ROOT/vcpkg" install --classic --triplet arm64-osx \
+            --x-install-root="$VCPKG_INSTALLED_DIR" \
+            --overlay-ports="$PWD/vcpkg/ports" --overlay-triplets="$PWD/vcpkg/triplets" \
+            boost-locale bzip2 libjpeg-turbo lua nlohmann-json openssl spdlog zlib zstd sdl2 \
+            'sdl2-image[libjpeg-turbo,libwebp]' 'sdl2-mixer[mpg123]' 'sdl2-ttf[harfbuzz]'
+
+      - name: Resolve Flutter dependencies
+        if: matrix.mode == 'manual'
+        working-directory: apps/flutter_app
+        run: '"$FLUTTER_BIN" pub get --enforce-lockfile'
+
+      - name: Prepare Rust workspaces
+        if: matrix.language == 'rust'
+        run: |
+          git submodule update --init packages/ruffle packages/rfvp
+          for formula in cmake ninja nlohmann-json; do
+            if ! brew list --versions "$formula" >/dev/null; then
+              brew install "$formula"
+            fi
+          done
+          cargo metadata --locked --format-version 1 \
+            --manifest-path bridge/flash_runtime/Cargo.toml >/dev/null
+          cmake -S bridge/rfvp_runtime -B .codeql-rfvp -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          cargo metadata --locked --format-version 1 \
+            --manifest-path .codeql-rfvp/prepared/Cargo.toml >/dev/null
+          test -f .codeql-rfvp/prepared/crates/rfvp/src/aetherkiri_host.rs
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.mode }}
+          # Keep vendored sources available for dependency resolution, not as scan targets.
+          config: |
+            paths-ignore:
+              - 'packages/**'
+
+      - name: Build Flutter Android with Gradle
+        if: matrix.name == 'java-kotlin'
+        working-directory: apps/flutter_app
+        run: '"$FLUTTER_BIN" build apk --debug --no-pub'
+
+      - name: Build Flutter macOS
+        if: matrix.name == 'swift-macos'
+        run: JOBS=3 apps/flutter_app/build_macos.sh --no-pub
+
+      - name: Build Flutter iOS without signing
+        if: matrix.name == 'swift-ios'
+        working-directory: apps/flutter_app
+        run: '"$FLUTTER_BIN" build ios --release --no-codesign --no-pub'
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.name }}
+          upload: ${{ vars.AETHER_CODEQL_ADVANCED_UPLOAD == 'true' && 'always' || 'never' }}

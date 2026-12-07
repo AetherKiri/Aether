@@ -5,6 +5,7 @@ const Library = preload("res://scripts/video_library.gd")
 
 class NavigationHost extends Suite.TestHost:
     var refreshes := 0
+    var import_refreshes := 0
     var classic_cards := 0
     var cover_loads := 0
     var classic_details := 0
@@ -34,9 +35,11 @@ class NavigationHost extends Suite.TestHost:
         runtime_probes += 1
         return super._game_runtime_kind(path)
 
-    func _refresh_games() -> void:
+    func _refresh_games(inspect_imports: bool = false) -> void:
         refreshes += 1
-        super._refresh_games()
+        if inspect_imports:
+            import_refreshes += 1
+        super._refresh_games(inspect_imports)
 
     func _process(_delta: float) -> void:
         _fit_full_rects()
@@ -188,10 +191,12 @@ func _check_refresh_rotation() -> void:
     var refresh := _button("AstryxRefresh")
     var icon := refresh.find_child("AstryxRefreshIcon", true, false) as TextureRect
     var before := host.refreshes
+    var import_refreshes_before := host.import_refreshes
     refresh.pressed.emit()
     refresh.pressed.emit()
     await create_timer(0.15).timeout
     _expect(host.refreshes == before + 1, "Refresh stays functional and coalesces repeated taps during its feedback")
+    _expect(host.import_refreshes == import_refreshes_before + 1, "An explicit iOS refresh inspects imports once")
     _expect(icon.rotation > 0 and icon.rotation < TAU, "The refresh icon rotates independently of its label")
     await create_timer(0.5).timeout
     _expect(is_zero_approx(icon.rotation) and is_zero_approx(refresh.rotation), "A full turn resets the icon while the button stays upright")

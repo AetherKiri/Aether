@@ -5,6 +5,22 @@
 #include "onscripter_runtime.h"
 #endif
 
+#if defined(AETHER_NATIVE_HOST_WITH_SYSTEM3)
+#include "system3_runtime_provider.h"
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_XSYSTEM35)
+#include "xsystem35_runtime_provider.h"
+#endif
+
+#if defined(AETHER_NATIVE_HOST_WITH_N2SYSTEM)
+#include "n2system_runtime.h"
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_WA2)
+extern "C" void AetherInternalRegisterWa2Runtime();
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_MINORI)
+extern "C" engine_result_t aetherkiri_minori_register_runtime_provider();
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEMNNN)
 #include "systemnnn_runtime.h"
 #endif
@@ -22,20 +38,42 @@ std::atomic<bool> session_active{false};
 
 const std::vector<std::string> &RegisterProviders() {
     static const auto ids = [] {
-        std::vector<std::string> candidates;
+        const auto registered = RegisteredLaunchProviders();
+        std::vector<std::string> ids;
+        // Godot registers Providers in its existing dispatch order. Standalone
+        // hosts register the linked Providers that are still missing here.
+        [[maybe_unused]] const auto add = [&](const char *id, auto register_provider) {
+            if (std::find(registered.begin(), registered.end(), id) == registered.end()) {
+                register_provider();
+            }
+            ids.emplace_back(id);
+        };
+#if defined(AETHER_NATIVE_HOST_WITH_WA2)
+        add("wa2", AetherInternalRegisterWa2Runtime);
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_ONSCRIPTER)
-        aetherkiri::onscripter::RegisterRuntimeProvider();
-        candidates.emplace_back("onscripter");
+        add("onscripter", aetherkiri::onscripter::RegisterRuntimeProvider);
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEMNNN)
-        aether::systemnnn::RegisterProvider();
-        candidates.emplace_back("systemnnn");
+        add("systemnnn", aether::systemnnn::RegisterProvider);
 #endif
-        const auto registered = RegisteredLaunchProviders();
-        candidates.erase(std::remove_if(candidates.begin(), candidates.end(), [&](const auto &id) {
-            return std::find(registered.begin(), registered.end(), id) == registered.end();
-        }), candidates.end());
-        return candidates;
+#if defined(AETHER_NATIVE_HOST_WITH_SYSTEM3)
+        add("system3", aetherkiri_system3_register_runtime_provider);
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_XSYSTEM35)
+        add("xsystem35", aetherkiri_xsystem35_register_runtime_provider);
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_N2SYSTEM)
+        add("n2system", aetherkiri::n2system::RegisterRuntimeProvider);
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_MINORI)
+        add("minori", aetherkiri_minori_register_runtime_provider);
+#endif
+        const auto available = RegisteredLaunchProviders();
+        ids.erase(std::remove_if(ids.begin(), ids.end(), [&](const auto &id) {
+            return std::find(available.begin(), available.end(), id) == available.end();
+        }), ids.end());
+        return ids;
     }();
     return ids;
 }

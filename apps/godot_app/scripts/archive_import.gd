@@ -56,7 +56,9 @@ func _ready() -> void:
     ) != OK:
         _cleanup_thread = null
         _cleaner = null
-    refresh()
+    # On iOS the host refreshes Games after the first draw.
+    if OS.get_name() != "iOS":
+        refresh()
 
 func available() -> bool:
     return ClassDB.class_exists("AetherArchiveReader")
@@ -151,9 +153,12 @@ func refresh() -> void:
         return
     var paths := _paths.duplicate()
     if OS.get_name() == "iOS":
+        var registered := {}
+        for path in _paths:
+            registered[path] = true
         for file in DirAccess.get_files_at(_root):
             var path := _root.path_join(file)
-            if not file.begins_with(".") and not paths.has(path) and not _index.get_value(_index_path(path), "game_entry", _index.get_value(path, "game_entry", false)):
+            if not file.begins_with(".") and not registered.has(path) and not _index.get_value(_index_path(path), "game_entry", _index.get_value(path, "game_entry", false)):
                 paths.append(path)
     var next: Array[Dictionary] = []
     for path in paths:

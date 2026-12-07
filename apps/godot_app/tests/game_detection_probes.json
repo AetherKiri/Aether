@@ -1,4 +1,6 @@
 [
+  {"name":"NeXAS", "scores":{"nexas":100,"softpal":1}, "engine":"nexas", "score":100},
+  {"name":"Unconfirmed NeXAS", "scores":{"nexas":99,"softpal":1}, "engine":"softpal", "score":1},
   {"name":"ExHIBIT", "scores":{"exhibit":1}, "engine":"exhibit", "score":1},
   {"name":"SystemC", "scores":{"systemc":1}, "engine":"systemc", "score":1},
   {"name":"Majiro", "scores":{"majiro":100}, "engine":"majiro", "score":100},
@@ -14,10 +16,19 @@
   {"name":"WA2", "scores":{"wa2":1}, "engine":"wa2", "score":1},
   {"name":"MAGES", "scores":{"mages":1}, "engine":"mages", "score":1},
   {"name":"N2System", "scores":{"n2system":1}, "engine":"n2system", "score":1},
+  {"name":"AVG32 scenarios supersede Gameexe.ini", "direct":"siglus", "scores":{"avg32":95}, "engine":"avg32", "score":95},
+  {"name":"RealLive scenarios supersede Gameexe.ini", "direct":"siglus", "scores":{"reallive":95}, "engine":"reallive", "score":95},
+  {"name":"UK2 uses the game directory", "scores":{"uk2":95}, "engine":"uk2", "score":95},
+  {"name":"Siglus without legacy scenarios", "direct":"siglus", "scores":{}, "engine":"siglus", "score":0},
   {"name":"All optional Providers absent", "scores":{}, "engine":"kirikiri", "score":0},
   {"name":"No Provider claims", "scores":{"exhibit":0,"systemc":0,"n2system":0}, "engine":"kirikiri", "score":0},
   {"name":"Threshold misses", "scores":{"kaguya":89,"majiro":89,"escude":89,"entisgls":89,"advhd":89,"bgi":89}, "engine":"kirikiri", "score":0},
   {"name":"First eligible Provider wins", "scores":{"exhibit":1,"systemc":100,"n2system":100}, "engine":"exhibit", "score":1},
   {"name":"Rejected score allows later probe", "scores":{"escude":89,"entisgls":90,"advhd":100}, "engine":"entisgls", "score":90},
-  {"name":"File marker takes precedence", "direct":"onscripter", "scores":{"exhibit":100}, "engine":"onscripter", "score":0}
+  {"name":"File marker takes precedence", "direct":"onscripter", "scores":{"exhibit":100,"qlie":700}, "engine":"onscripter", "score":0},
+  {"name":"Verified QLIE overrides loose marker", "direct":"onscripter", "scores":{"qlie":950}, "engine":"qlie", "score":950},
+  {"name":"QLIE verified startup", "scores":{"qlie":950,"exhibit":100}, "engine":"qlie", "score":950},
+  {"name":"QLIE custom startup fallback", "scores":{"qlie":700}, "engine":"qlie", "score":700},
+  {"name":"QLIE incomplete packs", "scores":{"qlie":699}, "engine":"kirikiri", "score":0},
+  {"name":"QLIE fallback allows verified provider", "scores":{"qlie":949,"exhibit":1}, "engine":"exhibit", "score":1}
 ]

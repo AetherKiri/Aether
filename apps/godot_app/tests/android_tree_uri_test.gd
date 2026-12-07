@@ -1,8 +1,12 @@
 extends SceneTree
 
-const MAIN_SCRIPT := preload("res://scripts/main.gd")
+class ImportApp extends "res://scripts/main.gd":
+    var import_message := ""
 
-class AndroidApp extends MAIN_SCRIPT:
+    func _show_message(message: String) -> void:
+        import_message = message
+
+class AndroidApp extends ImportApp:
     var primary_storage_root: String
 
     func _android_primary_storage_root() -> String:
@@ -59,6 +63,10 @@ func _check_picker_paths(app: AndroidApp, root: String) -> bool:
     var unsupported := "content://com.android.providers.downloads.documents/tree/" + download_id.uri_encode()
     if app._android_external_storage_path_from_tree_uri(unsupported) != unsupported:
         push_error("Non-ExternalStorageProvider tree URIs must remain untouched")
+        return false
+
+    if app._add_game_path(unsupported) or app.import_message != app._t("message.android_choose_local_game_folder"):
+        push_error("Unsupported document provider should prompt for a local game folder")
         return false
 
     const LaunchEntry := preload("res://scripts/game_launch_entry.gd")

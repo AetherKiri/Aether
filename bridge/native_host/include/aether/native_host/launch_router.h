@@ -20,6 +20,7 @@ enum class LaunchReason {
     EntryOutsideGame,
     EntryMissing,
     InvalidProject,
+    UnsupportedGame,
 };
 
 struct LaunchRequest {

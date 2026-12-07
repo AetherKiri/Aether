@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_unavailable">Game import and playback are not available in the Android interface preview yet.</string>
+</resources>

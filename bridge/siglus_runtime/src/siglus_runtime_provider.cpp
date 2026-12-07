@@ -2,12 +2,18 @@
 
 #include "engine_runtime_provider.h"
 #include "siglus_audio_output.h"
+#include "siglus_media.h"
+#ifdef AETHERKIRI_SIGLUS_PACKED_IMAGES
+#include "siglus_localized_images.h"
+#endif
 #include "siglus_ffi.h"
 #include "siglus_shared_frame.h"
 #include "siglus_emote_backend.h"
 #include "siglus_jpeg_decoder.h"
+#include "visualarts_runtime.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <cstdio>
 #include <filesystem>
@@ -32,29 +38,34 @@ namespace aetherkiri::siglus {
         constexpr int32_t kProviderPriority = 90;
         constexpr uint32_t kDefaultSurfaceWidth = 1280;
         constexpr uint32_t kDefaultSurfaceHeight = 720;
+        constexpr double kSlowFrameMs = 20.0;
+        constexpr double kSlowMouseMoveMs = 8.0;
+        constexpr auto kPerfLogInterval = std::chrono::seconds(5);
+        using PerfClock = std::chrono::steady_clock;
+
+        double Milliseconds(PerfClock::duration elapsed) {
+            return std::chrono::duration<double, std::milli>(elapsed).count();
+        }
+
+        const char *FrameOutputName(bool shared) {
+            return shared ? "wgpu-iosurface-shared" : "wgpu-offscreen-cpu";
+        }
 
         int32_t Probe(void *, const char *game_root_path) {
             if(game_root_path == nullptr || game_root_path[0] == '\0') {
                 return 0;
             }
             try {
+                const auto engine = visualarts::Probe(game_root_path);
+                if(engine != visualarts::Engine::Unknown) {
+                    return engine == visualarts::Engine::Siglus ? 90 : 0;
+                }
                 const std::filesystem::path root(game_root_path);
                 std::error_code ec;
-                if(!std::filesystem::is_directory(root, ec)) {
-                    return 0;
-                }
-                // SiglusEngine games are identified by their data files at
-                // the game root: Gameexe.ini/.dat (the latter is the
-                // encrypted form shipped by many trials/retail builds) and
-                // Scene.pck (unique to Siglus).
-                for(const char *name : {"Gameexe.ini", "gameexe.ini",
-                                         "Gameexe.dat", "gameexe.dat",
-                                         "Scene.pck", "scene.pck"}) {
-                    if(std::filesystem::exists(root / name, ec)) {
-                        return 90;
-                    }
-                }
-                return 0;
+                // Some Siglus layouts have only Gameexe.ini at the root.
+                const bool has_gameexe_ini = std::filesystem::exists(root / "Gameexe.ini", ec) ||
+                    std::filesystem::exists(root / "gameexe.ini", ec);
+                return has_gameexe_ini ? 90 : 0;
             } catch(...) {
                 return 0;
             }
@@ -94,6 +105,29 @@ namespace aetherkiri::siglus {
             return Fail(error_sink, ffi_result, ak, context);
         }
 
+        struct FrameTiming {
+            double prepare_ms = 0;
+            double step_ms = 0;
+            double publish_ms = 0;
+            double readback_ms = 0;
+            bool shared = false;
+
+            double total_ms() const {
+                return prepare_ms + step_ms + publish_ms + readback_ms;
+            }
+        };
+
+        struct PerformanceLog {
+            PerfClock::time_point next_report{};
+            FrameTiming slowest_frame;
+            char slowest_frame_state[512]{};
+            uint32_t frame_count = 0;
+            uint32_t slow_frame_count = 0;
+            uint32_t cpu_frame_count = 0;
+            uint32_t mouse_move_count = 0;
+            double max_mouse_move_ms = 0;
+        };
+
         struct ProviderRuntime {
             const engine_runtime_host_v1_t host{};
             void *ak = nullptr;
@@ -101,7 +135,13 @@ namespace aetherkiri::siglus {
             bool paused = false;
             bool terminated = false;
             SharedFrame shared_frame;
+#ifdef AETHERKIRI_SIGLUS_PACKED_IMAGES
+            LocalizedImages localized_images;
+#endif
             bool shared_current = false;
+            bool logged_shared_frame = false;
+            bool logged_cpu_frame = false;
+            PerformanceLog perf_log;
             int32_t ime_start = -1;
             int32_t ime_length = 0;
             uint32_t pending_width = kDefaultSurfaceWidth;
@@ -153,6 +193,58 @@ namespace aetherkiri::siglus {
             }
         }
 
+        void LogFromSiglus(void *opaque, const char *message) {
+            LogHost(Cast(opaque), ENGINE_RUNTIME_LOG_INFO, message);
+        }
+
+        void LogFrameTiming(ProviderRuntime *runtime, const FrameTiming &timing,
+                            PerfClock::time_point finished) {
+            if(runtime->host.log == nullptr) return;
+
+            bool &logged_output = timing.shared ? runtime->logged_shared_frame : runtime->logged_cpu_frame;
+            if(!logged_output) {
+                logged_output = true;
+                char message[128];
+                std::snprintf(message, sizeof(message), "frame output=%s size=%ux%u",
+                              FrameOutputName(timing.shared), runtime->frame_width, runtime->frame_height);
+                LogHost(runtime, ENGINE_RUNTIME_LOG_INFO, message);
+            }
+
+            auto &log = runtime->perf_log;
+            ++log.frame_count;
+            if(!timing.shared) ++log.cpu_frame_count;
+            const double total_ms = timing.total_ms();
+            if(total_ms >= kSlowFrameMs) {
+                ++log.slow_frame_count;
+                if(total_ms > log.slowest_frame.total_ms()) {
+                    log.slowest_frame = timing;
+                    siglus_ak_debug_info(runtime->ak, log.slowest_frame_state,
+                                         sizeof(log.slowest_frame_state));
+                }
+            }
+            if(finished < log.next_report) return;
+
+            if(log.slow_frame_count > 0 || log.max_mouse_move_ms >= kSlowMouseMoveMs) {
+                const FrameTiming &peak = log.slowest_frame;
+                char message[1024];
+                std::snprintf(message, sizeof(message),
+                              "performance frames=%u slow_frames=%u cpu_frames=%u mouse_moves=%u max_mouse_move_ms=%.2f",
+                              log.frame_count, log.slow_frame_count, log.cpu_frame_count,
+                              log.mouse_move_count, log.max_mouse_move_ms);
+                auto summary = std::string(message);
+                if(log.slow_frame_count > 0) {
+                    std::snprintf(message, sizeof(message),
+                                  " slowest_frame_ms=%.2f prepare_ms=%.2f step_ms=%.2f publish_ms=%.2f readback_ms=%.2f output=%s %s",
+                                  peak.total_ms(), peak.prepare_ms, peak.step_ms, peak.publish_ms,
+                                  peak.readback_ms, FrameOutputName(peak.shared), log.slowest_frame_state);
+                    summary += message;
+                }
+                LogHost(runtime, ENGINE_RUNTIME_LOG_WARNING, summary.c_str());
+            }
+            log = {};
+            log.next_report = finished + kPerfLogInterval;
+        }
+
         void PlatformRequest(void *opaque, const char *operation, const char *argument) {
             auto *runtime = Cast(opaque);
             if(runtime != nullptr && runtime->host.platform_request != nullptr) {
@@ -171,11 +263,14 @@ namespace aetherkiri::siglus {
                 return ENGINE_RESULT_INVALID_STATE;
             }
             if(runtime->paused) return ENGINE_RESULT_OK;
+            const auto started = PerfClock::now();
             uint32_t target_width = 0, target_height = 0, target_stride = 0;
             bool shared = siglus_ak_get_frame_desc(runtime->ak, &target_width,
                 &target_height, &target_stride) >= 0 &&
                 runtime->shared_frame.begin(runtime->ak, target_width, target_height);
+            const auto prepared = PerfClock::now();
             const int32_t step = siglus_ak_step(runtime->ak, delta_ms);
+            const auto stepped = PerfClock::now();
             if(step < 0) {
                 const std::string detail = SafeLast(runtime->ak);
                 LogHost(runtime, ENGINE_RUNTIME_LOG_ERROR,
@@ -207,22 +302,29 @@ namespace aetherkiri::siglus {
             runtime->frame_stride = stride;
             runtime->frame_serial += 1;
             runtime->shared_current = shared && runtime->shared_frame.publish(runtime->frame_serial);
+            const auto published = PerfClock::now();
             if(runtime->shared_current) {
                 runtime->frame_rgba.clear();
-                runtime->error.clear();
-                return ENGINE_RESULT_OK;
+            } else {
+                // Failed imports/publication preserve the existing CPU fallback.
+                const size_t needed =
+                    static_cast<size_t>(width) * height * 4u;
+                runtime->frame_rgba.resize(needed);
+                const int32_t read = siglus_ak_read_frame_rgba(
+                    runtime->ak, runtime->frame_rgba.data(), needed);
+                if(read < 0) {
+                    runtime->frame_rgba.clear();
+                    return Fail(runtime->error, read, runtime->ak,
+                                "siglus_ak_read_frame_rgba");
+                }
             }
-            // Failed imports/publication preserve the existing CPU fallback.
-            const size_t needed =
-                static_cast<size_t>(width) * height * 4u;
-            runtime->frame_rgba.resize(needed);
-            const int32_t read = siglus_ak_read_frame_rgba(
-                runtime->ak, runtime->frame_rgba.data(), needed);
-            if(read < 0) {
-                runtime->frame_rgba.clear();
-                return Fail(runtime->error, read, runtime->ak,
-                            "siglus_ak_read_frame_rgba");
-            }
+            const auto finished = PerfClock::now();
+            LogFrameTiming(runtime,
+                           {Milliseconds(prepared - started), Milliseconds(stepped - prepared),
+                            Milliseconds(published - stepped),
+                            runtime->shared_current ? 0.0 : Milliseconds(finished - published),
+                            runtime->shared_current},
+                           finished);
             runtime->error.clear();
             return ENGINE_RESULT_OK;
         }
@@ -247,6 +349,7 @@ namespace aetherkiri::siglus {
                 runtime->error = "siglus_ak_create failed";
                 return ENGINE_RESULT_INTERNAL_ERROR;
             }
+            siglus_ak_set_log_callback(runtime->ak, LogFromSiglus, runtime.get());
             if (desc->cache_path_utf8 && *desc->cache_path_utf8)
                 siglus_ak_set_cache_path(runtime->ak, desc->cache_path_utf8);
             *out_runtime = runtime.release();
@@ -334,8 +437,15 @@ namespace aetherkiri::siglus {
             instance->paused = false;
             instance->terminated = false;
             instance->shared_current = false;
+            instance->logged_shared_frame = false;
+            instance->logged_cpu_frame = false;
+            instance->perf_log = {};
             instance->ime_start = -1;
             instance->ime_length = 0;
+            InstallMedia(instance->ak, instance->host);
+#ifdef AETHERKIRI_SIGLUS_PACKED_IMAGES
+            instance->localized_images.Open(instance->ak, std::filesystem::u8path(game_root_path_utf8));
+#endif
             siglus_ak_set_platform_request_callback(instance->ak, PlatformRequest, instance);
             audio::SetPaused(false);
             instance->error.clear();
@@ -482,9 +592,15 @@ namespace aetherkiri::siglus {
                             event->type == ENGINE_INPUT_EVENT_POINTER_DOWN ? 1 : 0);
                     }
                     break;
-                case ENGINE_INPUT_EVENT_POINTER_MOVE:
+                case ENGINE_INPUT_EVENT_POINTER_MOVE: {
+                    const auto started = PerfClock::now();
                     ffi_result = siglus_ak_mouse_move(instance->ak, event->x, event->y);
+                    const double elapsed_ms = Milliseconds(PerfClock::now() - started);
+                    ++instance->perf_log.mouse_move_count;
+                    instance->perf_log.max_mouse_move_ms =
+                        std::max(instance->perf_log.max_mouse_move_ms, elapsed_ms);
                     break;
+                }
                 case ENGINE_INPUT_EVENT_POINTER_SCROLL:
                     ffi_result = siglus_ak_mouse_wheel(
                         instance->ak, static_cast<int32_t>(event->delta_y));
@@ -560,8 +676,8 @@ namespace aetherkiri::siglus {
                 return ENGINE_RESULT_INVALID_ARGUMENT;
             }
             return CopyString(
-                std::string("runtime=siglus provider=engine_runtime_provider_v1 ") +
-                (instance->shared_current ? "render=wgpu-iosurface-shared" : "render=wgpu-offscreen-cpu"),
+                std::string("runtime=siglus provider=engine_runtime_provider_v1 render=") +
+                    FrameOutputName(instance->shared_current),
                 output, output_size);
         }
 

@@ -14,13 +14,14 @@ public final class PlayerLauncher extends Fragment {
     private Runnable finished;
     private static final int REQUEST = 1;
 
-    public static void launch(Activity activity, String path, Runnable finished, Runnable failed) {
+    public static void launch(Activity activity, String path, String assetsPath, Runnable finished, Runnable failed) {
         if (activity == null) { failed.run(); return; }
         activity.runOnUiThread(() -> {
             PlayerLauncher result = new PlayerLauncher();
             try {
                 File root = new File(path);
                 Intent intent = SystemNnnHost.createLaunchIntent(activity, root, root.getName());
+                if (!assetsPath.isEmpty()) intent.putExtra("com.tyranor.runtime.extra.ASSET_FOLDER_PATH", assetsPath);
                 result.finished = finished;
                 activity.getFragmentManager().beginTransaction().add(result, "aether-systemnnn").commitNow();
                 result.startActivityForResult(intent, REQUEST);

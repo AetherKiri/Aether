@@ -15,6 +15,9 @@ void register_aether_archive_reader();
 #if defined(AETHERKIRI_WITH_WA2)
 extern "C" void AetherInternalRegisterWa2Runtime(void);
 #endif
+#if defined(AETHERKIRI_WITH_QLIE)
+extern "C" void AetherInternalRegisterQlieRuntime(void);
+#endif
 #if defined(AETHERKIRI_HOST_FLASH)
 #include "flash_player.h"
 #endif
@@ -55,11 +58,13 @@ extern "C" void AetherInternalRegisterWa2Runtime(void);
 #endif
 #if defined(AETHERKIRI_WITH_NATIVE_HOST)
 #include "aether/native_host/runtime_session.h"
-#elif defined(AETHERKIRI_WITH_SYSTEMNNN_PROVIDER)
+#endif
+#if defined(AETHERKIRI_WITH_SYSTEMNNN_PROVIDER)
 #include "systemnnn_runtime.h"
 #endif
 #if defined(AETHERKIRI_WITH_SIGLUS)
 #include "siglus_runtime.h"
+#include "visualarts_runtime.h"
 #endif
 #if defined(AETHERKIRI_WITH_MAGES)
 #include "mages_runtime.h"
@@ -78,6 +83,9 @@ extern "C" engine_result_t aetherkiri_minori_register_runtime_provider();
 #endif
 #if defined(AETHERKIRI_WITH_SOFTPAL)
 extern "C" void AetherSoftPalRegisterRuntime(void);
+#endif
+#if defined(AETHERKIRI_WITH_NEXAS)
+extern "C" void AetherNeXASRegisterRuntime(void);
 #endif
 #if defined(AETHERKIRI_INTERNAL_RUNTIME_PROVIDERS)
 void RegisterAetherInternalRuntimeProviders();
@@ -136,6 +144,7 @@ void RegisterAetherInternalRuntimeGpuBridge(const TVPGodotGpuBridgeCallbacks *,
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/texture2d.hpp>
 #include <godot_cpp/classes/texture2drd.hpp>
+#include <godot_cpp/classes/theme.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/viewport.hpp>
 #include <godot_cpp/core/binder_common.hpp>
@@ -214,6 +223,7 @@ void aether_native_launch_file_picker_free_string(char *value);
 
 #if defined(__ANDROID__)
 #include <jni.h>
+#include <android/api-level.h>
 #include <android/log.h>
 
 extern JNIEnv* krkr_GetJNIEnv();
@@ -1264,28 +1274,7 @@ jobject AndroidGetGodotActivityLocal(JNIEnv *env) {
 }
 
 int AndroidGetSdkInt() {
-    JNIEnv *env = krkr_GetJNIEnv();
-    if (env == nullptr) {
-        return 0;
-    }
-
-    jclass version_class = env->FindClass("android/os/Build$VERSION");
-    if (version_class == nullptr) {
-        AndroidClearJniException(env);
-        return 0;
-    }
-
-    jfieldID sdk_int = env->GetStaticFieldID(version_class, "SDK_INT", "I");
-    if (sdk_int == nullptr) {
-        AndroidClearJniException(env);
-        env->DeleteLocalRef(version_class);
-        return 0;
-    }
-
-    const int result = env->GetStaticIntField(version_class, sdk_int);
-    AndroidClearJniException(env);
-    env->DeleteLocalRef(version_class);
-    return result;
+    return android_get_device_api_level();
 }
 
 bool AndroidHasRuntimePermission(const char *permission) {
@@ -1420,29 +1409,16 @@ bool AndroidRequestRuntimeStoragePermissions() {
 }
 
 bool AndroidHasExternalStoragePermission() {
-    const AndroidGodotStoragePermissionState godot_state =
-        AndroidGetGodotStoragePermissionState();
-    if (godot_state.read || godot_state.write || godot_state.manage) {
-        AK_ANDROID_LOGI("storage permission effective granted via Godot OS");
-        return true;
-    }
-
     const int sdk = AndroidGetSdkInt();
     if (sdk > 0 && sdk < 23) {
         return true;
     }
     if (sdk > 0 && sdk < 30) {
-        AK_ANDROID_LOGI(
-            "storage permission state sdk=%d read=%d write=%d effective_read=0",
-            sdk, godot_state.read ? 1 : 0, godot_state.write ? 1 : 0);
-        return false;
-    }
-    if (sdk <= 0) {
-        AK_ANDROID_LOGW(
-            "storage permission state unavailable: Android SDK/JNI not ready");
-        return false;
+        const auto state = AndroidGetGodotStoragePermissionState();
+        return state.read || state.write;
     }
 
+    // Legacy file permissions do not grant raw access to game archives on API 30+.
     const int java_result = AndroidHasExternalStoragePermissionViaGodotJava();
     if (java_result >= 0) {
         return java_result != 0;
@@ -1602,9 +1578,7 @@ bool AndroidStartSettingsIntent(JNIEnv *env, jobject context, const char *action
 }
 
 bool AndroidRequestExternalStoragePermission() {
-    const AndroidGodotStoragePermissionState before =
-        AndroidGetGodotStoragePermissionState();
-    if (before.read || before.write || before.manage) {
+    if (AndroidHasExternalStoragePermission()) {
         AK_ANDROID_LOGI("storage permission already granted");
         return true;
     }
@@ -1613,27 +1587,14 @@ bool AndroidRequestExternalStoragePermission() {
     // the current Godot instance. This is important on Android 6-9, where
     // the extension may be loaded as an ELF dependency and JNI_OnLoad is not
     // guaranteed to have run for engine_api.so yet.
-    OS *os = OS::get_singleton();
-    if (os != nullptr) {
-        const bool dispatched = os->request_permissions();
-        AK_ANDROID_LOGI(
-            "storage permission request via Godot OS dispatched=%d",
-            dispatched ? 1 : 0);
-        if (dispatched) {
-            const int sdk = AndroidGetSdkInt();
-            if (sdk <= 0 || sdk < 30) {
-                return true;
-            }
-        }
-    }
-
     const int sdk = AndroidGetSdkInt();
     AK_ANDROID_LOGI("storage permission request sdk=%d", sdk);
     if (sdk > 0 && sdk < 30) {
-        return false;
-    }
-    if (AndroidHasExternalStoragePermission()) {
-        return true;
+        OS *os = OS::get_singleton();
+        if (os != nullptr && os->request_permissions()) {
+            return true;
+        }
+        return AndroidRequestRuntimeStoragePermissions();
     }
 
     if (AndroidRequestExternalStoragePermissionViaGodotJava()) {
@@ -10262,6 +10223,14 @@ public:
         destroy_engine();
     }
 
+    PackedStringArray get_native_session_runtimes() const {
+        PackedStringArray ids;
+        for (const auto &runtime : native_session_runtimes()) {
+            ids.append(String::utf8(runtime.c_str()));
+        }
+        return ids;
+    }
+
     bool has_ons_native_host() const { return has_native_host("onscripter"); }
 
     bool has_native_host(const String &runtime) const {
@@ -10277,6 +10246,15 @@ public:
         return aether::native_host::UseNativeSession(runtime.utf8().get_data(), selection.utf8().get_data(), prerelease);
 #else
         return false;
+#endif
+    }
+
+    static const std::vector<std::string> &native_session_runtimes() {
+#if defined(AETHERKIRI_WITH_NATIVE_HOST)
+        return aether::native_host::RegisterProviders();
+#else
+        static const std::vector<std::string> ids;
+        return ids;
 #endif
     }
 
@@ -10373,6 +10351,7 @@ public:
         engine_create_desc_t desc{};
         desc.struct_size = sizeof(desc);
         desc.api_version = ENGINE_API_VERSION;
+        desc.reserved_u64[0] = ENGINE_CREATE_FEATURE_MOVIE_OPTIONS_V1;
         desc.writable_path_utf8 = writable_utf8.get_data();
         desc.cache_path_utf8 = cache_utf8.get_data();
         mages_cache_path_ = cache_path;
@@ -10447,11 +10426,11 @@ public:
             result = engine_destroy(handle_);
         }
         BridgeFlush();
+        handle_ = nullptr;
         if (result != ENGINE_RESULT_OK) {
             last_result_ = ResultToString(result);
-            last_error_ = LastError(handle_);
+            last_error_ = LastError(nullptr);
         }
-        handle_ = nullptr;
         runtime_response_tick_pending_ = false;
         game_open_ = false;
         runtime_id_ = "auto";
@@ -11476,6 +11455,10 @@ public:
 
     String get_frame_texture_backend() const { return frame_texture_backend_; }
 
+    bool is_frame_texture_unchanged() const {
+        return frame_texture_reused_ && !frame_effect_active_;
+    }
+
     Dictionary read_frame_rgba() {
         Dictionary output;
         if (handle_ == nullptr) {
@@ -11510,6 +11493,7 @@ public:
     }
 
     Ref<Texture2D> update_frame_texture() {
+        frame_texture_reused_ = false;
         // A setting can be applied before the RenderingDevice is ready. Retry
         // only that availability transition; a real processing failure sets
         // the bypass flag and remains on the safe surface path.
@@ -11769,6 +11753,7 @@ public:
             if (prefer_rd_texture && frame_texture_backend_ == "rendering_device" &&
                 frame_rd_texture_.is_valid() && frame_rd_rid_.is_valid() &&
                 frame_rd_width_ == desc.width && frame_rd_height_ == desc.height) {
+                frame_texture_reused_ = true;
                 return frame_rd_texture_;
             }
             if (frame_texture_.is_valid() &&
@@ -11777,6 +11762,7 @@ public:
                 if (frame_texture_backend_ == "minori_movie") {
                     frame_texture_backend_ = "image_texture";
                 }
+                frame_texture_reused_ = true;
                 return frame_texture_;
             }
         }
@@ -13117,19 +13103,15 @@ void main() {
 
     Dictionary resolve_game_launch(const Dictionary &request, const Callable &legacy_inspect,
                                    const Callable &legacy_special_entry) const {
-#if defined(AETHERKIRI_WITH_NATIVE_HOST)
-        const auto &native_sessions = aether::native_host::RegisterProviders();
-#else
-        const std::vector<std::string> native_sessions;
-#endif
-        return aether::godot_host::ResolveGameLaunch(request, native_sessions,
-                                                    legacy_inspect, legacy_special_entry);
+        return aether::godot_host::ResolveGameLaunch(request, native_session_runtimes(),
+                                                   legacy_inspect, legacy_special_entry);
     }
 
     int64_t probe_runtime(const String &runtime_id,
                           const String &game_root_path) const {
         const CharString runtime_utf8 = runtime_id.utf8();
-        const CharString path_utf8 = game_root_path.utf8();
+        const CharString path_utf8 =
+            ProjectSettings::get_singleton()->globalize_path(game_root_path).utf8();
         return static_cast<int64_t>(engine_probe_runtime_provider(
             runtime_utf8.get_data(), path_utf8.get_data()));
     }
@@ -13139,6 +13121,8 @@ protected:
         ClassDB::bind_method(D_METHOD("initialize_engine", "writable_path", "cache_path",
                                       "use_native_host"),
                              &AetherRuntimePlayer::initialize_engine, DEFVAL(false));
+        ClassDB::bind_method(D_METHOD("get_native_session_runtimes"),
+                             &AetherRuntimePlayer::get_native_session_runtimes);
         ClassDB::bind_method(D_METHOD("uses_native_session", "runtime", "selection", "prerelease"), &AetherRuntimePlayer::uses_native_session);
         ClassDB::bind_method(D_METHOD("has_native_host", "runtime"), &AetherRuntimePlayer::has_native_host);
         ClassDB::bind_method(D_METHOD("has_ons_native_host"),
@@ -13232,6 +13216,8 @@ protected:
                              &AetherRuntimePlayer::manage_xsystem_mods);
         ClassDB::bind_method(D_METHOD("get_frame_texture_backend"),
                              &AetherRuntimePlayer::get_frame_texture_backend);
+        ClassDB::bind_method(D_METHOD("is_frame_texture_unchanged"),
+                             &AetherRuntimePlayer::is_frame_texture_unchanged);
         ClassDB::bind_method(D_METHOD("is_frame_enhancement_built"),
                              &AetherRuntimePlayer::is_frame_enhancement_built);
         ClassDB::bind_method(D_METHOD("is_frame_upscale_available", "algorithm"),
@@ -13393,6 +13379,14 @@ private:
                         "&error_response=-1&error_message="
                         "In%20App%20Billing%20is%20unavailable");
                 }
+            } else if (name == "qlie_font_chooser") {
+                if (has_connections("platform_request")) {
+                    emit_signal("platform_request", name, value);
+                } else {
+                    // A QLIE script waits for the picker result. An empty path
+                    // cancels it when the Godot host has no picker listener.
+                    submit_platform_response(name, String());
+                }
             } else if (name == "text_input") {
                 show_runtime_text_input(value);
             } else if (name == "presentation_sprite") {
@@ -13469,9 +13463,30 @@ private:
                 }
             } else if (name == "minori_movie" || name == "runtime_movie") {
                 const PackedStringArray fields = value.split("\t");
-                if ((fields.size() != 6 && fields.size() != 7 && fields.size() != 8) ||
+                const bool compact = name == "runtime_movie" &&
+                    (fields.size() == 3 || fields.size() == 4);
+                double gain = 1.0;
+                int64_t start_ms = 0;
+                if (compact) {
+                    const bool attenuation = fields.size() == 4;
+                    const int64_t level = fields[1].to_int();
+                    if (fields[0].is_empty() || !fields[1].is_valid_int() ||
+                        (fields[2] != "0" && fields[2] != "1") ||
+                        level < (attenuation ? -10000 : 0) || level > (attenuation ? 0 : 100) ||
+                        (attenuation && (!fields[3].is_valid_int() || fields[3].to_int() < 0 ||
+                                         fields[3].to_int() > INT32_MAX))) {
+                        submit_platform_response(name, "result=error&message=invalid_movie_request");
+                        continue;
+                    }
+                    gain = attenuation ? (level == -10000 ? 0.0 : std::pow(10.0, level / 2000.0))
+                                       : level / 100.0;
+                    if (attenuation) start_ms = fields[3].to_int();
+                }
+                if ((!compact && fields.size() != 6 && fields.size() != 7 && fields.size() != 8) ||
                     (fields.size() == 8 && (!fields[7].is_valid_int() || fields[7].to_int() < 0 || fields[7].to_int() > 100)) ||
                     !media_open(fields[0]) ||
+                    (compact && engine_media_set_volume(media_, gain) != ENGINE_RESULT_OK) ||
+                    (start_ms > 0 && engine_media_seek(media_, start_ms) != ENGINE_RESULT_OK) ||
                     media_play() != ENGINE_RESULT_OK) {
                     const String message = last_error_.replace("\n", " ");
                     submit_platform_response(
@@ -13483,7 +13498,7 @@ private:
                     if (fields.size() == 8)
                         engine_media_set_volume(media_, fields[7].to_int() / 100.0);
                     runtime_movie_active_ = true;
-                    runtime_movie_skippable_ = fields[5] == "1";
+                    runtime_movie_skippable_ = fields[compact ? 2 : 5] == "1";
                     update_runtime_movie();
                 }
             } else if (name == "runtime_movie_gain") {
@@ -13514,6 +13529,14 @@ private:
         finish_runtime_text_input(false);
         runtime_text_input_dialog_ = memnew(ConfirmationDialog);
         runtime_text_input_edit_ = memnew(LineEdit);
+        const Ref<Font> font = ResourceLoader::get_singleton()->load(
+            "res://assets/fonts/aetherkiri-runtime-cjk.otf");
+        if (font.is_valid()) {
+            Ref<Theme> theme;
+            theme.instantiate();
+            theme->set_default_font(font);
+            runtime_text_input_dialog_->set_theme(theme);
+        }
         runtime_text_input_dialog_->set_title(fields[0]);
         runtime_text_input_dialog_->set_text(fields[1]);
         runtime_text_input_dialog_->set_size(Vector2i(460, 190));
@@ -14528,6 +14551,7 @@ private:
     uint64_t frame_present_pending_draw_frame_ = 0;
     uint64_t frame_present_serial_ = UINT64_MAX;
     uint64_t frame_texture_serial_ = UINT64_MAX;
+    bool frame_texture_reused_ = false;
     std::unique_ptr<FrameEffectProvider> frame_effect_provider_;
     String frame_upscale_algorithm_;
     String frame_upscale_error_;
@@ -14592,16 +14616,17 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
 #if defined(AETHERKIRI_WITH_WA2)
     AetherInternalRegisterWa2Runtime();
 #endif
+#if defined(AETHERKIRI_WITH_QLIE)
+    AetherInternalRegisterQlieRuntime();
+#endif
 #if defined(AETHERKIRI_INTERNAL_FRAME_EFFECTS)
     RegisterAetherInternalFrameEffects();
 #endif
-#if defined(AETHERKIRI_WITH_NATIVE_HOST)
-    aether::native_host::RegisterProviders();
-#elif defined(AETHERKIRI_WITH_SYSTEMNNN_PROVIDER)
-    aether::systemnnn::RegisterProvider();
-#endif
-#if defined(AETHERKIRI_WITH_ONSCRIPTER) && !defined(AETHERKIRI_WITH_NATIVE_HOST)
+#if defined(AETHERKIRI_WITH_ONSCRIPTER)
     aetherkiri::onscripter::RegisterRuntimeProvider();
+#endif
+#if defined(AETHERKIRI_WITH_SYSTEMNNN_PROVIDER)
+    aether::systemnnn::RegisterProvider();
 #endif
 #if defined(AETHERKIRI_WITH_SYSTEM3)
     if(aetherkiri_system3_register_runtime_provider() != ENGINE_RESULT_OK) {
@@ -14620,6 +14645,7 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
 #endif
 #if defined(AETHERKIRI_WITH_SIGLUS)
     aetherkiri::siglus::RegisterRuntimeProvider();
+    aetherkiri::visualarts::RegisterRuntimeProviders();
 #endif
 #if defined(AETHERKIRI_WITH_MAGES)
     aetherkiri::mages::RegisterRuntimeProvider();
@@ -14656,6 +14682,9 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
 #endif
 #if defined(AETHERKIRI_WITH_SOFTPAL)
     AetherSoftPalRegisterRuntime();
+#endif
+#if defined(AETHERKIRI_WITH_NEXAS)
+    AetherNeXASRegisterRuntime();
 #endif
     const engine_result_t shader_result =
         engine_set_runtime_fragment_shader_executor(

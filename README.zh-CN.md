@@ -14,7 +14,6 @@
   <a href="https://github.com/AetherKiri/Aether/actions/workflows/build.yml"><img alt="iOS Build" src="https://img.shields.io/github/actions/workflow/status/AetherKiri/Aether/build.yml?branch=main&amp;job=Build%20iOS%20App&amp;label=iOS"></a>
   <a href="https://github.com/AetherKiri/Aether/actions/workflows/build.yml"><img alt="Android Build" src="https://img.shields.io/github/actions/workflow/status/AetherKiri/Aether/build.yml?branch=main&amp;job=Build%20Android%20App&amp;label=Android"></a>
   <a href="https://github.com/AetherKiri/Aether/actions/workflows/build.yml"><img alt="Linux x86_64 Build" src="https://img.shields.io/github/actions/workflow/status/AetherKiri/Aether/build.yml?branch=main&amp;job=Build%20Linux%20App%20%28x86_64%29&amp;label=Linux%20x86_64"></a>
-  <a href="https://github.com/AetherKiri/Aether/actions/workflows/build.yml"><img alt="Linux arm64 Build" src="https://img.shields.io/github/actions/workflow/status/AetherKiri/Aether/build.yml?branch=main&amp;job=Build%20Linux%20App%20%28arm64%29&amp;label=Linux%20arm64"></a>
   <a href="https://github.com/AetherKiri/Aether/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/AetherKiri/Aether?logo=gnu&label=license"></a>
 </p>
 
@@ -136,7 +135,7 @@ SWF 引用的本地相对路径资源从其所在目录读取，SharedObject 存
 | iOS / iPadOS | iOS / iPadOS 16.0，`arm64` 真机 | App Store；另有模拟器开发构建 |
 | Android | Android 8.0（API 26），`arm64-v8a` | GitHub Release APK |
 | Web | 支持 wasm SIMD + threads、`SharedArrayBuffer`、COOP/COEP 的浏览器 | 自托管静态导出 |
-| Linux | `x86_64` 或 `arm64` | GitHub Release 归档包；也可通过 `./build.sh linux release` 自行编译 |
+| Linux | `x86_64` | GitHub Release 归档包；也可通过 `./build.sh linux release` 自行编译 |
 | Windows | 自行编译 | 本地编译 native 目标 |
 
 ## 仓库结构
@@ -157,6 +156,7 @@ SWF 引用的本地相对路径资源从其所在目录读取，SharedObject 存
 | | `packages/AetherSiglus/` | 公开 siglus_rs submodule（保持只读）。 |
 | | `packages/ruffle/` | 固定版本的上游 Flash runtime submodule（保持只读）。 |
 | | `packages/AetherInternal/` | 可选私有运行时（含 Escude、SystemC）及 E-mote/Live2D 支持；公开构建不依赖它。 |
+| | `packages/AetherNeXAS/` | 可选私有原生 NeXAS 运行时 submodule。 |
 | | `packages/AetherSoftPal/` | 可选私有原生 SoftPal 运行时 submodule。 |
 | | `packages/AetherEntisGLS/` | 公开 EntisGLS / Cotopha 运行时 submodule 及 provider。 |
 | | `packages/AetherN2System/` | 公开 NitroSharp / N2System 运行时 submodule。 |
@@ -200,7 +200,7 @@ git submodule update --init \
 硬依赖；Siglus 与 Minori 在无 Rust 工具链时会优雅降级，但检出必须存在；
 Flash 需要最新 stable Rust 和 Java）。设置 `AETHERKIRI_ENABLE_FLASH=OFF`
 可构建不包含 Flash 播放的版本。
-`AetherInternal`、`AetherSoftPal`、`tjs2Decompiler` 与 `rfvp` 为可选——见
+`AetherInternal`、`AetherELIQ`、`AetherNeXAS`、`AetherSoftPal`、`tjs2Decompiler` 与 `rfvp` 为可选——见
 [可选组件](#可选组件)。`AetherKrkr`、`psdfile`、`AetherMinori` 在
 `.gitmodules` 中记录为 SSH URL；无 SSH 凭据时做一次 HTTPS 映射即可，与
 GitHub 托管 runner 自动应用的重写一致：
@@ -231,6 +231,13 @@ N2System submodule 固定到其 `aether` 接入分支上的提交。N2System 在
   不会静默产出不兼容组合。可信的 `Build` workflow 运行使用 `AETHERSECRET`
   只读 SSH 密钥；fork 与 Dependabot 运行走公开 fallback。可用
   `-DAETHERKIRI_ENABLE_INTERNAL=OFF` 显式验证公开 fallback。
+
+- **NeXAS 运行时** 随正式原生发行版构建。导入游戏数据目录后，Aether 会用运行时识别游戏。维护者可用 `git submodule update --init packages/AetherNeXAS` 检出指定版本，或用 `AETHERKIRI_NEXAS_DIR` 指定本地仓库。影片依赖 KiriKiri 的共享播放器。公开源码构建可设 `AETHERKIRI_ENABLE_NEXAS=OFF`。可信 CI 使用只读的 `AETHER_NEXAS_DEPLOY_KEY`，并在上传前检查安装包内的原生程序。
+
+- **QLIE 运行时**——有私仓读取权限的维护者可用
+  `git submodule update --init packages/AetherELIQ` 初始化固定版本。启用默认运行时时，
+  CMake 在原生目标上检测到该包后会自动启用 QLIE。用 `AETHERKIRI_ELIQ_DIR`
+  指定本地检出，或用 `AETHERKIRI_ENABLE_QLIE=OFF` 禁用该运行时。
 
 - **SoftPal 运行时**——有私仓权限的维护者在原生构建前检出固定版本：
 

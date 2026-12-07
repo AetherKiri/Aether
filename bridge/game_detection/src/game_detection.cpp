@@ -209,6 +209,19 @@ struct AsarIndex {
     }
 };
 
+// Some Artemis localizations store an external EVB under an XP3 name.
+// A real or unreadable XP3 must retain the existing engine precedence.
+bool HasOnlyVirtualXp3Files(const Files &files, const std::string &root) {
+    bool found = false;
+    for (const auto &entry : files.List(root, false)) {
+        if (entry.directory || files.Lower(Extension(entry.name)) != "xp3") continue;
+        auto file = files.Open(Join(root, entry.name));
+        if (!file || file->Read(0, 4) != "EVB\0"sv) return false;
+        found = true;
+    }
+    return found;
+}
+
 bool IsTyranoArchive(const Files &files, const std::string &path) {
     auto file = files.Open(path);
     if (!file || file->Size() < 16 || UnsignedLE(*file, 0, 4) != 4) {
@@ -597,9 +610,10 @@ Result Inspect(const Files &files, const std::string &path) {
         if (artemis_boot) {
             result.signals.emplace_back("artemis-pfs-boot");
         }
-    } else if (pfs && !HasExtension(names, "xp3")) {
+    } else if (pfs && (!HasExtension(names, "xp3") || HasOnlyVirtualXp3Files(files, root))) {
         Match(result, "artemis", "artemis-pfs-archive");
-    } else if (Has(names, "gameexe.ini") || Has(names, "gameexe.dat") || Has(names, "scene.pck")) {
+    } else if (Has(names, "gameexe.ini") || Has(names, "gameexe.dat") || Has(names, "scene.pck") ||
+               Has(names, "gameexezh.dat") || Has(names, "scenezh.pck")) {
         Match(result, "siglus", "siglus-marker");
     } else if (Has(names, "script.mpk") && Has(names, "system.mpk") &&
                (Has(names, "bg1.mpk") || Has(names, "chara.mpk") || Has(names, "model.mpk"))) {
@@ -630,6 +644,28 @@ Result InspectFlash(const Files &files, const std::string &path) {
 }
 
 void ApplyProviderProbes(Result &result, const std::string &root, const ProviderProbe &probe) {
+    const auto qlie_score = probe("qlie", root.c_str());
+    if (qlie_score >= 950) {
+        result.engine = "qlie";
+        result.provider_score = qlie_score;
+        return;
+    }
+    // Gameexe.ini is shared with Siglus, so allow the legacy providers to
+    // identify the scenario format before accepting that fallback.
+    if (result.engine == "siglus" || result.engine == "kirikiri") {
+        for (const char *engine : {"avg32", "reallive", "uk2"}) {
+            const auto score = probe(engine, root.c_str());
+            if (score > 0) {
+                const auto old_signal = result.engine == "siglus" ? "siglus-marker" : "kirikiri-xp3-or-default";
+                result.signals.erase(std::remove(result.signals.begin(), result.signals.end(), old_signal),
+                                     result.signals.end());
+                Match(result, engine, "visualarts-scenario");
+                result.launch_file.clear();
+                result.provider_score = score;
+                return;
+            }
+        }
+    }
     if (result.engine != "kirikiri") {
         return;
     }
@@ -638,7 +674,7 @@ void ApplyProviderProbes(Result &result, const std::string &root, const Provider
     constexpr std::pair<const char *, int32_t> order[] = {
         {"exhibit", 1}, {"systemc", 1}, {"kaguya", 90}, {"majiro", 90}, {"escude", 90}, {"entisgls", 90},
         {"advhd", 90}, {"bgi", 90}, {"yuris", 1}, {"catsystem2", 1},
-        {"softpal", 1}, {"minori", 1}, {"wa2", 1}, {"mages", 1}, {"n2system", 1},
+        {"nexas", 100}, {"softpal", 1}, {"minori", 1}, {"wa2", 1}, {"mages", 1}, {"n2system", 1},
     };
     for (const auto &[engine, minimum] : order) {
         const auto score = probe(engine, root.c_str());
@@ -647,6 +683,10 @@ void ApplyProviderProbes(Result &result, const std::string &root, const Provider
             result.provider_score = score;
             return;
         }
+    }
+    if (qlie_score >= 700) {
+        result.engine = "qlie";
+        result.provider_score = qlie_score;
     }
 }
 

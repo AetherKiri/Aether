@@ -83,6 +83,7 @@ func _initialize() -> void:
         ["siglus-ini", "siglus", {"GameExe.INI": ""}],
         ["siglus-data", "siglus", {"GameExe.DAT": ""}],
         ["siglus-scene", "siglus", {"Scene.pck": ""}],
+        ["siglus-zh-steam", "siglus", {"GameexeZH.dat": "", "SceneZH.pck": ""}],
         ["mages", "mages", {"Script.MPK": "", "SYSTEM.MPK": "", "chara.mpk": ""}],
         ["mages-incomplete", "kirikiri", {"script.mpk": "", "system.mpk": ""}],
         ["n2-explicit", "n2system", {"AETHER-N2SYSTEM.JSON": "", "0.txt": ""}],
@@ -137,6 +138,24 @@ func _initialize() -> void:
         _expect(dedicated.player == "renpy" and dedicated.entry == "game", mode + " resolves the Ren'Py player entry")
     _compare(app, _make_case("invalid-hcb", {"script.hcb": "not bytecode"}), "kirikiri", "RFVP invalid header")
 
+    var avg32 := _make_case("avg32", {"GAMEEXE.INI": "", "DaT/Seen002.TXT": "TPC32", "game.exe": ""})
+    if int(player.probe_runtime("avg32", avg32)) >= 0:
+        var reallive := _make_case("real-live", {"Gameexe.ini": '#FOLDNAME.TXT = "scenes" : "Story.TXT"'})
+        var archive := PackedByteArray()
+        archive.resize(80004)
+        archive.encode_u32(0, 80000)
+        archive.encode_u32(4, 4)
+        archive.encode_u32(80000, 0x1d0)
+        _write(reallive.path_join("Scenes/Story.txt"), archive)
+        var uk2 := _make_case("uk2", {"Uk2.Cfg": "", "UK2.EXE": ""})
+        _compare(app, avg32.path_join("game.exe"), "avg32", "AVG32 loose scenarios", true)
+        _compare(app, reallive, "reallive", "RealLive FOLDNAME archive", true)
+        _compare(app, uk2, "uk2", "UK2 configuration", true)
+        for mode in ["legacy", "native"]:
+            app.game_detection_override = mode
+            var route: Dictionary = app._resolve_launch({"path": avg32, "launchFile": "game.exe"})
+            _expect(route.entry == avg32 and route.engine_option == "avg32", mode + " opens AVG32 by directory")
+
     var asar := _make_case("tyrano-asar", {"game/script.rpy": ""})
     _write(asar.path_join("resources/app.asar"), _asar(false))
     _compare(app, asar, "tyranoscript", "ASAR beats Ren'Py")
@@ -173,8 +192,8 @@ func _initialize() -> void:
         var direct := String(test.get("direct", "kirikiri"))
         var result: String = app._probe_game_runtime_kind(fixture.get_current_dir(), direct)
         _expect(result == test.engine, "%s legacy probe expected=%s actual=%s" % [test.name, test.engine, result])
-        if direct != "kirikiri":
-            _expect(mock.calls == 0, "legacy does not probe a recognized runtime")
+        if direct not in ["kirikiri", "siglus"]:
+            _expect(mock.calls == 1, "legacy checks verified QLIE before a recognized runtime")
     app.player = null
     _check_detection_settings(app)
     app.ui_motion.free()
@@ -239,16 +258,17 @@ func _save_detection_override(app, choice: String) -> void:
     app._save_settings_draft()
 
 
-func _compare(app, path: String, expected: String, label: String) -> void:
+func _compare(app, path: String, expected: String, label: String, use_providers: bool = false) -> void:
     checked += 1
     app.game_detection_override = "legacy"
-    var legacy: Dictionary = app._inspect_game_metadata(path)
     var root_path: String = app._game_runtime_root(path)
+    var probe_root := root_path if use_providers else ""
+    var legacy: Dictionary = app._inspect_game_metadata(path, probe_root)
     var legacy_kind: String = app._game_runtime_kind(path)
     var legacy_tyrano = app._tyrano_entry_file(root_path)
     var legacy_renpy = app._renpy_game_directory(root_path)
     app.game_detection_override = "native"
-    var native: Dictionary = app._inspect_game_metadata(path)
+    var native: Dictionary = app._inspect_game_metadata(path, probe_root)
     if expected != "same":
         _expect(legacy.engine == expected, "%s legacy expected=%s actual=%s" % [label, expected, legacy.engine])
     for field: String in ["engine", "signals", "launchFile", "titleCandidates", "title"]:

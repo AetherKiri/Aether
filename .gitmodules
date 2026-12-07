@@ -3,6 +3,10 @@
 	url = git@github.com:AetherKiri/AetherInternal.git
 	branch = main
 	ignore = dirty
+[submodule "packages/AetherELIQ"]
+	path = packages/AetherELIQ
+	url = git@github.com:AetherKiri/AetherELIQ.git
+	branch = main
 [submodule "packages/OnscripterYuri"]
 	path = packages/AetherONScripterYuri
 	url = https://github.com/AetherKiri/AetherONScripterYuri.git
@@ -86,3 +90,8 @@
 	path = packages/AetherSystemNNN
 	url = https://github.com/AetherKiri/AetherSystemNNN.git
 	branch = aether
+[submodule "packages/AetherNeXAS"]
+	path = packages/AetherNeXAS
+	url = git@github.com:AetherKiri/AetherNeXAS.git
+	branch = main
+	ignore = dirty

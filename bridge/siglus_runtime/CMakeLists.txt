@@ -6,7 +6,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(BuildSiglusRs)
 
 set(SIGLUS_RS_ROOT "${AETHERKIRI_SIGLUS_DIR}")
-if(NOT EXISTS "${SIGLUS_RS_ROOT}/crates/siglus_scene_vm/Cargo.toml")
+if(NOT EXISTS "${SIGLUS_RS_ROOT}/crates/game_launcher/Cargo.toml")
     message(FATAL_ERROR
         "siglus_rs submodule is unavailable. Run "
         "`git submodule update --init packages/AetherSiglus`.")
@@ -41,7 +41,9 @@ endif()
 add_library(aether_siglus_runtime STATIC
     src/siglus_runtime_provider.cpp
     src/siglus_audio_output.cpp
+    src/siglus_media.cpp
     src/siglus_jpeg_decoder.cpp
+    src/visualarts_runtime_provider.cpp
 )
 if(APPLE)
     enable_language(OBJCXX)
@@ -60,10 +62,6 @@ target_include_directories(aether_siglus_runtime PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
 
-# Note: the stub provider intentionally holds no Rust symbols yet, so the
-# archive is produced but nothing pulls it into the final shared object until
-# Phase 3 wires real call sites. The cargo build still runs on every build,
-# which keeps cross-compilation breakage visible early.
 target_link_libraries(aether_siglus_runtime PUBLIC
     engine_api
     siglus_scene_vm_rs
@@ -89,4 +87,10 @@ target_link_libraries(aether_siglus_runtime PRIVATE
 
 if(AETHERKIRI_INTERNAL_ENABLED AND COMMAND aetherinternal_extend_siglus)
     aetherinternal_extend_siglus(aether_siglus_runtime)
+endif()
+
+if(AETHERKIRI_INTERNAL_ENABLED AND TARGET aetherinternal_virtual_box)
+    target_sources(aether_siglus_runtime PRIVATE src/siglus_localized_images.cpp)
+    target_link_libraries(aether_siglus_runtime PRIVATE aetherinternal_virtual_box)
+    target_compile_definitions(aether_siglus_runtime PRIVATE AETHERKIRI_SIGLUS_PACKED_IMAGES=1)
 endif()

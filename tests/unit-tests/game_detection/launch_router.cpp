@@ -51,7 +51,7 @@ TEST_CASE("Shared launch routing preserves all runtime families and engine auto 
     for (const std::string id : {
         "kirikiri", "artemis", "onscripter", "renpy", "tyranoscript", "flash",
         "advhd", "exhibit", "bgi", "escude", "entisgls", "catsystem2", "mages", "n2system",
-        "minori", "cmvs", "yuris", "siglus", "softpal", "wa2", "xsystem4", "xsystem35",
+        "minori", "cmvs", "yuris", "siglus", "avg32", "reallive", "uk2", "nexas", "softpal", "wa2", "xsystem4", "xsystem35",
         "system3", "systemc", "rfvp", "systemnnn", "kaguya", "majiro",
     }) {
         CAPTURE(id);
@@ -164,6 +164,19 @@ TEST_CASE("Shared launch routing preserves provider startup script rules") {
     CHECK(fixture.Resolve().startup_script.empty());
 }
 
+TEST_CASE("QLIE uses its game directory and an archive-relative startup") {
+    RouteFixture fixture;
+    fixture.detected = "qlie";
+    fixture.capabilities.providers = {"qlie"};
+    fixture.request.selected_file = "unused/missing.xp3";
+    fixture.request.startup_script = "Script\\intro.s";
+    const auto route = fixture.Resolve();
+    CHECK(route.host == LaunchHost::Legacy);
+    CHECK(route.entry == fixture.request.path);
+    CHECK(route.engine_option == "qlie");
+    CHECK(route.startup_script == "Script/intro.s");
+}
+
 TEST_CASE("Direct and probe routing preserve virtual and Windows paths") {
     RouteFixture fixture;
     fixture.detected = "onscripter";
@@ -193,7 +206,9 @@ TEST_CASE("Direct and probe routing preserve virtual and Windows paths") {
 
     fixture.detected = "kirikiri";
     fixture.capabilities.providers.clear();
-    CHECK(fixture.Resolve().entry == "C:/games/Example/Game.EXE");
+    fixture.files.files = {"C:/games/Example/Game.XP3"};
+    fixture.request.path = "C:\\games\\Example\\Game.XP3";
+    CHECK(fixture.Resolve().entry == "C:/games/Example/Game.XP3");
     CHECK(fixture.Resolve().provider == ProviderStatus::Deferred);
     CHECK(fixture.Resolve().reason == LaunchReason::NativeUnavailable);
 }

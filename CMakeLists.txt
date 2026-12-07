@@ -64,8 +64,12 @@ if(VCPKG_TARGET_ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Android")
     else()
         include(cmake/vcpkg_android.cmake)
     endif()
-else()
-    set(CMAKE_TOOLCHAIN_FILE $ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake)
+elseif(NOT DEFINED CMAKE_TOOLCHAIN_FILE AND "$ENV{CMAKE_TOOLCHAIN_FILE}" STREQUAL "")
+    if(NOT "$ENV{VCPKG_ROOT}" STREQUAL "")
+        set(CMAKE_TOOLCHAIN_FILE "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake")
+    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.devtools/vcpkg/scripts/buildsystems/vcpkg.cmake")
+        set(CMAKE_TOOLCHAIN_FILE "${CMAKE_CURRENT_SOURCE_DIR}/.devtools/vcpkg/scripts/buildsystems/vcpkg.cmake")
+    endif()
 endif()
 
 if(LINUX)
@@ -106,13 +110,19 @@ function(aetherkiri_sanitize_openal_link)
     if(_aetherkiri_openal_raw_index EQUAL -1)
         return()
     endif()
-    list(TRANSFORM _aetherkiri_openal_interface REPLACE
-        "^-Wl,-framework,(.+)$" "LINKER:-framework,\\1")
-    # macOS pthreads live in libSystem; the bare -pthread driver flag would
-    # reach swiftc-driven links (which reject it) through this interface.
-    list(REMOVE_ITEM _aetherkiri_openal_interface "$<LINK_ONLY:-pthread>")
+    set(_aetherkiri_openal_libraries)
+    foreach(_item IN LISTS _aetherkiri_openal_interface)
+        if(_item MATCHES "^-Wl,-framework,(.+)$")
+            # CMake 3.28 parses LINKER: only in link options. Keep each
+            # framework paired with its flag for both C++ and Swift drivers.
+            target_link_options(OpenAL::OpenAL INTERFACE
+                "LINKER:SHELL:-framework ${CMAKE_MATCH_1}")
+        elseif(NOT _item STREQUAL "$<LINK_ONLY:-pthread>")
+            list(APPEND _aetherkiri_openal_libraries "${_item}")
+        endif()
+    endforeach()
     set_target_properties(OpenAL::OpenAL PROPERTIES
-        INTERFACE_LINK_LIBRARIES "${_aetherkiri_openal_interface}")
+        INTERFACE_LINK_LIBRARIES "${_aetherkiri_openal_libraries}")
 endfunction()
 
 if(ANDROID)
@@ -140,6 +150,15 @@ if(WEB OR EMSCRIPTEN)
     )
 endif()
 
+option(BUILD_ENGINE_API "build engine_api bridge shared library" ON)
+option(BUILD_GODOT_EXTENSION "build Godot GDExtension host library" ON)
+set(_aetherkiri_eliq_default_dir "${CMAKE_CURRENT_SOURCE_DIR}/packages/AetherELIQ")
+if(NOT "$ENV{AETHERKIRI_ELIQ_DIR}" STREQUAL "")
+    set(_aetherkiri_eliq_default_dir "$ENV{AETHERKIRI_ELIQ_DIR}")
+endif()
+set(AETHERKIRI_ELIQ_DIR "${_aetherkiri_eliq_default_dir}"
+    CACHE PATH "path to an AetherELIQ runtime checkout")
+unset(_aetherkiri_eliq_default_dir)
 include(cmake/AetherKiriRuntimes.cmake)
 if(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
     add_compile_definitions(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
@@ -151,9 +170,33 @@ if(ENABLE_TESTS AND NOT (IOS OR ANDROID OR WEB OR EMSCRIPTEN))
     enable_testing()
 endif()
 option(BUILD_TOOLS "build tools execute build(exclude android ios)" ON)
-option(BUILD_ENGINE_API "build engine_api bridge shared library" ON)
-option(BUILD_GODOT_EXTENSION "build Godot GDExtension host library" ON)
 option(BUILD_NATIVE_HOST "build the standalone native runtime host library" OFF)
+option(AETHERKIRI_BUILD_QLIE_TESTS "Build the extracted QLIE test suites" OFF)
+if(AETHERKIRI_ENABLE_QLIE AND (NOT BUILD_GODOT_EXTENSION OR NOT BUILD_ENGINE_API))
+    message(FATAL_ERROR "QLIE requires BUILD_GODOT_EXTENSION and BUILD_ENGINE_API")
+endif()
+if(AETHERKIRI_BUILD_QLIE_TESTS AND (NOT ENABLE_TESTS OR IOS OR ANDROID OR WEB OR EMSCRIPTEN))
+    message(FATAL_ERROR "QLIE test suites require ENABLE_TESTS and a desktop build")
+endif()
+if(AETHERKIRI_ENABLE_QLIE OR AETHERKIRI_BUILD_QLIE_TESTS)
+    set(_aetherkiri_eliq_config "${AETHERKIRI_ELIQ_DIR}/cmake/AetherELIQConfig.cmake")
+    if(NOT EXISTS "${_aetherkiri_eliq_config}")
+        message(FATAL_ERROR "QLIE is enabled but the AetherELIQ provider is unavailable. Initialize packages/AetherELIQ or set AETHERKIRI_ELIQ_DIR.")
+    endif()
+    unset(AETHERELIQ_QLIE_HOST_API_VERSION)
+    include("${_aetherkiri_eliq_config}")
+    unset(_aetherkiri_eliq_config)
+    if(NOT "${AETHERELIQ_QLIE_HOST_API_VERSION}" STREQUAL "1" OR
+       NOT COMMAND aethereliq_extend_qlie)
+        message(FATAL_ERROR "AetherELIQ QLIE host API is incompatible; this checkout requires version 1")
+    endif()
+endif()
+if(AETHERKIRI_ENABLE_QLIE)
+    message(STATUS "AetherELIQ runtime provider: enabled")
+endif()
+if(AETHERKIRI_BUILD_QLIE_TESTS AND NOT COMMAND aethereliq_add_tests)
+    message(FATAL_ERROR "The AetherELIQ package does not provide aethereliq_add_tests")
+endif()
 option(BUILD_GPU_BRIDGE "build legacy external GPU bridge renderer" OFF)
 option(AETHERKIRI_ENABLE_CODE_OBFUSCATION
        "obfuscate private Internal translation units in release builds" OFF)
@@ -271,6 +314,24 @@ if(AETHERKIRI_ENABLE_WA2)
     endif()
 endif()
 
+if(AETHERKIRI_ENABLE_NEXAS)
+    if(NOT BUILD_ENGINE_API OR NOT BUILD_GODOT_EXTENSION)
+        message(FATAL_ERROR "NeXAS requires BUILD_ENGINE_API and BUILD_GODOT_EXTENSION")
+    endif()
+    if(NOT AETHERKIRI_ENABLE_KRKR2)
+        message(FATAL_ERROR "NeXAS movie playback requires AETHERKIRI_ENABLE_KRKR2")
+    endif()
+    set(AetherNeXAS_DIR "${AETHERKIRI_NEXAS_DIR}/cmake")
+    if(NOT EXISTS "${AetherNeXAS_DIR}/AetherNeXASConfig.cmake")
+        message(FATAL_ERROR "Initialize packages/AetherNeXAS or set AETHERKIRI_NEXAS_DIR")
+    endif()
+    find_package(AetherNeXAS CONFIG REQUIRED NO_DEFAULT_PATH)
+    if(NOT AETHERNEXAS_PACKAGE_API_VERSION EQUAL 2 OR
+       NOT COMMAND aethernexas_extend_godot_extension)
+        message(FATAL_ERROR "AetherNeXAS package API is incompatible")
+    endif()
+endif()
+
 if(AETHERKIRI_ENABLE_SOFTPAL_RUNTIME)
     set(AetherSoftPal_DIR "${AETHERKIRI_SOFTPAL_DIR}/cmake")
     find_package(AetherSoftPal CONFIG REQUIRED NO_DEFAULT_PATH)
@@ -310,7 +371,12 @@ if(MSVC)
         "$<$<CONFIG:Release>:/OPT:REF>"
         "$<$<CONFIG:Release>:/OPT:ICF>"
     )
-    # set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    if(CMAKE_MSVC_RUNTIME_LIBRARY STREQUAL "MultiThreadedDLL")
+        # Windows Debug keeps Godot diagnostics but uses the release STL ABI
+        # shared by the extension, provider archives and vcpkg dependencies.
+        add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/U_DEBUG>")
+        add_compile_definitions(_ITERATOR_DEBUG_LEVEL=0)
+    endif()
     # windows.h (pulled in transitively by the KiriKiri engine, the psdfile
     # adapter, and the impacto host) exports min/max macros that mangle
     # std::min and std::numeric_limits<...>::max(). Define NOMINMAX globally
@@ -331,7 +397,7 @@ add_subdirectory(bridge/game_hooks)
 # The krkr2 engine repository defines the engine targets (external/, core/,
 # plugins/); its integration glue stays in bridge/krkr2_runtime.
 if(AETHERKIRI_ENABLE_KRKR2)
-    add_subdirectory(${AETHERKIRI_KRKR_DIR})
+    add_subdirectory("${AETHERKIRI_KRKR_DIR}" "${CMAKE_BINARY_DIR}/packages/AetherKrkr")
     # PSD's vendored parser uses multicharacter literals for its FourCC tags.
     foreach(psd_target psdparse psdfile)
         if(TARGET ${psd_target})
@@ -400,22 +466,14 @@ if(AETHERKIRI_ENABLE_SYSTEMNNN AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST O
    AND (APPLE OR ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND NOT (WEB OR EMSCRIPTEN))
     add_subdirectory(bridge/systemnnn_runtime)
 endif()
-set(AETHERKIRI_ONS_NATIVE_HOST_FOR_GODOT OFF)
-if(BUILD_GODOT_EXTENSION AND TARGET aether_onscripter_runtime AND
-   CMAKE_SYSTEM_NAME MATCHES "^(Darwin|iOS|Android|Linux)$")
-    set(AETHERKIRI_ONS_NATIVE_HOST_FOR_GODOT ON)
-endif()
 if(BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST OR AETHERKIRI_BUILD_NATIVE_RUNTIME_TESTS)
     add_subdirectory(bridge/game_detection)
 endif()
-if(TARGET aether_game_detection)
-    add_subdirectory(bridge/native_host)
-endif()
-if(AETHERKIRI_ENABLE_SYSTEM3 AND (BUILD_GODOT_EXTENSION OR ENABLE_TESTS) AND
+if(AETHERKIRI_ENABLE_SYSTEM3 AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST OR ENABLE_TESTS) AND
    (APPLE OR ANDROID OR UNIX) AND NOT (WEB OR EMSCRIPTEN))
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/system3_runtime)
 endif()
-if(AETHERKIRI_ENABLE_XSYSTEM35 AND (BUILD_GODOT_EXTENSION OR ENABLE_TESTS) AND
+if(AETHERKIRI_ENABLE_XSYSTEM35 AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST OR ENABLE_TESTS) AND
    (APPLE OR ANDROID OR UNIX) AND NOT (WEB OR EMSCRIPTEN))
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/xsystem35_runtime)
 endif()
@@ -444,7 +502,7 @@ endif()
 # The Rust provider has targets for Linux, Apple, Android, and Emscripten.
 # Keep it out of unsupported native targets, but do not make Linux the only
 # product platform that can register Minori.
-if(AETHERKIRI_ENABLE_MINORI AND BUILD_GODOT_EXTENSION AND
+if(AETHERKIRI_ENABLE_MINORI AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST) AND
     (LINUX OR APPLE OR ANDROID OR EMSCRIPTEN))
     add_subdirectory(${AETHERKIRI_MINORI_DIR})
 endif()
@@ -461,7 +519,7 @@ if(AETHERKIRI_ENABLE_ENTISGLS AND (BUILD_GODOT_EXTENSION OR ENABLE_TESTS) AND
     option(AETHERKIRI_BUILD_ENTISGLS_TESTS "Build asset-free EntisGLS regression tests" ${ENABLE_TESTS})
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/entisgls_runtime)
 endif()
-if(AETHERKIRI_ENABLE_N2SYSTEM AND (BUILD_GODOT_EXTENSION OR ENABLE_TESTS))
+if(AETHERKIRI_ENABLE_N2SYSTEM AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST OR ENABLE_TESTS))
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/n2system_runtime)
 endif()
 if(AETHERKIRI_INTERNAL_ENABLED)
@@ -481,6 +539,33 @@ endif()
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/n2system-runtime-publish.txt"
     CONTENT "${_n2_publish}\n")
 unset(_n2_publish)
+if(AETHERKIRI_ENABLE_WA2 AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST))
+    if(NOT TARGET engine_api)
+        message(FATAL_ERROR "The WA2 runtime requires the engine_api target")
+    endif()
+    add_library(aetherkiri_wa2_runtime STATIC)
+    target_compile_features(aetherkiri_wa2_runtime PRIVATE cxx_std_17)
+    target_include_directories(aetherkiri_wa2_runtime PRIVATE "${CMAKE_SOURCE_DIR}/abi/include")
+    target_link_libraries(aetherkiri_wa2_runtime PRIVATE engine_api)
+    aether_leafttt_add_wa2_sources(aetherkiri_wa2_runtime)
+    if(MSVC)
+        set_property(TARGET aetherkiri_wa2_runtime PROPERTY
+            MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+        target_compile_options(aetherkiri_wa2_runtime PRIVATE /U_DEBUG)
+    endif()
+endif()
+
+set(AETHERKIRI_NATIVE_HOST_FOR_GODOT OFF)
+if(BUILD_GODOT_EXTENSION AND
+   (TARGET aether_onscripter_runtime OR TARGET aether_system3_runtime OR TARGET aether_xsystem35_runtime OR
+    TARGET aetherkiri_wa2_runtime OR TARGET aether_minori_runtime OR TARGET aether_n2system_runtime OR
+    TARGET aether_systemnnn_runtime) AND
+   CMAKE_SYSTEM_NAME MATCHES "^(Darwin|iOS|Android|Linux)$")
+    set(AETHERKIRI_NATIVE_HOST_FOR_GODOT ON)
+endif()
+if(TARGET aether_game_detection)
+    add_subdirectory(bridge/native_host)
+endif()
 if(BUILD_GODOT_EXTENSION)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/godot_extension)
 endif()
@@ -489,6 +574,11 @@ if(ENABLE_TESTS AND NOT (IOS OR ANDROID OR WEB OR EMSCRIPTEN))
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt")
         add_subdirectory(tests)
     endif()
+endif()
+
+if(AETHERKIRI_BUILD_QLIE_TESTS)
+    set(AETHERELIQ_TEST_AETHER_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
+    aethereliq_add_tests()
 endif()
 
 if(BUILD_TOOLS AND NOT (IOS OR ANDROID OR WEB OR EMSCRIPTEN))

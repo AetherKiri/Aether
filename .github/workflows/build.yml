@@ -23,9 +23,13 @@ on:
     secrets:
       AETHERSECRET:
         required: false
+      AETHER_NEXAS_DEPLOY_KEY:
+        required: false
       AETHER_SOFTPAL_DEPLOY_KEY:
         required: false
       AETHER_LEAFTTT_DEPLOY_KEY:
+        required: false
+      AETHER_ELIQ_DEPLOY_KEY:
         required: false
       AETHER_EXHIBIT_DEPLOY_KEY:
         required: false
@@ -111,8 +115,10 @@ jobs:
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'
         env:
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
+          AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
+          AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
           AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
         run: .github/scripts/initialize-private-runtime-submodules.sh
 
@@ -184,6 +190,9 @@ jobs:
         run: |
           set -euo pipefail
           test -f packages/AetherInternal/cmake/AetherInternalConfig.cmake
+          test -f packages/AetherELIQ/cmake/AetherELIQConfig.cmake
+          test "$(git -C packages/AetherELIQ rev-parse HEAD)" = \
+            "$(git rev-parse HEAD:packages/AetherELIQ)"
           test -f packages/AetherSoftPal/cmake/AetherSoftPalConfig.cmake
           test "$(git -C packages/AetherSoftPal rev-parse HEAD)" = \
             "$(git rev-parse HEAD:packages/AetherSoftPal)"
@@ -433,6 +442,8 @@ jobs:
           export NDK_CCACHE=ccache
           ./build.sh android release --jobs=4
           if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
+              out/android/arm64-v8a/release/CMakeCache.txt
             grep -Fx 'AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:BOOL=ON' \
               out/android/arm64-v8a/release/CMakeCache.txt
             grep -Fq 'packages/AetherSoftPal/aether_runtime/provider/SoftPalRuntimeProvider.cpp' \
@@ -459,6 +470,10 @@ jobs:
           grep -Fq -- '-DAETHER_NATIVE_HOST_WITH_ONSCRIPTER' "$compile_commands"
           unzip -p "$release_apk" lib/arm64-v8a/libaether_kiri_godot.so > /dev/null
           unzip -p "$release_apk" lib/arm64-v8a/libsystemnnn.so > /dev/null
+
+      - name: Verify NeXAS in Aether-release.apk
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/android/release/Aether-release.apk
 
       - name: Upload Release APK
         if: success()
@@ -542,8 +557,10 @@ jobs:
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'
         env:
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
+          AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
+          AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
           AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
         run: .github/scripts/initialize-private-runtime-submodules.sh
 
@@ -644,6 +661,9 @@ jobs:
         run: |
           set -euo pipefail
           test -f packages/AetherInternal/cmake/AetherInternalConfig.cmake
+          test -f packages/AetherELIQ/cmake/AetherELIQConfig.cmake
+          test "$(git -C packages/AetherELIQ rev-parse HEAD)" = \
+            "$(git rev-parse HEAD:packages/AetherELIQ)"
           test -f packages/AetherSoftPal/cmake/AetherSoftPalConfig.cmake
           test "$(git -C packages/AetherSoftPal rev-parse HEAD)" = \
             "$(git rev-parse HEAD:packages/AetherSoftPal)"
@@ -747,7 +767,11 @@ jobs:
           ./build.sh ios release --jobs=4 --package-ipa 2>&1 | tee "${RUNNER_TEMP}/ios-release-build.log"
           grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/ios/release/CMakeCache.txt
           test -s out/ios/release/bridge/rfvp_runtime/libaether_rfvp_runtime.a
+          grep -Fq -- '-DAETHERKIRI_WITH_NATIVE_HOST=1' \
+            out/ios/release/compile_commands.json
           if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
+              out/ios/release/CMakeCache.txt
             grep -Fx 'AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:BOOL=ON' \
               out/ios/release/CMakeCache.txt
             grep -Fq 'packages/AetherSoftPal/aether_runtime/provider/SoftPalRuntimeProvider.cpp' \
@@ -837,6 +861,8 @@ jobs:
           ./build.sh ios debug --jobs=4 --package-ipa 2>&1 | tee "${RUNNER_TEMP}/ios-debug-build.log"
           grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/ios/debug/CMakeCache.txt
           test -s out/ios/debug/bridge/rfvp_runtime/libaether_rfvp_runtime.a
+          grep -Fq -- '-DAETHERKIRI_WITH_NATIVE_HOST=1' \
+            out/ios/debug/compile_commands.json
           if grep -E "SCRIPT ERROR|Failed to load script|Can't open GDExtension|Can't open dynamic library" "${RUNNER_TEMP}/ios-debug-build.log"; then
             echo "Godot iOS debug export logged script or GDExtension load errors." >&2
             exit 1
@@ -861,6 +887,10 @@ jobs:
             fi
           done
 
+      - name: Verify NeXAS in Aether-Release-Unsigned.ipa
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/ios/release/Aether-Release-Unsigned.ipa
+
       - name: Upload Release Unsigned IPA
         if: success()
         uses: actions/upload-artifact@v7
@@ -868,6 +898,10 @@ jobs:
           name: ios-release-unsigned-ipa
           path: out/godot/ios/release/Aether-Release-Unsigned.ipa
           retention-days: 7
+
+      - name: Verify NeXAS in Aether-App-Store.ipa
+        if: (env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != '') && env.IOS_APP_STORE_SIGNING == '1'
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/ios/release/Aether-App-Store.ipa
 
       - name: Upload App Store IPA
         if: success() && env.IOS_APP_STORE_SIGNING == '1'
@@ -950,8 +984,10 @@ jobs:
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'
         env:
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
+          AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
+          AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
           AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
         run: .github/scripts/initialize-private-runtime-submodules.sh
 
@@ -1047,6 +1083,9 @@ jobs:
         run: |
           set -euo pipefail
           test -f packages/AetherInternal/cmake/AetherInternalConfig.cmake
+          test -f packages/AetherELIQ/cmake/AetherELIQConfig.cmake
+          test "$(git -C packages/AetherELIQ rev-parse HEAD)" = \
+            "$(git rev-parse HEAD:packages/AetherELIQ)"
           test -f packages/AetherSoftPal/cmake/AetherSoftPalConfig.cmake
           test "$(git -C packages/AetherSoftPal rev-parse HEAD)" = \
             "$(git rev-parse HEAD:packages/AetherSoftPal)"
@@ -1159,6 +1198,8 @@ jobs:
           grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/macos/release/CMakeCache.txt
           test -s out/macos/release/bridge/rfvp_runtime/libaether_rfvp_runtime.a
           if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
+              out/macos/release/CMakeCache.txt
             grep -Fx 'AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:BOOL=ON' \
               out/macos/release/CMakeCache.txt
             grep -Fq 'packages/AetherSoftPal/aether_runtime/provider/SoftPalRuntimeProvider.cpp' \
@@ -1218,7 +1259,7 @@ jobs:
           cp -R tests/fixtures/onscripter_smoke "$fixture/native"
           cp -R tests/fixtures/onscripter_smoke "$fixture/legacy"
           export AETHERKIRI_SIMULATE_VERSION=1.2.2-alpha.1
-          export AETHERKIRI_EXPECT_SYSTEM3=1
+          export AETHERKIRI_EXPECT_SYSTEM3=1 AETHERKIRI_EXPECT_XSYSTEM35=1
           export SDL_AUDIODRIVER=dummy
           AETHERKIRI_BACKEND="Native Session" AETHERKIRI_EXPECT_ONS_HOST=native \
             "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/game_detection_launch_test.gd \
@@ -1226,6 +1267,16 @@ jobs:
           AETHERKIRI_BACKEND=Godot AETHERKIRI_EXPECT_ONS_HOST=legacy \
             "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/game_detection_launch_test.gd \
               -- "${fixture##*/}" legacy native "$fixture/legacy"
+
+      - name: Test N2System session hosts and WA2 audio
+        env:
+          ALSOFT_DRIVERS: 'null'
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/n2system_runtime_smoke.gd
+          "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/wa2_audio_host_test.gd
 
       - name: Test Astryx UI and session statistics
         run: |
@@ -1260,6 +1311,7 @@ jobs:
           python3 -m unittest discover -s tests/python -p 'test_runtime_selection.py' -v
           # Reuse Debug objects with the existing standalone-test link configuration.
           # Explicitly enable suites whose cached defaults were OFF for the app.
+          # Recompute NeXAS selection without the app's Godot host.
           test_build_dir="${GITHUB_WORKSPACE}/out/macos/debug"
           configure_log="${RUNNER_TEMP}/aetherkiri-test-configure.log"
 
@@ -1268,8 +1320,13 @@ jobs:
             -D BUILD_TOOLS=ON \
             -D BUILD_ENGINE_API=OFF \
             -D BUILD_GODOT_EXTENSION=OFF \
+            -D AETHERKIRI_ENABLE_QLIE=OFF \
+            -D AETHERKIRI_BUILD_QLIE_TESTS="$AETHERKIRI_WITH_INTERNAL" \
+            -U AETHERKIRI_ENABLE_NEXAS \
             -D BUILD_NATIVE_HOST=ON \
             -D AETHERKIRI_ENABLE_ONSCRIPTER=ON \
+            -D AETHERKIRI_ENABLE_SYSTEM3=ON \
+            -D AETHERKIRI_ENABLE_XSYSTEM35=ON \
             -D AETHERKIRI_BUILD_ENTISGLS_TESTS=ON \
             -D AETHERKIRI_BUILD_SYSTEMC_TESTS=ON \
             -D AETHERKIRI_BUILD_ESCUDE_TESTS=ON \
@@ -1321,6 +1378,10 @@ jobs:
               --require-executable aether_yuris_provider_tests
               --require-executable bgi-runtime-vm
               --require-executable bgi-runtime-provider
+              --require-executable aethereliq-runtime-tests
+              --require-executable aethereliq-audio-tests
+              --require-executable aethereliq-render-tests
+              --require-executable aethereliq-provider-tests
             )
           fi
           python3 tools/check_ctest_inventory.py "$inventory_file" "${required_suites[@]}"
@@ -1398,13 +1459,35 @@ jobs:
             out/godot/macos/release/Aether.app \
             out/godot/macos/app-store
 
+      # upload-artifact drops permissions, hidden files and symlinks, which
+      # breaks the signature of a bare .app. Upload a ditto archive instead.
+      - name: Archive Release App
+        run: |
+          set -euo pipefail
+          mkdir -p out/godot/macos/release-archive
+          ditto -c -k --keepParent out/godot/macos/release/Aether.app \
+            out/godot/macos/release-archive/Aether-macos.zip
+          check_dir="$(mktemp -d)"
+          ditto -x -k out/godot/macos/release-archive/Aether-macos.zip "$check_dir"
+          codesign --verify --deep --strict "$check_dir/Aether.app"
+
+      - name: Verify NeXAS in the signed macOS archive
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/macos/release-archive/Aether-macos.zip
+
       - name: Upload Release App
         if: success()
         uses: actions/upload-artifact@v7
         with:
           name: macos-release-app
-          path: out/godot/macos/release/
+          path: out/godot/macos/release-archive/Aether-macos.zip
+          # The archive is already compressed by ditto.
+          compression-level: 0
           retention-days: 7
+
+      - name: Verify NeXAS in Aether-Mac-App-Store.pkg
+        if: (env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != '') && env.MACOS_APP_STORE_SIGNING == '1'
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/macos/app-store/Aether-Mac-App-Store.pkg
 
       - name: Upload Mac App Store installer
         if: success() && env.MACOS_APP_STORE_SIGNING == '1'
@@ -1441,20 +1524,8 @@ jobs:
       ${{ !startsWith(github.head_ref, 'rfvp-update/') &&
           !startsWith(github.ref_name, 'rfvp-update/') &&
           github.event.pull_request.user.login != 'github-actions[bot]' }}
-    name: Build Linux App (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-24.04
-            machine: x86_64
-            elf_machine: Advanced Micro Devices X86-64
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-            machine: aarch64
-            elf_machine: AArch64
+    name: Build Linux App (x86_64)
+    runs-on: ubuntu-24.04
     env:
       AETHERKIRI_ENABLE_N2SYSTEM: 'ON'
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
@@ -1469,7 +1540,7 @@ jobs:
 
     steps:
       - name: Verify native Linux runner
-        run: test "$(uname -m)" = '${{ matrix.machine }}'
+        run: test "$(uname -m)" = x86_64
 
       - name: Set up .NET for N2System NativeAOT
         uses: actions/setup-dotnet@v6
@@ -1486,8 +1557,10 @@ jobs:
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'
         env:
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
+          AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
+          AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
           AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
         run: .github/scripts/initialize-private-runtime-submodules.sh
 
@@ -1517,6 +1590,9 @@ jobs:
         run: |
           set -euo pipefail
           test -f packages/AetherInternal/cmake/AetherInternalConfig.cmake
+          test -f packages/AetherELIQ/cmake/AetherELIQConfig.cmake
+          test "$(git -C packages/AetherELIQ rev-parse HEAD)" = \
+            "$(git rev-parse HEAD:packages/AetherELIQ)"
           test -f packages/AetherSoftPal/cmake/AetherSoftPalConfig.cmake
           for package in AetherInternal AetherSoftPal; do
             test "$(git -C "packages/$package" rev-parse HEAD)" = \
@@ -1548,18 +1624,18 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/aether-godot-sdk/bin
-          key: ${{ runner.os }}-linux-${{ matrix.arch }}-godot-host-v1-${{ hashFiles('packages/AetherInternal/src/godot_guest/native/**', 'packages/AetherInternal/src/godot_guest/prepare_source.py', 'packages/AetherInternal/src/godot_guest/sdk.py') }}
+          key: ${{ runner.os }}-linux-x86_64-godot-host-v1-${{ hashFiles('packages/AetherInternal/src/godot_guest/native/**', 'packages/AetherInternal/src/godot_guest/prepare_source.py', 'packages/AetherInternal/src/godot_guest/sdk.py') }}
 
       - name: Restore ccache
         id: restore-ccache
         uses: actions/cache/restore@v6
         with:
           path: .ccache/linux
-          key: ${{ runner.os }}-linux-${{ matrix.arch }}-ccache-v4-${{ steps.native-cache-key.outputs.key }}
+          key: ${{ runner.os }}-linux-x86_64-ccache-v4-${{ steps.native-cache-key.outputs.key }}
           restore-keys: |
-            ${{ runner.os }}-linux-${{ matrix.arch }}-ccache-v4-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-ccache-v3-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-ccache-
+            ${{ runner.os }}-linux-x86_64-ccache-v4-
+            ${{ runner.os }}-linux-x86_64-ccache-v3-
+            ${{ runner.os }}-linux-x86_64-ccache-
 
       - name: Setup ccache config
         run: |
@@ -1573,9 +1649,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .aetherkiri-cache/vcpkg-downloads
-          key: ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-downloads-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}
+          key: ${{ runner.os }}-linux-x86_64-vcpkg-downloads-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}
           restore-keys: |
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-downloads-
+            ${{ runner.os }}-linux-x86_64-vcpkg-downloads-
 
       - name: Set up Linux build environment
         id: linux-vcpkg-cache
@@ -1596,14 +1672,14 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .aetherkiri-cache/vcpkg-binaries
-          key: ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v4-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**', 'tools/linux_env.sh', 'tools/setup_linux.sh', '.github/scripts/configure-vcpkg-file-cache.py') }}-${{ steps.linux-vcpkg-cache.outputs.toolchain-key }}
+          key: ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v4-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**', 'tools/linux_env.sh', 'tools/setup_linux.sh', '.github/scripts/configure-vcpkg-file-cache.py') }}-${{ steps.linux-vcpkg-cache.outputs.toolchain-key }}
           restore-keys: |
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v4-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v3-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**', 'tools/linux_env.sh', 'tools/setup_linux.sh') }}-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v3-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v2-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v1-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}-
-            ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-binaries-v1-
+            ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v4-
+            ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v3-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**', 'tools/linux_env.sh', 'tools/setup_linux.sh') }}-
+            ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v3-
+            ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v2-
+            ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v1-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}-
+            ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v1-
 
       - name: Set application release version
         if: env.AETHERKIRI_RELEASE_VERSION != ''
@@ -1618,6 +1694,8 @@ jobs:
         run: |
           ./build.sh linux release --jobs=2
           if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
+              out/linux/release/CMakeCache.txt
             grep -Fx 'AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:BOOL=ON' \
               out/linux/release/CMakeCache.txt
             grep -Fq 'packages/AetherSoftPal/aether_runtime/provider/SoftPalRuntimeProvider.cpp' \
@@ -1631,7 +1709,7 @@ jobs:
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'
         run: |
           python3 packages/AetherInternal/tests/godot_guest/scopes/run.py \
-            --editor "$GODOT_BIN" --host out/godot/linux/debug/AetherKiri.${{ matrix.arch }}
+            --editor "$GODOT_BIN" --host out/godot/linux/debug/AetherKiri.x86_64
 
       - name: Run Linux access policy tests
         env:
@@ -1707,11 +1785,32 @@ jobs:
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'
         run: |
           cmake -S . -B out/linux/debug \
-            -D ENABLE_TESTS=ON -D VCPKG_MANIFEST_INSTALL=OFF
+            -D ENABLE_TESTS=ON -D AETHERKIRI_BUILD_QLIE_TESTS=ON \
+            -D VCPKG_MANIFEST_INSTALL=OFF
           cmake --build out/linux/debug --parallel 2 \
-            --target bgi-runtime-vm bgi-runtime-provider
+            --target bgi-runtime-vm bgi-runtime-provider \
+              aethereliq-runtime-tests aethereliq-audio-tests \
+              aethereliq-render-tests aethereliq-provider-tests
           ctest --test-dir out/linux/debug/packages/AetherInternal/tests/bgi_runtime \
             --no-tests=error --parallel 2
+          ctest --test-dir out/linux/debug -R '^aethereliq-' \
+            --no-tests=error --output-on-failure --parallel 2
+
+      - name: Run native QLIE library import test
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        env:
+          AETHERELIQ_PROVIDER_TESTS: ${{ github.workspace }}/out/linux/debug/aethereliq-provider-tests
+          ALSOFT_DRIVERS: "null"
+          LD_LIBRARY_PATH: ${{ github.workspace }}/apps/godot_app/bin/linux/debug
+        run: |
+          timeout 60 "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/qlie_import_root_test.gd \
+            2>&1 | tee "$RUNNER_TEMP/qlie_import_root.log"
+          grep -Fx 'qlie_tsuki_import_test: PASS' "$RUNNER_TEMP/qlie_import_root.log"
+          grep -Fx 'qlie_import_root_test: PASS' "$RUNNER_TEMP/qlie_import_root.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/qlie_import_root.log"; then
+            exit 1
+          fi
 
       - name: Run OnscripterYuri Godot smoke test
         env:
@@ -1740,7 +1839,7 @@ jobs:
           cp -R tests/fixtures/onscripter_smoke "$fixture/native"
           cp -R tests/fixtures/onscripter_smoke "$fixture/legacy"
           export AETHERKIRI_SIMULATE_VERSION=1.2.2-alpha.1
-          export AETHERKIRI_EXPECT_SYSTEM3=1
+          export AETHERKIRI_EXPECT_SYSTEM3=1 AETHERKIRI_EXPECT_XSYSTEM35=1
           export SDL_AUDIODRIVER=dummy
           AETHERKIRI_BACKEND="Native Session" AETHERKIRI_EXPECT_ONS_HOST=native \
             "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/game_detection_launch_test.gd \
@@ -1750,18 +1849,15 @@ jobs:
               -- "${fixture##*/}" legacy native "$fixture/legacy"
 
       - name: Verify and package Linux applications
-        env:
-          LINUX_ARCH: ${{ matrix.arch }}
-          ELF_MACHINE: ${{ matrix.elf_machine }}
         run: |
           for build_type in release debug; do
             app_dir="out/godot/linux/$build_type"
-            app="$app_dir/AetherKiri.$LINUX_ARCH"
+            app="$app_dir/AetherKiri.x86_64"
             test -x "$app"
             test -f "$app_dir/libaether_kiri_godot.so"
             test -f "$app_dir/libengine_api.so"
             for binary in "$app" "$app_dir"/*.so*; do
-              readelf -h "$binary" | grep -F "$ELF_MACHINE"
+              readelf -h "$binary" | grep -F 'Advanced Micro Devices X86-64'
             done
             log="$RUNNER_TEMP/linux-$build_type-startup.log"
             timeout 60 "$app" --headless --quit-after 5 \
@@ -1770,15 +1866,19 @@ jobs:
               exit 1
             fi
             # Tar preserves executable permissions through artifact downloads.
-            tar -czf "out/godot/linux/Aether-linux-$LINUX_ARCH-$build_type.tar.gz" \
+            tar -czf "out/godot/linux/Aether-linux-x86_64-$build_type.tar.gz" \
               -C "$app_dir" .
           done
+
+      - name: Verify NeXAS in Aether-linux-x86_64-release.tar.gz
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/linux/Aether-linux-x86_64-release.tar.gz
 
       - name: Upload Release App
         uses: actions/upload-artifact@v7
         with:
-          name: linux-release-${{ matrix.arch }}-app
-          path: out/godot/linux/Aether-linux-${{ matrix.arch }}-release.tar.gz
+          name: linux-release-x86_64-app
+          path: out/godot/linux/Aether-linux-x86_64-release.tar.gz
           if-no-files-found: error
           retention-days: 7
 
@@ -1790,7 +1890,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: .aetherkiri-cache/vcpkg-downloads
-          key: ${{ runner.os }}-linux-${{ matrix.arch }}-vcpkg-downloads-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}
+          key: ${{ runner.os }}-linux-x86_64-vcpkg-downloads-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}
 
       - name: Report compiler cache statistics
         if: always() && !cancelled()

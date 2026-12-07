@@ -115,7 +115,9 @@ static func inspect(path: String) -> Dictionary:
             and _value_after(ini, "BOOT").to_lower().ends_with(".iet")
         ):
             result.signals.append("artemis-pfs-boot")
-    elif _has_extension(files, "pfs") and not _has_extension(files, "xp3"):
+    elif _has_extension(files, "pfs") and (
+        not _has_extension(files, "xp3") or _only_virtual_xp3_files(root)
+    ):
         # A number of Artemis releases keep system.ini inside root.pfs rather
         # than beside the archive.  There is no loose marker for the metadata
         # scanner to read, but PF archives are an engine-specific container;
@@ -127,6 +129,8 @@ static func inspect(path: String) -> Dictionary:
         files.has("gameexe.ini")
         or files.has("gameexe.dat")
         or files.has("scene.pck")
+        or files.has("gameexezh.dat")
+        or files.has("scenezh.pck")
     ):
         result.engine = RUNTIME_SIGLUS
         result.signals.append("siglus-marker")
@@ -423,6 +427,17 @@ static func _has_system4_game(files: PackedStringArray) -> bool:
             if name != "alicestart.chs" and name.ends_with(".chs"):
                 return true
     return false
+
+static func _only_virtual_xp3_files(root: String) -> bool:
+    var found := false
+    for name in DirAccess.get_files_at(root):
+        if name.get_extension().to_lower() != "xp3":
+            continue
+        var file := FileAccess.open(root.path_join(name), FileAccess.READ)
+        if file == null or file.get_buffer(4) != PackedByteArray([69, 86, 66, 0]):
+            return false
+        found = true
+    return found
 
 static func _has_extension(values: PackedStringArray, extension: String) -> bool:
     var normalized := extension.to_lower().trim_prefix(".")

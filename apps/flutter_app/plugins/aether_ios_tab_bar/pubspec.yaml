@@ -1,0 +1,17 @@
+name: aether_ios_tab_bar
+description: The native iOS tab bar adapter for the Aether Flutter shell.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.11.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      ios:
+        pluginClass: AetherIosTabBarPlugin

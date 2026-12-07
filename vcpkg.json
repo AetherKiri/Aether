@@ -186,6 +186,8 @@
       "features": ["scanner"],
       "platform": "linux & !android"
     },
+    "stb",
+    "zlib",
     "zstd"
   ],
   "overrides": [

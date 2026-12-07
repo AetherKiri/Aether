@@ -28,7 +28,7 @@ func _initialize() -> void:
     # rather than the presentation surface. Using the shell surface moves
     # clicks out of the logical frame and makes controls appear unresponsive.
     var native_frame := Vector2(1024, 640)
-    for runtime_kind in ["cmvs", "advhd", "entisgls", "exhibit", "minori", "n2system", "onscripter", "rfvp", "siglus", "softpal", "systemc", "systemnnn", "wa2", "yuris"]:
+    for runtime_kind in ["cmvs", "advhd", "entisgls", "exhibit", "minori", "n2system", "onscripter", "rfvp", "siglus", "nexas", "softpal", "systemc", "systemnnn", "wa2", "yuris"]:
         var input_surface := GameInputMapping.input_surface_size(
             runtime_kind, native_frame, requested_surface
         )
@@ -51,6 +51,19 @@ func _initialize() -> void:
         return
     if GameInputMapping.input_surface_size("kirikiri", native_frame, Vector2.ZERO) != native_frame:
         _fail("missing requested surface did not fall back to the frame")
+        return
+
+    # QLIE consumes coordinates on the requested surface. A wide mobile
+    # surface has side bars around the 16:9 frame.
+    var qlie_frame := Vector2(1280, 720)
+    var qlie_surface := GameInputMapping.input_surface_size(
+        "qlie", qlie_frame, Vector2(2000, 900)
+    )
+    var qlie_click := GameInputMapping.map_point_to_surface(
+        Vector2(500, 225), Rect2(0, 0, 2000, 900), qlie_frame, qlie_surface
+    )
+    if not qlie_click.is_equal_approx(Vector2(500, 225)):
+        _fail("QLIE tap lost its requested surface coordinates: %s" % qlie_click)
         return
 
     var advhd_surface := GameInputMapping.input_surface_size(

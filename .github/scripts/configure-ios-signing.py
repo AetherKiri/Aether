@@ -8,6 +8,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from stage_ios_game_import import GROUP_KEY, configurations, read_project, write_project
 
+INCREASED_MEMORY_LIMIT = "com.apple.developer.kernel.increased-memory-limit"
+
 
 def configure(project, bundle, team, profiles, export_options):
     data = read_project(project)
@@ -41,8 +43,12 @@ def configure(project, bundle, team, profiles, export_options):
         for config in configurations(objects, matches[0]):
             settings = config["buildSettings"]
             entitlement_path = project.parent / settings["CODE_SIGN_ENTITLEMENTS"].strip('"')
-            if group not in plistlib.loads(entitlement_path.read_bytes()).get(GROUP_KEY, []):
+            requested = plistlib.loads(entitlement_path.read_bytes())
+            if group not in requested.get(GROUP_KEY, []):
                 raise ValueError(f"Target {identifier} is missing its App Group entitlement")
+            if requested.get(INCREASED_MEMORY_LIMIT) is True and entitlements.get(INCREASED_MEMORY_LIMIT) is not True:
+                raise ValueError(f"Enable Increased Memory Limit for {identifier}, regenerate its provisioning profile, "
+                                 "and update the profile used for signing")
             settings.update(CODE_SIGN_STYLE="Manual", DEVELOPMENT_TEAM=team,
                             CODE_SIGN_IDENTITY="Apple Distribution", PROVISIONING_PROFILE_SPECIFIER=profile["UUID"])
         export_profiles[identifier] = profile["UUID"]

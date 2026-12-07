@@ -32,10 +32,10 @@ jobs:
           - {name: c-cpp, language: c-cpp, mode: none, runner: ubuntu-latest}
           - {name: javascript-typescript, language: javascript-typescript, mode: none, runner: ubuntu-latest}
           - {name: python, language: python, mode: none, runner: ubuntu-latest}
-          - {name: rust, language: rust, mode: none, runner: macos-15}
+          - {name: rust, language: rust, mode: none, runner: macos-latest}
           - {name: java-kotlin, language: java-kotlin, mode: manual, runner: ubuntu-latest}
           - {name: swift-macos, language: swift, mode: manual, runner: macos-15}
-          - {name: swift-ios, language: swift, mode: manual, runner: macos-15}
+          - {name: swift-ios, language: swift, mode: manual, runner: xcode-27}
     env:
       VCPKG_ROOT: ${{ github.workspace }}/.devtools/vcpkg
       VCPKG_INSTALLED_DIR: ${{ github.workspace }}/out/flutter-dependencies
@@ -73,6 +73,13 @@ jobs:
           sdkmanager_bin=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort | tail -1)
           "$sdkmanager_bin" --install 'ndk;28.2.13676358'
           "$FLUTTER_BIN" precache --android
+
+      - name: Select the Flutter iOS CI toolchain
+        if: matrix.name == 'swift-ios'
+        run: |
+          export DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer
+          xcrun --sdk iphoneos --show-sdk-version
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
 
       - name: Prepare CocoaPods and platform SDK
         if: matrix.language == 'swift'

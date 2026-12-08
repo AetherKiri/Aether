@@ -25,7 +25,7 @@ int main(int argc, char **argv) {
     fs::create_directories(root / "saves");
     std::cerr << "Scenario fixture: " << root << '\n';
     for(const auto &file : fs::directory_iterator(argv[1]))
-        if(file.path().extension() == ".DAT")
+        if(file.path().extension() == ".DAT" || file.path().extension() == ".PAT")
             fs::copy_file(file.path(), root / "game" / file.path().filename());
     std::ofstream(root / "game/system3.ini")
         << "[config]\ngame=" << argv[2] << "\nencoding=utf8\n";

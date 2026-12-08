@@ -370,6 +370,7 @@ void main() {
       );
       await tester.tap(find.byKey(const Key('settings-appearance')));
       await tester.pumpAndSettle();
+      expect(find.byType(NavigationBar), findsNothing);
       final background = find.byKey(const Key('background-effects'));
       expect(tester.widget<CupertinoSwitch>(background).value, isTrue);
       await tester.tap(background);
@@ -391,10 +392,12 @@ void main() {
       await shortDrag.up();
       await tester.pumpAndSettle();
       expect(tester.getTopLeft(background), originalPosition);
+      expect(find.byType(NavigationBar), findsNothing);
 
       await tester.dragFrom(edge, const Offset(330, 0));
       await tester.pumpAndSettle();
       expect(background, findsNothing);
+      expect(find.byType(NavigationBar), findsOneWidget);
       expect(find.byKey(const Key('settings-appearance')), findsOneWidget);
       expect(find.byKey(const Key('save-settings')), findsNothing);
       await tester.tap(find.byKey(const Key('settings-appearance')));
@@ -402,6 +405,7 @@ void main() {
       expect(tester.widget<CupertinoSwitch>(background).value, isFalse);
       await tester.tap(find.byKey(const Key('settings-back')));
       await tester.pumpAndSettle();
+      expect(find.byType(NavigationBar), findsOneWidget);
       expect((await ShellData.load()).appearance.backgroundEffects, false);
 
       const landscapeSize = Size(780, 370);

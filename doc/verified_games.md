@@ -4,8 +4,7 @@
 
 Last updated: 2026-12-08
 
-This document tracks games that have been manually smoke-tested with
-AetherKiri. It is a compatibility notebook, not a guarantee that every route,
+This document tracks games tested in AetherKiri through manual play and automated runs. It is a compatibility notebook, not a guarantee that every route,
 movie, plugin path, or save state in a title has been exhaustively validated.
 
 ## Verification Levels
@@ -131,6 +130,8 @@ The public Aether 1.2.4 macOS release (build 9401) was tested on an Apple M1 wit
 | アイキス (Ai Kiss) | Four main-story endings. |
 | アイキス2 (Ai Kiss 2) | Six main-story endings, including map choices. |
 | アイキス3 (Ai Kiss 3) | Eleven main-story endings. |
+
+Across Kiss Bell, Kiss Ato, Haru Kiss, Rep Kiss and Ai Kiss 1–3, 44 choice paths reached all 41 main-story endings and returned to the title. On the public macOS release, one scene replay in each of the ten games responded to Esc, right-click and two-finger taps. Each input hid and restored the dialogue box. A single tap advanced one line, and the same line was still displayed when checked five seconds later. The 281 original game files matched their SHA-256 digests after testing. [@MadCcc’s validation record](https://github.com/AetherKiri/Aether/pull/709)
 
 The Full Kiss native run also checked 622 variants across 74 CG entries, 20 music tracks, 20 scene replays and 88 event replays using isolated save data. [Release 1.2.4](https://github.com/AetherKiri/Aether/releases/tag/1.2.4) · [NeXAS integration](https://github.com/AetherKiri/Aether/pull/699)
 

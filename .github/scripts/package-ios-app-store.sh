@@ -128,12 +128,8 @@ if [[ -z "$signed_ipa" ]]; then
     exit 1
 fi
 
-mkdir -p "$output_dir"
-output_ipa="$output_dir/Aether-App-Store.ipa"
-cp "$signed_ipa" "$output_ipa"
-
 info_plist="$work_dir/Aether-Info.plist"
-unzip -p "$output_ipa" Payload/Aether.app/Info.plist > "$info_plist"
+unzip -p "$signed_ipa" Payload/Aether.app/Info.plist > "$info_plist"
 actual_bundle_id="$(plutil -extract CFBundleIdentifier raw "$info_plist")"
 actual_marketing_version="$(plutil -extract CFBundleShortVersionString raw "$info_plist")"
 actual_build_number="$(plutil -extract CFBundleVersion raw "$info_plist")"
@@ -170,9 +166,15 @@ fi
 
 verification_dir="$work_dir/verification"
 mkdir -p "$verification_dir"
-unzip -q "$output_ipa" -d "$verification_dir"
+unzip -q "$signed_ipa" -d "$verification_dir"
 codesign --verify --deep --strict --verbose=2 \
     "$verification_dir/Payload/Aether.app"
+signed_entitlements="$work_dir/signed-app-entitlements.plist"
+codesign -d --entitlements - --xml "$verification_dir/Payload/Aether.app" > "$signed_entitlements"
+if [[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.kernel.increased-memory-limit' "$signed_entitlements")" != true ]]; then
+    echo "Signed Aether app is missing the Increased Memory Limit entitlement." >&2
+    exit 1
+fi
 import_extension="$verification_dir/Payload/Aether.app/PlugIns/AetherGameImport.appex"
 if [[ ! -d "$import_extension" ]]; then
     echo "Signed IPA is missing the game-import extension." >&2
@@ -185,4 +187,7 @@ if [[ "$actual_import_id" != "$bundle_id.GameImport" ]]; then
 fi
 codesign --verify --strict --verbose=2 "$import_extension"
 
+mkdir -p "$output_dir"
+output_ipa="$output_dir/Aether-App-Store.ipa"
+cp "$signed_ipa" "$output_ipa"
 echo "App Store IPA created: $output_ipa"

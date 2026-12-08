@@ -303,6 +303,7 @@ namespace aetherkiri::xsystem35 {
                     std::lock_guard<std::mutex> guard(mutex);
                     session_font = font;
                     hooks.fixed_encoding = encoding != "auto";
+                    hooks.encoding_override = hooks.fixed_encoding ? selected_encoding.c_str() : nullptr;
                 }
                 const int result = xsystem35_host_run(
                     &hooks, root.c_str(), saves.c_str(), session_font.c_str());
@@ -477,7 +478,7 @@ namespace aetherkiri::xsystem35 {
                 return ENGINE_RESULT_OK;
             }
             if(key == "xsystem35_encoding") {
-                if(value != "auto" && value != "sjis" && value != "gbk")
+                if(value != "auto" && value != "sjis" && value != "gbk" && value != "utf8")
                     return ENGINE_RESULT_INVALID_ARGUMENT;
                 std::lock_guard<std::mutex> guard(self.mutex);
                 self.encoding = value;

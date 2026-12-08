@@ -29,7 +29,9 @@ class IOSGameImportTests(unittest.TestCase):
         self.group = "group." + self.bundle + ".game-import"
         stage.write_plist(self.root / "Info.plist", {"CFBundleShortVersionString": "2.0", "CFBundleVersion": "5",
                           "CFBundleDocumentTypes": [{"CFBundleTypeName": "Existing", "LSItemContentTypes": ["public.text"]}]})
-        stage.write_plist(self.root / "Host.entitlements", {"com.apple.developer.existing": True})
+        stage.write_plist(self.root / "Host.entitlements", {
+            "com.apple.developer.existing": True, signing.INCREASED_MEMORY_LIMIT: True,
+        })
         settings = {"PRODUCT_BUNDLE_IDENTIFIER": self.bundle, "INFOPLIST_FILE": "Info.plist",
                     "CODE_SIGN_ENTITLEMENTS": "Host.entitlements", "OTHER_LDFLAGS": ["-force_load", "engine.a"]}
         stage.write_project(self.project, {"archiveVersion": "1", "objectVersion": "56", "rootObject": "ROOT", "objects": {
@@ -65,6 +67,9 @@ class IOSGameImportTests(unittest.TestCase):
         self.assertEqual(sum(p.get("dstSubfolderSpec") == "13" for p in phases), 1)
         host_entitlements = plistlib.loads((self.root / "Host.entitlements").read_bytes())
         self.assertTrue(host_entitlements["com.apple.developer.existing"])
+        self.assertIs(host_entitlements[signing.INCREASED_MEMORY_LIMIT], True)
+        extension_entitlements = plistlib.loads((self.root / "AetherGameImport/GameImport.entitlements").read_bytes())
+        self.assertNotIn(signing.INCREASED_MEMORY_LIMIT, extension_entitlements)
         self.assertEqual(host_entitlements[stage.GROUP_KEY], [self.group])
         info = plistlib.loads((self.root / "Info.plist").read_bytes())
         self.assertEqual(len(info["CFBundleDocumentTypes"]), 2)
@@ -89,6 +94,7 @@ class IOSGameImportTests(unittest.TestCase):
             stage.write_plist(path, {"UUID": f"profile-{index}", "TeamIdentifier": ["TEAM"],
                                    "Entitlements": {"application-identifier": "TEAM." + bundle,
                                                     stage.GROUP_KEY: [self.group] if include_group else [],
+                                                    **({signing.INCREASED_MEMORY_LIMIT: True} if index == 0 else {}),
                                                     **({"com.apple.developer.icloud-container-identifiers": ["iCloud." + self.bundle],
                                                         "com.apple.developer.ubiquity-container-identifiers": ["iCloud." + self.bundle],
                                                         "com.apple.developer.icloud-services": ["CloudDocuments"]} if index == 0 and include_cloud else {})}})
@@ -127,6 +133,19 @@ class IOSGameImportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must include iCloud container"):
             signing.configure(self.project, self.bundle, "TEAM", self.profiles(include_cloud=False), self.root / "export.plist")
         self.assertEqual(original, (self.project / "project.pbxproj").read_bytes())
+
+    def test_old_app_profile_cannot_sign_the_increased_memory_entitlement(self):
+        stage.stage(self.project)
+        profiles = self.profiles()
+        profile = plistlib.loads(profiles[0].read_bytes())
+        del profile["Entitlements"][signing.INCREASED_MEMORY_LIMIT]
+        stage.write_plist(profiles[0], profile)
+        original = (self.project / "project.pbxproj").read_bytes()
+        options = self.root / "ExportOptions.plist"
+        with self.assertRaisesRegex(ValueError, "Enable Increased Memory Limit"):
+            signing.configure(self.project, self.bundle, "TEAM", profiles, options)
+        self.assertEqual(original, (self.project / "project.pbxproj").read_bytes())
+        self.assertFalse(options.exists())
 
     def test_apple_wildcard_icloud_service_profile(self):
         stage.stage(self.project)

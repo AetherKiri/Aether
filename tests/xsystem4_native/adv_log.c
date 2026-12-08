@@ -81,19 +81,19 @@ static void check_session(bool named) {
     require(ADVLogList_Save(&saved), "Log save failed");
     ADVLogList_Clear();
     require(ADVLogList_Load(&saved), "Log load failed");
-    // Loading a log prepends a blank page, as required by the engine API.
-    require(ADVLogList_GetNumofADVLogVoice(1) == 1, "Voice count changed");
+    require(ADVLogList_GetNumofADVLog() == 1, "Log load inserted an extra page");
+    require(ADVLogList_GetNumofADVLogVoice(0) == 1, "Voice count changed");
     struct string *restored = NULL;
-    ADVLogList_GetADVLogText(1, 0, &restored);
+    ADVLogList_GetADVLogText(0, 0, &restored);
     require(restored && !strcmp(restored->text, "dialogue"), "Dialogue changed");
     free_string(restored);
     if(named) {
         restored = NULL;
-        ((void (*)(int, int, struct string **))exported_function("ADVLogList_GetADVLogVoice"))(1, 0, &restored);
+        ((void (*)(int, int, struct string **))exported_function("ADVLogList_GetADVLogVoice"))(0, 0, &restored);
         require(restored && !strcmp(restored->text, "voice_001.ogg"), "Voice name changed");
         free_string(restored);
     } else {
-        require(((int (*)(int, int))exported_function("ADVLogList_GetADVLogVoice"))(1, 0) == 123,
+        require(((int (*)(int, int))exported_function("ADVLogList_GetADVLogVoice"))(0, 0) == 123,
                 "Numeric voice changed after a named-voice session");
     }
     free_page(saved);

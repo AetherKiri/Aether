@@ -181,6 +181,9 @@ int main() {
                        "encoding=sjis", "", "sjis");
         check_encoding("explicit-gbk", sjis_title, gbk_filename, sjis_comment,
                        "encoding=gbk", "", "gbk");
+        check_encoding("explicit-utf8", u8"テスト", u8"テスト０２.ain", "",
+                       "encoding=utf8", "", "utf8");
+        check_encoding("auto-after-utf8", sjis_title, sjis_filename, "", "encoding=sjis");
         provider->destroy(runtime);
         runtime = nullptr;
         fs::remove_all(root);

@@ -84,6 +84,8 @@ const DISPLAY_CJK_FONT := preload("res://assets/fonts/NotoSerifCJKsc-Regular.otf
 const UI_SYMBOL_FONT := preload("res://assets/fonts/aetherkiri-runtime-symbols.ttf")
 const RUNTIME_FONT_DIR := "user://runtime_fonts"
 const RUNTIME_DEFAULT_FONT_FILE := "default.otf"
+const RUNTIME_LATIN_SEMIBOLD := preload("res://assets/fonts/Figtree-Semibold.ttf")
+const RUNTIME_LATIN_SEMIBOLD_FILE := "latin-semibold.ttf"
 const RUNTIME_SYMBOL_FONT_FILE := "symbols.ttf"
 const ProbeConfig = preload("res://scripts/probe_config.gd")
 const ProbeFrameMetrics = preload("res://scripts/probe_frame_metrics.gd")
@@ -3440,6 +3442,7 @@ var player = null
 var current_player_runtime_kind := RUNTIME_KIRIKIRI
 var builtin_demo = BuiltinDemo.new()
 var runtime_default_font_path := ""
+var runtime_latin_semibold_path := ""
 var runtime_font_dir_path := ""
 var selected_backend := PlaybackBackend.AUTOMATIC
 var upscale_algorithm := "bicubic"
@@ -3957,6 +3960,7 @@ func _write_runtime_font(font: FontFile, target_path: String) -> bool:
 
 func _stage_runtime_fonts() -> void:
     runtime_default_font_path = ""
+    runtime_latin_semibold_path = ""
     runtime_font_dir_path = ""
     if OS.get_name() == "Web":
         return
@@ -3973,6 +3977,10 @@ func _stage_runtime_fonts() -> void:
         copied_any = true
     else:
         _append_log("Runtime CJK font staging failed.")
+
+    var latin_target := RUNTIME_FONT_DIR.path_join(RUNTIME_LATIN_SEMIBOLD_FILE)
+    if _write_runtime_font(RUNTIME_LATIN_SEMIBOLD, latin_target):
+        runtime_latin_semibold_path = ProjectSettings.globalize_path(latin_target)
 
     if _write_runtime_font(UI_SYMBOL_FONT, symbols_target):
         copied_any = true
@@ -5679,6 +5687,8 @@ func _apply_engine_options() -> void:
         player.set_engine_option("default_font", runtime_default_font_path)
     if not game_running and not runtime_font_dir_path.is_empty():
         player.set_engine_option("font_dir", runtime_font_dir_path)
+    if not game_running and current_player_runtime_kind == RUNTIME_BGI and not runtime_latin_semibold_path.is_empty():
+        player.set_engine_option("bgi_latin_semibold_font", runtime_latin_semibold_path)
     if current_player_runtime_kind == "rfvp":
         var selected_root := _game_runtime_root(String(selected_game.get("path", "")))
         player.set_engine_option("rfvp_config_root", game_render_root if not game_render_root.is_empty() else selected_root)

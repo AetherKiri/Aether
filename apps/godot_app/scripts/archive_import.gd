@@ -4,6 +4,7 @@ signal changed
 signal entries_changed
 signal extracted(destination: String)
 
+const Metadata := preload("res://scripts/game_metadata.gd")
 const INDEX := "user://archive_import.cfg"
 const GAMES := "user://Games"
 const IDLE := {"phase": "idle", "path": "", "name": "", "format": "", "destination": "", "progress": -1.0, "message": ""}
@@ -109,6 +110,9 @@ func _register_file(path: String) -> bool:
     if not FileAccess.file_exists(path):
         return false
     path = path.simplify_path()
+    if Metadata.is_godot_pack(path):
+        var entry := organize_game_pack(path) if path.get_base_dir() == _root else path
+        return not entry.is_empty() and get_parent()._add_game_path(entry)
     if not _paths.has(path):
         _paths.append(path)
     _index.set_value("library", "paths", _paths)
@@ -120,6 +124,29 @@ func _register_file(path: String) -> bool:
     _index.save(INDEX)
     refresh()
     return true
+
+# A loose pack in the managed Games directory needs its own metadata and save
+# bank. Renaming on the same volume avoids a second copy even for large packs.
+func organize_game_pack(path: String) -> String:
+    if path.get_base_dir() != _root or not Metadata.is_godot_pack(path):
+        return ""
+    var dir := DirAccess.open(_root)
+    if dir == null or dir.is_link(path.get_file()):
+        return ""
+    var stem := path.get_file().get_basename().strip_edges()
+    if stem.is_empty() or stem.begins_with("."):
+        stem = "Godot"
+    var target := stem
+    var suffix := 1
+    while dir.dir_exists(target) or dir.file_exists(target):
+        suffix += 1
+        target = "%s (%d)" % [stem, suffix]
+    if dir.make_dir(target) != OK:
+        return ""
+    if dir.rename(path.get_file(), target.path_join(path.get_file())) != OK:
+        dir.remove(target)
+        return ""
+    return _root.path_join(target)
 
 func refresh() -> void:
     if not available():
@@ -135,7 +162,7 @@ func refresh() -> void:
                 paths.append(path)
     var next: Array[Dictionary] = []
     for path in paths:
-        if not FileAccess.file_exists(path):
+        if not FileAccess.file_exists(path) or Metadata.is_godot_pack(path):
             continue
         var size := FileAccess.get_size(path)
         var key := _index_path(path) if _index.has_section(_index_path(path)) else path

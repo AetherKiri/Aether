@@ -212,6 +212,27 @@ func _check_ios_directories() -> void:
     host._prepare_ios_library_game(host._find_known_game_by_path(cached.path))
     var custom := host._find_known_game_by_path(cached.path)
     _expect(custom.title == cached.title and custom.launchFile == cached.launchFile and custom.lastPlayed == cached.lastPlayed, "Enriching an older entry preserves user choices and history")
+    host.archive_import = host.ARCHIVE_IMPORT_SERVICE.new()
+    host.add_child(host.archive_import)
+    host.archive_import._root = root_path
+    var pack := FileAccess.open(root_path.path_join("Cached.PCK"), FileAccess.WRITE)
+    pack.store_string("GDPC".rpad(96, " "))
+    pack.close()
+    var audio := FileAccess.open(root_path.path_join("audio.pck"), FileAccess.WRITE)
+    audio.store_string("AKPK".rpad(96, " "))
+    audio.close()
+    var count_before := host.index.size()
+    var probes_before := host.inspected.size()
+    var folder := root_path.path_join("Cached (2)")
+    host._refresh_games()
+    var card := host._find_known_game_by_path(folder)
+    _expect(not card.is_empty() and FileAccess.file_exists(folder.path_join("Cached.PCK")), "A loose Godot pack appears on the same refresh in its own folder")
+    _expect(FileAccess.file_exists(root_path.path_join("audio.pck")), "An unrelated PCK stays in place")
+    host._refresh_games()
+    _expect(host.index.size() == count_before + 1 and host.inspected.size() == probes_before, "Refreshing again preserves a single card without probing other games")
+    if not card.is_empty():
+        host._prepare_ios_library_game(card)
+        _expect(host._find_known_game_by_path(folder).get("engine") == "godot", "Opening the organized pack selects the Godot runtime")
     host.free()
     completed_cases += 1
 

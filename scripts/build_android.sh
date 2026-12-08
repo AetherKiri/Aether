@@ -469,6 +469,9 @@ echo "==> Exporting Godot Android APK"
 mkdir -p "$PROJECT_ROOT/out/godot/android/$BUILD_TYPE_LOWER"
 export_path="$PROJECT_ROOT/out/godot/android/$BUILD_TYPE_LOWER/Aether-$BUILD_TYPE_LOWER.apk"
 export_preset="Android ${BUILD_TYPE_CAP}"
+python3 "$PROJECT_ROOT/tools/stage_godot_guest.py"
+AETHER_GODOT_ANDROID_NDK="$ANDROID_NDK_HOME_RESOLVED" python3 "$PROJECT_ROOT/tools/stage_godot_guest.py" --platform android --arch arm64 --mode "$BUILD_TYPE_LOWER" \
+    --template-dir "$GODOT_TEMPLATE_DIR" --output "$GODOT_APP_DIR/android/build/libs/$BUILD_TYPE_LOWER/godot-lib.template_$BUILD_TYPE_LOWER.aar"
 export_mode="--export-debug"
 if [[ "$BUILD_TYPE_LOWER" == "release" ]]; then
     export_mode="--export-release"

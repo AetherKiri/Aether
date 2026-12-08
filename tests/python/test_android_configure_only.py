@@ -77,6 +77,13 @@ class AndroidConfigureOnlyTests(unittest.TestCase):
         templates.mkdir()
         for name in ("android_debug.apk", "android_release.apk"):
             (templates / name).touch()
+        aar = Path("libs/debug/godot-lib.template_debug.aar")
+        staged_aar = app / "build" / aar
+        staged_aar.parent.mkdir(parents=True)
+        staged_aar.write_bytes(b"previous host")
+        with zipfile.ZipFile(templates / "android_source.zip", "w") as template:
+            template.writestr(aar.as_posix(), b"stock host")
+        shutil.copy(ROOT / "tools/stage_godot_guest.py", self.tools)
         for tool in ("stage_tyrano_android", "stage_renpy_android", "stage_mobile_window_android",
                      "stage_systemnnn_android", "stage_android_runtime_libraries"):
             (self.tools / f"{tool}.py").touch()
@@ -125,6 +132,7 @@ class AndroidConfigureOnlyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(str(old_apk), result.stdout)
         self.assertEqual(old_apk.read_bytes(), fixture.read_bytes())
+        self.assertEqual(staged_aar.read_bytes(), b"stock host")
         self.assertEqual(list(old_apk.parent.glob(".aether-export.*")), [])
 
     def configure_rust_fallback(self, *installed):

@@ -9,9 +9,8 @@ import tempfile
 import zipfile
 
 
-# Native option names survive release stripping. Check the loadable image,
-# never a Godot script, build log, debug symbol file or separate static archive.
-OPTIONS = (b"nexas.window_focused\0", b"nexas.focus_held_keys\0")
+# The provider's option names and the retail product ID survive release stripping.
+REQUIRED_MARKERS = (b"nexas.window_focused\0", b"nexas.focus_held_keys\0", b"furukiss\0")
 MACHO = b"\xcf\xfa\xed\xfe"
 ELF = b"\x7fELF"
 MAC_LIBRARY = "Contents/Frameworks/libaether_kiri_godot.dylib"
@@ -21,14 +20,15 @@ def require_image(stream, magic):
     if stream.read(4) != magic:
         raise ValueError("Unexpected native image format")
     tail = b""
-    missing = set(OPTIONS)
+    missing = set(REQUIRED_MARKERS)
     while missing:
         block = stream.read(1024 * 1024)
         if not block:
-            raise ValueError("Packaged runtime is missing NeXAS")
+            names = ", ".join(marker.rstrip(b"\0").decode("ascii") for marker in sorted(missing))
+            raise ValueError(f"Packaged runtime is missing NeXAS markers: {names}")
         data = tail + block
-        missing = {option for option in missing if option not in data}
-        tail = data[-max(map(len, OPTIONS)):]
+        missing = {marker for marker in missing if marker not in data}
+        tail = data[-max(map(len, REQUIRED_MARKERS)):]
 
 
 def verify(path):

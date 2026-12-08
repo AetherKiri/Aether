@@ -306,12 +306,20 @@ static func _migrated_bank(local: String, legacy: String, for_write: bool, files
         local = _existing(local, legacy)
     return _bank(local, files)
 
+static func godot_bank(game: Dictionary) -> String:
+    var path := String(game.get("path", ""))
+    if path.get_extension().to_lower() == "pck" and FileAccess.file_exists(path):
+        return "savedata/godot/" + path.get_file().sha256_text().left(16)
+    return "savedata/godot"
+
 # Before replacing matching files from a remote archive, bring the existing
 # bank forward so that other local slots are not hidden or left behind.
 static func prepare_import(root: String, engine: String, game: Dictionary, base: String) -> String:
     if engine in LOCAL_WRITABLE_RUNTIMES:
         return String(prepare_native_writable_root(root, engine, base).error)
     match engine:
+        "godot":
+            return String(SaveStorage.require_local_bank(root, godot_bank(game)).error)
         "qlie":
             return String(prepare_qlie(root, base).error)
         "tyranoscript":
@@ -352,6 +360,8 @@ static func resolve(root: String, engine: String, game: Dictionary, user_root: S
         "renpy":
             var legacy: String = preload("res://scripts/renpy_save_storage.gd").legacy_storage_path(root)
             banks.main = _bank(_existing(local, legacy))
+        "godot":
+            banks.main = _bank(root.path_join(godot_bank(game)))
         "tyranoscript":
             banks.main = _migrated_bank(local.path_join("tyranoscript"), tyrano_legacy_directory(root, base), for_write, ["local_storage.json"])
         "yuris":

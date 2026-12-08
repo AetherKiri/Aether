@@ -162,6 +162,21 @@ supported by the Flash player.
 | Linux | `x86_64` | GitHub Release archive; build from source via `./build.sh linux release` |
 | Windows | Build from source | Native targets compile locally |
 
+### Godot games
+
+Import a game folder containing a standalone Godot 4 `.pck`, or select the
+pack in the file importer. On macOS, iOS, Android and Linux, Aether builds
+with the private project player run the game's GDScript, scenes, graphics
+and audio in the launcher's own Godot
+4.7.2 engine and window. The upper-left Aether button returns to the library.
+
+Game files are read directly from the pack. Each game's native `user://` files
+live in its Aether save bank. The player supports standalone GDScript projects
+through Godot 4.7 that can use the current platform's renderer and resource
+formats. .NET games, required external native extensions and encrypted project
+packs need additional support. Private builds compile and cache the matching
+host export binary during packaging. Source launches need this host as well.
+
 ## Repository Layout
 
 | Area | Path | Purpose |

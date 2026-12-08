@@ -17,6 +17,7 @@ class Host extends Node:
     var game_storage_busy := false
     var cached_startup_state := 0
     var tyrano := false
+    var godot_guest := false
     var launches := 0
     var detected_engines := {}
     var startup_overrides := {}
@@ -37,6 +38,8 @@ class Host extends Node:
         return tyrano
     func _is_renpy_active() -> bool:
         return false
+    func _is_godot_guest_active() -> bool:
+        return godot_guest
     func launch() -> void:
         launches += 1
         game_running = true
@@ -98,6 +101,14 @@ func run() -> void:
     service._process(0)
     assert(service.was_running)
     host.tyrano = false
+    service._process(0)
+    assert(not service.tracking)
+    service.tracking = true
+    service.was_running = false
+    host.godot_guest = true
+    service._process(0)
+    assert(service.was_running)
+    host.godot_guest = false
     service._process(0)
     assert(not service.tracking)
     service.set_enabled(game, false)

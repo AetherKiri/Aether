@@ -9,6 +9,10 @@ const SETTINGS_KEY := "aether_kiri/render_backend"
 const GAME_PATH_KEY := "aether_kiri/game_path"
 const GAME_AUTO_COVER_SCANNED_FIELD := "_autoCoverScanned"
 const GAME_LIST_FILE := "user://aetherkiri_games.json"
+
+# Resolve launcher storage before a native guest receives its own user://.
+var launcher_data_dir := OS.get_user_data_dir()
+var launcher_game_list := ProjectSettings.globalize_path(GAME_LIST_FILE)
 const FLASH_LIST_FILE := "user://aether_flash.json"
 const FLASH_HIDDEN_FILE := "user://aether_flash_hidden.json"
 const FlashPlayerView = preload("res://scripts/flash_player_view.gd")
@@ -232,6 +236,7 @@ const UI_TEXT := {
         "flash.back": "返回",
         "flash.refresh": "刷新",
         "flash.unavailable": "此构建未包含 Flash 播放器",
+        "godot_guest.missing": "当前构建未包含 Godot 游戏运行时。",
         "tyrano.invalid_project": "这不是完整的 TyranoScript 网页游戏目录。",
         "tyrano.unavailable": "TyranoScript 当前支持 macOS、iOS 和 Android，请使用包含原生网页宿主的构建。",
         "tyrano.open_failed": "无法启动 TyranoScript：%s",
@@ -724,6 +729,7 @@ const UI_TEXT := {
         "flash.back": "返回",
         "flash.refresh": "重新整理",
         "flash.unavailable": "此版本未包含 Flash 播放器",
+        "godot_guest.missing": "目前的版本未包含 Godot 遊戲執行環境。",
         "tyrano.invalid_project": "這不是完整的 TyranoScript 網頁遊戲目錄。",
         "tyrano.unavailable": "TyranoScript 目前支援 macOS、iOS 和 Android，請使用包含原生網頁宿主的版本。",
         "tyrano.open_failed": "無法啟動 TyranoScript：%s",
@@ -1214,6 +1220,7 @@ const UI_TEXT := {
         "flash.back": "Back",
         "flash.refresh": "Refresh",
         "flash.unavailable": "Flash playback is not included in this build",
+        "godot_guest.missing": "This build does not include the Godot game runtime.",
         "tyrano.invalid_project": "This is not a complete TyranoScript browser-game folder.",
         "tyrano.unavailable": "TyranoScript supports macOS, iOS and Android. Use a build containing the native web host.",
         "tyrano.open_failed": "Could not start TyranoScript: %s",
@@ -1706,6 +1713,7 @@ You can find it any time under Settings → QQ Group.",
         "flash.back": "戻る",
         "flash.refresh": "更新",
         "flash.unavailable": "このビルドに Flash プレイヤーは含まれていません",
+        "godot_guest.missing": "このビルドには Godot ゲームのランタイムが含まれていません。",
         "tyrano.invalid_project": "完全な TyranoScript ブラウザーゲームのフォルダーではありません。",
         "tyrano.unavailable": "TyranoScript は macOS・iOS・Android に対応しています。ネイティブ Web ホストを含むビルドを使用してください。",
         "tyrano.open_failed": "TyranoScript を起動できません：%s",
@@ -2163,6 +2171,7 @@ You can find it any time under Settings → QQ Group.",
         "flash.back": "뒤로",
         "flash.refresh": "새로고침",
         "flash.unavailable": "이 빌드에 Flash 플레이어가 포함되어 있지 않습니다",
+        "godot_guest.missing": "이 빌드에는 Godot 게임 런타임이 포함되어 있지 않습니다.",
         "tyrano.invalid_project": "완전한 TyranoScript 브라우저 게임 폴더가 아닙니다.",
         "tyrano.unavailable": "TyranoScript는 macOS, iOS, Android를 지원합니다. 네이티브 웹 호스트가 포함된 빌드를 사용하세요.",
         "tyrano.open_failed": "TyranoScript를 시작할 수 없습니다: %s",
@@ -2620,6 +2629,7 @@ You can find it any time under Settings → QQ Group.",
         "flash.back": "Atrás",
         "flash.refresh": "Actualizar",
         "flash.unavailable": "Esta compilación no incluye la reproducción de Flash",
+        "godot_guest.missing": "Esta versión no incluye el entorno de ejecución de juegos Godot.",
         "tyrano.invalid_project": "Esta no es una carpeta completa de juego web de TyranoScript.",
         "tyrano.unavailable": "TyranoScript es compatible con macOS, iOS y Android. Usa una compilación que incluya el host web nativo.",
         "tyrano.open_failed": "No se ha podido iniciar TyranoScript: %s",
@@ -3292,6 +3302,7 @@ var known_videos: Array[Dictionary] = []
 var video_library := VideoLibrary.new(VIDEO_LIST_FILE, VIDEO_HIDDEN_FILE)
 var flash_library := VideoLibrary.new(FLASH_LIST_FILE, FLASH_HIDDEN_FILE, ["swf"], _is_flash_game_file)
 var flash_view
+var godot_guest_view
 var tyrano_view
 var renpy_view
 var home_library_mode := "game"
@@ -11273,7 +11284,7 @@ func _show_launch_file_godot_dialog(library_path: String) -> void:
     var dialog := _create_file_dialog(
         _t("dialog.choose_launch_file"),
         FileDialog.FILE_MODE_OPEN_FILE,
-        PackedStringArray(["*.exe,*.EXE,*.xp3,*.XP3,*.hcb,*.HCB;Visual novel launch file"])
+        PackedStringArray(["*.exe,*.EXE,*.xp3,*.XP3,*.hcb,*.HCB,*.pck,*.PCK;Game launch file"])
     )
     dialog.show_hidden_files = true
     if OS.get_name() != "Android" and _game_runtime_kind(library_path) == "rfvp":
@@ -11832,7 +11843,7 @@ func _open_import_dialog(archive: bool = false) -> void:
             _remember_import_directory(path)
     )
     dialog.file_selected.connect(func(path: String):
-        var imported := archive_import.import_file(path) if archive else _add_game_path(path)
+        var imported := archive_import.import_file(path) if archive and not GameMetadata.is_godot_pack(path) else _add_game_path(path)
         if imported:
             _remember_import_directory(path)
     )
@@ -12086,6 +12097,41 @@ func _refresh_file_library() -> void:
 
 func _is_flash_active() -> bool:
     return is_instance_valid(flash_view) and flash_view.visible
+
+func _is_godot_guest_active() -> bool:
+    return is_instance_valid(godot_guest_view) and godot_guest_view.visible
+
+func _open_godot_guest(game: Dictionary, route: Dictionary) -> void:
+    if _is_godot_guest_active():
+        return
+    var script_path := "res://godot_guest_runtime/view.gd"
+    if not Engine.has_singleton("AetherGuestProject") or not ResourceLoader.exists(script_path):
+        _game_save_sync().stop()
+        _show_message(_t("godot_guest.missing"))
+        return
+    _reset_shell_scroll_drag()
+    godot_guest_view = load(script_path).new()
+    add_child(godot_guest_view)
+    godot_guest_view.setup(self)
+    godot_guest_view.game_ready.connect(func():
+        if active_game_started_msec == 0:
+            _begin_active_game_session(String(game.get("path", "")))
+    )
+    godot_guest_view.closed.connect(func():
+        _finalize_active_game_session()
+        _game_save_sync().stop()
+        godot_guest_view = null
+        _set_game_runtime_orientation(false)
+        shell_root.visible = true
+        _refresh_games()
+    )
+    var message: String = godot_guest_view.open_entry(game, route)
+    if not message.is_empty():
+        godot_guest_view.close()
+        _show_message(message)
+        return
+    _set_game_runtime_orientation(true)
+    shell_root.visible = false
 
 func _is_tyrano_active() -> bool:
     return is_instance_valid(tyrano_view) and tyrano_view.visible
@@ -12729,7 +12775,7 @@ func _load_game_list() -> Array[Dictionary]:
     return _read_game_list(true)
 
 func _read_game_list(verify_paths: bool) -> Array[Dictionary]:
-    var file := FileAccess.open(GAME_LIST_FILE, FileAccess.READ)
+    var file := FileAccess.open(launcher_game_list, FileAccess.READ)
     if file == null:
         if not verify_paths:
             return []
@@ -12745,7 +12791,7 @@ func _read_game_list(verify_paths: bool) -> Array[Dictionary]:
     if not parsed is Array:
         return []
     var games: Array[Dictionary] = []
-    var ios_root := ProjectSettings.globalize_path("user://Games") if not verify_paths else ""
+    var ios_root := launcher_data_dir.path_join("Games")
     for item in parsed:
         if item is Dictionary and item.has("path"):
             if not verify_paths:
@@ -12759,7 +12805,7 @@ func _read_game_list(verify_paths: bool) -> Array[Dictionary]:
                 var game: Dictionary = item.duplicate(true)
                 if resolved_path != String(item.path):
                     var old_root := String(item.path)
-                    if FileAccess.file_exists(resolved_path) and resolved_path.get_base_dir() != ProjectSettings.globalize_path("user://Games"):
+                    if FileAccess.file_exists(resolved_path) and resolved_path.get_base_dir() != ios_root:
                         old_root = old_root.get_base_dir()
                     var previous := PackedStringArray(game.get("cacheLegacyRoots", []))
                     if old_root not in previous:
@@ -12770,7 +12816,7 @@ func _read_game_list(verify_paths: bool) -> Array[Dictionary]:
     return games
 
 func _save_game_list(games: Array[Dictionary]) -> Error:
-    var file := FileAccess.open(GAME_LIST_FILE, FileAccess.WRITE)
+    var file := FileAccess.open(launcher_game_list, FileAccess.WRITE)
     if file == null:
         return FileAccess.get_open_error()
     file.store_string(JSON.stringify(games))
@@ -12781,7 +12827,8 @@ func _ios_directory_entry(path: String) -> Dictionary:
     return {"path": path, "name": path.get_file(), "type": "Directory"}
 
 func _scan_ios_games_dir(existing: Array[Dictionary], library_root: String = "user://Games", inspect_imports: bool = false) -> Array[Dictionary]:
-    var root := ProjectSettings.globalize_path(library_root).simplify_path().trim_suffix("/")
+    var root := launcher_data_dir.path_join("Games") if library_root == "user://Games" else ProjectSettings.globalize_path(library_root)
+    root = root.simplify_path().trim_suffix("/")
     DirAccess.make_dir_recursive_absolute(root)
     var dir := DirAccess.open(root)
     if dir == null or dir.list_dir_begin() != OK:
@@ -12799,6 +12846,7 @@ func _scan_ios_games_dir(existing: Array[Dictionary], library_root: String = "us
             if (relative.contains("/") or FileAccess.file_exists(existing_path)) and _path_exists(existing_path):
                 next.append(game)
                 archive_parents[relative.get_slice("/", 0)] = true
+    var loose_packs := PackedStringArray()
     var entry := dir.get_next()
     while not entry.is_empty():
         if not entry.begins_with("."):
@@ -12811,8 +12859,18 @@ func _scan_ios_games_dir(existing: Array[Dictionary], library_root: String = "us
                 elif game.is_empty():
                     game = _ios_directory_entry(path) if is_dir else {"path": path, "name": entry.get_basename(), "type": "Archive"}
                 next.append(game)
+            elif not is_dir and archive_import != null and entry.get_extension().to_lower() == "pck" and not dir.is_link(entry):
+                loose_packs.append(path)
         entry = dir.get_next()
     dir.list_dir_end()
+    # Move packs only after enumeration so newly created folders appear once on this refresh.
+    for path in loose_packs:
+        var folder := archive_import.organize_game_pack(path)
+        if not folder.is_empty():
+            var game: Dictionary = by_entry.get(folder.get_file(), {})
+            if game.get("path", "") != folder:
+                game = _game_info_from_path(folder) if inspect_imports else _ios_directory_entry(folder)
+            next.append(game)
     return _dedupe_games(next)
 
 func _inspect_ios_import(path: String, cached: Dictionary, probe_directory: bool) -> Dictionary:
@@ -13021,10 +13079,12 @@ func _resolve_game_path(path: String) -> String:
         return normalized
     if OS.get_name() == "Android":
         normalized = _android_external_storage_path_from_tree_uri(normalized)
+    if normalized.begins_with("user://"):
+        normalized = launcher_data_dir.path_join(normalized.trim_prefix("user://"))
     if _path_exists(normalized) or OS.get_name() != "iOS":
         return normalized
 
-    var current_root := ProjectSettings.globalize_path("user://Games")
+    var current_root := launcher_data_dir.path_join("Games")
     var current_path := _ios_rebased_library_path(normalized, current_root)
     if current_path != normalized and _path_exists(current_path):
         return current_path
@@ -13132,16 +13192,16 @@ func _web_game_entry_available(game: Dictionary) -> bool:
 
 func _game_info_from_path(path: String) -> Dictionary:
     var name := path.get_file()
-    if name.to_lower().ends_with(".xp3"):
+    if name.get_extension().to_lower() in ["xp3", "pck"]:
         name = name.substr(0, name.length() - 4)
     var default_cover_path := _discover_default_cover_path(path)
     var metadata := _inspect_game_metadata(path, _game_runtime_root(path))
     var detected_title := String(metadata.get("title", ""))
     var detected_engine := String(metadata.get("engine", RUNTIME_KIRIKIRI))
-    return {
+    var info := {
         "name": detected_title if not detected_title.is_empty() else name,
         "path": path,
-        "type": "Archive" if path.to_lower().ends_with(".xp3") else "Directory",
+        "type": "Archive" if path.get_extension().to_lower() in ["xp3", "pck"] else "Directory",
         "lastPlayed": 0,
         "playDurationSeconds": 0,
         "coverPath": _portable_cover_path(path, default_cover_path),
@@ -13153,6 +13213,9 @@ func _game_info_from_path(path: String) -> Dictionary:
         "engine": detected_engine,
         "launchFile": "" if GameLaunchEntry.runtime_uses_directory(detected_engine) else metadata.get("launchFile", ""),
     }
+    if detected_engine == "godot" and FileAccess.file_exists(path):
+        info["archiveFileEntry"] = true
+    return info
 
 func _game_runtime_root(path: String) -> String:
     var resolved := _resolve_game_path(path)
@@ -13641,7 +13704,7 @@ func _clear_all_cache(done: Callable) -> void:
     _clear_cache_locations(_all_cache_paths(), done)
 
 func _clear_cache_locations(locations: PackedStringArray, done: Callable) -> void:
-    if game_storage_busy or game_running or _is_tyrano_active() or _is_renpy_active():
+    if game_storage_busy or game_running or _is_tyrano_active() or _is_renpy_active() or _is_godot_guest_active():
         if done.is_valid():
             done.call({"error": ERR_BUSY, "bytes": 0})
         return
@@ -13675,7 +13738,7 @@ func _bind_cache_controls(usage: Label, button: Button, locations: PackedStringA
     _game_cache_jobs().submit(preload("res://scripts/game_cache.gd").measure.bind(locations), finished)
 
 func _remove_game(path: String) -> void:
-    if game_storage_busy or game_running or _is_tyrano_active() or _is_renpy_active():
+    if game_storage_busy or game_running or _is_tyrano_active() or _is_renpy_active() or _is_godot_guest_active():
         return
     var deleting_builtin := builtin_demo.is_path(path)
     var deleted_directory := ""
@@ -14285,12 +14348,16 @@ func _check_launch_route(route: Dictionary) -> bool:
         "unsupported_game":
             message = _t("message.launch_unsupported_game")
         "invalid_project":
-            message = _t("renpy.invalid_project" if kind == RUNTIME_RENPY else "tyrano.invalid_project")
+            if kind == "godot":
+                message = _t("message.launch_file_missing", [String(route.get("root", ""))])
+            else:
+                message = _t("renpy.invalid_project" if kind == RUNTIME_RENPY else "tyrano.invalid_project")
         _:
             match String(route.get("player", "")):
                 "tyranoscript": message = _t("tyrano.unavailable")
                 "renpy": message = _t("renpy.unavailable")
                 "flash": message = _t("flash.unavailable")
+                "godot": message = _t("godot_guest.missing")
                 _: message = _t("alert.runtime_class_missing")
     _append_log(message)
     _show_system_alert(message, _t("alert.warning_title"))
@@ -14310,6 +14377,9 @@ func _start_selected_game_after_save_sync() -> void:
         return
     active_runtime_kind = String(route.runtime)
     match String(route.player):
+        "godot":
+            _open_godot_guest(selected_game, route)
+            return
         "tyranoscript":
             _open_tyrano_game(selected_game, route)
             return
@@ -18695,6 +18765,8 @@ func _notification(what: int) -> void:
         renpy_view.close()
     if what == NOTIFICATION_WM_CLOSE_REQUEST and _is_flash_active():
         flash_view.close()
+    if what == NOTIFICATION_WM_CLOSE_REQUEST and _is_godot_guest_active():
+        godot_guest_view.close()
     if what == NOTIFICATION_WM_CLOSE_REQUEST and _is_tyrano_active():
         tyrano_view.close()
     # Mobile processes may be reclaimed without a window-close notification.
@@ -18761,6 +18833,9 @@ func _handle_go_back_request() -> void:
         return
     if _is_flash_active():
         flash_view.close()
+        return
+    if _is_godot_guest_active():
+        godot_guest_view.close()
         return
     if _is_tyrano_active():
         tyrano_view.close()
@@ -20118,7 +20193,7 @@ func _reset_mobile_edge_back_gesture() -> void:
     mobile_edge_back_cancelled = false
 
 func _mobile_edge_back_available() -> bool:
-    if not _mobile_runtime() or game_running or video_playing or _is_flash_active() or _is_tyrano_active() or _is_renpy_active():
+    if not _mobile_runtime() or game_running or video_playing or _is_flash_active() or _is_tyrano_active() or _is_renpy_active() or _is_godot_guest_active():
         return false
     if shell_root == null or not shell_root.visible:
         return false
@@ -20255,7 +20330,7 @@ func _trace_ios_raw_pointer_event(event: InputEvent) -> void:
         perf_log_file.flush()
 
 func _input(event: InputEvent) -> void:
-    if _is_flash_active() or _is_tyrano_active() or _is_renpy_active():
+    if _is_flash_active() or _is_tyrano_active() or _is_renpy_active() or _is_godot_guest_active():
         return
     _trace_ios_raw_pointer_event(event)
     _note_backdrop_touch(event)

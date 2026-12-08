@@ -4,7 +4,7 @@ const Metadata = preload("res://scripts/game_metadata.gd")
 
 const FIELD := "launchFile"
 const STARTUP_SCRIPT_FIELD := "startupScript"
-const SUPPORTED_EXTENSIONS := ["exe", "xp3", "hcb"]
+const SUPPORTED_EXTENSIONS := ["exe", "xp3", "hcb", "pck"]
 const VISUALARTS_LEGACY_RUNTIMES := ["avg32", "reallive", "uk2"]
 const DIRECTORY_RUNTIME_KINDS := [
     "advhd",

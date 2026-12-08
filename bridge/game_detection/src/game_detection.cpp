@@ -516,6 +516,28 @@ std::string HcbEntry(const Files &files, const std::string &root) {
     return HcbLaunchFile(files, root, root);
 }
 
+std::string GodotPackEntry(const Files &files, const std::string &root, const std::string &preferred_file) {
+    Names packs;
+    for (const auto &entry : files.List(root, false)) {
+        if (!entry.directory && files.Lower(Extension(entry.name)) == "pck") packs.push_back(entry.name);
+    }
+    std::sort(packs.begin(), packs.end());
+    std::stable_partition(packs.begin(), packs.end(), [&](const auto &name) {
+        const auto stem = name.substr(0, name.size() - 4);
+        return files.Lower(stem) == files.Lower(FileName(root)) ||
+                files.FileExists(Join(root, stem + ".exe"));
+    });
+    const auto preferred = std::find(packs.begin(), packs.end(), FileName(preferred_file));
+    if (preferred != packs.end()) std::rotate(packs.begin(), preferred, preferred + 1);
+    for (const auto &name : packs) {
+        auto file = files.Open(Join(root, name));
+        if (file && file->Size() >= 96 && file->Read(0, 4) == "GDPC") {
+            return name;
+        }
+    }
+    return {};
+}
+
 Result Inspect(const Files &files, const std::string &path) {
     Result result;
     result.root = files.FileExists(path) ? Parent(path) : path;
@@ -531,6 +553,12 @@ Result Inspect(const Files &files, const std::string &path) {
     const auto ini = Has(names, "system.ini") ? ReadText(files, Join(root, "system.ini")) : "";
     const bool pfs = HasExtension(names, "pfs");
     const bool artemis_boot = pfs && EndsWith(files.Lower(ValueAfter(files, ini, "boot")), ".iet");
+    const auto godot_pack = GodotPackEntry(files, root, path);
+    if (!godot_pack.empty()) {
+        Match(result, "godot", "godot-resource-pack");
+        result.launch_file = godot_pack;
+        return result;
+    }
     if (!tyrano.empty()) {
         Match(result, "tyranoscript", EndsWith(tyrano, ".asar") ?
               "tyranoscript-asar-project" : "tyranoscript-web-project");

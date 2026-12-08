@@ -59,6 +59,13 @@ def main():
         subprocess.run(["xcrun", "ld", "-r", "-keep_private_externs", "-arch", architecture,
                         "-platform_version", platform, args.minimum_version, sdk_version,
                         "-force_load", str(managed), *map(str, objects), "-o", str(combined)], check=True)
+        # NativeAOT's System.Object MethodTable has the same Mach-O symbol as
+        # Godot's C++ Object vtable. Coalescing them also shortens NativeAOT's
+        # hydrated section and shifts all subsequent runtime types at startup.
+        # Only the combined managed object references this definition.
+        local_symbols = temporary / "managed-local-symbols.txt"
+        local_symbols.write_text("__ZTV6Object\n")
+        subprocess.run(["xcrun", "nmedit", "-R", str(local_symbols), str(combined)], check=True)
         subprocess.run(["xcrun", "libtool", "-static", "-no_warning_for_no_symbols", "-o",
                         str(destination / "libaether_n2system_native.a"), str(combined),
                         *[str(path) for path in native if path.suffix != ".o"]], check=True)

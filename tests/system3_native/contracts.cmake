@@ -19,15 +19,20 @@ target_link_libraries(aether_system3_encoding_contract PRIVATE aether_system3_co
 add_test(NAME system3-encoding-contract COMMAND aether_system3_encoding_contract)
 
 # Exercise upstream's compiled arithmetic/branch/stack fixtures through the
-# embedded lifecycle for all four interpreter variants, without game assets.
+# embedded lifecycle for each interpreter variant, without game assets.
 add_executable(aether_system3_scenario_contract "${CMAKE_CURRENT_LIST_DIR}/scenario.cpp")
 target_compile_features(aether_system3_scenario_contract PRIVATE cxx_std_17)
 target_include_directories(aether_system3_scenario_contract PRIVATE "${AETHERKIRI_SYSTEM3_DIR}/src")
 target_link_libraries(aether_system3_scenario_contract PRIVATE aether_system3_core
     $<IF:$<TARGET_EXISTS:SDL2::SDL2>,SDL2::SDL2,SDL2::SDL2-static>)
-foreach(variant system1 system2 system3 gakuen_king)
-    if(variant STREQUAL "gakuen_king")
-        set(game_id gakuen_king)
+foreach(variant system1 system2 system3 gakuen_king nise_naguri)
+    set(success_pattern "(^|[^0-9])0 tests failed")
+    if(variant STREQUAL "nise_naguri")
+        # The original interpreter displays ASCII using full-width glyphs.
+        set(success_pattern "(^|:)０　ｔｅｓｔｓ　ｆａｉｌｅｄ")
+    endif()
+    if(variant STREQUAL "gakuen_king" OR variant STREQUAL "nise_naguri")
+        set(game_id "${variant}")
     else()
         set(game_id "${variant}_generic")
     endif()
@@ -37,5 +42,5 @@ foreach(variant system1 system2 system3 gakuen_king)
     set_tests_properties("system3-scenario-${variant}" PROPERTIES
         TIMEOUT 10 ENVIRONMENT "SDL_AUDIODRIVER=dummy"
         FAIL_REGULAR_EXPRESSION "\\[FAIL\\]"
-        PASS_REGULAR_EXPRESSION "(^|[^0-9])0 tests failed")
+        PASS_REGULAR_EXPRESSION "${success_pattern}")
 endforeach()

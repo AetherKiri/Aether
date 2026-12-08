@@ -3945,6 +3945,14 @@ vec3 color_blend(int mode, vec3 src, vec3 dst) {
 vec4 blend_cubism(vec4 dst, vec4 src, int flags) {
     int color_mode = flags & 255;
     int alpha_mode = (flags >> 8) & 255;
+    if (alpha_mode == 0 && color_mode >= 17 && color_mode <= 19) {
+        vec3 destination = dst.rgb * dst.a;
+        if (color_mode == 17)
+            return straight_from_premul(destination + src.rgb * src.a, min(dst.a + src.a * src.a, 1.0));
+        if (color_mode == 18)
+            return straight_from_premul(destination + min(2.0 * src.rgb, vec3(1.0)) * src.a, dst.a);
+        return straight_from_premul(max(destination - src.rgb * src.a, vec3(0.0)), src.a + dst.a * (1.0 - src.a));
+    }
     if (color_mode == 16 && alpha_mode == 0) {
         vec3 destination = dst.rgb * dst.a;
         vec3 color = destination + src.rgb * src.a * (vec3(1.0) - destination);
@@ -4597,6 +4605,14 @@ vec3 color_blend(int mode, vec3 src, vec3 dst) {
 vec4 blend_cubism(vec4 dst, vec4 src, int flags) {
     int color_mode = flags & 255;
     int alpha_mode = (flags >> 8) & 255;
+    if (alpha_mode == 0 && color_mode >= 17 && color_mode <= 19) {
+        vec3 destination = dst.rgb * dst.a;
+        if (color_mode == 17)
+            return straight_from_premul(destination + src.rgb * src.a, min(dst.a + src.a * src.a, 1.0));
+        if (color_mode == 18)
+            return straight_from_premul(destination + min(2.0 * src.rgb, vec3(1.0)) * src.a, dst.a);
+        return straight_from_premul(max(destination - src.rgb * src.a, vec3(0.0)), src.a + dst.a * (1.0 - src.a));
+    }
     if (color_mode == 16 && alpha_mode == 0) {
         vec3 destination = dst.rgb * dst.a;
         vec3 color = destination + src.rgb * src.a * (vec3(1.0) - destination);
@@ -12678,6 +12694,25 @@ public:
                 TVP_GODOT_GPU_TRIANGLE_SCREEN_ADD_ALPHA,true) &&
                 BridgeReadRgba(masked,masked_actual.data(),masked_actual.size(),4) && masked_actual==actual;
             result["screen_add_alpha"]=valid;okay=okay && valid;
+            const std::pair<uint32_t,std::array<uint8_t,4>> sprite_passes[] = {
+                {TVP_GODOT_GPU_TRIANGLE_SRC_ALPHA_ADD, {173,146,107,192}},
+                {TVP_GODOT_GPU_TRIANGLE_DOUBLE_RGB_ADD_KEEP_ALPHA, {255,255,200,128}},
+                {TVP_GODOT_GPU_TRIANGLE_REVERSE_SUBTRACT, {0,0,53,192}}
+            };
+            bool passes_ok = true;
+            for (const auto &[mode, expected] : sprite_passes) {
+                for (bool use_mask : {false,true}) {
+                    const auto target=BridgeCreateRgba(1,1,background.data(),4);
+                    const bool drawn=target && src && (use_mask ?
+                        mask && BridgeDrawMaskedTriangles(target,src,mask,2,&clip,points,points,points,1,mode,true) :
+                        BridgeDrawTriangles(target,src,2,&clip,points,points,1,mode));
+                    const bool read=drawn && BridgeReadRgba(target,actual.data(),actual.size(),4);
+                    passes_ok=passes_ok && read;
+                    for(size_t c=0;c<4;++c) passes_ok=passes_ok && std::abs(int(actual[c])-int(expected[c]))<=1;
+                    if(target) BridgeReleaseTexture(target);
+                }
+            }
+            result["sprite_blend_passes"]=passes_ok;okay=okay && passes_ok;
             if(src) BridgeReleaseTexture(src);
             if(dst) BridgeReleaseTexture(dst);
             if(mask) BridgeReleaseTexture(mask);

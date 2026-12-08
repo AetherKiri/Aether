@@ -2,7 +2,7 @@
 
 [English](verified_games.md)
 
-最后更新：2026-12-02
+最后更新：2026-12-08
 
 本文档记录已经用 AetherKiri 手动 smoke test 或 flow test 过的游戏。它是兼容性记录，
 不代表每条路线、每个视频、每个插件路径或每个存档状态都已经完整验证。
@@ -114,6 +114,25 @@
 | 穢翼のユースティア | macOS debug app；iOS/iPadOS iPad debug app build | ONS 游戏导入、启动、标题/菜单渲染、开始游戏与第二个存档读取流程、开场字幕和转场、场景/文字渲染、音频播放、快进、存档列表滚动，以及鼠标/触控输入 | 流程验证通过 | [@akitaSummer](https://github.com/akitaSummer) | 使用 ONScripterYuri Runtime；本地游戏文件不提交到仓库。 |
 | 美少女万華鏡 -呪われし伝説の少女- | macOS debug app；iOS/iPadOS iPad debug app build | ONS 游戏导入、启动、初始标题/菜单渲染、场景/文字渲染、音频播放和基础输入 | 冒烟验证通过 | [@akitaSummer](https://github.com/akitaSummer) | 使用 ONScripterYuri Runtime；本地游戏文件不提交到仓库。 |
 | [ディメンション凸ラバース！！](https://crystalia.amusecraft.com/totsulover/) | iOS/iPadOS iPad debug app build 4711、release app build 4714 | Debug 4711：游戏选择、启动和标题渲染。Release 4714：读取已有存档、连续使用菜单 NEXT 跳到选项，以及选项处 NEXT 确认框的显示层级 | 流程验证通过（release 4714） | [@MadCcc](https://github.com/MadCcc) | 使用 SoftPal Runtime。NEXT 验证时已开启跳过未读文本。点击“是”后的确认语音仍缺失；BACK、QUICK SAVE/QUICK LOAD 需单独复测。本地游戏文件不提交到仓库。 |
+
+## NeXAS 的 macOS 实测
+
+在 Apple M1 上使用公开发布的 Aether 1.2.4 macOS 正式版（构建 9401）自动复测了以下十部简体中文版。每部都从游戏库启动，连续三页对白与汉化剧本一致，在鉴赏菜单实际打开了 CG，退出应用并重启后也能从 1 号档读回原句。表中结局由 Mac 原生引擎验证。《青空下的约定》最终章从通关后解锁的标题选项进入，其余结局从新游戏开始。
+
+| 简体中文版 | Mac 原生引擎结局覆盖 |
+| --- | --- |
+| 青空下的约定（原版 PC） | 从通关后解锁的标题选项进入最终章，推进 640 页对白并返回标题。 |
+| 订书机之吻（ホチキス） | 四个角色结局、普通结局和两条提前结束分支。 |
+| 亲吻铃音（キスベル） | 五个本篇结局。 |
+| 吻痕（キスアト） | 五个本篇结局。 |
+| 春吻（ハルキス） | 五个本篇结局。 |
+| 回吻（リプキス） | 全部八种选法，覆盖五个结局。 |
+| 完整之吻（フルキス） | 全部 16 种选法，覆盖五个结局。 |
+| 爱之吻（アイキス） | 四个本篇结局。 |
+| 爱之吻2（アイキス2） | 六个本篇结局，包含地图分支。 |
+| 爱之吻3（アイキス3） | 十一个本篇结局。 |
+
+《完整之吻》的 Mac 原生验收逐项核对 74 组 CG 的 622 张差分、20 首音乐、20 个场景回放和 88 个事件回想。测试使用独立存档。 [1.2.4 正式版](https://github.com/AetherKiri/Aether/releases/tag/1.2.4) · [NeXAS 集成](https://github.com/AetherKiri/Aether/pull/699)
 
 ## KaGuYa 的 macOS 实测
 

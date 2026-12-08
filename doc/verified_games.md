@@ -2,7 +2,7 @@
 
 [简体中文](verified_games.zh-CN.md)
 
-Last updated: 2026-12-02
+Last updated: 2026-12-08
 
 This document tracks games that have been manually smoke-tested with
 AetherKiri. It is a compatibility notebook, not a guarantee that every route,
@@ -114,6 +114,25 @@ movie, plugin path, or save state in a title has been exhaustively validated.
 | 穢翼のユースティア | macOS debug app; iOS/iPadOS debug app build on iPad | ONS game import, startup, title/menu rendering, new-game and second-save load flows, opening subtitles and transitions, scene/text rendering, audio playback, skip mode, save-list scrolling, and mouse/touch input | Flow verified | [@akitaSummer](https://github.com/akitaSummer) | Uses the ONScripterYuri runtime. Local game files are not committed. |
 | 美少女万華鏡 -呪われし伝説の少女- | macOS debug app; iOS/iPadOS debug app build on iPad | ONS game import, startup, initial title/menu rendering, scene/text rendering, audio playback, and basic input | Smoke verified | [@akitaSummer](https://github.com/akitaSummer) | Uses the ONScripterYuri runtime. Local game files are not committed. |
 | [ディメンション凸ラバース！！](https://crystalia.amusecraft.com/totsulover/) | iOS/iPadOS debug app build 4711 and release app build 4714 on iPad | Debug 4711: game selection, startup, and title rendering. Release 4714: loading an existing save, consecutive menu NEXT navigation to choices, and NEXT confirmation-dialog layering at a choice | Flow verified (release 4714) | [@MadCcc](https://github.com/MadCcc) | Uses the SoftPal runtime. NEXT was checked with unread skipping enabled. The acknowledgement voice after YES is still missing; BACK and QUICK SAVE/QUICK LOAD need separate retesting. Local game files are not committed. |
+
+## NeXAS on macOS
+
+The public Aether 1.2.4 macOS release (build 9401) was tested on an Apple M1 with the ten Simplified Chinese editions below. Each game opened through the library, displayed three consecutive lines matching the translated script, opened a CG from the original gallery and restored the saved line from slot 1 after the app restarted. The table lists endings verified with the native Mac runner. Kono Aozora’s Grand Ending started at its unlocked title option. The other endings started at New Game.
+
+| Simplified Chinese edition | Ending coverage on native macOS |
+| --- | --- |
+| この青空に約束を― (original PC edition) | Grand Ending from the unlocked title option, 640 dialogue pages. |
+| ホチキス (Hotchkiss) | Four heroine endings, the normal ending and two early-ending branches. |
+| キスベル (Kiss Bell) | Five main-story endings. |
+| キスアト (Kiss Ato) | Five main-story endings. |
+| ハルキス (Haru Kiss) | Five main-story endings. |
+| リプキス (Rep Kiss) | All eight choice paths and five endings. |
+| フルキス (Full Kiss) | All 16 choice paths and five endings. |
+| アイキス (Ai Kiss) | Four main-story endings. |
+| アイキス2 (Ai Kiss 2) | Six main-story endings, including map choices. |
+| アイキス3 (Ai Kiss 3) | Eleven main-story endings. |
+
+The Full Kiss native run also checked 622 variants across 74 CG entries, 20 music tracks, 20 scene replays and 88 event replays using isolated save data. [Release 1.2.4](https://github.com/AetherKiri/Aether/releases/tag/1.2.4) · [NeXAS integration](https://github.com/AetherKiri/Aether/pull/699)
 
 ## KaGuYa on macOS
 

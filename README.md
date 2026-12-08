@@ -106,6 +106,7 @@ and **Debug CPU** is a diagnostic fallback only.
   [native host and validation](bridge/renpy_runtime/README.md).
   Translation directories declared by `LCHH_RENPY_PATCH_SEARCHPATH` in the
   game's `environment.txt`, including their RPA archives, load before original data.
+- NeXAS runs the original PC edition of *Kono Aozora ni Yakusoku o* and nine GIGA Kiss titles with their supported Simplified Chinese translations. Extract the game and open its data directory in Aether. [Tested editions and features](doc/verified_games.md#nexas-on-macos)
 - Bundled multilingual KAG3 demo, playable from the library and deletable by
   the player.
 - Smoke, render, interaction, performance, and manual-repro probe scripts.

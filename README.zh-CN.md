@@ -89,6 +89,7 @@ Godot App Shell
   游戏目录只读时回退到独立的应用存储。虚拟按键默认关闭。见 [原生宿主与验证说明](bridge/renpy_runtime/README.md)。
   支持读取游戏根目录 `environment.txt` 中的 `LCHH_RENPY_PATCH_SEARCHPATH`，
   优先加载声明的汉化补丁目录及其中的 RPA 包。
+- NeXAS 支持原版 PC《青空下的约定》和九部戯画吻系列的简体中文版。解压后在 Aether 打开游戏数据目录即可游玩。[各作验证范围](doc/verified_games.zh-CN.md#nexas-的-macos-实测)
 - 内置多语言 KAG3 Demo，可从游戏库直接游玩，也可由玩家删除。
 - 提供 smoke、渲染、交互、性能与手动复现 probe 脚本。
 - 已验证游戏清单见 [`doc/verified_games.zh-CN.md`](doc/verified_games.zh-CN.md)。

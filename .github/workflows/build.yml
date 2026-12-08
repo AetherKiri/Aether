@@ -1793,7 +1793,7 @@ jobs:
               aethereliq-render-tests aethereliq-provider-tests
           ctest --test-dir out/linux/debug/packages/AetherInternal/tests/bgi_runtime \
             --no-tests=error --parallel 2
-          ctest --test-dir out/linux/debug -R '^aethereliq-' \
+          ALSOFT_DRIVERS=null ctest --test-dir out/linux/debug -R '^aethereliq-' \
             --no-tests=error --output-on-failure --parallel 2
 
       - name: Run native QLIE library import test

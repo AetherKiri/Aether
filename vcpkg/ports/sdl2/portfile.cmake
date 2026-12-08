@@ -40,6 +40,11 @@ if(VCPKG_TARGET_IS_UWP)
     set(configure_opts WINDOWS_USE_MSBUILD)
 endif()
 
+if(VCPKG_TARGET_IS_ANDROID AND SDL_SHARED)
+    # A static libc++abi in SDL can interpose the engine's exception handlers.
+    list(APPEND FEATURE_OPTIONS -DANDROID_STL=c++_shared)
+endif()
+
 vcpkg_cmake_configure(
     SOURCE_PATH "${SOURCE_PATH}"
     ${configure_opts}

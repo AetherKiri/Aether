@@ -56,12 +56,16 @@ class SettingsPage extends StatefulWidget {
     required this.changed,
     required this.games,
     required this.bottomInset,
+    required this.detailsOpen,
+    required this.onDetailsChanged,
   });
 
   final Appearance value;
   final ValueChanged<Appearance> changed;
   final int games;
   final double bottomInset;
+  final bool detailsOpen;
+  final ValueChanged<bool> onDetailsChanged;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -75,7 +79,6 @@ class _SettingsPageState extends State<SettingsPage> {
   );
   final _navigator = GlobalKey<NavigatorState>();
   _Section _section = _Section.appearance;
-  bool _details = false;
   String? _editor;
 
   String _t(String en, String zh) => tr(context, en, zh);
@@ -148,7 +151,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   key: const ValueKey('settings-menu'),
                   child: menu,
                 ),
-                if (_details)
+                if (widget.detailsOpen)
                   MaterialPage<void>(
                     key: _detailKey,
                     child: ColoredBox(
@@ -167,10 +170,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
               onDidRemovePage: (page) {
                 if (page.key != _detailKey) return;
-                setState(() {
-                  _details = false;
-                  _editor = null;
-                });
+                setState(() => _editor = null);
+                widget.onDetailsChanged(false);
               },
             ),
           );
@@ -218,11 +219,13 @@ class _SettingsPageState extends State<SettingsPage> {
             background: !narrow && _section == item
                 ? palette.selected
                 : Colors.transparent,
-            onPressed: () => setState(() {
-              _section = item;
-              _details = true;
-              _editor = null;
-            }),
+            onPressed: () {
+              setState(() {
+                _section = item;
+                _editor = null;
+              });
+              if (narrow) widget.onDetailsChanged(true);
+            },
             child: Row(
               children: [
                 AstryxIcon(item.icon),

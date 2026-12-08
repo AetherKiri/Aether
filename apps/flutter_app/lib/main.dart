@@ -32,6 +32,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
   ShellPage _page = ShellPage.games;
   GameEntry? _playing;
   bool _railExpanded = false;
+  bool _settingsDetailsOpen = false;
   bool _loading = true;
   bool _busy = false;
   bool _nativeGlassAvailable = false;
@@ -101,7 +102,12 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
   }
 
   Future<bool> _navigate(ShellPage page) async {
-    if (_page != page) setState(() => _page = page);
+    if (_page != page) {
+      setState(() {
+        _page = page;
+        _settingsDetailsOpen = false;
+      });
+    }
     return true;
   }
 
@@ -361,13 +367,29 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
             final tabImages = _tabImages;
             final glass = phone && tabImages != null;
             final showGlass = glass && !keyboardVisible;
-            final bottomInset = showGlass ? IosTabBar.height : 0.0;
+            final hideBottomBar =
+                phone && _page == ShellPage.settings && _settingsDetailsOpen;
+            final bottomInset = showGlass
+                ? (hideBottomBar
+                      ? MediaQuery.paddingOf(context).bottom
+                      : IosTabBar.height)
+                : 0.0;
+            final bottomBarDuration = reduceMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 180);
             final content = _page == ShellPage.settings
                 ? SettingsPage(
                     value: appearance,
                     changed: _changeAppearance,
                     games: _data.games.length,
                     bottomInset: bottomInset,
+                    detailsOpen: _settingsDetailsOpen,
+                    onDetailsChanged: (open) {
+                      if (_page == ShellPage.settings &&
+                          open != _settingsDetailsOpen) {
+                        setState(() => _settingsDetailsOpen = open);
+                      }
+                    },
                   )
                 : LibraryPage(
                     page: _page,
@@ -424,20 +446,35 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                       left: 0,
                       right: 0,
                       bottom: 0,
-                      child: IosTabBar(
-                        labels: [
-                          for (final page in ShellPage.values)
-                            page.title(context),
-                        ],
-                        icons: tabImages.take(ShellPage.values.length).toList(),
-                        selectedIcons: tabImages
-                            .skip(ShellPage.values.length)
-                            .toList(),
-                        selectedIndex: _page.index,
-                        dark: palette.dark,
-                        deferSelection: false,
-                        onSelected: (index) =>
-                            _navigate(ShellPage.values[index]),
+                      child: IgnorePointer(
+                        ignoring: hideBottomBar,
+                        child: ExcludeSemantics(
+                          excluding: hideBottomBar,
+                          child: AnimatedSlide(
+                            offset: hideBottomBar
+                                ? const Offset(0, 1)
+                                : Offset.zero,
+                            duration: bottomBarDuration,
+                            curve: Curves.easeOutCubic,
+                            child: IosTabBar(
+                              labels: [
+                                for (final page in ShellPage.values)
+                                  page.title(context),
+                              ],
+                              icons: tabImages
+                                  .take(ShellPage.values.length)
+                                  .toList(),
+                              selectedIcons: tabImages
+                                  .skip(ShellPage.values.length)
+                                  .toList(),
+                              selectedIndex: _page.index,
+                              dark: palette.dark,
+                              deferSelection: false,
+                              onSelected: (index) =>
+                                  _navigate(ShellPage.values[index]),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                 ],
@@ -484,7 +521,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                   ? Column(
                       children: [
                         Expanded(child: pane),
-                        _bottomNav(context),
+                        if (!hideBottomBar) _bottomNav(context),
                       ],
                     )
                   : ColoredBox(

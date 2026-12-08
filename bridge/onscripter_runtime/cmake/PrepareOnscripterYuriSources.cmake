@@ -1,7 +1,7 @@
 function(aetherkiri_prepare_onscripter_yuri_sources
          upstream_dir generated_dir out_base_source out_sound_source
          out_command_source out_event_source out_parser_source
-         out_parallel_source out_script_handler_source)
+         out_parallel_source out_script_handler_source out_file_source)
     file(MAKE_DIRECTORY "${generated_dir}")
 
     file(READ "${upstream_dir}/ONScripter.cpp" base_source)
@@ -592,6 +592,54 @@ int ScriptParser::readEffect( EffectLink *effect )
 
     set(generated_parser "${generated_dir}/ScriptParser.cpp")
     file(WRITE "${generated_parser}" "${parser_source}")
+
+    file(READ "${upstream_dir}/ONScripter_file.cpp" file_source)
+    set(save_metadata_path_original [=[
+void ONScripter::searchSaveFile( SaveFileInfo &save_file_info, int no )
+{
+    char file_name[256];
+
+    script_h.getStringFromInteger( save_file_info.sjis_no, no, (num_save_file >= 10)?2:1 );
+#if defined(LINUX) || defined(MACOSX) || defined(IOS) || defined(ANDROID)
+    sprintf( file_name, "%ssave%d.dat", save_dir?save_dir:archive_path, no );
+    struct stat buf;
+    struct tm *tm;
+    // printf("## searchSaveFile %s\n", file_name);
+#if defined(ANDROID)
+    if ( stat_ons( file_name, &buf ) != 0 ){
+#else
+    if ( stat( file_name, &buf ) != 0 ){
+#endif
+]=])
+    set(save_metadata_path_embedded [=[
+void ONScripter::searchSaveFile( SaveFileInfo &save_file_info, int no )
+{
+#if !defined(LINUX) && !defined(MACOSX) && !defined(IOS) && !defined(ANDROID)
+    char file_name[256];
+#endif
+    script_h.getStringFromInteger( save_file_info.sjis_no, no, (num_save_file >= 10)?2:1 );
+#if defined(LINUX) || defined(MACOSX) || defined(IOS) || defined(ANDROID)
+    const std::string file_name = std::string(save_dir ? save_dir : archive_path)
+                                  + "save" + std::to_string(no) + ".dat";
+    struct stat buf;
+    struct tm *tm;
+#if defined(ANDROID)
+    if (stat_ons(file_name.c_str(), &buf) != 0){
+#else
+    if (stat(file_name.c_str(), &buf) != 0){
+#endif
+]=])
+    string(FIND "${file_source}" "${save_metadata_path_original}" save_metadata_path_position)
+    if(save_metadata_path_position EQUAL -1)
+        message(FATAL_ERROR
+            "OnscripterYuri save metadata path handling changed; update the embedded-host overlay.")
+    endif()
+    string(REPLACE "${save_metadata_path_original}" "${save_metadata_path_embedded}"
+           file_source "${file_source}")
+    string(PREPEND file_source "#include <string>\n")
+    set(generated_file "${generated_dir}/ONScripter_file.cpp")
+    file(WRITE "${generated_file}" "${file_source}")
+    set("${out_file_source}" "${generated_file}" PARENT_SCOPE)
 
     file(READ "${upstream_dir}/ScriptHandler.cpp" script_handler_source)
     set(file_path_original [=[

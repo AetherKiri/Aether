@@ -378,6 +378,10 @@ constexpr uint32_t TVP_GODOT_GPU_TRIANGLE_TVP_BLEND =
 // Screen RGB with saturated additive alpha, in premultiplied color space.
 // This extends the generic triangle modes beyond Cubism's color modes 0..15.
 constexpr uint32_t TVP_GODOT_GPU_TRIANGLE_SCREEN_ADD_ALPHA = 16;
+// Straight-source D3D sprite passes operating on a premultiplied destination.
+constexpr uint32_t TVP_GODOT_GPU_TRIANGLE_SRC_ALPHA_ADD = 17;
+constexpr uint32_t TVP_GODOT_GPU_TRIANGLE_DOUBLE_RGB_ADD_KEEP_ALPHA = 18;
+constexpr uint32_t TVP_GODOT_GPU_TRIANGLE_REVERSE_SUBTRACT = 19;
 // The source stores premultiplied RGB (native E-mote/OpenGL output). The
 // triangle sampler must not multiply RGB by alpha a second time.
 constexpr uint32_t TVP_GODOT_GPU_TRIANGLE_SOURCE_PREMULTIPLIED = 0x20000000u;

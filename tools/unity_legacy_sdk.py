@@ -1,4 +1,4 @@
-"""Install the pinned Apple player components for the two legacy Unity releases."""
+"""Install and verify pinned Unity players for Apple platforms."""
 import hashlib
 import json
 import os
@@ -20,6 +20,14 @@ RELEASES = {
                     "a6b244bb6ef0a67f208323838a78f172294f346b32f5cc915198532e8d1ffd9e"),
 }
 
+# The 2018.3 Mac target includes its platform-managed engine assemblies beside
+# the player. Keep the device SDK list independent of macOS playback support.
+MAC_TARGETS = {v: (rev, module, digest, None) for v, (rev, module, digest, _) in RELEASES.items()}
+MAC_TARGETS["2018.3.10f1"] = (
+    "f88de2c96e63", "Mac-Mono", "a9d8f4a8c13e71d75031a5e846b6823b41d43025dd4ee13049a900d58bff0b31",
+    "30fec8f0c515b7d3041dbb2a673cab06e28d1f1b0bdc5e1c23c01c7d8ce5f1fa",
+)
+
 
 def sha256(path):
     result = hashlib.sha256()
@@ -27,6 +35,12 @@ def sha256(path):
         for block in iter(lambda: stream.read(2 << 20), b""):
             result.update(block)
     return result.hexdigest()
+
+
+def verify_target_modules(directory, expected):
+    manifest = "".join(path.name + ":" + sha256(path) for path in sorted(directory.iterdir()))
+    if hashlib.sha256(manifest.encode()).hexdigest() != expected:
+        raise ValueError(f"Unexpected Mac standalone engine modules in {directory}")
 
 
 def cached_download(cache, url, checksum):
@@ -284,21 +298,34 @@ def install_mac_players(helpers, resources, cache, presentation):
     build = mac_compatibility(cache, drawing)
     importer = sha256(helpers / "emuimport")
     catalog = {}
-    for version, (revision, module, checksum, _) in RELEASES.items():
+    for version, (revision, module, checksum, modules_digest) in MAC_TARGETS.items():
         package = download(cache, revision, f"TargetSupportInstaller/UnitySetup-{module}-Support-for-Editor-{version}.exe", checksum)
         with tempfile.TemporaryDirectory(dir=cache) as work:
             work = Path(work)
-            player = "macosx64_nondevelopment_mono/UnityPlayer.app"
+            variation = "*/Variations/macosx64_nondevelopment_mono"
+            patterns = [f"{variation}/UnityPlayer.app/*"]
+            if modules_digest:
+                patterns.append(f"{variation}/Data/Managed/UnityEngine*.dll")
             subprocess.run([seven, "x", "-y", "-bso0", "-bsp0", f"-o{work}", package,
-                            f"*/Variations/{player}/*"], check=True)
-            source, = work.glob(f"*/Variations/{player}")
+                            *patterns], check=True)
+            source, = work.glob(f"{variation}/UnityPlayer.app")
             info = source / "Contents/Info.plist"
             props = plistlib.loads(info.read_bytes())
             if version not in props.get("CFBundleGetInfoString", ""):
                 raise ValueError(f"Unexpected engine inside {package.name}")
             props.update(CFBundleExecutable="UnityPlayer", CFBundleIdentifier="org.aetherkiri.unity." + revision)
             info.write_bytes(plistlib.dumps(props))
-            catalog[version] = stage_mono_player(source, helpers, version, checksum, importer, build, drawing, presentation)
+            entry = stage_mono_player(source, helpers, version, checksum, importer, build, drawing, presentation)
+            if modules_digest:
+                modules = source.parent / "Data/Managed"
+                verify_target_modules(modules, modules_digest)
+                target = resources / "managed" / version
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.exists():
+                    shutil.rmtree(target)
+                modules.rename(target)
+                entry["managed"] = version
+            catalog[version] = entry
     for version, (archive, checksum) in modern_mac_packs().items():
         if sha256(archive) != checksum:
             raise ValueError(f"Unexpected macOS Mono pack content for {version}")
@@ -384,7 +411,7 @@ def verify_package(app=None, ipa=None):
         catalog = plistlib.loads((resources / "legacy-players.plist").read_bytes())
         expected = set()
         modern = modern_mac_packs()
-        checksums = {v: release[2] for v, release in RELEASES.items()}
+        checksums = {v: release[2] for v, release in MAC_TARGETS.items()}
         checksums.update({v: spec[1] for v, spec in modern.items()})
         for version, checksum in checksums.items():
             name = "Unity" + version.replace(".", "_") + ".app"
@@ -401,6 +428,9 @@ def verify_package(app=None, ipa=None):
                     for module in expected_modules:
                         if (modules / module).read_bytes() != pack.read("Managed/" + module):
                             raise ValueError(f"Managed assembly mismatch in {version}")
+            elif MAC_TARGETS[version][3]:
+                verify_target_modules(resources / "managed" / version, MAC_TARGETS[version][3])
+                record["managed"] = version
             if catalog.get(version) != record:
                 raise ValueError(f"Unexpected macOS player record for {version}")
             player = helpers / name

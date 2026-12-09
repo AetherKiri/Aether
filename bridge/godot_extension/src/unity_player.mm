@@ -170,7 +170,7 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
             if (Exists(destination) && ![Files() removeItemAtPath:destination error:&error]) return error.localizedDescription;
             if (!CopyImport(Child(engine, module), destination, &error)) return error.localizedDescription;
         }
-        // Format 22 keeps the renderer list in the per-release BuildSettings type tree.
+        // The importer has a release-specific BuildSettings layout for these Mac profiles.
         // emuimport converts it together with the shaders after installing these assemblies.
         return nil;
     }

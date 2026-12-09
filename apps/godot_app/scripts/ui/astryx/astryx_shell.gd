@@ -1958,27 +1958,31 @@ func _library_content() -> void:
         list.name = "AstryxGameList"
         content.add_child(list)
         for item in items:
-            list.add_child(_game_row(item, bool(item.get("archive_source", false))))
+            list.add_child(_game_row(item, bool(item.get("archive_source", false)), list.get_child_count()))
         _enter(list)
         return
     var grid := _grid()
     content.add_child(grid)
     var width := _card_width(grid.columns)
     for item in items:
-        grid.add_child(_game_card(item, width, bool(item.get("archive_source", false))))
+        grid.add_child(_game_card(item, width, bool(item.get("archive_source", false)), grid.get_child_count()))
     _enter(grid)
 
 func _library_button(item: Dictionary, archive: bool, node_name: String) -> Button:
     var action := open_archive.bind(String(item.path)) if archive else func(): host._open_game_detail_with_iap(item)
     return _button("", action, "quiet", node_name)
 
-func _game_row(game: Dictionary, archive: bool = false) -> Button:
+func _game_row(game: Dictionary, archive: bool, index: int) -> Button:
     var title: String = game.name if archive else host._game_display_title(game)
     var button := _library_button(game, archive, "AstryxArchiveRow" if archive else "AstryxGameRow")
     button.accessibility_name = title
     button.tooltip_text = title
     button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     button.custom_minimum_size.y = 88
+    host._populate_library_card(button, index, _fill_game_row.bind(button, game, archive))
+    return button
+
+func _fill_game_row(button: Button, game: Dictionary, archive: bool) -> void:
     var pad := _margin(12, 8, 12, 8)
     pad.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
     pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1994,14 +1998,13 @@ func _game_row(game: Dictionary, archive: bool = false) -> Button:
     labels.mouse_filter = Control.MOUSE_FILTER_IGNORE
     labels.size_flags_vertical = Control.SIZE_SHRINK_CENTER
     row.add_child(labels)
-    var heading := _label(title, 16, false, true)
+    var heading := _label(button.accessibility_name, 16, false, true)
     heading.max_lines_visible = 2
     heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
     labels.add_child(heading)
     labels.add_child(_archive_info(game) if archive else _game_history(game))
     row.add_child(_icon("chevron_right", 18, "secondary"))
     pad.minimum_size_changed.connect(func(): button.custom_minimum_size.y = maxf(88, pad.get_combined_minimum_size().y))
-    return button
 
 func _archive_info(entry: Dictionary) -> VBoxContainer:
     var info := _vbox(2)
@@ -2050,21 +2053,27 @@ func _content_width() -> float:
 func _card_width(columns: int) -> float:
     return maxf(96, (_content_width() - (16 if phone else 24) * (columns - 1)) / columns)
 
-func _game_card(game: Dictionary, width: float, archive: bool = false) -> Button:
+func _game_card(game: Dictionary, width: float, archive: bool, index: int) -> Button:
     var title: String = game.name if archive else host._game_display_title(game)
     var button := _library_button(game, archive, "AstryxArchiveCard" if archive else "AstryxGameCard")
     button.accessibility_name = title
     button.tooltip_text = title
     button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     # Reserve two title lines and the history; longer localized dates may wrap.
-    button.custom_minimum_size = Vector2(0, width * (4.0 / 3.0 if phone else 0.75))
+    var height := width * (4.0 / 3.0 if phone else 0.75)
+    button.custom_minimum_size = Vector2(0, height + 88)
     for key in ["normal", "hover", "pressed", "focus"]:
         button.add_theme_stylebox_override(key, StyleBoxEmpty.new())
+    host._populate_library_card(button, index, _fill_game_card.bind(button, game, height, archive))
+    return button
+
+func _fill_game_card(button: Button, game: Dictionary, height: float, archive: bool) -> void:
     var stack := _vbox(10)
     stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
     stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
     button.add_child(stack)
-    var height := width * (4.0 / 3.0 if phone else 0.75)
+    if button.size.x > 0:
+        height = button.size.x * (4.0 / 3.0 if phone else 0.75)
     var cover := _cover(game, height, false, archive)
     cover.name = "AstryxCardCover"
     stack.add_child(cover)
@@ -2078,7 +2087,7 @@ func _game_card(game: Dictionary, width: float, archive: bool = false) -> Button
     var text_stack := _vbox(10)
     text_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
     text_pad.add_child(text_stack)
-    var label := _label(title, 14 if phone else 16, false, true)
+    var label := _label(button.accessibility_name, 14 if phone else 16, false, true)
     label.max_lines_visible = 2
     label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
     text_stack.add_child(label)
@@ -2089,7 +2098,6 @@ func _game_card(game: Dictionary, width: float, archive: bool = false) -> Button
     button.add_child(feedback)
     stack.minimum_size_changed.connect(func(): button.custom_minimum_size.y = stack.get_combined_minimum_size().y)
     button.custom_minimum_size.y = stack.get_combined_minimum_size().y
-    return button
 
 func _cover(game: Dictionary, height: float, thumbnail: bool = false, archive: bool = false) -> Control:
     var cover := PanelContainer.new()
@@ -2535,9 +2543,16 @@ func _detail_information(rows: Control, game: Dictionary, runtime: String) -> vo
     launch_copy.name = "Description"
     launch_copy.size_flags_vertical = Control.SIZE_SHRINK_CENTER
     launch_row.add_child(launch_copy)
-    launch_copy.add_child(_label(_text("启动文件", "Launch file", "起動ファイル", "啟動檔案", "Archivo de inicio"), 16, false, true))
-    launch_copy.add_child(_label(host._game_launch_entry_label(game), 14, true))
-    if host._can_configure_launch_file(game, runtime):
+    var launch_title := _t("detail.qlie_startup") if runtime == "qlie" else _text("启动文件", "Launch file", "起動ファイル", "啟動檔案", "Archivo de inicio")
+    launch_copy.add_child(_label(launch_title, 16, false, true))
+    launch_copy.add_child(_label(host._game_launch_entry_label(game, runtime), 14, true))
+    if runtime == "qlie" and OS.get_name() != "Web":
+        var edit_startup := _setting_link(_t("detail.qlie_startup"),
+            host._show_qlie_startup_dialog.bind(String(game.get("path", ""))), "AstryxQlieStartup")
+        edit_startup.size_flags_horizontal = Control.SIZE_SHRINK_END
+        edit_startup.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+        launch_row.add_child(edit_startup)
+    elif host._can_configure_launch_file(game, runtime):
         var set_launch := _setting_link(_text("设置", "Set", "設定", "設定", "Establecer"), host._set_launch_file_for_selected, "AstryxSetLaunchFile")
         set_launch.accessibility_name = _t("detail.set_launch_file")
         set_launch.size_flags_horizontal = Control.SIZE_SHRINK_END

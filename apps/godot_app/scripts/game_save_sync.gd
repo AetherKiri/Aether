@@ -56,11 +56,13 @@ func _native(operation: String, game: Dictionary = {}) -> bool:
     if game.is_empty():
         return player.native_cloud_save_sync_begin(operation, "", "")
     var root := _root(game)
-    var location := Locations.launch_location(root, String(game.get("engine", "")), host._resolve_launch(game))
-    var bank := root.path_join("savedata")
-    if location.engine in ["reallive", "siglus"]:
+    var location := Locations.launch_location(root, Locations.save_engine(host, game), host._resolve_launch(game))
+    var bank := Locations.game_root_save_dir(location.root, location.engine)
+    if location.engine == "qlie":
+        bank = Locations.qlie_save_dir(location.root)
+    elif location.engine in ["reallive", "siglus"]:
         bank = String(Locations.resolve(location.root, location.engine, game).main.path)
-    return player.native_cloud_save_sync_begin(operation, bank, root.get_file())
+    return not bank.is_empty() and player.native_cloud_save_sync_begin(operation, bank, root.get_file())
 
 func set_enabled(game: Dictionary, value: bool) -> void:
     if busy or _running() or host.game_storage_busy or not supported():
@@ -109,7 +111,7 @@ func stop() -> void:
         was_running = false
 
 func _running() -> bool:
-    return host.game_running or host._is_tyrano_active() or host._is_renpy_active() or host._is_unity_active()
+    return host.game_running or host._is_tyrano_active() or host._is_renpy_active() or host._is_unity_active() or host._is_godot_guest_active()
 
 func cancel_for_storage() -> void:
     if not supported():

@@ -12,7 +12,7 @@ class TyranoApp:
         _build_ui()
     func _process(_delta: float) -> void:
         pass
-    func _refresh_games() -> void:
+    func _refresh_games(_inspect_imports: bool = false) -> void:
         pass
     func _mark_game_played(path: String) -> Dictionary:
         marked.append(path)

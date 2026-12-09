@@ -39,7 +39,7 @@ class TestHost:
             archive_import.free()
     func _process(_delta: float) -> void:
         pass
-    func _refresh_games() -> void:
+    func _refresh_games(_inspect_imports: bool = false) -> void:
         _rebuild_game_cards()
     func _save_shell_settings() -> void:
         dirty_settings = false

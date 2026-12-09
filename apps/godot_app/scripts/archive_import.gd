@@ -4,6 +4,7 @@ signal changed
 signal entries_changed
 signal extracted(destination: String)
 
+const Metadata := preload("res://scripts/game_metadata.gd")
 const INDEX := "user://archive_import.cfg"
 const GAMES := "user://Games"
 const IDLE := {"phase": "idle", "path": "", "name": "", "format": "", "destination": "", "progress": -1.0, "message": ""}
@@ -55,7 +56,9 @@ func _ready() -> void:
     ) != OK:
         _cleanup_thread = null
         _cleaner = null
-    refresh()
+    # On iOS the host refreshes Games after the first draw.
+    if OS.get_name() != "iOS":
+        refresh()
 
 func available() -> bool:
     return ClassDB.class_exists("AetherArchiveReader")
@@ -107,6 +110,9 @@ func _register_file(path: String) -> bool:
     if not FileAccess.file_exists(path):
         return false
     path = path.simplify_path()
+    if Metadata.is_godot_pack(path):
+        var entry := organize_game_pack(path) if path.get_base_dir() == _root else path
+        return not entry.is_empty() and get_parent()._add_game_path(entry)
     if not _paths.has(path):
         _paths.append(path)
     _index.set_value("library", "paths", _paths)
@@ -119,18 +125,44 @@ func _register_file(path: String) -> bool:
     refresh()
     return true
 
+# A loose pack in the managed Games directory needs its own metadata and save
+# bank. Renaming on the same volume avoids a second copy even for large packs.
+func organize_game_pack(path: String) -> String:
+    if path.get_base_dir() != _root or not Metadata.is_godot_pack(path):
+        return ""
+    var dir := DirAccess.open(_root)
+    if dir == null or dir.is_link(path.get_file()):
+        return ""
+    var stem := path.get_file().get_basename().strip_edges()
+    if stem.is_empty() or stem.begins_with("."):
+        stem = "Godot"
+    var target := stem
+    var suffix := 1
+    while dir.dir_exists(target) or dir.file_exists(target):
+        suffix += 1
+        target = "%s (%d)" % [stem, suffix]
+    if dir.make_dir(target) != OK:
+        return ""
+    if dir.rename(path.get_file(), target.path_join(path.get_file())) != OK:
+        dir.remove(target)
+        return ""
+    return _root.path_join(target)
+
 func refresh() -> void:
     if not available():
         return
     var paths := _paths.duplicate()
     if OS.get_name() == "iOS":
+        var registered := {}
+        for path in _paths:
+            registered[path] = true
         for file in DirAccess.get_files_at(_root):
             var path := _root.path_join(file)
-            if not file.begins_with(".") and not paths.has(path) and not _index.get_value(_index_path(path), "game_entry", _index.get_value(path, "game_entry", false)):
+            if not file.begins_with(".") and not registered.has(path) and not _index.get_value(_index_path(path), "game_entry", _index.get_value(path, "game_entry", false)):
                 paths.append(path)
     var next: Array[Dictionary] = []
     for path in paths:
-        if not FileAccess.file_exists(path):
+        if not FileAccess.file_exists(path) or Metadata.is_godot_pack(path):
             continue
         var size := FileAccess.get_size(path)
         var key := _index_path(path) if _index.has_section(_index_path(path)) else path

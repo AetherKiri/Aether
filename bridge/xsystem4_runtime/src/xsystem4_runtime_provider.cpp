@@ -400,7 +400,8 @@ namespace aetherkiri::xsystem4 {
                 {
                     std::lock_guard<std::mutex> guard(mutex);
                     session_font = font;
-                    hooks.fixed_encoding = encoding == "auto" ? 0 : (selected_encoding == "gbk" ? 2 : 1);
+                    if(encoding != "auto")
+                        hooks.fixed_encoding = selected_encoding == "utf8" ? 3 : (selected_encoding == "gbk" ? 2 : 1);
                 }
                 const std::string modifier_config = (fs::u8path(saves) / "modifier_config.json").u8string();
                 modifier_api_set_config_path(modifier_config.c_str());
@@ -612,7 +613,7 @@ namespace aetherkiri::xsystem4 {
                 return ENGINE_RESULT_OK;
             }
             if(key == "xsystem4_encoding") {
-                if(value != "auto" && value != "sjis" && value != "gbk")
+                if(value != "auto" && value != "sjis" && value != "gbk" && value != "utf8")
                     return ENGINE_RESULT_INVALID_ARGUMENT;
                 std::lock_guard<std::mutex> guard(self.mutex);
                 self.encoding = value;

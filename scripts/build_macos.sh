@@ -166,6 +166,8 @@ cmake_config_args=(
     -D "AETHERKIRI_ENABLE_RFVP=${AETHERKIRI_ENABLE_RFVP:-OFF}"
     -D "AETHERKIRI_ENABLE_N2SYSTEM=${AETHERKIRI_ENABLE_N2SYSTEM:-ON}"
     -D "AETHERKIRI_N2SYSTEM_DIR=${AETHERKIRI_N2SYSTEM_DIR:-$PROJECT_ROOT/packages/AetherN2System}"
+    -D "AETHERKIRI_ENABLE_NEXAS=${AETHERKIRI_ENABLE_NEXAS:-OFF}"
+    -D "AETHERKIRI_NEXAS_DIR=${AETHERKIRI_NEXAS_DIR:-$PROJECT_ROOT/packages/AetherNeXAS}"
     -D "AETHERKIRI_ENABLE_SOFTPAL_RUNTIME=${AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:-OFF}"
     -D "AETHERKIRI_SOFTPAL_DIR=${AETHERKIRI_SOFTPAL_DIR:-$PROJECT_ROOT/packages/AetherSoftPal}"
 )
@@ -232,6 +234,7 @@ elif [[ ! -f "$GODOT_EXPORT_TEMPLATE" ]]; then
     echo "Warning: Godot macOS export template missing at $GODOT_EXPORT_TEMPLATE; native libraries were staged only." >&2
 else
     echo "==> Exporting Godot macOS app"
+    python3 "$PROJECT_ROOT/tools/stage_godot_guest.py"
     GODOT_EXPORT_APP="$GODOT_EXPORT_ROOT/Aether.app"
     godot_export_command=("$GODOT_BIN")
     if [[ "$MACOS_ARCH" == "x86_64" ]]; then
@@ -294,6 +297,7 @@ else
             --runtime "$RENPY_BUNDLE_DIR" --destination "$GODOT_EXPORT_APP"
         python3 "$PROJECT_ROOT/tools/stage_aether_unity.py" --macos-app "$GODOT_EXPORT_APP" --arch "$MACOS_ARCH"
         echo "==> Thinning exported macOS executable to $MACOS_ARCH"
+        python3 "$PROJECT_ROOT/tools/stage_godot_guest.py" --platform macos --arch "$MACOS_ARCH" --mode "$BUILD_TYPE_LOWER" --output "$GODOT_EXPORT_APP/Contents/MacOS/Aether"
         thin_macos_executable_to_arch "$GODOT_EXPORT_APP/Contents/MacOS/Aether"
         if [[ "$BUILD_TYPE_LOWER" == "release" ]]; then
             echo "==> Removing non-runtime symbols from exported macOS Release executable"

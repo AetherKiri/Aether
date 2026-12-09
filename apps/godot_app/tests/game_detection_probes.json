@@ -1,4 +1,6 @@
 [
+  {"name":"NeXAS", "scores":{"nexas":100,"softpal":1}, "engine":"nexas", "score":100},
+  {"name":"Unconfirmed NeXAS", "scores":{"nexas":99,"softpal":1}, "engine":"softpal", "score":1},
   {"name":"ExHIBIT", "scores":{"exhibit":1}, "engine":"exhibit", "score":1},
   {"name":"SystemC", "scores":{"systemc":1}, "engine":"systemc", "score":1},
   {"name":"Majiro", "scores":{"majiro":100}, "engine":"majiro", "score":100},
@@ -23,5 +25,10 @@
   {"name":"Threshold misses", "scores":{"kaguya":89,"majiro":89,"escude":89,"entisgls":89,"advhd":89,"bgi":89}, "engine":"kirikiri", "score":0},
   {"name":"First eligible Provider wins", "scores":{"exhibit":1,"systemc":100,"n2system":100}, "engine":"exhibit", "score":1},
   {"name":"Rejected score allows later probe", "scores":{"escude":89,"entisgls":90,"advhd":100}, "engine":"entisgls", "score":90},
-  {"name":"File marker takes precedence", "direct":"onscripter", "scores":{"exhibit":100}, "engine":"onscripter", "score":0}
+  {"name":"File marker takes precedence", "direct":"onscripter", "scores":{"exhibit":100,"qlie":700}, "engine":"onscripter", "score":0},
+  {"name":"Verified QLIE overrides loose marker", "direct":"onscripter", "scores":{"qlie":950}, "engine":"qlie", "score":950},
+  {"name":"QLIE verified startup", "scores":{"qlie":950,"exhibit":100}, "engine":"qlie", "score":950},
+  {"name":"QLIE custom startup fallback", "scores":{"qlie":700}, "engine":"qlie", "score":700},
+  {"name":"QLIE incomplete packs", "scores":{"qlie":699}, "engine":"kirikiri", "score":0},
+  {"name":"QLIE fallback allows verified provider", "scores":{"qlie":949,"exhibit":1}, "engine":"exhibit", "score":1}
 ]

@@ -40,7 +40,12 @@ static func inspect(path: String) -> Dictionary:
     var renpy_directory := renpy_game_directory(root)
     var unity_directory := UnityGame.directory(root, path)
     var hcb := hcb_launch_file(root, path)
-    if not tyrano_entry.is_empty():
+    var godot_pack := godot_pack_file(root, path)
+    if not godot_pack.is_empty():
+        result.engine = "godot"
+        result.launchFile = godot_pack
+        result.signals.append("godot-resource-pack")
+    elif not tyrano_entry.is_empty():
         result.engine = RUNTIME_TYRANO
         result.launchFile = tyrano_entry
         result.signals.append("tyranoscript-asar-project" if tyrano_entry.ends_with(".asar") else "tyranoscript-web-project")
@@ -116,7 +121,9 @@ static func inspect(path: String) -> Dictionary:
             and _value_after(ini, "BOOT").to_lower().ends_with(".iet")
         ):
             result.signals.append("artemis-pfs-boot")
-    elif _has_extension(files, "pfs") and not _has_extension(files, "xp3"):
+    elif _has_extension(files, "pfs") and (
+        not _has_extension(files, "xp3") or _only_virtual_xp3_files(root)
+    ):
         # A number of Artemis releases keep system.ini inside root.pfs rather
         # than beside the archive.  There is no loose marker for the metadata
         # scanner to read, but PF archives are an engine-specific container;
@@ -167,6 +174,10 @@ static func with_title_metadata(
         result.unityVersion = UnityGame.version(data)
         result.unityBackend = UnityGame.backend(data)
         candidates.append(UnityGame.title(data))
+    elif result.engine == "godot":
+        var pack_name := String(result.get("launchFile", "")).get_file().get_basename()
+        if pack_name.to_lower() not in ["", "data", "game", "project"]:
+            candidates.append(pack_name)
     elif result.engine == RUNTIME_TYRANO:
         var tyrano_entry := String(result.launchFile)
         var config: String
@@ -205,6 +216,32 @@ static func with_title_metadata(
     if not candidates.is_empty():
         result.title = candidates[0]
     return result
+
+static func is_godot_pack(path: String) -> bool:
+    if path.get_extension().to_lower() != "pck":
+        return false
+    var file := FileAccess.open(path, FileAccess.READ)
+    return file != null and file.get_length() >= 96 and file.get_buffer(4).get_string_from_ascii() == "GDPC"
+
+static func godot_pack_file(root: String, preferred: String = "") -> String:
+    var candidates := DirAccess.get_files_at(root)
+    var selected := preferred.get_file() if preferred.get_extension().to_lower() == "pck" else ""
+    var names: Array[String] = []
+    if selected in candidates:
+        names.append(selected)
+    var other: Array[String] = []
+    for name in candidates:
+        if name.get_extension().to_lower() != "pck" or name in names:
+            continue
+        if name.get_basename().to_lower() == root.get_file().to_lower() or FileAccess.file_exists(root.path_join(name.get_basename() + ".exe")):
+            names.append(name)
+        else:
+            other.append(name)
+    names.append_array(other)
+    for name in names:
+        if is_godot_pack(root.path_join(name)):
+            return name
+    return ""
 
 static func tyrano_entry_file(root: String) -> String:
     # A normal HTML export and an unpacked Electron export both carry their
@@ -401,6 +438,17 @@ static func _has_system4_game(files: PackedStringArray) -> bool:
             if name != "alicestart.chs" and name.ends_with(".chs"):
                 return true
     return false
+
+static func _only_virtual_xp3_files(root: String) -> bool:
+    var found := false
+    for name in DirAccess.get_files_at(root):
+        if name.get_extension().to_lower() != "xp3":
+            continue
+        var file := FileAccess.open(root.path_join(name), FileAccess.READ)
+        if file == null or file.get_buffer(4) != PackedByteArray([69, 86, 66, 0]):
+            return false
+        found = true
+    return found
 
 static func _has_extension(values: PackedStringArray, extension: String) -> bool:
     var normalized := extension.to_lower().trim_prefix(".")

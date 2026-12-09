@@ -185,6 +185,8 @@ int main() {
         check_encoding(japanese, "encoding=sjis");
         check_encoding("中文 Unicode 测试游戏", "encoding=sjis");
         check_encoding(japanese, "encoding=gbk", "gbk");
+        check_encoding("中文 Unicode 测试游戏", "encoding=utf8", "utf8");
+        check_encoding(japanese, "encoding=sjis");
         provider->destroy(runtime);
         runtime = nullptr;
         Require(fs::current_path() == cwd, "close changed process cwd");

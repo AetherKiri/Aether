@@ -3,14 +3,14 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 /*
  * C ABI contract between bridge/siglus_runtime (C++) and the siglus_rs
- * "aether host" (Rust, applied to packages/AetherSiglus sources at build time
- * from bridge/siglus_runtime/overlay/files/aether_host.rs).
+ * "aether host" in packages/AetherSiglus.
  *
- * The Rust side is headless: frames render offscreen via wgpu and are read
- * back over the CPU; input arrives through explicit calls. Error codes mirror
+ * The Rust side renders offscreen via wgpu and supports shared textures or
+ * CPU readback. Input arrives through explicit calls. Error codes mirror
  * engine_result_t from engine_api.h so they can be passed through directly.
  */
 
@@ -58,6 +58,13 @@ int32_t siglus_register_jpeg_decoder(siglus_jpeg_decode_fn decoder);
 void *siglus_ak_create(float scale_factor);
 int32_t siglus_ak_set_cache_path(void *handle, const char *path);
 
+/* Optional synchronous log sink. Register before open to receive startup
+ * messages. The callback and user_data must remain valid until replaced or
+ * until handle destruction. Message text is borrowed for the call. The callback
+ * must not reenter the handle or unwind across the FFI boundary. */
+typedef void (*siglus_ak_log_fn)(void *user_data, const char *message_utf8);
+void siglus_ak_set_log_callback(void *handle, siglus_ak_log_fn callback, void *user_data);
+
 /* Builds the offscreen renderer and boots the scene VM synchronously.
  * Returns SIGLUS_AK_OK, or a negative code with details from
  * siglus_ak_last_error. Only one game can be open per shell. */
@@ -69,6 +76,26 @@ void siglus_ak_close(void *handle);
 
 /* Destroys the shell; the handle is invalid afterwards. */
 void siglus_ak_destroy(void *handle);
+
+typedef int64_t (*siglus_image_read_fn)(void *, const char *, uint8_t *, size_t);
+int32_t siglus_ak_set_image_reader(void *handle, void *context, siglus_image_read_fn read);
+
+typedef struct siglus_media_state_t {
+    uint32_t width, height, frame_ready, ended;
+    uint64_t position_ms, serial;
+} siglus_media_state_t;
+
+typedef struct siglus_media_backend_t {
+    void *context;
+    void *(*open)(void *, const char *, double);
+    void (*close)(void *, void *);
+    void (*pause)(void *, void *, bool);
+    void (*volume)(void *, void *, double);
+    bool (*state)(void *, void *, siglus_media_state_t *);
+    bool (*read)(void *, void *, uint8_t *, size_t, uint32_t, uint32_t);
+} siglus_media_backend_t;
+
+int32_t siglus_ak_set_media_backend(void *handle, const siglus_media_backend_t *backend);
 
 int32_t siglus_ak_resize(void *handle, uint32_t width, uint32_t height);
 

@@ -209,6 +209,19 @@ struct AsarIndex {
     }
 };
 
+// Some Artemis localizations store an external EVB under an XP3 name.
+// A real or unreadable XP3 must retain the existing engine precedence.
+bool HasOnlyVirtualXp3Files(const Files &files, const std::string &root) {
+    bool found = false;
+    for (const auto &entry : files.List(root, false)) {
+        if (entry.directory || files.Lower(Extension(entry.name)) != "xp3") continue;
+        auto file = files.Open(Join(root, entry.name));
+        if (!file || file->Read(0, 4) != "EVB\0"sv) return false;
+        found = true;
+    }
+    return found;
+}
+
 bool IsTyranoArchive(const Files &files, const std::string &path) {
     auto file = files.Open(path);
     if (!file || file->Size() < 16 || UnsignedLE(*file, 0, 4) != 4) {
@@ -560,6 +573,28 @@ std::string HcbEntry(const Files &files, const std::string &root) {
     return HcbLaunchFile(files, root, root);
 }
 
+std::string GodotPackEntry(const Files &files, const std::string &root, const std::string &preferred_file) {
+    Names packs;
+    for (const auto &entry : files.List(root, false)) {
+        if (!entry.directory && files.Lower(Extension(entry.name)) == "pck") packs.push_back(entry.name);
+    }
+    std::sort(packs.begin(), packs.end());
+    std::stable_partition(packs.begin(), packs.end(), [&](const auto &name) {
+        const auto stem = name.substr(0, name.size() - 4);
+        return files.Lower(stem) == files.Lower(FileName(root)) ||
+                files.FileExists(Join(root, stem + ".exe"));
+    });
+    const auto preferred = std::find(packs.begin(), packs.end(), FileName(preferred_file));
+    if (preferred != packs.end()) std::rotate(packs.begin(), preferred, preferred + 1);
+    for (const auto &name : packs) {
+        auto file = files.Open(Join(root, name));
+        if (file && file->Size() >= 96 && file->Read(0, 4) == "GDPC") {
+            return name;
+        }
+    }
+    return {};
+}
+
 Result Inspect(const Files &files, const std::string &path) {
     Result result;
     result.root = files.FileExists(path) ? Parent(path) : path;
@@ -575,6 +610,12 @@ Result Inspect(const Files &files, const std::string &path) {
     const auto ini = Has(names, "system.ini") ? ReadText(files, Join(root, "system.ini")) : "";
     const bool pfs = HasExtension(names, "pfs");
     const bool artemis_boot = pfs && EndsWith(files.Lower(ValueAfter(files, ini, "boot")), ".iet");
+    const auto godot_pack = GodotPackEntry(files, root, path);
+    if (!godot_pack.empty()) {
+        Match(result, "godot", "godot-resource-pack");
+        result.launch_file = godot_pack;
+        return result;
+    }
     if (!tyrano.empty()) {
         Match(result, "tyranoscript", EndsWith(tyrano, ".asar") ?
               "tyranoscript-asar-project" : "tyranoscript-web-project");
@@ -629,7 +670,7 @@ Result Inspect(const Files &files, const std::string &path) {
         if (artemis_boot) {
             result.signals.emplace_back("artemis-pfs-boot");
         }
-    } else if (pfs && !HasExtension(names, "xp3")) {
+    } else if (pfs && (!HasExtension(names, "xp3") || HasOnlyVirtualXp3Files(files, root))) {
         Match(result, "artemis", "artemis-pfs-archive");
     } else if (Has(names, "gameexe.ini") || Has(names, "gameexe.dat") || Has(names, "scene.pck") ||
                Has(names, "gameexezh.dat") || Has(names, "scenezh.pck")) {
@@ -663,6 +704,12 @@ Result InspectFlash(const Files &files, const std::string &path) {
 }
 
 void ApplyProviderProbes(Result &result, const std::string &root, const ProviderProbe &probe) {
+    const auto qlie_score = probe("qlie", root.c_str());
+    if (qlie_score >= 950) {
+        result.engine = "qlie";
+        result.provider_score = qlie_score;
+        return;
+    }
     // Gameexe.ini is shared with Siglus, so allow the legacy providers to
     // identify the scenario format before accepting that fallback.
     if (result.engine == "siglus" || result.engine == "kirikiri") {
@@ -687,7 +734,7 @@ void ApplyProviderProbes(Result &result, const std::string &root, const Provider
     constexpr std::pair<const char *, int32_t> order[] = {
         {"exhibit", 1}, {"systemc", 1}, {"kaguya", 90}, {"majiro", 90}, {"escude", 90}, {"entisgls", 90},
         {"advhd", 90}, {"bgi", 90}, {"yuris", 1}, {"catsystem2", 1},
-        {"softpal", 1}, {"minori", 1}, {"wa2", 1}, {"mages", 1}, {"n2system", 1},
+        {"nexas", 100}, {"softpal", 1}, {"minori", 1}, {"wa2", 1}, {"mages", 1}, {"n2system", 1},
     };
     for (const auto &[engine, minimum] : order) {
         const auto score = probe(engine, root.c_str());
@@ -696,6 +743,10 @@ void ApplyProviderProbes(Result &result, const std::string &root, const Provider
             result.provider_score = score;
             return;
         }
+    }
+    if (qlie_score >= 700) {
+        result.engine = "qlie";
+        result.provider_score = qlie_score;
     }
 }
 

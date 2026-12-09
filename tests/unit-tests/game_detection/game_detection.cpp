@@ -26,13 +26,21 @@ struct TestDirectory {
     }
 };
 
-engine_runtime_provider_v1_t TestProvider(const char *id, int32_t &score) {
+struct TestProbe {
+    std::string path;
+    int32_t score;
+};
+
+engine_runtime_provider_v1_t TestProvider(const char *id, TestProbe &probe) {
     engine_runtime_provider_v1_t provider{};
     provider.struct_size = sizeof(provider);
     provider.api_version = ENGINE_RUNTIME_PROVIDER_API_VERSION;
     provider.runtime_id_utf8 = id;
-    provider.provider_user_data = &score;
-    provider.probe = [](void *data, const char *) { return *static_cast<int32_t *>(data); };
+    provider.provider_user_data = &probe;
+    provider.probe = [](void *data, const char *path) {
+        const auto &fixture = *static_cast<TestProbe *>(data);
+        return fixture.path == path ? fixture.score : 0;
+    };
     // Detection never starts a session.
     provider.create = [](void *, const engine_runtime_host_v1_t *, const engine_create_desc_t *, void **) {
         return ENGINE_RESULT_INVALID_STATE;
@@ -65,10 +73,21 @@ TEST_CASE("Native detection matches the legacy provider routing matrix") {
         const bool visualarts = result.engine == "avg32" || result.engine == "reallive" ||
                                 result.engine == "uk2";
         CHECK(result.launch_file == (visualarts ? "" : "recorded.xp3"));
-        if (test.contains("direct") && test["direct"] != "siglus") {
-            CHECK(calls == 0);
+        if (test.contains("direct") && test["direct"] != "siglus" && test["direct"] != "kirikiri") {
+            CHECK(calls == 1);
         }
     }
+}
+
+TEST_CASE("Artemis with an EVB translation and no real XP3 opens as a directory") {
+    TestDirectory dir;
+    std::ofstream(dir.root / "root.pfs", std::ios::binary) << "pf8";
+    const auto patch = dir.root / "Localized.XP3";
+    std::ofstream(patch, std::ios::binary).write("EVB\0", 4);
+    CHECK(detection::DetectGame(dir.root.u8string()).engine == "artemis");
+    CHECK(detection::DetectGame(patch.u8string()).engine == "artemis");
+    std::ofstream(dir.root / "data.xp3", std::ios::binary) << "XP3";
+    CHECK(detection::DetectGame(dir.root.u8string()).engine == "kirikiri");
 }
 
 TEST_CASE("Standalone detection can inspect a path and reuse registered Provider probes") {
@@ -78,17 +97,18 @@ TEST_CASE("Standalone detection can inspect a path and reuse registered Provider
     CHECK(result.provider_score == 0);
     CHECK(result.signals == std::vector<std::string>{"kirikiri-xp3-or-default"});
 
-    static int32_t escude_score = 89;
-    static int32_t wa2_score = 1;
-    static const auto escude = TestProvider("escude", escude_score);
-    static const auto wa2 = TestProvider("wa2", wa2_score);
+    static TestProbe escude_probe, wa2_probe;
+    escude_probe = {directory.root.u8string(), 89};
+    wa2_probe = {directory.root.u8string(), 1};
+    static const auto escude = TestProvider("escude", escude_probe);
+    static const auto wa2 = TestProvider("wa2", wa2_probe);
     REQUIRE(engine_register_runtime_provider(&escude) == ENGINE_RESULT_OK);
     REQUIRE(engine_register_runtime_provider(&wa2) == ENGINE_RESULT_OK);
 
     result = detection::DetectGame(directory.root.u8string());
     CHECK(result.engine == "wa2");
     CHECK(result.provider_score == 1);
-    escude_score = 90;
+    escude_probe.score = 90;
     result = detection::DetectGame(directory.root.u8string());
     CHECK(result.engine == "escude");
     CHECK(result.provider_score == 90);
@@ -141,6 +161,40 @@ TEST_CASE("Unity folder selection finds a single nested installed player") {
     CHECK(UnityDirectory(DiskFiles(), root, root).empty());
 }
 
+TEST_CASE("Godot uses the selected game pack and ignores unrelated PCK formats") {
+    TestDirectory directory;
+    const auto write = [&](std::string name, const std::string &data) {
+        std::ofstream(directory.root / name, std::ios::binary) << data;
+    };
+    write("audio.pck", "AKPK" + std::string(96, ' '));
+    write("truncated.pck", "GDPC");
+    CHECK(detection::DetectGame(directory.root.u8string()).engine != "godot");
+    const auto game = "GDPC" + std::string(96, '\0');
+    write("DLC.pck", game);
+    write("Game.PCK", game);
+    write("Game.exe", "");
+    auto result = detection::DetectGame(directory.root.u8string());
+    CHECK(result.engine == "godot");
+    CHECK(result.launch_file == "Game.PCK");
+    CHECK(detection::DetectGame((directory.root / "DLC.pck").u8string()).launch_file == "DLC.pck");
+
+    using namespace aether::native_host;
+    LaunchCapabilities capabilities;
+    LaunchEnvironment environment{detection::DiskFiles(), capabilities, {}, {}, {}};
+    LaunchRequest request;
+    request.path = directory.root.u8string();
+    CHECK(ResolveLaunch(environment, request).reason == LaunchReason::PlayerUnavailable);
+    capabilities.dedicated_players.emplace_back("godot");
+    auto route = ResolveLaunch(environment, request);
+    CHECK(route.host == LaunchHost::Dedicated);
+    CHECK(route.player == "godot");
+    CHECK(route.entry == "Game.PCK");
+    request.selected_file = "DLC.pck";
+    CHECK(ResolveLaunch(environment, request).entry == "DLC.pck");
+    request.path = (directory.root / "Game.PCK").u8string();
+    CHECK(ResolveLaunch(environment, request).entry == "Game.PCK");
+}
+
 TEST_CASE("Launch routing requires evidence before falling back to KiriKiri") {
     using namespace aether::native_host;
     TestDirectory directory;
@@ -175,8 +229,9 @@ TEST_CASE("Launch routing requires evidence before falling back to KiriKiri") {
         request.path = root;
     }
     SECTION("Provider eligible for automatic dispatch") {
-        static int32_t score = 1;
-        static const auto provider = TestProvider("auto-only", score);
+        static TestProbe probe;
+        probe = {executable.u8string(), 1};
+        static const auto provider = TestProvider("auto-only", probe);
         REQUIRE(engine_register_runtime_provider(&provider) == ENGINE_RESULT_OK);
         capabilities.providers = {"auto-only"};
     }

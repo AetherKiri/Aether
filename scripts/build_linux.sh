@@ -251,6 +251,8 @@ cmake --preset "$CMAKE_CONFIG_PRESET" \
     -D "AETHERKIRI_ENABLE_FLASH=${AETHERKIRI_ENABLE_FLASH:-ON}" \
     -D "AETHERKIRI_ENABLE_N2SYSTEM=${AETHERKIRI_ENABLE_N2SYSTEM:-ON}" \
     -D "AETHERKIRI_N2SYSTEM_DIR=${AETHERKIRI_N2SYSTEM_DIR:-$PROJECT_ROOT/packages/AetherN2System}" \
+    -D "AETHERKIRI_ENABLE_NEXAS=${AETHERKIRI_ENABLE_NEXAS:-OFF}" \
+    -D "AETHERKIRI_NEXAS_DIR=${AETHERKIRI_NEXAS_DIR:-$PROJECT_ROOT/packages/AetherNeXAS}" \
     -D "AETHERKIRI_ENABLE_SOFTPAL_RUNTIME=${AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:-OFF}" \
     -D "AETHERKIRI_SOFTPAL_DIR=${AETHERKIRI_SOFTPAL_DIR:-$PROJECT_ROOT/packages/AetherSoftPal}"
 cmake --build --preset "$CMAKE_BUILD_PRESET" -- -j"$PARALLEL_JOBS"
@@ -292,6 +294,7 @@ if [[ ! -f "$GODOT_EXPORT_TEMPLATE" ]]; then
     exit 1
 fi
 
+python3 "$PROJECT_ROOT/tools/stage_godot_guest.py"
 echo "==> Validating GDExtension in headless Godot"
 # Wait for background font/resource imports before shutting down the editor.
 # --editor --quit can tear down the scene tree while import workers still use it.
@@ -316,6 +319,7 @@ LD_LIBRARY_PATH="$GODOT_BIN_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
 # the same SONAME. Keep the PCK external so relocating ELF sections cannot
 # damage embedded resources.
 test -f "$GODOT_EXPORT_DIR/AetherKiri.pck"
+python3 "$PROJECT_ROOT/tools/stage_godot_guest.py" --platform linuxbsd --arch "$AETHERKIRI_LINUX_ARCH" --mode "$BUILD_TYPE_LOWER" --output "$GODOT_EXPORT_APP"
 patchelf --set-rpath '$ORIGIN' "$GODOT_EXPORT_APP"
 stage_export_runtime_libraries
 if [[ "$BUILD_TYPE_LOWER" == "release" ]]; then

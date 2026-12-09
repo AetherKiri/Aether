@@ -23,11 +23,15 @@ on:
     secrets:
       AETHERSECRET:
         required: false
+      AETHER_NEXAS_DEPLOY_KEY:
+        required: false
       AETHER_SOFTPAL_DEPLOY_KEY:
         required: false
       AETHER_LEAFTTT_DEPLOY_KEY:
         required: false
       AETHER_UNITY_DEPLOY_KEY:
+        required: false
+      AETHER_ELIQ_DEPLOY_KEY:
         required: false
       AETHER_EXHIBIT_DEPLOY_KEY:
         required: false
@@ -114,10 +118,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
+          AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
           AETHER_INIT_UNITY: '1'
           AETHER_UNITY_DEPLOY_KEY: ${{ secrets.AETHER_UNITY_DEPLOY_KEY }}
+          AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
           AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
         run: .github/scripts/initialize-private-runtime-submodules.sh
 
@@ -189,6 +195,9 @@ jobs:
         run: |
           set -euo pipefail
           test -f packages/AetherInternal/cmake/AetherInternalConfig.cmake
+          test -f packages/AetherELIQ/cmake/AetherELIQConfig.cmake
+          test "$(git -C packages/AetherELIQ rev-parse HEAD)" = \
+            "$(git rev-parse HEAD:packages/AetherELIQ)"
           test -f packages/AetherSoftPal/cmake/AetherSoftPalConfig.cmake
           test "$(git -C packages/AetherSoftPal rev-parse HEAD)" = \
             "$(git rev-parse HEAD:packages/AetherSoftPal)"
@@ -216,6 +225,14 @@ jobs:
       - name: Resolve native compiler cache key
         id: native-cache-key
         run: python3 .github/scripts/native-cache-key.py
+
+      - name: Restore Godot host binaries
+        if: env.AETHERKIRI_ENABLE_INTERNAL == 'true'
+        id: godot-host
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ runner.os }}-android-godot-host-v1-${{ env.ANDROID_NDK_VERSION }}-${{ hashFiles('packages/AetherInternal/src/godot_guest/native/**', 'packages/AetherInternal/src/godot_guest/prepare_source.py', 'packages/AetherInternal/src/godot_guest/sdk.py') }}
 
       - name: Restore ccache
         id: restore-ccache
@@ -430,6 +447,8 @@ jobs:
           export NDK_CCACHE=ccache
           ./build.sh android release --jobs=4
           if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
+              out/android/arm64-v8a/release/CMakeCache.txt
             grep -Fx 'AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:BOOL=ON' \
               out/android/arm64-v8a/release/CMakeCache.txt
             grep -Fq 'packages/AetherSoftPal/aether_runtime/provider/SoftPalRuntimeProvider.cpp' \
@@ -461,6 +480,10 @@ jobs:
             python3 tools/stage_unity_android.py --verify out/godot/android/debug/Aether-debug.apk
           fi
 
+      - name: Verify NeXAS in Aether-release.apk
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/android/release/Aether-release.apk
+
       - name: Upload Release APK
         if: success()
         uses: actions/upload-artifact@v7
@@ -484,6 +507,13 @@ jobs:
           if command -v ccache >/dev/null 2>&1; then
             ccache --show-stats
           fi
+
+      - name: Save Godot host binaries
+        if: success() && env.AETHERKIRI_ENABLE_INTERNAL == 'true' && github.ref_name == github.event.repository.default_branch && steps.godot-host.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ steps.godot-host.outputs.cache-primary-key }}
 
       - name: Save ccache
         if: success() && github.ref == 'refs/heads/main' && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-ccache.outputs.cache-hit != 'true'
@@ -537,9 +567,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
+          AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
           AETHER_UNITY_DEPLOY_KEY: ${{ secrets.AETHER_UNITY_DEPLOY_KEY }}
+          AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
           AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
         run: .github/scripts/initialize-private-runtime-submodules.sh
 
@@ -640,6 +672,9 @@ jobs:
         run: |
           set -euo pipefail
           test -f packages/AetherInternal/cmake/AetherInternalConfig.cmake
+          test -f packages/AetherELIQ/cmake/AetherELIQConfig.cmake
+          test "$(git -C packages/AetherELIQ rev-parse HEAD)" = \
+            "$(git rev-parse HEAD:packages/AetherELIQ)"
           test -f packages/AetherSoftPal/cmake/AetherSoftPalConfig.cmake
           test "$(git -C packages/AetherSoftPal rev-parse HEAD)" = \
             "$(git rev-parse HEAD:packages/AetherSoftPal)"
@@ -691,6 +726,14 @@ jobs:
         id: native-cache-key
         run: python3 .github/scripts/native-cache-key.py
 
+      - name: Restore Godot host binaries
+        if: env.AETHERKIRI_ENABLE_INTERNAL == 'true'
+        id: godot-host
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ runner.os }}-ios-godot-host-v1-xcode27.1-${{ hashFiles('packages/AetherInternal/src/godot_guest/native/**', 'packages/AetherInternal/src/godot_guest/prepare_source.py', 'packages/AetherInternal/src/godot_guest/sdk.py') }}
+
       - name: Restore ccache
         id: restore-ccache
         uses: actions/cache/restore@v6
@@ -738,6 +781,8 @@ jobs:
           grep -Fq -- '-DAETHERKIRI_WITH_NATIVE_HOST=1' \
             out/ios/release/compile_commands.json
           if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
+              out/ios/release/CMakeCache.txt
             grep -Fx 'AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:BOOL=ON' \
               out/ios/release/CMakeCache.txt
             grep -Fq 'packages/AetherSoftPal/aether_runtime/provider/SoftPalRuntimeProvider.cpp' \
@@ -856,6 +901,10 @@ jobs:
             fi
           done
 
+      - name: Verify NeXAS in Aether-Release-Unsigned.ipa
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/ios/release/Aether-Release-Unsigned.ipa
+
       - name: Upload Release Unsigned IPA
         if: success()
         uses: actions/upload-artifact@v7
@@ -863,6 +912,10 @@ jobs:
           name: ios-release-unsigned-ipa
           path: out/godot/ios/release/Aether-Release-Unsigned.ipa
           retention-days: 7
+
+      - name: Verify NeXAS in Aether-App-Store.ipa
+        if: (env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != '') && env.IOS_APP_STORE_SIGNING == '1'
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/ios/release/Aether-App-Store.ipa
 
       - name: Upload App Store IPA
         if: success() && env.IOS_APP_STORE_SIGNING == '1'
@@ -878,6 +931,13 @@ jobs:
           if command -v ccache >/dev/null 2>&1; then
             ccache --show-stats
           fi
+
+      - name: Save Godot host binaries
+        if: success() && env.AETHERKIRI_ENABLE_INTERNAL == 'true' && github.ref_name == github.event.repository.default_branch && steps.godot-host.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ steps.godot-host.outputs.cache-primary-key }}
 
       - name: Save ccache
         if: success() && github.ref == 'refs/heads/main' && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-ccache.outputs.cache-hit != 'true'
@@ -939,9 +999,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
+          AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
           AETHER_UNITY_DEPLOY_KEY: ${{ secrets.AETHER_UNITY_DEPLOY_KEY }}
+          AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
           AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
         run: .github/scripts/initialize-private-runtime-submodules.sh
 
@@ -1037,6 +1099,9 @@ jobs:
         run: |
           set -euo pipefail
           test -f packages/AetherInternal/cmake/AetherInternalConfig.cmake
+          test -f packages/AetherELIQ/cmake/AetherELIQConfig.cmake
+          test "$(git -C packages/AetherELIQ rev-parse HEAD)" = \
+            "$(git rev-parse HEAD:packages/AetherELIQ)"
           test -f packages/AetherSoftPal/cmake/AetherSoftPalConfig.cmake
           test "$(git -C packages/AetherSoftPal rev-parse HEAD)" = \
             "$(git rev-parse HEAD:packages/AetherSoftPal)"
@@ -1086,6 +1151,14 @@ jobs:
       - name: Resolve native compiler cache key
         id: native-cache-key
         run: python3 .github/scripts/native-cache-key.py
+
+      - name: Restore Godot host binaries
+        if: env.AETHERKIRI_ENABLE_INTERNAL == 'true'
+        id: godot-host
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ runner.os }}-macos-godot-host-v1-xcode27.1-${{ hashFiles('packages/AetherInternal/src/godot_guest/native/**', 'packages/AetherInternal/src/godot_guest/prepare_source.py', 'packages/AetherInternal/src/godot_guest/sdk.py') }}
 
       - name: Restore ccache
         id: restore-ccache
@@ -1141,6 +1214,8 @@ jobs:
           grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/macos/release/CMakeCache.txt
           test -s out/macos/release/bridge/rfvp_runtime/libaether_rfvp_runtime.a
           if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
+              out/macos/release/CMakeCache.txt
             grep -Fx 'AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:BOOL=ON' \
               out/macos/release/CMakeCache.txt
             grep -Fq 'packages/AetherSoftPal/aether_runtime/provider/SoftPalRuntimeProvider.cpp' \
@@ -1168,6 +1243,12 @@ jobs:
           ./build.sh macos debug --jobs=4
           grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/macos/debug/CMakeCache.txt
           test -s out/macos/debug/bridge/rfvp_runtime/libaether_rfvp_runtime.a
+
+      - name: Verify native Godot project switching
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        run: |
+          python3 packages/AetherInternal/tests/godot_guest/scopes/run.py \
+            --editor "$GODOT_BIN" --host out/godot/macos/debug/Aether.app/Contents/MacOS/Aether
 
       - name: Run OnscripterYuri Godot smoke test
         env:
@@ -1250,6 +1331,7 @@ jobs:
           python3 -m unittest discover -s tests/python -p 'test_runtime_selection.py' -v
           # Reuse Debug objects with the existing standalone-test link configuration.
           # Explicitly enable suites whose cached defaults were OFF for the app.
+          # Recompute NeXAS selection without the app's Godot host.
           test_build_dir="${GITHUB_WORKSPACE}/out/macos/debug"
           configure_log="${RUNNER_TEMP}/aetherkiri-test-configure.log"
 
@@ -1258,6 +1340,9 @@ jobs:
             -D BUILD_TOOLS=ON \
             -D BUILD_ENGINE_API=OFF \
             -D BUILD_GODOT_EXTENSION=OFF \
+            -D AETHERKIRI_ENABLE_QLIE=OFF \
+            -D AETHERKIRI_BUILD_QLIE_TESTS="$AETHERKIRI_WITH_INTERNAL" \
+            -U AETHERKIRI_ENABLE_NEXAS \
             -D BUILD_NATIVE_HOST=ON \
             -D AETHERKIRI_ENABLE_ONSCRIPTER=ON \
             -D AETHERKIRI_ENABLE_SYSTEM3=ON \
@@ -1313,6 +1398,10 @@ jobs:
               --require-executable aether_yuris_provider_tests
               --require-executable bgi-runtime-vm
               --require-executable bgi-runtime-provider
+              --require-executable aethereliq-runtime-tests
+              --require-executable aethereliq-audio-tests
+              --require-executable aethereliq-render-tests
+              --require-executable aethereliq-provider-tests
             )
           fi
           python3 tools/check_ctest_inventory.py "$inventory_file" "${required_suites[@]}"
@@ -1407,6 +1496,10 @@ jobs:
           test -x "$check_dir/Aether.app/Contents/MacOS/Aether"
           codesign --verify --deep --strict "$check_dir/Aether.app"
 
+      - name: Verify NeXAS in the signed macOS archive
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/macos/release-archive/Aether-macos.zip
+
       - name: Upload Release App
         if: success()
         uses: actions/upload-artifact@v7
@@ -1417,6 +1510,10 @@ jobs:
           # The archive is already compressed by ditto.
           compression-level: 0
           retention-days: 7
+
+      - name: Verify NeXAS in Aether-Mac-App-Store.pkg
+        if: (env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != '') && env.MACOS_APP_STORE_SIGNING == '1'
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/macos/app-store/Aether-Mac-App-Store.pkg
 
       - name: Upload Mac App Store installer
         if: success() && env.MACOS_APP_STORE_SIGNING == '1'
@@ -1432,6 +1529,13 @@ jobs:
           if command -v ccache >/dev/null 2>&1; then
             ccache --show-stats
           fi
+
+      - name: Save Godot host binaries
+        if: success() && env.AETHERKIRI_ENABLE_INTERNAL == 'true' && github.ref_name == github.event.repository.default_branch && steps.godot-host.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ steps.godot-host.outputs.cache-primary-key }}
 
       - name: Save ccache
         if: success() && github.ref == 'refs/heads/main' && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-ccache.outputs.cache-hit != 'true'
@@ -1480,8 +1584,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
+          AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
+          AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
           AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
           AETHER_INIT_UNITY: '1'
           AETHER_UNITY_DEPLOY_KEY: ${{ secrets.AETHER_UNITY_DEPLOY_KEY }}
@@ -1513,6 +1619,9 @@ jobs:
         run: |
           set -euo pipefail
           test -f packages/AetherInternal/cmake/AetherInternalConfig.cmake
+          test -f packages/AetherELIQ/cmake/AetherELIQConfig.cmake
+          test "$(git -C packages/AetherELIQ rev-parse HEAD)" = \
+            "$(git rev-parse HEAD:packages/AetherELIQ)"
           test -f packages/AetherSoftPal/cmake/AetherSoftPalConfig.cmake
           for package in AetherInternal AetherSoftPal; do
             test "$(git -C "packages/$package" rev-parse HEAD)" = \
@@ -1537,6 +1646,14 @@ jobs:
       - name: Resolve native compiler cache key
         id: native-cache-key
         run: python3 .github/scripts/native-cache-key.py
+
+      - name: Restore Godot host binaries
+        if: env.AETHERKIRI_ENABLE_INTERNAL == 'true'
+        id: godot-host
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ runner.os }}-linux-x86_64-godot-host-v1-${{ hashFiles('packages/AetherInternal/src/godot_guest/native/**', 'packages/AetherInternal/src/godot_guest/prepare_source.py', 'packages/AetherInternal/src/godot_guest/sdk.py') }}
 
       - name: Restore ccache
         id: restore-ccache
@@ -1606,6 +1723,8 @@ jobs:
         run: |
           ./build.sh linux release --jobs=2
           if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
+              out/linux/release/CMakeCache.txt
             grep -Fx 'AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:BOOL=ON' \
               out/linux/release/CMakeCache.txt
             grep -Fq 'packages/AetherSoftPal/aether_runtime/provider/SoftPalRuntimeProvider.cpp' \
@@ -1614,6 +1733,12 @@ jobs:
 
       - name: Build Linux Debug
         run: ./build.sh linux debug --jobs=2
+
+      - name: Verify native Godot project switching
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        run: |
+          python3 packages/AetherInternal/tests/godot_guest/scopes/run.py \
+            --editor "$GODOT_BIN" --host out/godot/linux/debug/AetherKiri.x86_64
 
       - name: Run Linux access policy tests
         env:
@@ -1689,11 +1814,32 @@ jobs:
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'
         run: |
           cmake -S . -B out/linux/debug \
-            -D ENABLE_TESTS=ON -D VCPKG_MANIFEST_INSTALL=OFF
+            -D ENABLE_TESTS=ON -D AETHERKIRI_BUILD_QLIE_TESTS=ON \
+            -D VCPKG_MANIFEST_INSTALL=OFF
           cmake --build out/linux/debug --parallel 2 \
-            --target bgi-runtime-vm bgi-runtime-provider
+            --target bgi-runtime-vm bgi-runtime-provider \
+              aethereliq-runtime-tests aethereliq-audio-tests \
+              aethereliq-render-tests aethereliq-provider-tests
           ctest --test-dir out/linux/debug/packages/AetherInternal/tests/bgi_runtime \
             --no-tests=error --parallel 2
+          ctest --test-dir out/linux/debug -R '^aethereliq-' \
+            --no-tests=error --output-on-failure --parallel 2
+
+      - name: Run native QLIE library import test
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        env:
+          AETHERELIQ_PROVIDER_TESTS: ${{ github.workspace }}/out/linux/debug/aethereliq-provider-tests
+          ALSOFT_DRIVERS: "null"
+          LD_LIBRARY_PATH: ${{ github.workspace }}/apps/godot_app/bin/linux/debug
+        run: |
+          timeout 60 "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/qlie_import_root_test.gd \
+            2>&1 | tee "$RUNNER_TEMP/qlie_import_root.log"
+          grep -Fx 'qlie_tsuki_import_test: PASS' "$RUNNER_TEMP/qlie_import_root.log"
+          grep -Fx 'qlie_import_root_test: PASS' "$RUNNER_TEMP/qlie_import_root.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/qlie_import_root.log"; then
+            exit 1
+          fi
 
       - name: Run OnscripterYuri Godot smoke test
         env:
@@ -1770,6 +1916,10 @@ jobs:
               -C "$app_dir" .
           done
 
+      - name: Verify NeXAS in Aether-linux-x86_64-release.tar.gz
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/linux/Aether-linux-x86_64-release.tar.gz
+
       - name: Upload Release App
         uses: actions/upload-artifact@v7
         with:
@@ -1794,6 +1944,13 @@ jobs:
           if command -v ccache >/dev/null 2>&1; then
             ccache --show-stats
           fi
+
+      - name: Save Godot host binaries
+        if: success() && env.AETHERKIRI_ENABLE_INTERNAL == 'true' && github.ref_name == github.event.repository.default_branch && steps.godot-host.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ steps.godot-host.outputs.cache-primary-key }}
 
       - name: Save ccache
         if: success() && github.ref == 'refs/heads/main' && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-ccache.outputs.cache-hit != 'true'

@@ -80,6 +80,10 @@ SystemNNN-Emberfall
 
 SystemNNN-Emberfall is a port by PorisRora distributed under GPL-2.0-only. Source, the full license and component notices are included in [AetherSystemNNN](packages/AetherSystemNNN), [LICENSE](packages/AetherSystemNNN/LICENSE) and [THIRD_PARTY_NOTICES.md](packages/AetherSystemNNN/THIRD_PARTY_NOTICES.md).
 
+**Aether integration and release scope.** The [upstream discussion](https://github.com/SIRENA-Core/SystemNNN-Emberfall/issues/1#issuecomment-6909365935) proposed dual licensing of the agreed, Emberfall-owned portable runtime, with a separate limited permission for official App Store and TestFlight builds. The discussion left the exact files and terms to be finalized. The [Aether integration PR](https://github.com/AetherKiri/Aether/pull/532) records a GPL-3.0-or-later grant for Emberfall-owned code in the integration branch. This branch-specific notice does not establish coverage for other revisions or components.
+
+For release review, match any final permission against the exact gitlink and files built, including the Android player/JNI path (outside the initial portable-runtime proposal), its third-party dependencies and the actual distribution channels. GitHub downloads and mirrors should not be treated as covered by an App Store exception. This note does not change either project's license or replace the obligation to provide Corresponding Source under the applicable terms.
+
 ----------------------------------------------------------------------------
 AetherN2System / NitroSharp
 ----------------------------------------------------------------------------
@@ -1022,3 +1026,9 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ------------------------------------------------------------------------
+
+Godot game player
+-------------------------------------------------------------------------------
+The optional game player uses Aether’s host build of the Godot 4.7.2 SDK.
+Godot Engine is distributed under the MIT license. Its copyright notices and
+third-party attributions are available at https://godotengine.org/license/.

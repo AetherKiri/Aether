@@ -19,8 +19,8 @@ bool DirectoryRuntime(std::string_view runtime) {
     constexpr std::string_view directory_runtimes[] = {
         "advhd", "unity", "renpy", "artemis", "exhibit", "bgi", "escude", "entisgls",
         "catsystem2", "mages", "n2system", "minori", "cmvs", "onscripter",
-        "yuris", "siglus", "avg32", "reallive", "uk2", "softpal", "tyranoscript", "wa2", "xsystem4",
-        "xsystem35", "system3", "systemc", "systemnnn", "kaguya", "majiro",
+        "yuris", "siglus", "avg32", "reallive", "uk2", "nexas", "softpal", "tyranoscript", "wa2", "xsystem4",
+        "xsystem35", "system3", "systemc", "systemnnn", "kaguya", "majiro", "qlie",
     };
     return std::find(std::begin(directory_runtimes), std::end(directory_runtimes), runtime)
         != std::end(directory_runtimes);
@@ -151,7 +151,7 @@ std::string StartupScript(const LaunchEnvironment &environment, const LaunchRequ
         script = relative;
     }
     if (!script.empty()) {
-        return AbsolutePath(script) ? script : Join(route.entry, script);
+        return route.runtime == "qlie" || AbsolutePath(script) ? script : Join(route.entry, script);
     }
     if (request.source == LaunchSource::Probe || route.runtime != "yuris") return {};
     constexpr std::string_view candidates[] = {
@@ -168,7 +168,7 @@ std::string StartupScript(const LaunchEnvironment &environment, const LaunchRequ
 }
 
 LaunchRoute DedicatedRoute(const LaunchEnvironment &environment, LaunchRoute route,
-                           const std::string &path) {
+                           const LaunchRequest &request, const std::string &path) {
     route.player = route.runtime;
     const auto globalize = [&](const std::string &value) {
         return environment.globalize ? environment.globalize(value) : value;
@@ -180,6 +180,9 @@ LaunchRoute DedicatedRoute(const LaunchEnvironment &environment, LaunchRoute rou
         route.root = globalize(route.root);
         if (route.runtime == "unity") {
             route.entry = detection::UnityDirectory(environment.files, route.root, path);
+        } else if (route.runtime == "godot") {
+            const auto &preferred = environment.files.FileExists(path) ? path : request.selected_file;
+            route.entry = detection::GodotPackEntry(environment.files, route.root, preferred);
         } else if (environment.special_entry) {
             route.entry = environment.special_entry(route.root, route.runtime);
         } else if (route.runtime == "renpy") {
@@ -235,8 +238,8 @@ LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequ
     }
     route.runtime = route.detected_runtime;
     if (request.source == LaunchSource::Flash ||
-        (request.source == LaunchSource::Library && (route.runtime == "unity" || route.runtime == "renpy" || route.runtime == "tyranoscript"))) {
-        return DedicatedRoute(environment, std::move(route), path);
+        (request.source == LaunchSource::Library && (route.runtime == "unity" || route.runtime == "renpy" || route.runtime == "tyranoscript" || route.runtime == "godot"))) {
+        return DedicatedRoute(environment, std::move(route), request, path);
     }
 
     route.entry = path;

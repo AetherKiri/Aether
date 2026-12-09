@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 project(Tests LANGUAGES CXX)
 
 find_package(Catch2 3 CONFIG REQUIRED)
+list(APPEND CMAKE_MODULE_PATH "${Catch2_DIR}")
 
 include(CTest)
 include(Catch)

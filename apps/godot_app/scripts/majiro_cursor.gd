@@ -1,7 +1,9 @@
 extends RefCounted
 
 static func load_cursor(path: String) -> Dictionary:
-    var data := FileAccess.get_file_as_bytes(path)
+    return decode_cursor(FileAccess.get_file_as_bytes(path))
+
+static func decode_cursor(data: PackedByteArray) -> Dictionary:
     if data.size() < 22 or data.decode_u16(0) != 0 or data.decode_u16(2) != 2:
         return {}
     var count := data.decode_u16(4)

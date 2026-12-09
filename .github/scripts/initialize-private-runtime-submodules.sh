@@ -29,12 +29,19 @@ write_deploy_key leafttt "$AETHER_LEAFTTT_DEPLOY_KEY"
 write_deploy_key exhibit "$AETHER_EXHIBIT_DEPLOY_KEY"
 write_deploy_key eliq "$AETHER_ELIQ_DEPLOY_KEY"
 
+# Hosted runners may be challenged when fetching public submodules. Use the
+# workflow's read-only HTTPS token for GitHub without storing it in a checkout.
+checkout_git=(git)
+if [[ -n "${GH_TOKEN:-}" ]]; then
+    checkout_git+=(-c 'credential.https://github.com.helper=!gh auth git-credential')
+fi
+
 # GitHub associates each deploy key with one private repository. The existing
 # key fetches the remaining runtimes. Each additional private repo has its own key.
 export GIT_SSH_COMMAND="ssh -i $key_dir/internal -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
 # Use the public mirror transport for the SSH URL pinned for local development.
 git config --local submodule.packages/ReMajiro.url https://github.com/AetherKiri/ReMajiro.git
-git submodule update --init --recursive --depth 1 \
+"${checkout_git[@]}" submodule update --init --recursive --depth 1 \
     packages/AetherInternal \
     packages/AetherKrkr \
     packages/AetherMAGES \
@@ -56,13 +63,13 @@ git submodule update --init --recursive --depth 1 \
     packages/tjs2Decompiler
 
 export GIT_SSH_COMMAND="ssh -i $key_dir/softpal -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-git submodule update --init --depth 1 packages/AetherSoftPal
+"${checkout_git[@]}" submodule update --init --depth 1 packages/AetherSoftPal
 
 export GIT_SSH_COMMAND="ssh -i $key_dir/leafttt -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-git submodule update --init --recursive --depth 1 packages/AetherLeafTtt
+"${checkout_git[@]}" submodule update --init --recursive --depth 1 packages/AetherLeafTtt
 
 export GIT_SSH_COMMAND="ssh -i $key_dir/exhibit -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-git submodule update --init --recursive --depth 1 packages/AetherExHIBIT
+"${checkout_git[@]}" submodule update --init --recursive --depth 1 packages/AetherExHIBIT
 test -f packages/AetherExHIBIT/integrations/aether/CMakeLists.txt
 test "$(git -C packages/AetherExHIBIT rev-parse HEAD)" = "$(git rev-parse HEAD:packages/AetherExHIBIT)"
 
@@ -72,3 +79,16 @@ test "$(git -C packages/AetherNeXAS rev-parse HEAD)" = "$(git rev-parse HEAD:pac
 
 GIT_SSH_COMMAND="ssh -i $key_dir/eliq -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
     git submodule update --init --recursive --depth 1 packages/AetherELIQ
+
+if [[ "${AETHER_INIT_UNITY:-1}" == 1 ]]; then
+    unity_key="$key_dir/internal"
+    if [[ -n "${AETHER_UNITY_DEPLOY_KEY:-}" ]]; then
+        write_deploy_key unity "$AETHER_UNITY_DEPLOY_KEY"
+        unity_key="$key_dir/unity"
+    fi
+    GIT_SSH_COMMAND="ssh -i $unity_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+        "${checkout_git[@]}" submodule update --init --recursive --depth 1 packages/AetherUnity || {
+        echo "CI needs read access to AetherUnity. Configure AETHER_UNITY_DEPLOY_KEY if the shared key lacks access." >&2
+        exit 1
+    }
+fi

@@ -2,6 +2,7 @@ class_name GameMetadata
 extends RefCounted
 
 const TyranoAsar = preload("res://scripts/tyrano_asar.gd")
+const UnityGame = preload("res://scripts/unity_game.gd")
 const RUNTIME_KIRIKIRI := "kirikiri"
 const RUNTIME_ONSCRIPTER := "onscripter"
 const RUNTIME_RFVP := "rfvp"
@@ -37,6 +38,7 @@ static func inspect(path: String) -> Dictionary:
     var files := _file_names(root)
     var tyrano_entry := tyrano_entry_file(root)
     var renpy_directory := renpy_game_directory(root)
+    var unity_directory := UnityGame.directory(root, path)
     var hcb := hcb_launch_file(root, path)
     var godot_pack := godot_pack_file(root, path)
     if not godot_pack.is_empty():
@@ -50,6 +52,10 @@ static func inspect(path: String) -> Dictionary:
     elif not renpy_directory.is_empty():
         result.engine = RUNTIME_RENPY
         result.signals.append("renpy-game-directory")
+    elif not unity_directory.is_empty():
+        result.engine = "unity"
+        result.unityDirectory = unity_directory
+        result.signals.append("unity-player-data")
     elif is_systemnnn_directory(root):
         result.engine = "systemnnn"
         result.signals.append("systemnnn-sys-spt")
@@ -163,7 +169,12 @@ static func with_title_metadata(
     if root.is_empty() or not DirAccess.dir_exists_absolute(root):
         return result
     var candidates: PackedStringArray = []
-    if result.engine == "godot":
+    if result.engine == "unity":
+        var data := root.path_join(String(result.unityDirectory)).simplify_path()
+        result.unityVersion = UnityGame.version(data)
+        result.unityBackend = UnityGame.backend(data)
+        candidates.append(UnityGame.title(data))
+    elif result.engine == "godot":
         var pack_name := String(result.get("launchFile", "")).get_file().get_basename()
         if pack_name.to_lower() not in ["", "data", "game", "project"]:
             candidates.append(pack_name)

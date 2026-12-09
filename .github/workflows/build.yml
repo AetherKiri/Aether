@@ -29,6 +29,8 @@ on:
         required: false
       AETHER_LEAFTTT_DEPLOY_KEY:
         required: false
+      AETHER_UNITY_DEPLOY_KEY:
+        required: false
       AETHER_ELIQ_DEPLOY_KEY:
         required: false
       AETHER_EXHIBIT_DEPLOY_KEY:
@@ -114,10 +116,13 @@ jobs:
       - name: Initialize private runtime submodules
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
           AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
+          AETHER_INIT_UNITY: '1'
+          AETHER_UNITY_DEPLOY_KEY: ${{ secrets.AETHER_UNITY_DEPLOY_KEY }}
           AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
           AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
         run: .github/scripts/initialize-private-runtime-submodules.sh
@@ -201,7 +206,7 @@ jobs:
       - name: Install Build Systems
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build pkg-config autoconf autoconf-archive automake libtool gettext bison flex curl unzip zip zstd ccache jq
+          sudo apt-get install -y 7zip cmake ninja-build pkg-config autoconf autoconf-archive automake libtool gettext bison flex curl unzip zip zstd ccache jq
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
 
       - name: Free unused Android SDK components
@@ -470,6 +475,10 @@ jobs:
           grep -Fq -- '-DAETHER_NATIVE_HOST_WITH_ONSCRIPTER' "$compile_commands"
           unzip -p "$release_apk" lib/arm64-v8a/libaether_kiri_godot.so > /dev/null
           unzip -p "$release_apk" lib/arm64-v8a/libsystemnnn.so > /dev/null
+          if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            python3 tools/stage_unity_android.py --verify "$release_apk"
+            python3 tools/stage_unity_android.py --verify out/godot/android/debug/Aether-debug.apk
+          fi
 
       - name: Verify NeXAS in Aether-release.apk
         if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
@@ -556,10 +565,12 @@ jobs:
       - name: Initialize private runtime submodules
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
           AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
+          AETHER_UNITY_DEPLOY_KEY: ${{ secrets.AETHER_UNITY_DEPLOY_KEY }}
           AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
           AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
         run: .github/scripts/initialize-private-runtime-submodules.sh
@@ -885,6 +896,9 @@ jobs:
               echo "Godot iOS ${build_type} unsigned IPA not found" >&2
               exit 1
             fi
+            if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+              python3 tools/unity_legacy_sdk.py --ios-ipa "out/godot/ios/${build_type}/Aether-${build_type_cap}-Unsigned.ipa"
+            fi
           done
 
       - name: Verify NeXAS in Aether-Release-Unsigned.ipa
@@ -983,10 +997,12 @@ jobs:
       - name: Initialize private runtime submodules
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
           AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
+          AETHER_UNITY_DEPLOY_KEY: ${{ secrets.AETHER_UNITY_DEPLOY_KEY }}
           AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
           AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
         run: .github/scripts/initialize-private-runtime-submodules.sh
@@ -1094,7 +1110,7 @@ jobs:
       - name: Install Build Systems
         run: |
           missing=()
-          for formula in cmake ninja pkgconf autoconf automake autoconf-archive libtool gettext coreutils bison nasm ccache mono; do
+          for formula in cmake ninja pkgconf autoconf automake autoconf-archive libtool gettext coreutils bison nasm ccache mono sevenzip; do
             if ! brew list --versions "$formula" >/dev/null; then
               missing+=("$formula")
             fi
@@ -1268,6 +1284,10 @@ jobs:
             "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/game_detection_launch_test.gd \
               -- "${fixture##*/}" legacy native "$fixture/legacy"
 
+      - name: Test embedded Unity frames and input
+        run: |
+          "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/unity_embedded_surface_test.gd
+
       - name: Test N2System session hosts and WA2 audio
         env:
           ALSOFT_DRIVERS: 'null'
@@ -1408,6 +1428,9 @@ jobs:
               echo "Built Godot ${build_type} .app bundle not found: $APP_PATH" >&2
               exit 1
             fi
+            if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+              python3 tools/unity_legacy_sdk.py --macos-app "$APP_PATH"
+            fi
             app_architectures="$(lipo -archs "$APP_PATH/Contents/MacOS/Aether")"
             if [[ "$app_architectures" != "arm64" ]]; then
               echo "Built Godot ${build_type} macOS app is not arm64-only: $app_architectures" >&2
@@ -1468,7 +1491,9 @@ jobs:
           ditto -c -k --keepParent out/godot/macos/release/Aether.app \
             out/godot/macos/release-archive/Aether-macos.zip
           check_dir="$(mktemp -d)"
+          trap 'rm -rf "$check_dir"' EXIT
           ditto -x -k out/godot/macos/release-archive/Aether-macos.zip "$check_dir"
+          test -x "$check_dir/Aether.app/Contents/MacOS/Aether"
           codesign --verify --deep --strict "$check_dir/Aether.app"
 
       - name: Verify NeXAS in the signed macOS archive
@@ -1481,6 +1506,7 @@ jobs:
         with:
           name: macos-release-app
           path: out/godot/macos/release-archive/Aether-macos.zip
+          if-no-files-found: error
           # The archive is already compressed by ditto.
           compression-level: 0
           retention-days: 7
@@ -1556,12 +1582,15 @@ jobs:
       - name: Initialize private runtime submodules
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
           AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
           AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
           AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
+          AETHER_INIT_UNITY: '1'
+          AETHER_UNITY_DEPLOY_KEY: ${{ secrets.AETHER_UNITY_DEPLOY_KEY }}
         run: .github/scripts/initialize-private-runtime-submodules.sh
 
       - name: Set up Java for Flash
@@ -1607,7 +1636,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             build-essential gobjc gobjc++ cmake ninja-build pkg-config autoconf autoconf-archive \
-            automake libtool gettext bison flex curl unzip zip zstd nasm yasm patchelf \
+            automake libtool gettext bison flex curl unzip zip zstd nasm yasm patchelf 7zip \
             ccache clang libclang-dev zlib1g-dev libgl1-mesa-dev libglu1-mesa-dev libegl-dev libgles-dev \
             libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             libxext-dev libxfixes-dev libxrender-dev libxss-dev libxtst-dev \
@@ -1856,6 +1885,23 @@ jobs:
             test -x "$app"
             test -f "$app_dir/libaether_kiri_godot.so"
             test -f "$app_dir/libengine_api.so"
+            if [[ "$AETHERKIRI_WITH_INTERNAL" == true ]]; then
+              rt="$app_dir/aether-unity"
+              for binary in "$rt/aether-unity-host" "$rt/emuimport"; do
+                test -x "$binary"
+                readelf -h "$binary" | grep -F "$ELF_MACHINE"
+              done
+              for version in 2017.4.8f1 2018.2.19f1; do
+                test -s "$rt/$version/pack-id"
+                test -x "$rt/$version/LinuxPlayer"
+                test -s "$rt/$version/Data/Mono/x86_64/libmono.so"
+              done
+              if [[ "$LINUX_ARCH" == arm64 ]]; then
+                test -x "$rt/x86_64/qemu-x86_64"
+                "$rt/x86_64/qemu-x86_64" --version
+                test -s "$rt/x86_64/sysroot/lib64/ld-linux-x86-64.so.2"
+              fi
+            fi
             for binary in "$app" "$app_dir"/*.so*; do
               readelf -h "$binary" | grep -F 'Advanced Micro Devices X86-64'
             done

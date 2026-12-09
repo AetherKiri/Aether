@@ -40,6 +40,7 @@ struct Result {
     std::vector<std::string> signals;
     std::string launch_file;
     std::string renpy_directory;
+    std::string unity_directory;
     // Positive only when an optional Provider changed the fallback result.
     int32_t provider_score = 0;
 };
@@ -52,6 +53,7 @@ const Files &DiskFiles();
 // contexts. Inspect leaves the visual-novel fallback unchanged for SWF files.
 Result Inspect(const Files &files, const std::string &path);
 Result InspectFlash(const Files &files, const std::string &path);
+std::string UnityDirectory(const Files &files, const std::string &root, const std::string &selection);
 std::string TyranoEntry(const Files &files, const std::string &root);
 std::string RenpyDirectory(const Files &files, const std::string &root);
 std::string GodotPackEntry(const Files &files, const std::string &root, const std::string &preferred_file);

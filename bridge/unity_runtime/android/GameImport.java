@@ -1,0 +1,213 @@
+package org.aether.unity;
+
+import android.content.res.AssetManager;
+import java.io.*;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.zip.*;
+
+/** Prepare a per-game Unity import. Only complete generations are made visible to the player. */
+final class GameImport {
+    private static native boolean media(String path);
+    static String[] mediaPlugins(File root) throws IOException {
+        TreeSet<String> names = new TreeSet<>();
+        if (root.isDirectory()) try (java.util.stream.Stream<Path> files = Files.walk(root.toPath())) {
+            files.filter(Files::isRegularFile).forEach(path -> {
+                String name = path.getFileName().toString();
+                if (name.toLowerCase(Locale.ROOT).endsWith(".dll") && media(path.toString())) {
+                    names.add(name); names.add(name.substring(0,name.length() - 4));
+                }
+            });
+        }
+        return names.toArray(new String[0]);
+    }
+    static native String unpack(String archive, String destination);
+    static native String convert(String data, String revision);
+    private static final int BUFFER_SIZE = 128 * 1024;
+
+    static void check(String error) throws IOException { if (error != null) throw new IOException(error); }
+    static void mkdir(File dir) throws IOException {
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Cannot create " + dir);
+    }
+    static File[] list(File dir) throws IOException {
+        File[] files = dir.listFiles();
+        if (files == null) throw new IOException("Cannot read " + dir);
+        Arrays.sort(files, Comparator.comparing(File::getName));
+        return files;
+    }
+    static void remove(File path) throws IOException {
+        if (path.isDirectory() && !Files.isSymbolicLink(path.toPath())) for (File file : list(path)) remove(file);
+        Files.deleteIfExists(path.toPath());
+    }
+    static void move(File from, File to) throws IOException {
+        Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    }
+    static void copy(InputStream in, OutputStream out) throws IOException {
+        byte[] buffer = new byte[BUFFER_SIZE];
+        for (int n; (n = in.read(buffer)) != -1;) out.write(buffer, 0, n);
+    }
+    static String assetText(AssetManager assets, String path) throws IOException {
+        try (InputStream in = assets.open(path); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            copy(in, out); return out.toString("UTF-8").trim();
+        }
+    }
+    static void extractAsset(AssetManager assets, String path, File target, boolean readOnly) throws IOException {
+        mkdir(target.getParentFile());
+        try (InputStream in = assets.open(path); OutputStream out = new FileOutputStream(target)) {
+            // Android 14 requires dynamically loaded DEX to be read-only before writing through this descriptor.
+            if (readOnly && !target.setReadOnly()) throw new IOException("Cannot protect the bundled player classes");
+            copy(in, out);
+        }
+    }
+    static void expand(AssetManager assets, String archive, File parent) throws IOException {
+        mkdir(parent);
+        try (ZipInputStream in = new ZipInputStream(new BufferedInputStream(assets.open(archive)))) {
+            for (ZipEntry entry; (entry = in.getNextEntry()) != null;) {
+                File file = new File(parent, entry.getName());
+                if (!file.getCanonicalPath().startsWith(parent.getCanonicalPath() + File.separator))
+                    throw new IOException("Invalid engine pack member");
+                if (entry.isDirectory()) { mkdir(file); continue; }
+                mkdir(file.getParentFile());
+                try (OutputStream out = new BufferedOutputStream(new FileOutputStream(file))) { copy(in, out); }
+            }
+        }
+    }
+    private static void index(File root, File dir, DataOutputStream stamp) throws IOException {
+        for (File child : list(dir)) {
+            if (Files.isSymbolicLink(child.toPath())) throw new IOException("Symbolic link in game import: " + child.getName());
+            if (child.isDirectory()) index(root, child, stamp);
+            else if (child.isFile()) {
+                stamp.writeUTF(root.toPath().relativize(child.toPath()).toString());
+                stamp.writeLong(child.length()); stamp.writeLong(child.lastModified());
+            }
+        }
+    }
+    // A read-only external volume can retain large media archives in place. Loose
+    // scene data and UnityFS bundles always go through the writable converter.
+    private static boolean externalMedia(File root, File input) throws IOException {
+        if (input.length() < 1024 * 1024 || input.canWrite() || sceneFile(root, input) ||
+            input.toPath().startsWith(new File(root, "Managed").toPath()) ||
+            input.toPath().startsWith(new File(root, "Plugins").toPath())) return false;
+        try {
+            if ((android.system.Os.statvfs(input.getPath()).f_flag & android.system.OsConstants.ST_RDONLY) == 0) return false;
+        } catch (android.system.ErrnoException e) { throw new IOException(e); }
+        byte[] magic = new byte[8];
+        try (DataInputStream stream = new DataInputStream(new FileInputStream(input))) { stream.readFully(magic); }
+        return !Arrays.equals(magic, new byte[]{'U', 'n', 'i', 't', 'y', 'F', 'S', 0});
+    }
+    private static void tree(File root, File source, File output, boolean game) throws IOException {
+        mkdir(output);
+        for (File file : list(source)) {
+            String name = file.getName();
+            if (game && source.equals(root) && (name.equals("data.unity3d") || name.equals("Mono") || name.equals("MonoBleedingEdge"))) continue;
+            if (Files.isSymbolicLink(file.toPath())) throw new IOException("Unexpected symbolic link in import");
+            File target = new File(output, name);
+            if (file.isDirectory()) tree(root, file, target, game);
+            else if (file.isFile() && !target.isFile()) {
+                if (game && externalMedia(root, file)) Files.createSymbolicLink(target.toPath(), file.toPath());
+                else try (InputStream in = new FileInputStream(file);
+                          OutputStream out = new FileOutputStream(target)) {
+                    copy(in, out);
+                }
+            }
+        }
+    }
+    private static boolean sceneFile(File data, File file) {
+        String name = file.getName();
+        return file.getParentFile().equals(new File(data, "Resources")) ||
+            (file.getParentFile().equals(data) && (name.equals("boot.config") || name.equals("globalgamemanagers") ||
+            name.equals("unity default resources") || name.equals("mainData") || name.matches("level[0-9]+") ||
+            name.endsWith(".assets") || name.endsWith(".resS") || name.endsWith(".resource")));
+    }
+    private static final class CountedStream extends FilterOutputStream {
+        long position;
+        CountedStream(OutputStream sink) { super(sink); }
+        @Override public void write(int value) throws IOException { out.write(value); position++; }
+        @Override public void write(byte[] bytes, int off, int len) throws IOException {
+            out.write(bytes, off, len);
+            position += len;
+        }
+    }
+
+    private static void zip(File data, File dir, ZipOutputStream out, CountedStream sink) throws IOException {
+        byte[] buffer = new byte[BUFFER_SIZE];
+        for (File file : list(dir)) {
+            if (file.isDirectory()) {
+                if (dir.equals(data) && (file.getName().equals("Resources") || file.getName().equals("Managed"))) zip(data, file, out, sink);
+                continue;
+            }
+            String name = file.getName();
+            if (!sceneFile(data, file) && !(dir.getName().equals("Managed") &&
+                (name.startsWith("UnityEngine") && name.endsWith(".dll") || name.equals("mscorlib.dll")))) continue;
+            CRC32 crc = new CRC32();
+            try (InputStream in = new FileInputStream(file)) { for (int n; (n = in.read(buffer)) != -1;) crc.update(buffer, 0, n); }
+            ZipEntry entry = new ZipEntry("assets/bin/Data/" + data.toPath().relativize(file.toPath()));
+            entry.setMethod(ZipEntry.STORED); entry.setSize(file.length()); entry.setCompressedSize(file.length()); entry.setCrc(crc.getValue());
+            // Match zipalign for the native AssetManager's memory-mapped, uncompressed data.
+            entry.setTime(946684800000L);
+            int nameLength = entry.getName().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            int pad = (int) (-(sink.position + 30 + nameLength) & 3);
+            if (pad != 0) {
+                byte[] extra = new byte[4 + pad];
+                extra[0] = 0x35; extra[1] = (byte) 0xd9; extra[2] = (byte) pad;
+                entry.setExtra(extra);
+            }
+            out.putNextEntry(entry);
+            try (InputStream in = new FileInputStream(file)) { copy(in, out); }
+            out.closeEntry();
+        }
+    }
+    static File prepare(AssetManager assets, File source, String version, File cache, File saves) throws Exception {
+        String pack = "aether-unity/" + version;
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        try (DataOutputStream stamp = new DataOutputStream(new java.security.DigestOutputStream(new OutputStream() {
+            @Override public void write(int ignored) {}
+            @Override public void write(byte[] ignored, int start, int length) {}
+        }, sha))) {
+            stamp.writeUTF(assetText(assets, pack + "/pack-id")); stamp.writeUTF(source.getCanonicalPath()); index(source, source, stamp);
+        }
+        byte[] id = sha.digest();
+        mkdir(cache); mkdir(saves);
+        File active = new File(cache, "Player"), stage = new File(cache, "preparing"), old = new File(cache, "previous");
+        File index = new File(active, "source-index");
+        if (!index.isFile() || !Arrays.equals(id, Files.readAllBytes(index.toPath()))) {
+            remove(stage); mkdir(stage);
+            File data = new File(stage, "Game_Data");
+            if (!new File(source, "globalgamemanagers").isFile()) check(unpack(new File(source,"data.unity3d").getPath(), data.getPath()));
+            tree(source, source, data, true);
+            expand(assets, pack + "/data.zip", data);
+            expand(assets, "aether-unity/profile.zip", new File(stage,"profile"));
+            check(convert(data.getPath(), version));
+            try (CountedStream sink = new CountedStream(new BufferedOutputStream(new FileOutputStream(new File(stage, "data.apk"))));
+                 ZipOutputStream out = new ZipOutputStream(sink)) {
+                zip(data, data, out, sink);
+            }
+            Files.write(new File(stage,"source-index").toPath(), id);
+            remove(old);
+            if (active.exists()) move(active, old);
+            try { move(stage, active); }
+            catch (IOException e) { if (old.exists() && !active.exists()) move(old, active); throw e; }
+            remove(old);
+        }
+        File saveData = new File(saves,"SaveData"), seed = new File(saves,".unity-save-import");
+        if (!saveData.isDirectory()) {
+            remove(seed); mkdir(seed);
+            File original = new File(source.getParentFile(), "SaveData");
+            if (original.isDirectory()) tree(original, original, seed, false);
+            move(seed, saveData);
+        }
+        File link = new File(active,"SaveData");
+        if (!Files.isSymbolicLink(link.toPath()) || !Files.readSymbolicLink(link.toPath()).equals(saveData.toPath())) {
+            File temporary = new File(active, ".save-link-" + java.util.UUID.randomUUID());
+            Files.createSymbolicLink(temporary.toPath(), saveData.toPath());
+            try {
+                Files.move(temporary.toPath(), link.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(temporary.toPath());
+            }
+        }
+        return active;
+    }
+}

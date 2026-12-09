@@ -295,6 +295,7 @@ else
         fi
         python3 "$PROJECT_ROOT/tools/stage_renpy_bundle.py" macos \
             --runtime "$RENPY_BUNDLE_DIR" --destination "$GODOT_EXPORT_APP"
+        python3 "$PROJECT_ROOT/tools/stage_aether_unity.py" --macos-app "$GODOT_EXPORT_APP" --arch "$MACOS_ARCH"
         echo "==> Thinning exported macOS executable to $MACOS_ARCH"
         python3 "$PROJECT_ROOT/tools/stage_godot_guest.py" --platform macos --arch "$MACOS_ARCH" --mode "$BUILD_TYPE_LOWER" --output "$GODOT_EXPORT_APP/Contents/MacOS/Aether"
         thin_macos_executable_to_arch "$GODOT_EXPORT_APP/Contents/MacOS/Aether"

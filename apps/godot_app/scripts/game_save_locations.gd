@@ -230,6 +230,25 @@ static func tyrano_legacy_directory(root: String, user_root: String) -> String:
         identity = "user://" + identity.substr(user_root.length() + 1)
     return user_root.path_join("tyrano_saves").path_join(identity.sha256_text())
 
+static func _unity_previous_bank(root: String, base: String) -> String:
+    var identity := preload("res://scripts/game_cache.gd").directory(base, root).get_file()
+    return base.path_join("unity/saves").path_join(identity)
+
+static func prepare_unity(root: String, user_root: String = "") -> Dictionary:
+    var base := ProjectSettings.globalize_path("user://").trim_suffix("/") if user_root.is_empty() else user_root
+    var previous := _unity_previous_bank(root, base)
+    var bank := SaveStorage.require_local_bank(root, "savedata/unity", previous if DirAccess.dir_exists_absolute(previous) else "")
+    if not String(bank.error).is_empty():
+        return bank
+    # PC games can save next to their executable. A volume can treat the PC
+    # SaveData directory and our savedata parent as the very same directory.
+    var directory := DirAccess.open(root)
+    var pc_bank := ""
+    if directory != null and "SaveData" in directory.get_directories() and not directory.is_link("SaveData"):
+        pc_bank = root.path_join("SaveData")
+    var portable := SaveStorage.require_local_bank(root, "savedata/unity/SaveData", pc_bank, {}, ["unity"])
+    return bank if String(portable.error).is_empty() else portable
+
 static func prepare_tyrano(root: String, user_root: String = "") -> Dictionary:
     var base := ProjectSettings.globalize_path("user://").trim_suffix("/") if user_root.is_empty() else user_root
     # Android AtomicFile treats .bak as the last committed value. Never
@@ -318,6 +337,8 @@ static func prepare_import(root: String, engine: String, game: Dictionary, base:
     if engine in LOCAL_WRITABLE_RUNTIMES:
         return String(prepare_native_writable_root(root, engine, base).error)
     match engine:
+        "unity":
+            return String(prepare_unity(root, base).error)
         "godot":
             return String(SaveStorage.require_local_bank(root, godot_bank(game)).error)
         "qlie":
@@ -357,6 +378,8 @@ static func resolve(root: String, engine: String, game: Dictionary, user_root: S
                         folder = entry
                         break
             banks.main = _bank(root.path_join(folder))
+        "unity":
+            banks.main = _migrated_bank(local.path_join("unity"), _unity_previous_bank(root, base), for_write)
         "renpy":
             var legacy: String = preload("res://scripts/renpy_save_storage.gd").legacy_storage_path(root)
             banks.main = _bank(_existing(local, legacy))

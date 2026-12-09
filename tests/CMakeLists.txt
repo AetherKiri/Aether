@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(Tests LANGUAGES CXX)
 
-find_package(Catch2 3 REQUIRED)
+find_package(Catch2 3 CONFIG REQUIRED)
 
 include(CTest)
 include(Catch)

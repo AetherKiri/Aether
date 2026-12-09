@@ -7,6 +7,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <thread>
 #include <vector>
@@ -222,14 +223,25 @@ void ExerciseN2System(RuntimeSession &session, const engine_create_desc_t &descr
 
 TEST_CASE("Native host plays and reopens an ONScripter game through the engine ABI") {
     TestDirectory directory;
-    const fs::path game = directory.path / "game";
-    REQUIRE(fs::create_directory(game));
+    auto game = directory.path / "game";
+    SECTION("Ordinary game directory") {}
+#if !defined(_WIN32)
+    SECTION("Game and save paths exceed the original 256-byte buffer") {
+        while (game.u8string().size() <= 256) {
+            game /= fs::u8path("nested game library 保存 directory");
+        }
+    }
+#endif
+    REQUIRE(fs::create_directories(game));
+    const auto save = game / "savedata" / "save1.dat";
     const std::string game_path = game.u8string();
     const std::string writable_path = directory.path.u8string();
 
     std::ofstream script(game / "0.txt");
     script << "*define\ncaption \"Aether native host test\"\ndeletemenu\ngame\n"
-              "*start\nbg \"white\",1\nclick\nbg \"black\",1\nclick\nend\n";
+              "*start\nsavefileexist %0,1\nif %0=1 loadgame 1\n"
+              "bg \"white\",1\nclick\nsavegame 1\n\n"
+              "bg \"black\",1\nclick\nend\n";
     script.close();
     REQUIRE(script.good());
 
@@ -251,6 +263,7 @@ TEST_CASE("Native host plays and reopens an ONScripter game through the engine A
     REQUIRE(session.Create(invalid_description) == ENGINE_RESULT_INVALID_ARGUMENT);
     REQUIRE(session.handle() == nullptr);
 
+    std::string previous_save;
     for (int visit = 0; visit < 2; ++visit) {
         CAPTURE(visit);
         REQUIRE(session.Create(description) == ENGINE_RESULT_OK);
@@ -269,22 +282,36 @@ TEST_CASE("Native host plays and reopens an ONScripter game through the engine A
         REQUIRE(engine_open_game_async(engine, game_path.c_str(), nullptr) == ENGINE_RESULT_OK);
         RequireStarted(engine);
 
-        uint64_t white_frame = 0;
-        REQUIRE(WaitFor([&] { return FrameHasShade(engine, 255, white_frame); }));
         REQUIRE(engine_pause(engine) == ENGINE_RESULT_OK);
         REQUIRE(engine_resume(engine) == ENGINE_RESULT_OK);
-
-        engine_input_event_t key{};
-        key.struct_size = sizeof(key);
-        key.key_code = 0x0d; // Windows virtual key code for Return in the engine ABI.
-        key.type = ENGINE_INPUT_EVENT_KEY_DOWN;
-        REQUIRE(engine_send_input(engine, &key) == ENGINE_RESULT_OK);
-        key.type = ENGINE_INPUT_EVENT_KEY_UP;
-        REQUIRE(engine_send_input(engine, &key) == ENGINE_RESULT_OK);
-
         uint64_t black_frame = 0;
-        REQUIRE(WaitFor([&] { return FrameHasShade(engine, 0, black_frame); }));
-        REQUIRE(black_frame > white_frame);
+        if (visit == 0) {
+            uint64_t white_frame = 0;
+            REQUIRE(WaitFor([&] { return FrameHasShade(engine, 255, white_frame); }));
+            REQUIRE_FALSE(fs::exists(save));
+
+            engine_input_event_t key{};
+            key.struct_size = sizeof(key);
+            key.key_code = 0x0d; // Windows virtual key code for Return in the engine ABI.
+            key.type = ENGINE_INPUT_EVENT_KEY_DOWN;
+            REQUIRE(engine_send_input(engine, &key) == ENGINE_RESULT_OK);
+            key.type = ENGINE_INPUT_EVENT_KEY_UP;
+            REQUIRE(engine_send_input(engine, &key) == ENGINE_RESULT_OK);
+
+            REQUIRE(WaitFor([&] { return FrameHasShade(engine, 0, black_frame); }));
+            REQUIRE(black_frame > white_frame);
+        } else {
+            REQUIRE(WaitFor([&] { return FrameHasShade(engine, 0, black_frame); }));
+        }
+        std::ifstream slot(save, std::ios::binary);
+        REQUIRE(slot.is_open());
+        const std::string contents{std::istreambuf_iterator<char>(slot), std::istreambuf_iterator<char>()};
+        REQUIRE_FALSE(contents.empty());
+        if (visit == 0) {
+            previous_save = contents;
+        } else {
+            REQUIRE(contents == previous_save);
+        }
         REQUIRE(session.Close() == ENGINE_RESULT_OK);
         REQUIRE(session.handle() == nullptr);
 #if defined(AETHER_TEST_SYSTEM3)

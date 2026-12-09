@@ -85,7 +85,7 @@ class AndroidConfigureOnlyTests(unittest.TestCase):
             template.writestr(aar.as_posix(), b"stock host")
         shutil.copy(ROOT / "tools/stage_godot_guest.py", self.tools)
         for tool in ("stage_tyrano_android", "stage_renpy_android", "stage_mobile_window_android",
-                     "stage_systemnnn_android", "stage_android_runtime_libraries"):
+                     "stage_systemnnn_android", "stage_unity_android", "stage_android_runtime_libraries"):
             (self.tools / f"{tool}.py").touch()
         self.env.update(GODOT_BIN=str(self.tools / "godot"), GODOT_TEMPLATE_DIR=str(templates),
                         KEEP_ANDROID_DEBUG_SYMBOLS="1", AETHER_RENPY_RUNTIME_DIR=str(self.root))

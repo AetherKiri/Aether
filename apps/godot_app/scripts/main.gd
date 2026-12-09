@@ -3234,8 +3234,8 @@ var softpal_aspect_mode := 1
 var runtime_display_state = RuntimeDisplayState.new()
 var runtime_display_settings = RuntimeDisplaySettings.new()
 var runtime_cursor_state = RuntimeCursorState.new()
-var majiro_cursor: Dictionary = {}
-var majiro_cursor_active := false
+var game_cursor: Dictionary = {}
+var game_cursor_active := false
 var runtime_pointer_in_window := true
 var perf: Label
 var perf_layer: CanvasLayer
@@ -15297,14 +15297,19 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
         if runtime_form_dialog != null and image is Dictionary and image.get("png") is String:
             runtime_form_dialog.update_preview(int(image.get("slot", -1)), String(image.png))
         return
-    if operation == "majiro_cursor_image":
-        if not _is_touch_platform() and active_runtime_kind == RUNTIME_MAJIRO:
-            var cursor := MajiroCursor.load_cursor(argument)
+    if operation in ["majiro_cursor_image", "runtime_cursor_cur"]:
+        var packed_cursor := operation == "runtime_cursor_cur" and active_runtime_kind == RUNTIME_CATSYSTEM2
+        var file_cursor := operation == "majiro_cursor_image" and active_runtime_kind == RUNTIME_MAJIRO
+        if not _is_touch_platform() and (packed_cursor or file_cursor):
+            var cursor := MajiroCursor.decode_cursor(argument.hex_decode()) if packed_cursor else MajiroCursor.load_cursor(argument)
             if not cursor.is_empty():
-                majiro_cursor = cursor
-                if majiro_cursor_active:
+                game_cursor = cursor
+                if game_cursor_active:
                     Input.set_custom_mouse_cursor(cursor.texture, Input.CURSOR_ARROW, cursor.hotspot)
                 _sync_runtime_cursor()
+        return
+    if operation == "catsystem2_open_manual" and active_runtime_kind == RUNTIME_CATSYSTEM2:
+        OS.shell_open("file://" + argument.uri_encode().replace("%2F", "/"))
         return
     if operation == "softpal_open_target":
         var target := String(_parse_platform_form(argument).get("target", ""))
@@ -20693,9 +20698,9 @@ func _can_forward_game_input() -> bool:
 func _sync_runtime_cursor() -> void:
     if runtime_cursor_state == null:
         return
-    if not game_running or active_runtime_kind != RUNTIME_MAJIRO:
-        majiro_cursor.clear()
-    if not runtime_cursor_state.active and majiro_cursor.is_empty() and not majiro_cursor_active:
+    if not game_running or active_runtime_kind not in [RUNTIME_MAJIRO, RUNTIME_CATSYSTEM2]:
+        game_cursor.clear()
+    if not runtime_cursor_state.active and game_cursor.is_empty() and not game_cursor_active:
         return
     var owns_pointer := false
     if game_running and not video_playing and viewport != null and _can_forward_game_input() and runtime_pointer_in_window and get_window().has_focus():
@@ -20703,11 +20708,11 @@ func _sync_runtime_cursor() -> void:
         var mapped := _map_viewport_point(position)
         var hovered := get_viewport().gui_get_hovered_control()
         owns_pointer = mapped.x >= 0.0 and mapped.y >= 0.0 and (hovered == null or hovered == viewport)
-    var show_custom := owns_pointer and not majiro_cursor.is_empty()
-    if show_custom != majiro_cursor_active:
-        majiro_cursor_active = show_custom
-        Input.set_custom_mouse_cursor(majiro_cursor.texture if show_custom else null,
-            Input.CURSOR_ARROW, majiro_cursor.hotspot if show_custom else Vector2.ZERO)
+    var show_custom := owns_pointer and not game_cursor.is_empty()
+    if show_custom != game_cursor_active:
+        game_cursor_active = show_custom
+        Input.set_custom_mouse_cursor(game_cursor.texture if show_custom else null,
+            Input.CURSOR_ARROW, game_cursor.hotspot if show_custom else Vector2.ZERO)
     if not runtime_cursor_state.active or video_playing:
         return
     var mode: int = runtime_cursor_state.mouse_mode(owns_pointer)

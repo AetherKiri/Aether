@@ -13,6 +13,28 @@ const APPLE_TESTFLIGHT_URL := "itms-beta://"
 const GITHUB_REPO_RELEASES_PAGE := "https://github.com/AetherKiri/Aether/releases"
 const ANDROID_DOWNLOAD_BASE_URL := "https://dl.colorcard.cc"
 const ANDROID_DOWNLOAD_MIN_VERSION := "1.1.2"
+const MACOS_UPDATE_DIR := "user://updates"
+
+## Runs after Aether exits: <pid> <installed app> <downloaded zip> <work dir>.
+## The new bundle replaces the installed one only if its signature verifies;
+## the old bundle is restored if the swap fails.
+const MACOS_INSTALL_SCRIPT := """#!/bin/bash
+pid="$1"; app="$2"; zip="$3"; work="$4"
+exec >"$work/install.log" 2>&1
+while kill -0 "$pid" 2>/dev/null; do sleep 0.5; done
+rm -rf "$work/new" "$work/old.app"
+if ditto -x -k "$zip" "$work/new" &&
+    codesign --verify --deep --strict "$work/new/Aether.app" &&
+    mv "$app" "$work/old.app"; then
+    if mv "$work/new/Aether.app" "$app"; then
+        rm -rf "$work/old.app"
+    else
+        mv "$work/old.app" "$app"
+    fi
+fi
+rm -rf "$work/new" "$zip"
+open "$app"
+"""
 
 enum CheckStatus {
     SUCCESS_HAS_UPDATE,
@@ -112,6 +134,70 @@ static func is_mac_app_store() -> bool:
     var contents_dir := exe_path.get_base_dir().get_base_dir()
     var receipt_path := contents_dir.path_join("_MASReceipt").path_join("receipt")
     return FileAccess.file_exists(receipt_path)
+
+## The .app bundle that contains the running executable (<bundle>/Contents/MacOS/<exe>).
+static func macos_app_bundle_path() -> String:
+    return OS.get_executable_path().get_base_dir().get_base_dir().get_base_dir()
+
+## True for a GitHub macOS build whose bundle can be replaced in place. A
+## read-only location (including App Translocation) fails the write probe.
+static func can_self_update_macos() -> bool:
+    if OS.get_name() != "macOS" or is_mac_app_store():
+        return false
+    var bundle := macos_app_bundle_path()
+    if not bundle.ends_with(".app"):
+        return false
+    var probe := bundle.get_base_dir().path_join(".aether-update-probe")
+    var file := FileAccess.open(probe, FileAccess.WRITE)
+    if file == null:
+        return false
+    file.close()
+    DirAccess.remove_absolute(probe)
+    return true
+
+## Downloads the macOS release zip. Calls progress(ratio) while downloading and
+## finished(zip_path) when done, with an empty path on failure.
+static func download_macos_update(node: Node, url: String, progress: Callable, finished: Callable) -> void:
+    var work_dir := ProjectSettings.globalize_path(MACOS_UPDATE_DIR)
+    DirAccess.make_dir_recursive_absolute(work_dir)
+    var zip_path := work_dir.path_join("Aether-update.zip")
+    var req := HTTPRequest.new()
+    req.use_threads = true
+    req.download_file = zip_path
+    node.add_child(req)
+    var timer := Timer.new()
+    timer.wait_time = 0.5
+    timer.timeout.connect(func():
+        if req.get_body_size() > 0:
+            progress.call(float(req.get_downloaded_bytes()) / float(req.get_body_size()))
+    )
+    node.add_child(timer)
+    timer.start()
+    req.request_completed.connect(func(result: int, response_code: int, _headers: PackedStringArray, _body: PackedByteArray):
+        timer.queue_free()
+        req.queue_free()
+        var ok := result == HTTPRequest.RESULT_SUCCESS and response_code == 200
+        finished.call(zip_path if ok else "")
+    )
+    if req.request(url, PackedStringArray(["User-Agent: AetherKiri-Updater"])) != OK:
+        timer.queue_free()
+        req.queue_free()
+        finished.call("")
+
+## Starts the helper that installs zip_path once this process exits. The caller
+## must quit the app after this returns true.
+static func start_macos_update_install(zip_path: String) -> bool:
+    var work_dir := zip_path.get_base_dir()
+    var script_path := work_dir.path_join("install.sh")
+    var file := FileAccess.open(script_path, FileAccess.WRITE)
+    if file == null:
+        return false
+    file.store_string(MACOS_INSTALL_SCRIPT)
+    file.close()
+    var args := PackedStringArray([
+        script_path, str(OS.get_process_id()), macos_app_bundle_path(), zip_path, work_dir,
+    ])
+    return OS.create_process("/bin/bash", args) > 0
 
 ## Returns true if the given version string has a pre-release identifier (e.g. "1.0.7-alpha.1").
 static func is_prerelease(v: String) -> bool:

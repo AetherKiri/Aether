@@ -545,6 +545,9 @@ const UI_TEXT := {
         "update.prerelease_badge": "（测试版）",
         "update.notes_title": "更新日志：",
         "update.download_github": "前往 GitHub 下载",
+        "update.install_update": "下载并安装",
+        "update.downloading": "正在下载… %d%%",
+        "update.install_failed": "更新失败",
         "update.download_update": "下载更新",
         "update.download_github_backup": "GitHub 备用下载",
         "update.checking_download": "正在检查下载…",
@@ -1038,6 +1041,9 @@ const UI_TEXT := {
         "update.prerelease_badge": "（測試版）",
         "update.notes_title": "更新日誌：",
         "update.download_github": "前往 GitHub 下載",
+        "update.install_update": "下載並安裝",
+        "update.downloading": "正在下載… %d%%",
+        "update.install_failed": "更新失敗",
         "update.download_update": "下載更新",
         "update.download_github_backup": "GitHub 備用下載",
         "update.checking_download": "正在檢查下載…",
@@ -1529,6 +1535,9 @@ You can find it any time under Settings → QQ Group.",
         "update.prerelease_badge": " (Beta)",
         "update.notes_title": "Release Notes:",
         "update.download_github": "Download from GitHub",
+        "update.install_update": "Download and Install",
+        "update.downloading": "Downloading… %d%%",
+        "update.install_failed": "Update Failed",
         "update.download_update": "Download Update",
         "update.download_github_backup": "GitHub Backup Download",
         "update.checking_download": "Checking download…",
@@ -1989,6 +1998,9 @@ You can find it any time under Settings → QQ Group.",
         "update.prerelease_badge": "（ベータ版）",
         "update.notes_title": "更新履歴：",
         "update.download_github": "GitHub からダウンロード",
+        "update.install_update": "ダウンロードしてインストール",
+        "update.downloading": "ダウンロード中… %d%%",
+        "update.install_failed": "アップデートに失敗しました",
         "update.download_update": "アップデートをダウンロード",
         "update.download_github_backup": "GitHub 予備ダウンロード",
         "update.checking_download": "ダウンロードを確認中…",
@@ -2447,6 +2459,9 @@ You can find it any time under Settings → QQ Group.",
         "update.prerelease_badge": " (베타)",
         "update.notes_title": "릴리스 노트:",
         "update.download_github": "GitHub에서 다운로드",
+        "update.install_update": "다운로드 후 설치",
+        "update.downloading": "다운로드 중… %d%%",
+        "update.install_failed": "업데이트 실패",
         "update.download_update": "업데이트 다운로드",
         "update.download_github_backup": "GitHub 예비 다운로드",
         "update.checking_download": "다운로드 확인 중…",
@@ -2936,6 +2951,9 @@ You can find it any time under Settings → QQ Group.",
         "update.prerelease_badge": " (Beta)",
         "update.notes_title": "Notas de la versión:",
         "update.download_github": "Descargar desde GitHub",
+        "update.install_update": "Descargar e instalar",
+        "update.downloading": "Descargando… %d%%",
+        "update.install_failed": "No se pudo actualizar",
         "update.open_app_store": "Actualizar en el App Store",
         "update.open_testflight": "Abrir TestFlight",
         "update.later": "Recordármelo más tarde",
@@ -10464,6 +10482,32 @@ func _show_app_update_dialog(info: Dictionary) -> void:
             _dismiss_modal(func():
                 OS.shell_open(target_url)
             )
+
+        if is_macos and not github_macos_url.is_empty() and AppUpdater.can_self_update_macos():
+            var install_btn := _pill_button(_t("update.install_update"))
+            install_btn.clip_text = false
+            install_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+            install_btn.custom_minimum_size = Vector2(0, 42)
+            var on_progress := func(ratio: float):
+                if is_instance_valid(install_btn):
+                    install_btn.text = _t("update.downloading", [int(ratio * 100.0)])
+            var on_downloaded := func(zip_path: String):
+                if update_dismissed[0] or active_modal_dialog != dialog:
+                    if not zip_path.is_empty():
+                        DirAccess.remove_absolute(zip_path)
+                    return
+                if zip_path.is_empty() or not AppUpdater.start_macos_update_install(zip_path):
+                    install_btn.disabled = false
+                    install_btn.text = _t("update.install_failed")
+                    return
+                get_tree().root.propagate_notification(NOTIFICATION_WM_CLOSE_REQUEST)
+                get_tree().quit()
+            install_btn.pressed.connect(func():
+                install_btn.disabled = true
+                install_btn.text = _t("update.downloading", [0])
+                AppUpdater.download_macos_update(self, github_macos_url, on_progress, on_downloaded)
+            )
+            action_box.add_child(install_btn)
 
         var download_label := (
             _t("update.download_update") if use_android_mirror else _t("update.download_github")

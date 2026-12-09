@@ -1382,10 +1382,10 @@ jobs:
             --require-executable mages-host-events
             --require-executable n2system-runtime-provider
             --require-executable aether_xsystem35_embedded_midi_contract
+            --require-executable aetherartemis-runtime-tests
           )
           if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
             required_suites+=(
-              --require-executable aetherartemis-runtime-tests
               --require-executable engine-api-diagnostics
               --require-executable advhd-runtime-tests
               --require-executable advhd-registration-tests

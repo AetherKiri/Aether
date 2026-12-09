@@ -489,10 +489,15 @@ combine_ios_static_extension() {
         fi
     done
 
-    local tmp
-    tmp="$(mktemp /tmp/aetherkiri-ios-static.XXXXXX).a"
-    libtool -static -no_warning_for_no_symbols -o "$tmp" "${existing_libs[@]}"
-    mv "$tmp" "$output"
+    # Debug objects and the symbol table together can push a member past 4 GiB.
+    # Force 64-bit member offsets even when libtool estimates a smaller archive.
+    (
+        local tmp_dir
+        tmp_dir="$(mktemp -d "${output}.XXXXXX")"
+        trap 'rm -f "$tmp_dir/extension.a"; rmdir "$tmp_dir"' EXIT
+        libtool -static -toc64 -no_warning_for_no_symbols -o "$tmp_dir/extension.a" "${existing_libs[@]}" &&
+            mv -f "$tmp_dir/extension.a" "$output"
+    )
 }
 
 stage_force_load_plugin_archives() {

@@ -159,6 +159,17 @@ endif()
 set(AETHERKIRI_ELIQ_DIR "${_aetherkiri_eliq_default_dir}"
     CACHE PATH "path to an AetherELIQ runtime checkout")
 unset(_aetherkiri_eliq_default_dir)
+
+set(AETHERKIRI_ARTEMIS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/packages/AetherArtemis"
+    CACHE PATH "path to an AetherArtemis runtime checkout")
+if(EXISTS "${AETHERKIRI_ARTEMIS_DIR}/CMakeLists.txt")
+    if(NOT DEFINED AETHERARTEMIS_BUILD_TESTS)
+        set(AETHERARTEMIS_BUILD_TESTS OFF)
+    endif()
+    add_subdirectory("${AETHERKIRI_ARTEMIS_DIR}"
+        "${CMAKE_BINARY_DIR}/packages/AetherArtemis")
+endif()
+
 include(cmake/AetherKiriRuntimes.cmake)
 if(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
     add_compile_definitions(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
@@ -405,6 +416,12 @@ if(AETHERKIRI_ENABLE_KRKR2)
                 "$<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Wno-multichar>")
         endif()
     endforeach()
+endif()
+
+if(ENABLE_TESTS AND NOT (ANDROID OR IOS OR WEB OR EMSCRIPTEN) AND
+   AETHERKIRI_ENABLE_ARTEMIS_RUNTIME AND
+   COMMAND aetherartemis_add_tests)
+    aetherartemis_add_tests()
 endif()
 
 # AetherInternal contributes sources to public targets but does not own the

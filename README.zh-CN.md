@@ -40,7 +40,7 @@ Godot App Shell
             ├─ EntisGLS Runtime ─── EntisGLS / Cotopha（公开 package）
             ├─ SystemNNN Runtime ─── AetherSystemNNN / Emberfall
             ├─ N2System Runtime ──── AetherN2System / NitroSharp（实验性 NativeAOT 接入）
-            ├─ Artemis Runtime ──── Artemis（私有 package）
+            ├─ Artemis Runtime ──── AetherArtemis（运行时 package）
             ├─ CatSystem2 Runtime ─ CatSystem2（私有 package）
             ├─ BGI Runtime ──────── BGI / Ethornell（私有 package）
             ├─ ADVHD Runtime ────── ADV Player HD / WillPlus（私有 package）

@@ -15,6 +15,13 @@ set(_flash_env "RUSTC=${RUSTC_EXECUTABLE}"
     --modify "PATH=path_list_prepend:${_flash_java_bin}"
     --modify "PATH=path_list_prepend:${_flash_rust_bin}"
     "CARGO_TARGET_DIR=${CMAKE_CURRENT_BINARY_DIR}/cargo")
+# Opt in only for iOS Flash. Other Cargo targets, including private ones,
+# must not write to a cache that can be restored by fork PRs.
+set(_flash_timing "")
+if(IOS AND DEFINED ENV{AETHER_IOS_FLASH_SCCACHE} AND NOT "$ENV{AETHER_IOS_FLASH_SCCACHE}" STREQUAL "")
+    list(APPEND _flash_env "RUSTC_WRAPPER=$ENV{AETHER_IOS_FLASH_SCCACHE}")
+    set(_flash_timing "${CMAKE_COMMAND}" -E time)
+endif()
 if(ANDROID)
     string(REPLACE "-" "_" _flash_triple "${FLASH_RUST_TARGET}")
     string(TOUPPER "${_flash_triple}" _flash_target_env)
@@ -40,7 +47,9 @@ if(WIN32)
     set(_flash_archive "${CMAKE_CURRENT_BINARY_DIR}/cargo/${FLASH_RUST_TARGET}/${_flash_profile}/aether_flash.lib")
 endif()
 add_custom_target(aether_flash_build
-    COMMAND "${CMAKE_COMMAND}" -E env ${_flash_env}
+    COMMAND "${CMAKE_COMMAND}" -E echo
+        "Building Flash/Ruffle Cargo target: ${FLASH_RUST_TARGET}/${_flash_profile}"
+    COMMAND ${_flash_timing} "${CMAKE_COMMAND}" -E env ${_flash_env}
         "${CARGO_EXECUTABLE}" build --locked --manifest-path
         "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml" --target "${FLASH_RUST_TARGET}" ${_flash_flags}
     BYPRODUCTS "${_flash_archive}" VERBATIM)

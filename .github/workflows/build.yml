@@ -752,6 +752,62 @@ jobs:
           ccache --cleanup
           ccache -z
 
+      - name: Prepare public iOS Flash compiler cache
+        id: flash-cache-setup
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v sccache >/dev/null; then
+            brew install sccache
+          fi
+          # Match the rustup toolchain prepended by scripts/build_ios.sh.
+          rustc_bin="$(rustup which rustc)"
+          cargo_bin="$(dirname "$rustc_bin")/cargo"
+          sources="$(git rev-parse HEAD:bridge/flash_runtime HEAD:packages/ruffle)"
+          rustc_version="$("$rustc_bin" -vV)"
+          cargo_version="$("$cargo_bin" -Vv)"
+          xcode_version="$(xcodebuild -version)"
+          iphoneos_sdk="$(xcrun --sdk iphoneos --show-sdk-build-version)"
+          sccache_version="$(sccache --version)"
+          cache_key="$(printf '%s\n' "$sources" "$rustc_version" "$cargo_version" \
+            "$xcode_version" "$iphoneos_sdk" "$sccache_version" "$(uname -m)" \
+            aarch64-apple-ios release debug "${RUSTFLAGS:-}" "${CARGO_ENCODED_RUSTFLAGS:-}" \
+            "${CARGO_INCREMENTAL:-}" | shasum -a 256 | awk '{print $1}')"
+          [[ "$cache_key" =~ ^[0-9a-f]{64}$ ]]
+          printf 'key=macOS-ios-flash-sccache-v1-%s\n' "$cache_key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore public iOS Flash compiler cache
+        id: restore-flash-cache
+        if: steps.flash-cache-setup.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: .aetherkiri-cache/ios-flash-sccache
+          key: ${{ steps.flash-cache-setup.outputs.key }}
+
+      - name: Start public iOS Flash compiler cache
+        id: start-flash-cache
+        if: steps.flash-cache-setup.outputs.key != ''
+        continue-on-error: true
+        env:
+          SCCACHE_DIR: ${{ github.workspace }}/.aetherkiri-cache/ios-flash-sccache
+          SCCACHE_CACHE_SIZE: 768M
+          SCCACHE_SERVER_PORT: '4227'
+          SCCACHE_IGNORE_SERVER_IO_ERROR: '1'
+        run: |
+          set -euo pipefail
+          sccache --start-server
+          sccache --zero-stats
+          {
+            printf 'SCCACHE_DIR=%s\n' "$SCCACHE_DIR"
+            printf 'SCCACHE_CACHE_SIZE=%s\n' "$SCCACHE_CACHE_SIZE"
+            printf 'SCCACHE_SERVER_PORT=%s\n' "$SCCACHE_SERVER_PORT"
+            printf 'SCCACHE_IGNORE_SERVER_IO_ERROR=%s\n' "$SCCACHE_IGNORE_SERVER_IO_ERROR"
+            printf 'AETHER_IOS_FLASH_SCCACHE=%s\n' "$(command -v sccache)"
+          } >> "$GITHUB_ENV"
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+
       - name: Check out the public vcpkg registry
         uses: actions/checkout@v7
         with:
@@ -775,7 +831,11 @@ jobs:
           chmod +x ./build.sh
           export CMAKE_C_COMPILER_LAUNCHER=ccache
           export CMAKE_CXX_COMPILER_LAUNCHER=ccache
-          ./build.sh ios release --jobs=4 --package-ipa 2>&1 | tee "${RUNNER_TEMP}/ios-release-build.log"
+          output=(--build-app)
+          if [[ "${IOS_APP_STORE_SIGNING:-}" == '1' ]]; then
+            output=(--export-project)
+          fi
+          ./build.sh ios release --jobs=4 "${output[@]}" 2>&1 | tee "${RUNNER_TEMP}/ios-release-build.log"
           grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/ios/release/CMakeCache.txt
           test -s out/ios/release/bridge/rfvp_runtime/libaether_rfvp_runtime.a
           grep -Fq -- '-DAETHERKIRI_WITH_NATIVE_HOST=1' \
@@ -806,15 +866,25 @@ jobs:
             out/godot/ios/release/Aether.xcodeproj \
             out/godot/ios/release
 
-      - name: Verify iOS Release ABI surface
+      - name: Verify iOS Release application
         run: |
           set -euo pipefail
-          python3 .github/scripts/verify-ios-app-store-apis.py \
-            out/godot/ios/release/Aether-Release-Unsigned.ipa
-          release_binary="${RUNNER_TEMP}/Aether-release"
-          unzip -p \
-            out/godot/ios/release/Aether-Release-Unsigned.ipa \
-            Payload/Aether.app/Aether > "$release_binary"
+          release_dir=out/godot/ios/release
+          test -d "$release_dir/Aether.xcodeproj"
+          test -d "$release_dir/Aether"
+          if [[ "${IOS_APP_STORE_SIGNING:-}" == '1' ]]; then
+            artifact="$release_dir/Aether-App-Store.ipa"
+            unity_arg=--ios-ipa
+            # The signing script already checks every Mach-O for App Store APIs.
+            release_binary="$(mktemp "${RUNNER_TEMP}/Aether-release.XXXXXX")"
+            trap 'rm -f "$release_binary"' EXIT
+            unzip -p "$artifact" Payload/Aether.app/Aether > "$release_binary"
+          else
+            artifact="$release_dir/build/Aether.app"
+            unity_arg=--ios-app
+            python3 .github/scripts/verify-ios-app-store-apis.py "$artifact"
+            release_binary="$artifact/Aether"
+          fi
           test -s "$release_binary"
           archive_members="$(xcrun ar -t apps/godot_app/bin/ios/release/libaether_kiri_godot.a)"
           grep -Fx 'runtime_session.cpp.o' <<< "$archive_members"
@@ -823,47 +893,39 @@ jobs:
             echo "The private engine C ABI remains dynamically exported." >&2
             exit 1
           fi
-          if xcrun nm -m "$release_binary" 2>/dev/null | grep -q 'non-external'; then
+          local_symbols="$(xcrun nm -m "$release_binary")"
+          if grep -q 'non-external' <<< "$local_symbols"; then
             echo "Local symbols remain in the packaged iOS executable." >&2
             exit 1
           fi
           xcrun otool -hv "$release_binary"
-          info_plist="${RUNNER_TEMP}/Aether-release-Info.plist"
-          unzip -p \
-            out/godot/ios/release/Aether-Release-Unsigned.ipa \
-            Payload/Aether.app/Info.plist > "$info_plist"
-          bluetooth_purpose="$(
-            plutil -extract NSBluetoothAlwaysUsageDescription raw "$info_plist" \
-              2>/dev/null || true
-          )"
-          if [[ -z "$bluetooth_purpose" ]]; then
-            echo "The packaged iOS release is missing its Bluetooth purpose string." >&2
-            exit 1
-          fi
-          uses_non_exempt_encryption="$(
-            plutil -extract ITSAppUsesNonExemptEncryption raw "$info_plist" \
-              2>/dev/null || true
-          )"
-          if [[ "$uses_non_exempt_encryption" != "false" ]]; then
-            echo "The packaged iOS release is missing the exempt-encryption declaration." >&2
-            exit 1
-          fi
-          if [[ -n "$AETHERKIRI_RELEASE_VERSION" ]]; then
-            actual_bundle_id="$(plutil -extract CFBundleIdentifier raw "$info_plist")"
-            actual_version="$(plutil -extract CFBundleShortVersionString raw "$info_plist")"
-            actual_build="$(plutil -extract CFBundleVersion raw "$info_plist")"
-            if [[ "$actual_bundle_id" != "$AETHER_IOS_BUNDLE_ID" ||
-                  "$actual_version" != "$AETHER_APPLE_VERSION" ||
-                  "$actual_build" != "$AETHER_BUILD_NUMBER" ]]; then
-              echo "The packaged iOS release metadata does not match the tag." >&2
+          if [[ "$unity_arg" == --ios-app ]]; then
+            info_plist="$artifact/Info.plist"
+            bluetooth_purpose="$(plutil -extract NSBluetoothAlwaysUsageDescription raw "$info_plist" 2>/dev/null || true)"
+            if [[ -z "$bluetooth_purpose" ]]; then
+              echo "The iOS release is missing its Bluetooth purpose string." >&2
               exit 1
             fi
+            if [[ "$(plutil -extract ITSAppUsesNonExemptEncryption raw "$info_plist")" != false ]]; then
+              echo "The iOS release is missing the exempt-encryption declaration." >&2
+              exit 1
+            fi
+          fi
+          if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            python3 tools/unity_legacy_sdk.py "$unity_arg" "$artifact"
+          fi
+          if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" || -n "$AETHERKIRI_RELEASE_VERSION" ]]; then
+            python3 .github/scripts/verify-nexas-release.py "$artifact"
           fi
 
       - name: Free completed iOS Release intermediates
         run: |
           python3 -m unittest discover -s tests/python -p test_apple_build_cleanup.py -v
-          python3 .github/scripts/clean-apple-build-intermediates.py ios-release
+          if [[ "${IOS_APP_STORE_SIGNING:-}" == '1' ]]; then
+            python3 .github/scripts/clean-apple-build-intermediates.py ios-signed-release
+          else
+            python3 .github/scripts/clean-apple-build-intermediates.py ios-release
+          fi
 
       - name: Build iOS Debug
         run: |
@@ -871,7 +933,7 @@ jobs:
           chmod +x ./build.sh
           export CMAKE_C_COMPILER_LAUNCHER=ccache
           export CMAKE_CXX_COMPILER_LAUNCHER=ccache
-          ./build.sh ios debug --jobs=4 --package-ipa 2>&1 | tee "${RUNNER_TEMP}/ios-debug-build.log"
+          ./build.sh ios debug --jobs=4 --build-app 2>&1 | tee "${RUNNER_TEMP}/ios-debug-build.log"
           grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/ios/debug/CMakeCache.txt
           test -s out/ios/debug/bridge/rfvp_runtime/libaether_rfvp_runtime.a
           grep -Fq -- '-DAETHERKIRI_WITH_NATIVE_HOST=1' \
@@ -881,43 +943,17 @@ jobs:
             exit 1
           fi
 
-      - name: Verify exported Xcode project and IPA
+      - name: Verify iOS Debug application
         run: |
           set -euo pipefail
-          for build_type in release debug; do
-            if [[ ! -d "out/godot/ios/${build_type}/Aether.xcodeproj" ]]; then
-              echo "Godot iOS ${build_type} Xcode project not found" >&2
-              exit 1
-            fi
-            if [[ ! -d "out/godot/ios/${build_type}/Aether" ]]; then
-              echo "Godot iOS ${build_type} project sources not found" >&2
-              exit 1
-            fi
-            build_type_cap="$(echo "${build_type:0:1}" | tr '[:lower:]' '[:upper:]')${build_type:1}"
-            if [[ ! -f "out/godot/ios/${build_type}/Aether-${build_type_cap}-Unsigned.ipa" ]]; then
-              echo "Godot iOS ${build_type} unsigned IPA not found" >&2
-              exit 1
-            fi
-            if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
-              python3 tools/unity_legacy_sdk.py --ios-ipa "out/godot/ios/${build_type}/Aether-${build_type_cap}-Unsigned.ipa"
-            fi
-          done
-
-      - name: Verify NeXAS in Aether-Release-Unsigned.ipa
-        if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
-        run: python3 .github/scripts/verify-nexas-release.py out/godot/ios/release/Aether-Release-Unsigned.ipa
-
-      - name: Upload Release Unsigned IPA
-        if: success()
-        uses: actions/upload-artifact@v7
-        with:
-          name: ios-release-unsigned-ipa
-          path: out/godot/ios/release/Aether-Release-Unsigned.ipa
-          retention-days: 7
-
-      - name: Verify NeXAS in Aether-App-Store.ipa
-        if: (env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != '') && env.IOS_APP_STORE_SIGNING == '1'
-        run: python3 .github/scripts/verify-nexas-release.py out/godot/ios/release/Aether-App-Store.ipa
+          debug_dir=out/godot/ios/debug
+          app="$debug_dir/build/Aether.app"
+          test -d "$debug_dir/Aether.xcodeproj"
+          test -d "$debug_dir/Aether"
+          test -s "$app/Aether"
+          if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            python3 tools/unity_legacy_sdk.py --ios-app "$app"
+          fi
 
       - name: Upload App Store IPA
         if: success() && env.IOS_APP_STORE_SIGNING == '1'
@@ -926,6 +962,45 @@ jobs:
           name: ios-release-app-store-ipa
           path: out/godot/ios/release/Aether-App-Store.ipa
           retention-days: 7
+
+      - name: Report and stop public iOS Flash compiler cache
+        if: ${{ always() && !cancelled() && steps.start-flash-cache.outputs.ready == 'true' }}
+        id: report-flash-cache
+        continue-on-error: true
+        env:
+          FLASH_CACHE_HIT: ${{ steps.restore-flash-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          {
+            printf '### iOS Flash compiler cache\n\n'
+            printf 'GitHub archive hit: %s\n\n' "${FLASH_CACHE_HIT:-false}"
+            printf '```text\n'
+            sccache --show-stats
+            du -sh "$SCCACHE_DIR"
+            printf '```\n'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          sccache --stop-server
+          # Do not publish oversized caches even if the compiler cache's own
+          # limit is ineffective. macOS du reports allocated 1 KiB blocks here.
+          size_kib="$(du -sk "$SCCACHE_DIR" | awk '{print $1}')"
+          if [[ "$size_kib" -gt 0 && "$size_kib" -le 819200 ]]; then
+            echo 'bounded=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save public iOS Flash compiler cache
+        # Same-repository PRs can seed their isolated merge ref for a warm
+        # trial rerun; fork/Dependabot PRs and release tags are readers only.
+        if: >-
+          ${{ success() && steps.report-flash-cache.outputs.bounded == 'true' &&
+              steps.restore-flash-cache.outputs.cache-hit != 'true' &&
+              github.actor != 'dependabot[bot]' &&
+              (github.ref == 'refs/heads/main' ||
+               (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: .aetherkiri-cache/ios-flash-sccache
+          key: ${{ steps.flash-cache-setup.outputs.key }}
 
       - name: Report compiler cache statistics
         if: always() && !cancelled()

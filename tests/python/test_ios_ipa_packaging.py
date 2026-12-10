@@ -56,13 +56,14 @@ os.execv(os.environ['IPA_REAL_ZIP'], [os.environ['IPA_REAL_ZIP'], *sys.argv[1:]]
         path.write_text("#!/usr/bin/env python3\n" + body)
         path.chmod(0o755)
 
-    def package(self):
+    def package(self, output="ipa"):
         # Execute the production function with only xcodebuild substituted;
         # renaming, ZIP creation, permissions and failure recovery are real.
         script = (REPO / "scripts/build_ios.sh").read_text()
-        function = script.split("package_ios_unsigned_ipa() {", 1)[1].split("\nwith_ios_only_gdextension()", 1)[0]
-        return subprocess.run(["bash", "-c", "set -euo pipefail\npackage_ios_unsigned_ipa() {" + function +
-                               '\npackage_ios_unsigned_ipa "$1" debug', "ipa-test", str(self.export)],
+        functions = script[script.index("build_ios_unsigned_app() {"):script.index("with_ios_only_gdextension()")]
+        function = "package_ios_unsigned_ipa" if output == "ipa" else "build_ios_unsigned_app"
+        return subprocess.run(["bash", "-c", "set -euo pipefail\n" + functions +
+                               f'\n{function} "$1" debug', "ipa-test", str(self.export)],
                               env=self.env, capture_output=True, text=True)
 
     def test_explicit_packaging_checks_prerequisites_before_building(self):
@@ -94,6 +95,14 @@ os.execv(os.environ['IPA_REAL_ZIP'], [os.environ['IPA_REAL_ZIP'], *sys.argv[1:]]
             self.assertTrue(archive.getinfo("Payload/Aether.app/Aether").external_attr >> 16 & 0o111)
             self.assertEqual(archive.read("Payload/Aether.app/font-alias"), b"fonts/default.otf")
         for name in ("Payload", "build", "DerivedData"):
+            self.assertFalse((self.export / name).exists())
+
+    def test_ci_can_verify_uncompressed_app_without_running_zip(self):
+        self.env["IPA_FAIL_ZIP"] = "1"
+        result = self.package("app")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.export / "build/Aether.app/Aether").read_bytes(), b"linked debug executable")
+        for name in ("Payload", "DerivedData", "Aether-Debug-Unsigned.ipa"):
             self.assertFalse((self.export / name).exists())
 
     def test_local_packaging_preserves_incremental_xcode_objects(self):

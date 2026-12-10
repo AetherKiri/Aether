@@ -40,6 +40,13 @@ class ReleaseImages(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "missing NeXAS"):
                             VERIFY(path)
 
+    def test_uncompressed_ios_app(self):
+        app = self.root / "Aether.app"
+        app.mkdir()
+        (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "Aether"}))
+        (app / "Aether").write_bytes(CHECKER["MACHO"] + MARKERS)
+        VERIFY(app)
+
     def test_linux_archive_and_stream_boundary(self):
         path = self.root / "release.tar.gz"
         data = CHECKER["ELF"] + bytes(1024 * 1024 - 2) + MARKERS

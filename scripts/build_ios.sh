@@ -7,13 +7,15 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 BUILD_TYPE="debug"
 SIMULATOR=false
 SIMULATOR_ARCH="${IOS_SIMULATOR_ARCH:-x86_64}"
-PACKAGE_IPA=false
+APP_OUTPUT=""
 for arg in "$@"; do
     case "$arg" in
         debug|release|Debug|Release) BUILD_TYPE="$arg" ;;
         --simulator) SIMULATOR=true ;;
         --simulator-arch=*) SIMULATOR_ARCH="${arg#*=}" ;;
-        --package-ipa|--unsigned-ipa|--ipa) PACKAGE_IPA=true ;;
+        --build-app) APP_OUTPUT=app ;;
+        --export-project) APP_OUTPUT=project ;;
+        --package-ipa|--unsigned-ipa|--ipa) APP_OUTPUT=ipa ;;
         *) echo "[WARN] Unknown iOS build argument ignored: $arg" ;;
     esac
 done
@@ -49,17 +51,17 @@ fi
 
 GODOT_BIN="${GODOT_BIN:-/Applications/Godot.app/Contents/MacOS/Godot}"
 GODOT_EXPORT_TEMPLATE="${GODOT_EXPORT_TEMPLATE:-$HOME/Library/Application Support/Godot/export_templates/4.7.2.stable/ios.zip}"
-if [[ "$PACKAGE_IPA" == true ]]; then
+if [[ -n "$APP_OUTPUT" ]]; then
     if [[ "$SIMULATOR" == true ]]; then
-        echo "Error: --package-ipa requires an iOS device build." >&2
+        echo "Error: Requested iOS output requires an iOS device build." >&2
         exit 1
     fi
     if [[ ! -x "$GODOT_BIN" ]]; then
-        echo "Error: --package-ipa requires Godot at $GODOT_BIN. Set GODOT_BIN to the editor executable." >&2
+        echo "Error: Requested iOS output requires Godot at $GODOT_BIN. Set GODOT_BIN to the editor executable." >&2
         exit 1
     fi
     if [[ ! -f "$GODOT_EXPORT_TEMPLATE" ]]; then
-        echo "Error: --package-ipa requires the Godot iOS export template at $GODOT_EXPORT_TEMPLATE." >&2
+        echo "Error: Requested iOS output requires the Godot iOS export template at $GODOT_EXPORT_TEMPLATE." >&2
         exit 1
     fi
 fi
@@ -673,7 +675,7 @@ PY
     fi
 }
 
-package_ios_unsigned_ipa() {
+build_ios_unsigned_app() {
     local export_dir="$1"
     local build_type_lower="$2"
     local config_cap="Release"
@@ -686,10 +688,10 @@ package_ios_unsigned_ipa() {
         return 1
     fi
     if ! command -v xcodebuild >/dev/null 2>&1; then
-        echo "Error: xcodebuild not found. Cannot package unsigned .ipa." >&2
+        echo "Error: xcodebuild not found. Cannot build an unsigned .app." >&2
         return 1
     fi
-    echo "==> Building unsigned iOS App ($config_cap) for Sideloading..."
+    echo "==> Building unsigned iOS App ($config_cap)..."
     mkdir -p "$export_dir/build"
     local derived_data_dir="$export_dir/DerivedData"
     local xcodebuild_args=(
@@ -738,11 +740,20 @@ package_ios_unsigned_ipa() {
         "$PROJECT_ROOT/tools/strip_runtime_symbols.sh" macho-executable "$app_binary"
     fi
     # The finished app is outside DerivedData. CI will not reuse these Xcode
-    # objects, and needs the space before compressing the large Debug binary.
+    # objects, and needs the space for subsequent packaging or build phases.
     if [[ "${CI:-}" == "true" ]]; then
         rm -rf "$derived_data_dir"
     fi
+}
 
+package_ios_unsigned_ipa() {
+    local export_dir="$1"
+    local build_type_lower="$2"
+    local config_cap=Release
+    if [[ "$build_type_lower" == "debug" ]]; then
+        config_cap=Debug
+    fi
+    build_ios_unsigned_app "$export_dir" "$build_type_lower"
     echo "==> Packaging into unsigned .ipa..."
     mkdir -p "$export_dir/Payload"
     rm -rf "$export_dir/Payload/Aether.app" "$export_dir/Aether-${config_cap}-Unsigned.ipa"
@@ -906,9 +917,10 @@ else
     if [[ "$SIMULATOR" == false ]]; then
         python3 "$PROJECT_ROOT/tools/stage_aether_unity.py" --ios-project "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER/Aether.xcodeproj"
     fi
-    if [[ "$PACKAGE_IPA" == true ]]; then
-        package_ios_unsigned_ipa "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER" "$BUILD_TYPE_LOWER"
-    fi
+    case "$APP_OUTPUT" in
+        app) build_ios_unsigned_app "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER" "$BUILD_TYPE_LOWER" ;;
+        ipa) package_ios_unsigned_ipa "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER" "$BUILD_TYPE_LOWER" ;;
+    esac
 fi
 
 echo "iOS build output: $PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER"

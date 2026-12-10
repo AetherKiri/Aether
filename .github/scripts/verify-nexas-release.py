@@ -31,9 +31,18 @@ def require_image(stream, magic):
         tail = data[-max(map(len, REQUIRED_MARKERS)):]
 
 
+def ios_executable(info):
+    executable = plistlib.loads(info)["CFBundleExecutable"]
+    if not executable or executable in {".", ".."} or "/" in executable:
+        raise ValueError("Invalid iOS executable name")
+    return executable
+
+
 def verify(path):
     if path.suffix == ".app":
-        with (path / MAC_LIBRARY).open("rb") as image:
+        binary = (path / MAC_LIBRARY if (path / "Contents").is_dir()
+                  else path / ios_executable((path / "Info.plist").read_bytes()))
+        with binary.open("rb") as image:
             require_image(image, MACHO)
     elif path.suffix == ".pkg":
         with tempfile.TemporaryDirectory() as tmp:
@@ -47,9 +56,7 @@ def verify(path):
             if path.suffix == ".ipa":
                 info, = [n for n in archive.namelist()
                          if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", n)]
-                executable = plistlib.loads(archive.read(info))["CFBundleExecutable"]
-                if not executable or "/" in executable:
-                    raise ValueError("Invalid iOS executable name")
+                executable = ios_executable(archive.read(info))
                 name = info.rsplit("/", 1)[0] + "/" + executable
             elif path.suffix == ".apk":
                 name = "lib/arm64-v8a/libaether_kiri_godot.so"

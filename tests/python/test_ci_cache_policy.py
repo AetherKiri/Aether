@@ -1,5 +1,6 @@
 """Protect shared dependency caches from duplicate snapshots and unsafe cleanup."""
 
+from datetime import datetime, timezone
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -66,6 +67,23 @@ class CacheRetentionTests(unittest.TestCase):
                    cache(4, "Linux-private-runtime-android-digest"),
                    cache(5, "Linux-private-runtime-android-digest", "refs/pull/99/merge")]
         self.assertEqual(self.deleted(entries), ({1, 5}, 300))
+
+    def test_ios_flash_sccache_keeps_only_latest_shared_snapshot(self):
+        old = "macOS-ios-flash-sccache-v1-old"
+        new = "macOS-ios-flash-sccache-v1-new"
+        entries = [cache(1, old), cache(2, new), cache(3, new, "refs/pull/726/merge"),
+                   cache(4, "macOS-ios-xcode-27.1-ccache-v3-native")]
+        self.assertEqual(self.deleted(entries, now=datetime(2026, 11, 4, tzinfo=timezone.utc)), ({1, 3}, 200))
+
+    def test_recent_ios_flash_pr_trial_can_be_rerun_without_evicting_main(self):
+        key = "macOS-ios-flash-sccache-v1-current"
+        now = datetime(2026, 11, 4, 5, tzinfo=timezone.utc)
+        entries = [cache(1, key), cache(2, key, "refs/pull/1/merge"),
+                   cache(3, key, "refs/pull/2/merge"), cache(4, key, "refs/pull/3/merge")]
+        entries[2]["created_at"] = "2026-11-04T01:00:00Z"
+        entries[3]["created_at"] = "2026-11-04T03:00:00Z"
+        self.assertEqual(self.deleted(entries, now=now), ({2, 3}, 200))
+        self.assertEqual(self.deleted(entries, now=now, budget_bytes=150), ({2, 3, 4}, 100))
 
     def test_xcode_upgrade_replaces_snapshot_without_removing_other_platform(self):
         entries = [cache(1, "macOS-ios-xcode-27.0-ccache-v3-old"),

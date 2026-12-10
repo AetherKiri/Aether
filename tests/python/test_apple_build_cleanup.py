@@ -25,7 +25,7 @@ class AppleBuildCleanupTests(unittest.TestCase):
                               capture_output=True, text=True)
 
     def test_release_cleanup_preserves_exports_sources_and_other_builds(self):
-        for platform, artifact in (("ios", "Aether-Release-Unsigned.ipa"),
+        for platform, artifact in (("ios", "Aether-App-Store.ipa"),
                                    ("macos", "Aether.app/Contents/MacOS/Aether")):
             with self.subTest(platform=platform):
                 retained = [self.write(path) for path in (
@@ -45,12 +45,22 @@ class AppleBuildCleanupTests(unittest.TestCase):
                     ".devtools/vcpkg/packages/library/package.a",
                 )]
                 for _ in range(2):
-                    result = self.run_cleanup(f"{platform}-release")
+                    result = self.run_cleanup(f"{platform}-release" if platform == "macos" else "ios-signed-release")
                     self.assertEqual(result.returncode, 0, result.stderr)
                 for path in retained:
                     self.assertEqual(path.read_bytes(), b"fixture")
                 for path in discarded:
                     self.assertFalse(path.exists())
+
+    def test_ordinary_ios_release_frees_verified_app_before_debug(self):
+        app = self.write("out/godot/ios/release/build/Aether.app/Aether")
+        project = self.write("out/godot/ios/release/Aether.xcodeproj/project.pbxproj")
+        debug = self.write("out/godot/ios/debug/build/Aether.app/Aether")
+        result = self.run_cleanup("ios-release")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(app.exists())
+        self.assertTrue(project.exists())
+        self.assertTrue(debug.exists())
 
     def test_macos_debug_retains_dependencies_for_fresh_test_build(self):
         artifact = self.write("out/godot/macos/debug/Aether.app/Contents/MacOS/Aether")
@@ -85,7 +95,7 @@ class AppleBuildCleanupTests(unittest.TestCase):
         self.assertFalse(intermediate.exists())
 
     def test_redirected_cache_prevents_partial_cleanup(self):
-        self.write("out/godot/ios/release/Aether-Release-Unsigned.ipa")
+        self.write("out/godot/ios/release/build/Aether.app/Aether")
         intermediate = self.write("out/ios/release/bridge/runtime.a")
         protected = self.write("protected/object.o")
         cache = self.root / ".devtools/vcpkg/buildtrees"

@@ -14,6 +14,8 @@
 #   --abi=<abis>        Android only: target ABIs (default: arm64-v8a)
 #   --configure-only    Android only: prepare native dependencies without building
 #   --simulator         iOS only: build for iOS Simulator
+#   --build-app         iOS only: build an unsigned .app without zipping
+#   --export-project    iOS only: require a staged Xcode project without packaging
 #   --package-ipa       iOS only: build unsigned .ipa package for sideloading
 #   --jobs=<N>          Parallel build jobs (default: 8)
 #   --clean             Clean build artifacts before building
@@ -152,6 +154,8 @@ show_help() {
                       (arm64-v8a, armeabi-v7a, x86_64, x86)
   --configure-only    Android only: prepare native dependencies without building
   --simulator         iOS only: build for iOS Simulator
+  --build-app         iOS only: build an unsigned .app without zipping
+  --export-project    iOS only: require a staged Xcode project without packaging
   --package-ipa       iOS only: build unsigned .ipa package for sideloading
   --jobs=<N>          Parallel build jobs (default: 8)
   --clean             Clean build artifacts before building
@@ -201,7 +205,7 @@ for arg in "$@"; do
         --simulator-arch=*)
             EXTRA_ARGS+=("$arg")
             ;;
-        --package-ipa|--unsigned-ipa|--ipa)
+        --build-app|--export-project|--package-ipa|--unsigned-ipa|--ipa)
             EXTRA_ARGS+=("$arg")
             ;;
         *)

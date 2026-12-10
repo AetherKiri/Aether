@@ -114,7 +114,6 @@ jobs:
           download_dir="$asset_dir/downloaded"
 
           android_apk="$(find "$download_dir/android-release-apk" -type f -name '*.apk' -print -quit)"
-          ios_unsigned_ipa="$(find "$download_dir/ios-release-unsigned-ipa" -type f -name '*.ipa' -print -quit)"
           ios_app_store_ipa=""
           if [[ -d "$download_dir/ios-release-app-store-ipa" ]]; then
             ios_app_store_ipa="$(find "$download_dir/ios-release-app-store-ipa" -type f -name '*.ipa' -print -quit)"
@@ -124,12 +123,10 @@ jobs:
             macos_app_store_pkg="$(find "$download_dir/macos-release-app-store-pkg" -type f -name '*.pkg' -print -quit)"
           fi
           test -n "$android_apk"
-          test -n "$ios_unsigned_ipa"
           macos_release_zip="$download_dir/macos-release-app/Aether-macos.zip"
           test -s "$macos_release_zip"
 
           cp "$android_apk" "$asset_dir/AetherKiri-${tag}-android.apk"
-          cp "$ios_unsigned_ipa" "$asset_dir/AetherKiri-${tag}-ios-unsigned.ipa"
           linux_archive="$(find "$download_dir/linux-release-x86_64-app" -type f -name '*.tar.gz' -print -quit)"
           test -n "$linux_archive"
           cp "$linux_archive" "$asset_dir/AetherKiri-${tag}-linux-x86_64.tar.gz"

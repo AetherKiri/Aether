@@ -402,9 +402,34 @@ def verify_managed_host(manifest):
         raise ValueError("Expected a generic AetherUnity host without guest assemblies")
 
 
-def verify_package(app=None, ipa=None):
-    """Check both legacy players at the distribution boundary, after signing and packaging."""
-    import zipfile
+class IOSAppFiles:
+    """Expose loose iOS app files with the same paths as an IPA."""
+
+    def __init__(self, path):
+        self.path = path
+        self.prefix = f"Payload/{path.name}/"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *error):
+        return False
+
+    def namelist(self):
+        return [self.prefix + p.relative_to(self.path).as_posix()
+                for p in self.path.rglob("*") if p.is_file()]
+
+    def read(self, name):
+        if not name.startswith(self.prefix):
+            raise ValueError(f"Path outside iOS app: {name}")
+        path = self.path / name.removeprefix(self.prefix)
+        if not path.resolve().is_relative_to(self.path.resolve()):
+            raise ValueError(f"Path outside iOS app: {name}")
+        return path.read_bytes()
+
+
+def verify_package(app=None, ipa=None, ios_app=None):
+    """Check current Unity players in a built app or packaged IPA."""
     if app:
         helpers = app / "Contents/Helpers/AetherUnity"
         resources = app / "Contents/Resources/aether-unity"
@@ -444,7 +469,8 @@ def verify_package(app=None, ipa=None):
             verify_mac_presentation(helpers / "EmuHost.app")
             verify_managed_host((helpers / "EmuHost.app/Contents/Resources/Data/ScriptingAssemblies.json").read_bytes())
         return
-    with zipfile.ZipFile(ipa) as archive, tempfile.TemporaryDirectory() as tmp:
+    ios_files = IOSAppFiles(ios_app) if ios_app else zipfile.ZipFile(ipa)
+    with ios_files as archive, tempfile.TemporaryDirectory() as tmp:
         paths = set(archive.namelist())
         manifest, = [p for p in paths if p.startswith("Payload/") and p.endswith(".app/aether-unity/legacy-players.plist")]
         catalog = plistlib.loads(archive.read(manifest))
@@ -513,5 +539,6 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--macos-app", type=Path)
     group.add_argument("--ios-ipa", type=Path)
+    group.add_argument("--ios-app", type=Path)
     args = parser.parse_args()
-    verify_package(args.macos_app, args.ios_ipa)
+    verify_package(args.macos_app, args.ios_ipa, args.ios_app)

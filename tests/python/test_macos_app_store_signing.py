@@ -200,6 +200,22 @@ class MacAppStoreSigningTests(unittest.TestCase):
             self.sign()
         self.assertFalse(self.tools.sign_calls)
 
+    def test_unity_launchers_sign_their_intel_runtime_and_require_native_support(self):
+        player = self.app / "Contents/Helpers/AetherUnity/UnityFixture.app"
+        launcher = self.tools.add(player / "Contents/MacOS/AetherUnityLauncher")
+        intel_player = self.tools.add(launcher.with_name("UnityPlayer"), architectures=("x86_64",))
+        intel_library = self.tools.add(player / "Contents/Frameworks/libmono.dylib", "DYLIB",
+                                       architectures=("x86_64",))
+        (player / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": launcher.name}))
+        self.sign()
+        self.assertEqual(self.tools.signatures[intel_player, "x86_64"], HELPER_ENTITLEMENTS)
+        self.assertEqual(self.tools.signatures[intel_library, "x86_64"], {})
+        self.verify()
+        presentation = self.tools.add(intel_library.with_name("libAetherUnityPresentation.dylib"), "DYLIB",
+                                      architectures=("x86_64",))
+        with self.assertRaisesRegex(ValueError, f"missing arm64: .*{presentation.name}"):
+            self.sign()
+
     def test_fails_if_signer_drops_existing_library_entitlements(self):
         library = self.tools.add(self.frameworks / "library.dylib", "DYLIB", entitlements={JIT: True})
         real_run = SIGNING.run

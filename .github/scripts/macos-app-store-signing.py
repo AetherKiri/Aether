@@ -19,6 +19,18 @@ def run(*args):
     return subprocess.run([str(arg) for arg in args], check=True, capture_output=True)
 
 
+def is_intel_unity_runtime(path, contents, kind):
+    parts = path.relative_to(contents).parts
+    if len(parts) < 6 or parts[:2] != ("Helpers", "AetherUnity"):
+        return False
+    if not (parts[2].startswith("Unity") and parts[2].endswith(".app") and parts[3] == "Contents"):
+        return False
+    # The universal launcher runs the embedded Intel Unity player and its
+    # Intel libraries under Rosetta. The launcher's presentation library is native.
+    return ((kind == "EXECUTE" and parts[4:] == ("MacOS", "UnityPlayer"))
+            or (kind == "DYLIB" and parts[4] == "Frameworks" and path.name != "libAetherUnityPresentation.dylib"))
+
+
 def code_files(root, target_arch):
     """Inspect physical files only; resource aliases must not be signed twice."""
     for directory, directories, files in os.walk(root, followlinks=False):
@@ -32,8 +44,6 @@ def code_files(root, target_arch):
             if b"Mach-O" not in run("file", "-b", path).stdout:
                 continue
             architectures = run("lipo", "-archs", path).stdout.decode().split()
-            if target_arch not in architectures:
-                raise ValueError(f"Mac App Store runtime is missing {target_arch}: {path} ({architectures})")
             # File extensions and executable permission bits do not distinguish
             # MH_EXECUTE from MH_DYLIB/MH_BUNDLE, especially in universal files.
             lines = iter(run("otool", "-arch", "all", "-hv", path).stdout.decode().splitlines())
@@ -50,6 +60,9 @@ def code_files(root, target_arch):
                 raise ValueError(f"Inconsistent Mach-O headers: {path}")
             if types[0] not in {"EXECUTE", "DYLIB", "BUNDLE"}:
                 raise ValueError(f"Unsupported packaged Mach-O type {types[0]}: {path}")
+            if (target_arch not in architectures and
+                    not (architectures == ["x86_64"] and is_intel_unity_runtime(path, root, types[0]))):
+                raise ValueError(f"Mac App Store runtime is missing {target_arch}: {path} ({architectures})")
             yield path, architectures, types[0]
 
 

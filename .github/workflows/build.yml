@@ -1557,6 +1557,28 @@ jobs:
             fi
           done
 
+      - name: Archive macOS Debug App
+        run: |
+          set -euo pipefail
+          app="out/godot/macos/debug/Aether.app"
+          archive="out/godot/macos/debug-archive/Aether-macos-debug.zip"
+          mkdir -p "$(dirname "$archive")"
+          ditto -c -k --keepParent "$app" "$archive"
+          check_dir="$(mktemp -d)"
+          trap 'rm -rf "$check_dir"' EXIT
+          ditto -x -k "$archive" "$check_dir"
+          test -x "$check_dir/Aether.app/Contents/MacOS/Aether"
+          codesign --verify --deep --strict "$check_dir/Aether.app"
+
+      - name: Upload macOS Debug App
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-debug-app
+          path: out/godot/macos/debug-archive/Aether-macos-debug.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
       - name: Package Mac App Store installer
         if: env.AETHERKIRI_BUILD_MACOS_RELEASE == 'true' && env.MACOS_APP_STORE_SIGNING == '1'
         env:

@@ -261,12 +261,12 @@ jobs:
   update-version:
     name: Open repository version update
     needs: publish
+    # A version PR failure must not mark already-published releases failed.
+    continue-on-error: true
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     env:
-      GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ github.ref_name }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
 
@@ -276,11 +276,10 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
-          # This job is the only release job allowed to push repository
-          # metadata. The persisted token is scoped to contents: write.
-          persist-credentials: true
+          persist-credentials: false
 
-      - name: Persist released version
+      - name: Prepare released version
+        id: version
         shell: bash
         run: |
           set -euo pipefail
@@ -312,23 +311,68 @@ jobs:
           git add -- "${version_files[@]}"
           git commit -m "chore: update version to ${version}"
 
+          {
+            echo "branch=${version_branch}"
+            echo "version=${version}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check version PR App configuration
+        id: app-config
+        if: steps.version.outputs.branch != ''
+        env:
+          APP_CLIENT_ID: ${{ vars.AETHER_AUTOMATION_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY_CONFIGURED: ${{ secrets.AETHER_AUTOMATION_APP_PRIVATE_KEY != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$APP_CLIENT_ID" || "$APP_PRIVATE_KEY_CONFIGURED" != "true" ]]; then
+            echo '::warning::Version PR not opened: configure AETHER_AUTOMATION_APP_CLIENT_ID and AETHER_AUTOMATION_APP_PRIVATE_KEY.'
+            echo 'Version PR not opened: the automation GitHub App is not configured.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo 'available=true' >> "$GITHUB_OUTPUT"
+
+      - name: Mint a repository-scoped version PR token
+        id: app-token
+        if: steps.app-config.outputs.available == 'true'
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.AETHER_AUTOMATION_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AETHER_AUTOMATION_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Push version branch and open pull request
+        if: steps.app-config.outputs.available == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          VERSION_BRANCH: ${{ steps.version.outputs.branch }}
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${GH_TOKEN:?Missing automation App token}"
+          app_git=(git -c credential.helper= -c 'credential.helper=!gh auth git-credential')
+
           remote_version_sha="$(
-            git ls-remote --heads origin "refs/heads/${version_branch}" |
+            "${app_git[@]}" ls-remote --heads origin "refs/heads/${VERSION_BRANCH}" |
               awk 'NR == 1 { print $1 }'
           )"
           if [[ -n "$remote_version_sha" ]]; then
-            git push \
-              --force-with-lease="refs/heads/${version_branch}:${remote_version_sha}" \
-              origin "HEAD:refs/heads/${version_branch}"
+            "${app_git[@]}" push \
+              --force-with-lease="refs/heads/${VERSION_BRANCH}:${remote_version_sha}" \
+              origin "HEAD:refs/heads/${VERSION_BRANCH}"
           else
-            git push origin "HEAD:refs/heads/${version_branch}"
+            "${app_git[@]}" push origin "HEAD:refs/heads/${VERSION_BRANCH}"
           fi
 
           pr_url="$(
             gh pr list \
               --repo "$GITHUB_REPOSITORY" \
               --base "$DEFAULT_BRANCH" \
-              --head "$version_branch" \
+              --head "$VERSION_BRANCH" \
               --state open \
               --json url \
               --jq '.[0].url'
@@ -338,10 +382,29 @@ jobs:
               gh pr create \
                 --repo "$GITHUB_REPOSITORY" \
                 --base "$DEFAULT_BRANCH" \
-                --head "$version_branch" \
-                --title "chore: update version to ${version}" \
+                --head "$VERSION_BRANCH" \
+                --title "chore: update version to ${VERSION}" \
                 --body "Generated automatically after publishing GitHub Release ${RELEASE_TAG}. Updates the checked-in Godot, Apple, and Android version metadata to match the released artifacts."
             )"
+
+            # Only opt in the PR this run just created. Never enable auto-merge
+            # on a pre-existing PR, and do not fall back to a direct merge.
+            auto_merge_query='mutation($id: ID!, $head: GitObjectID!) {
+              enablePullRequestAutoMerge(input: {pullRequestId: $id, expectedHeadOid: $head, mergeMethod: MERGE}) {
+                pullRequest { autoMergeRequest { enabledAt } }
+              }
+            }'
+            if pr_id="$(gh pr view "$pr_url" --repo "$GITHUB_REPOSITORY" --json id --jq .id)" &&
+              head_sha="$(git rev-parse HEAD)" &&
+              [[ -n "$pr_id" ]] &&
+              enabled_at="$(gh api graphql -f query="$auto_merge_query" -f id="$pr_id" -f head="$head_sha" \
+                --jq '.data.enablePullRequestAutoMerge.pullRequest.autoMergeRequest.enabledAt // empty')" &&
+              [[ -n "$enabled_at" ]]; then
+              echo "Auto-merge requested for ${pr_url}; GitHub enforces all branch requirements." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::Could not enable auto-merge for the version PR; it remains open."
+              echo "Auto-merge not enabled for ${pr_url}. Review the version PR manually." >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
 
           {

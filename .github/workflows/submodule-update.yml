@@ -25,8 +25,7 @@ on:
         default: ''
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: submodule-update-${{ github.ref }}
@@ -39,7 +38,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
-      GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -199,9 +197,38 @@ jobs:
           cmd+=(--commit-msg-file "${RUNNER_TEMP}/submodule_commit_msg.txt")
           "${cmd[@]}"
 
-      - name: Close existing PR and open new pull request
+      - name: Check automation App configuration
+        id: automation_config
         if: inputs.dry_run != true && steps.check.outputs.has_updates == 'true'
         env:
+          APP_CLIENT_ID: ${{ vars.AETHER_AUTOMATION_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY_CONFIGURED: ${{ secrets.AETHER_AUTOMATION_APP_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$APP_CLIENT_ID" || "$APP_PRIVATE_KEY_CONFIGURED" != "true" ]]; then
+            message='Submodule updates found, but no PR was created. Configure AETHER_AUTOMATION_APP_CLIENT_ID and AETHER_AUTOMATION_APP_PRIVATE_KEY, then rerun with force_all or the target submodule path.'
+            printf '::warning::%s\n' "$message"
+            printf '%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+
+      - name: Mint an App token for the update branch and PR
+        id: automation_app
+        if: steps.automation_config.outputs.ready == 'true'
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.AETHER_AUTOMATION_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AETHER_AUTOMATION_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Close existing PR and open new pull request
+        if: steps.automation_config.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ steps.automation_app.outputs.token }}
           BRANCH: ${{ steps.check.outputs.branch_name }}
           BRANCH_PREFIX: ${{ steps.check.outputs.branch_prefix }}
           TITLE: ${{ steps.check.outputs.pr_title }}
@@ -210,6 +237,7 @@ jobs:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
+          : "${GH_TOKEN:?Missing automation App token}"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
@@ -228,7 +256,16 @@ jobs:
           git commit -F "$COMMIT_MSG_FILE"
 
           echo "Pushing new branch to remote..."
-          git push origin "$BRANCH" --force
+          # Clear the checkout's read-only header before authenticating this push.
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=2 \
+            GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0='' \
+            GIT_CONFIG_KEY_1=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_1="Authorization: Basic $auth" \
+            git push origin "$BRANCH" --force
+          unset auth
 
           echo "Opening fresh pull request for branch $BRANCH..."
           gh pr create \

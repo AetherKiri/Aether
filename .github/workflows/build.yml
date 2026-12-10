@@ -8,11 +8,6 @@ on:
     paths-ignore:
       - 'doc/**'
   workflow_dispatch:
-    inputs:
-      macos_release:
-        description: Also build and archive the macOS Release app after tests
-        type: boolean
-        default: false
   workflow_call:
     inputs:
       release_version:
@@ -1037,7 +1032,6 @@ jobs:
     name: Build macOS App
     runs-on: xcode-27
     env:
-      AETHERKIRI_BUILD_MACOS_RELEASE: ${{ (inputs.release_version || '') != '' || inputs.macos_release == true }}
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       CARGO_INCREMENTAL: '0'
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
@@ -1287,6 +1281,36 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-vcpkg-downloads-
 
+      - name: Build macOS Release
+        run: |
+          set -euo pipefail
+          chmod +x ./build.sh
+          export CMAKE_C_COMPILER_LAUNCHER=ccache
+          export CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ./build.sh macos release --jobs=4
+          grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/macos/release/CMakeCache.txt
+          test -s out/macos/release/bridge/rfvp_runtime/libaether_rfvp_runtime.a
+          if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
+              out/macos/release/CMakeCache.txt
+            grep -Fx 'AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:BOOL=ON' \
+              out/macos/release/CMakeCache.txt
+            grep -Fq 'packages/AetherSoftPal/aether_runtime/provider/SoftPalRuntimeProvider.cpp' \
+              out/macos/release/compile_commands.json
+          fi
+
+      - name: Save vcpkg source cache
+        if: success() && github.ref == 'refs/heads/main' && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-vcpkg-downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .devtools/vcpkg/downloads
+          key: ${{ runner.os }}-vcpkg-downloads-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}
+
+      - name: Free completed macOS Release intermediates
+        run: |
+          python3 -m unittest discover -s tests/python -p test_apple_build_cleanup.py -v
+          python3 .github/scripts/clean-apple-build-intermediates.py macos-release
+
       - name: Build macOS Debug
         run: |
           set -euo pipefail
@@ -1470,48 +1494,12 @@ jobs:
           tools/bin/mac/dbg/xp3_select --help >/dev/null
 
       - name: Free macOS Debug intermediates after unit tests
-        run: |
-          python3 -m unittest discover -s tests/python -p test_apple_build_cleanup.py -v
-          python3 .github/scripts/clean-apple-build-intermediates.py macos-debug
-
-      - name: Build macOS Release
-        if: env.AETHERKIRI_BUILD_MACOS_RELEASE == 'true'
-        run: |
-          set -euo pipefail
-          chmod +x ./build.sh
-          export CMAKE_C_COMPILER_LAUNCHER=ccache
-          export CMAKE_CXX_COMPILER_LAUNCHER=ccache
-          ./build.sh macos release --jobs=4
-          grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/macos/release/CMakeCache.txt
-          test -s out/macos/release/bridge/rfvp_runtime/libaether_rfvp_runtime.a
-          if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
-            grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
-              out/macos/release/CMakeCache.txt
-            grep -Fx 'AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:BOOL=ON' \
-              out/macos/release/CMakeCache.txt
-            grep -Fq 'packages/AetherSoftPal/aether_runtime/provider/SoftPalRuntimeProvider.cpp' \
-              out/macos/release/compile_commands.json
-          fi
-
-      - name: Free completed macOS Release intermediates
-        if: env.AETHERKIRI_BUILD_MACOS_RELEASE == 'true'
-        run: python3 .github/scripts/clean-apple-build-intermediates.py macos-release
-
-      - name: Save vcpkg source cache
-        if: success() && github.ref == 'refs/heads/main' && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-vcpkg-downloads.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: .devtools/vcpkg/downloads
-          key: ${{ runner.os }}-vcpkg-downloads-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}
+        run: python3 .github/scripts/clean-apple-build-intermediates.py macos-debug
 
       - name: Verify built .app
         run: |
           set -euo pipefail
-          build_types=(debug)
-          if [[ "$AETHERKIRI_BUILD_MACOS_RELEASE" == 'true' ]]; then
-            build_types+=(release)
-          fi
-          for build_type in "${build_types[@]}"; do
+          for build_type in release debug; do
             APP_PATH="out/godot/macos/${build_type}/Aether.app"
             if [[ ! -d "$APP_PATH" ]]; then
               echo "Built Godot ${build_type} .app bundle not found: $APP_PATH" >&2
@@ -1557,30 +1545,8 @@ jobs:
             fi
           done
 
-      - name: Archive macOS Debug App
-        run: |
-          set -euo pipefail
-          app="out/godot/macos/debug/Aether.app"
-          archive="out/godot/macos/debug-archive/Aether-macos-debug.zip"
-          mkdir -p "$(dirname "$archive")"
-          ditto -c -k --keepParent "$app" "$archive"
-          check_dir="$(mktemp -d)"
-          trap 'rm -rf "$check_dir"' EXIT
-          ditto -x -k "$archive" "$check_dir"
-          test -x "$check_dir/Aether.app/Contents/MacOS/Aether"
-          codesign --verify --deep --strict "$check_dir/Aether.app"
-
-      - name: Upload macOS Debug App
-        uses: actions/upload-artifact@v7
-        with:
-          name: macos-debug-app
-          path: out/godot/macos/debug-archive/Aether-macos-debug.zip
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-
       - name: Package Mac App Store installer
-        if: env.AETHERKIRI_BUILD_MACOS_RELEASE == 'true' && env.MACOS_APP_STORE_SIGNING == '1'
+        if: env.MACOS_APP_STORE_SIGNING == '1'
         env:
           IOS_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
           IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
@@ -1596,7 +1562,6 @@ jobs:
       # upload-artifact drops permissions, hidden files and symlinks, which
       # breaks the signature of a bare .app. Upload a ditto archive instead.
       - name: Archive Release App
-        if: env.AETHERKIRI_BUILD_MACOS_RELEASE == 'true'
         run: |
           set -euo pipefail
           mkdir -p out/godot/macos/release-archive
@@ -1609,11 +1574,11 @@ jobs:
           codesign --verify --deep --strict "$check_dir/Aether.app"
 
       - name: Verify NeXAS in the signed macOS archive
-        if: env.AETHERKIRI_BUILD_MACOS_RELEASE == 'true' && (env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != '')
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
         run: python3 .github/scripts/verify-nexas-release.py out/godot/macos/release-archive/Aether-macos.zip
 
       - name: Upload Release App
-        if: success() && env.AETHERKIRI_BUILD_MACOS_RELEASE == 'true'
+        if: success()
         uses: actions/upload-artifact@v7
         with:
           name: macos-release-app
@@ -1624,11 +1589,11 @@ jobs:
           retention-days: 7
 
       - name: Verify NeXAS in Aether-Mac-App-Store.pkg
-        if: env.AETHERKIRI_BUILD_MACOS_RELEASE == 'true' && (env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != '') && env.MACOS_APP_STORE_SIGNING == '1'
+        if: (env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != '') && env.MACOS_APP_STORE_SIGNING == '1'
         run: python3 .github/scripts/verify-nexas-release.py out/godot/macos/app-store/Aether-Mac-App-Store.pkg
 
       - name: Upload Mac App Store installer
-        if: success() && env.AETHERKIRI_BUILD_MACOS_RELEASE == 'true' && env.MACOS_APP_STORE_SIGNING == '1'
+        if: success() && env.MACOS_APP_STORE_SIGNING == '1'
         uses: actions/upload-artifact@v7
         with:
           name: macos-release-app-store-pkg

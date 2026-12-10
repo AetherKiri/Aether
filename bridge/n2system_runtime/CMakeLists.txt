@@ -132,6 +132,10 @@ if(_n2_openal_type STREQUAL "SHARED_LIBRARY")
 else()
     add_library(aether_n2system_openal SHARED src/native_dependency_anchor.c)
     target_link_libraries(aether_n2system_openal PRIVATE OpenAL::OpenAL)
+    if(APPLE)
+        target_link_libraries(aether_n2system_openal PRIVATE
+            "-framework CoreFoundation")
+    endif()
     set_property(TARGET aether_n2system_openal PROPERTY
         "LINK_LIBRARY_OVERRIDE_OpenAL::OpenAL" WHOLE_ARCHIVE)
     set_target_properties(aether_n2system_openal PROPERTIES OUTPUT_NAME openal LINKER_LANGUAGE CXX)

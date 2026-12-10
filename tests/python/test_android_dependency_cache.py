@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / ".github/scripts/configure-vcpkg-file-cache.py"
-WORKFLOW = ROOT / ".github/workflows/build.yml"
+WORKFLOW = ROOT / ".github/workflows/build-android.yml"
 
 
 spec = importlib.util.spec_from_file_location("bootstrap_ci_vcpkg", ROOT / ".github/scripts/bootstrap-ci-vcpkg.py")
@@ -128,6 +128,26 @@ class AndroidVcpkgBootstrapTests(unittest.TestCase):
         self.assertEqual(paths[0], "/tool")
         self.assertRegex(paths[1], r"^/tool\?ci_retry=[0-9a-f]{32}$")
         self.assertEqual(paths[2], "/binary?signature=fresh")
+
+    def test_transient_http_failures_get_one_more_bootstrap_pass(self):
+        for status in (429, 500, 502, 503, 504):
+            with self.subTest(status=status):
+                first = subprocess.CompletedProcess([], 22, stderr=f"curl: (22) The requested URL returned error: {status}\n")
+                with patch.object(bootstrap_module.subprocess, "run", side_effect=[first, None]) as run:
+                    with patch.object(bootstrap_module.time, "sleep") as sleep:
+                        bootstrap_module.bootstrap_tool(self.workspace)
+                self.assertEqual(run.call_count, 2)
+                self.assertTrue(run.call_args.kwargs["check"])
+                sleep.assert_called_once_with(30 if status == 429 else 10)
+
+    def test_unrecognized_http_errors_do_not_trigger_bootstrap_retry(self):
+        for status in (401, 403, 404, 501, 600, 619):
+            with self.subTest(status=status):
+                first = subprocess.CompletedProcess([], 22, stderr=f"curl: (22) The requested URL returned error: {status}\n")
+                with patch.object(bootstrap_module.subprocess, "run", return_value=first) as run:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        bootstrap_module.bootstrap_tool(self.workspace)
+                run.assert_called_once()
 
     def test_bootstrap_checksum_failure_is_not_retried(self):
         (self.workspace / "bootstrap-vcpkg.sh").write_text(

@@ -1,0 +1,39 @@
+name: Retry CI infrastructure failures
+
+on:
+  workflow_run:
+    workflows: [Build Android, Build iOS, Build macOS, Build Linux, Flutter Host]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: ci-infrastructure-retry-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    if: >-
+      github.repository == 'AetherKiri/Aether' &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id &&
+      contains(fromJSON('["failure","startup_failure","timed_out"]'), github.event.workflow_run.conclusion) &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      # workflow_run is privileged: run only the listener's own default-branch
+      # code, never the upstream commit or any artifact or cache from that run.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Test the retry policy
+        run: python3 -m unittest discover -s tests/python -p test_ci_infrastructure_retry.py
+      - name: Classify and retry a runner failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/retry-ci-infrastructure.py

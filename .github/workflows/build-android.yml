@@ -1,0 +1,525 @@
+name: Build Android
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    paths-ignore:
+      - 'doc/**'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_version:
+        description: SemVer tag injected into every application artifact
+        required: false
+        type: string
+        default: ''
+      release_build_number:
+        description: Base GitHub run number used to derive the store build number
+        required: false
+        type: string
+        default: ''
+    secrets:
+      AETHERSECRET:
+        required: false
+      AETHER_NEXAS_DEPLOY_KEY:
+        required: false
+      AETHER_SOFTPAL_DEPLOY_KEY:
+        required: false
+      AETHER_LEAFTTT_DEPLOY_KEY:
+        required: false
+      AETHER_UNITY_DEPLOY_KEY:
+        required: false
+      AETHER_ELIQ_DEPLOY_KEY:
+        required: false
+      AETHER_EXHIBIT_DEPLOY_KEY:
+        required: false
+      AETHERID:
+        required: false
+      ANDROID_RELEASE_KEYSTORE_BASE64:
+        required: false
+      ANDROID_RELEASE_KEYSTORE_ALIAS:
+        required: false
+      ANDROID_RELEASE_KEYSTORE_PASSWORD:
+        required: false
+      IOS_DISTRIBUTION_CERTIFICATE_BASE64:
+        required: false
+      IOS_DISTRIBUTION_CERTIFICATE_PASSWORD:
+        required: false
+      IOS_PROVISIONING_PROFILE_BASE64:
+        required: false
+      IOS_GAME_IMPORT_PROVISIONING_PROFILE_BASE64:
+        required: false
+      MACOS_INSTALLER_CERTIFICATE_BASE64:
+        required: false
+      MACOS_INSTALLER_CERTIFICATE_PASSWORD:
+        required: false
+      MACOS_PROVISIONING_PROFILE_BASE64:
+        required: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  # Reusable Release calls share the caller workflow name; isolate platforms.
+  group: build-android-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+env:
+  # GitHub does not expose repository secrets to fork or Dependabot pull
+  # requests. Trusted runs build the complete internal product; untrusted
+  # pull requests retain the public fallback without exposing the SSH key.
+  AETHERKIRI_WITH_INTERNAL: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+  # Forward the checkout decision to build.sh so a stale or partial package
+  # checkout cannot accidentally enable private extensions in public builds.
+  AETHERKIRI_ENABLE_INTERNAL: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+  # Only main publishes shared caches. Branches, PRs and release tags restore
+  # main's snapshots without uploading copies scoped to their own ref.
+  AETHERKIRI_VCPKG_CACHE_WRITE: ${{ github.ref == 'refs/heads/main' && github.actor != 'dependabot[bot]' }}
+  AETHERKIRI_RELEASE_VERSION: ${{ inputs.release_version || '' }}
+  AETHERKIRI_BUILD_NUMBER: ${{ inputs.release_build_number || github.run_number }}
+  AETHERKIRI_BUILD_ATTEMPT: ${{ github.run_attempt }}
+  AETHER_IOS_BUNDLE_ID: ${{ secrets.AETHERID || 'com.liuyu.aether.aether' }}
+  AETHER_APP_BUNDLE_ID: ${{ secrets.AETHERID || 'com.liuyu.aether.aether' }}
+
+jobs:
+  android:
+    # Upstream bot candidates run only the secretless RFVP provider checks.
+    if: >-
+      ${{ !startsWith(github.head_ref, 'rfvp-update/') &&
+          !startsWith(github.ref_name, 'rfvp-update/') &&
+          github.event.pull_request.user.login != 'github-actions[bot]' }}
+    name: Build Android App
+    runs-on: ubuntu-latest
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      GODOT_RELEASE: 4.7.2-stable
+      GODOT_TEMPLATE_VERSION: 4.7.2.stable
+      ANDROID_NDK_VERSION: 28.1.13356709
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.aetherkiri-cache/android/vcpkg-binaries
+      VCPKG_DOWNLOADS: ${{ github.workspace }}/.aetherkiri-cache/android/vcpkg-downloads
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Set up .NET for N2System NativeAOT
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Initialize private runtime submodules
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
+          AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
+          AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
+          AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
+          AETHER_INIT_UNITY: '1'
+          AETHER_UNITY_DEPLOY_KEY: ${{ secrets.AETHER_UNITY_DEPLOY_KEY }}
+          AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
+          AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
+        run: .github/scripts/initialize-private-runtime-submodules.sh
+
+      - name: Set up Rust for native runtimes
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android, i686-linux-android
+          components: rust-src
+
+      - name: Resolve private runtime dependency cache
+        id: private-runtime-cache-key
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        run: |
+          key="$(packages/AetherInternal/tools/prepare_ci_dependencies.sh \
+            --platform android --print-cache-key)"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore private runtime dependencies
+        id: restore-private-runtime-dependencies
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: packages/AetherInternal/.ci-cache/runtime-dependencies/android
+          key: ${{ runner.os }}-${{ steps.private-runtime-cache-key.outputs.key }}
+
+      - name: Initialize private runtime dependencies
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        run: packages/AetherInternal/tools/prepare_ci_dependencies.sh --platform android
+
+      - name: Save private runtime dependencies
+        if: success() && env.AETHERKIRI_WITH_INTERNAL == 'true' && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-private-runtime-dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: packages/AetherInternal/.ci-cache/runtime-dependencies/android
+          key: ${{ steps.restore-private-runtime-dependencies.outputs.cache-primary-key }}
+
+      - name: Set up Java for Flash
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Initialize public runtime packages
+        if: env.AETHERKIRI_WITH_INTERNAL != 'true'
+        run: |
+          git submodule update --init --depth 1 packages/AetherONScripterYuri
+          git submodule update --init --recursive --depth 1 packages/psdfile
+          git submodule update --init --depth 1 packages/AetherSiglus
+          git submodule update --init --depth 1 packages/AetherMinori
+          git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS
+          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN
+          git submodule update --init --depth 1 packages/AetherKrkr
+          git submodule update --init --depth 1 packages/AetherArtemis
+          git submodule update --init --depth 1 packages/AetherMAGES
+          git submodule update --init --recursive --depth 1 packages/AetherN2System
+          git submodule update --init --depth 1 packages/ruffle
+          git submodule update --init --recursive --depth 1 packages/AetherSystem4 packages/AetherSystem35 packages/AetherSystem3
+
+      - name: Set application release version
+        if: env.AETHERKIRI_RELEASE_VERSION != ''
+        run: |
+          release_build_number=$((AETHERKIRI_BUILD_NUMBER * 100 + AETHERKIRI_BUILD_ATTEMPT))
+          python3 .github/scripts/set-release-version.py \
+            "$AETHERKIRI_RELEASE_VERSION" \
+            --build-number "$release_build_number" \
+            --github-env "$GITHUB_ENV"
+
+      - name: Verify private runtime packages
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        run: |
+          set -euo pipefail
+          test -f packages/AetherInternal/cmake/AetherInternalConfig.cmake
+          test -f packages/AetherELIQ/cmake/AetherELIQConfig.cmake
+          test "$(git -C packages/AetherELIQ rev-parse HEAD)" = \
+            "$(git rev-parse HEAD:packages/AetherELIQ)"
+          test -f packages/AetherSoftPal/cmake/AetherSoftPalConfig.cmake
+          test "$(git -C packages/AetherSoftPal rev-parse HEAD)" = \
+            "$(git rev-parse HEAD:packages/AetherSoftPal)"
+          git submodule status --recursive
+
+      - name: Install Build Systems
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y 7zip cmake ninja-build pkg-config autoconf autoconf-archive automake libtool gettext bison flex curl unzip zip zstd ccache jq
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+
+      - name: Free unused Android SDK components
+        run: |
+          set -euo pipefail
+          df -h /
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          # This job exports APKs without an emulator and pins one NDK below.
+          if [[ -d "${sdk_root}/ndk" ]]; then
+            find "${sdk_root}/ndk" -mindepth 1 -maxdepth 1 -type d \
+              ! -name "${ANDROID_NDK_VERSION}" -exec sudo rm -rf -- {} +
+          fi
+          sudo rm -rf -- "${sdk_root}/emulator" "${sdk_root}/system-images"
+          df -h /
+
+      - name: Resolve native compiler cache key
+        id: native-cache-key
+        run: python3 .github/scripts/native-cache-key.py
+
+      - name: Restore Godot host binaries
+        if: env.AETHERKIRI_ENABLE_INTERNAL == 'true'
+        id: godot-host
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ runner.os }}-android-godot-host-v1-${{ env.ANDROID_NDK_VERSION }}-${{ hashFiles('packages/AetherInternal/src/godot_guest/native/**', 'packages/AetherInternal/src/godot_guest/prepare_source.py', 'packages/AetherInternal/src/godot_guest/sdk.py') }}
+
+      - name: Restore ccache
+        id: restore-ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ${{ runner.os }}-android-ccache-v4-${{ steps.native-cache-key.outputs.key }}
+          restore-keys: |
+            ${{ runner.os }}-android-ccache-v4-
+            ${{ runner.os }}-android-ccache-v3-
+            ${{ runner.os }}-android-ccache-
+
+      - name: Setup ccache config
+        run: |
+          ccache --max-size=1G
+          ccache --set-config=compiler_check=content
+          ccache --cleanup
+          ccache -z
+
+      - name: Validate Gradle wrappers
+        uses: gradle/actions/wrapper-validation@v6
+        with:
+          # OnscripterYuri pins SDL at da19244f; that revision contains an
+          # upstream-generated wrapper which is not in Gradle's checksum list.
+          allow-checksums: 2c23278a62dc9f96ab11bee897d9f53e6479d6419135e4560ce822a6431df5e5
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          # Validation is performed explicitly above so the pinned SDL wrapper
+          # can be allowed without disabling checks for every other wrapper.
+          validate-wrappers: false
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Install Godot export tools
+        run: |
+          set -euo pipefail
+          mkdir -p .godot
+          curl --fail --location --retry 5 --retry-delay 5 --retry-all-errors \
+            -o "${RUNNER_TEMP}/godot-linux.zip" \
+            "https://github.com/godotengine/godot-builds/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"
+          unzip -tq "${RUNNER_TEMP}/godot-linux.zip"
+          unzip -q "${RUNNER_TEMP}/godot-linux.zip" -d .godot
+          godot_bin="$(find .godot -maxdepth 1 -type f -name 'Godot*_linux.x86_64' | head -1)"
+          if [[ -z "$godot_bin" ]]; then
+            echo "Godot Linux binary not found after unzip" >&2
+            exit 1
+          fi
+          chmod +x "$godot_bin"
+
+          curl --fail --location --retry 5 --retry-delay 5 --retry-all-errors \
+            -o "${RUNNER_TEMP}/godot-export-templates.tpz" \
+            "https://github.com/godotengine/godot-builds/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_export_templates.tpz"
+          unzip -tq "${RUNNER_TEMP}/godot-export-templates.tpz"
+          template_dir="${HOME}/.local/share/godot/export_templates/${GODOT_TEMPLATE_VERSION}"
+          mkdir -p "${template_dir}"
+          # Extract only this platform's templates, without a second full copy.
+          unzip -j -q "${RUNNER_TEMP}/godot-export-templates.tpz" \
+            'templates/android_*' 'templates/version.txt' -d "${template_dir}"
+          rm -f "${RUNNER_TEMP}/godot-linux.zip" "${RUNNER_TEMP}/godot-export-templates.tpz"
+
+          echo "GODOT_BIN=${GITHUB_WORKSPACE}/${godot_bin}" >> "$GITHUB_ENV"
+          echo "GODOT_TEMPLATE_DIR=${template_dir}" >> "$GITHUB_ENV"
+
+      - name: Set up Android SDK and pinned NDK
+        run: |
+          set -euo pipefail
+          if [[ -z "${ANDROID_HOME:-}" ]]; then
+            if [[ -d "$HOME/Android/Sdk" ]]; then
+              echo "ANDROID_HOME=$HOME/Android/Sdk" >> "$GITHUB_ENV"
+            elif [[ -d "/usr/local/lib/android/sdk" ]]; then
+              echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+            fi
+          else
+            echo "ANDROID_HOME=${ANDROID_HOME}" >> "$GITHUB_ENV"
+          fi
+
+          sdk_root="${ANDROID_HOME:-${HOME}/Android/Sdk}"
+          ndk_root="${sdk_root}/ndk/${ANDROID_NDK_VERSION}"
+          if [[ ! -f "${ndk_root}/build/cmake/android.toolchain.cmake" ]]; then
+            sdkmanager_bin="$(find "${sdk_root}/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort | tail -1)"
+            if [[ -z "${sdkmanager_bin}" ]]; then
+              echo "Android sdkmanager not found under ${sdk_root}" >&2
+              exit 1
+            fi
+            set +o pipefail
+            yes | "${sdkmanager_bin}" "ndk;${ANDROID_NDK_VERSION}"
+            sdkmanager_status=${PIPESTATUS[1]}
+            set -o pipefail
+            if [[ "${sdkmanager_status}" -ne 0 ]]; then
+              exit "${sdkmanager_status}"
+            fi
+          fi
+          if [[ ! -f "${ndk_root}/build/cmake/android.toolchain.cmake" ]]; then
+            echo "Pinned Android NDK ${ANDROID_NDK_VERSION} was not installed" >&2
+            exit 1
+          fi
+          echo "ANDROID_NDK_HOME=${ndk_root}" >> "$GITHUB_ENV"
+
+      - name: Check TyranoScript Android host and resources
+        run: python3 tools/test_tyrano_android.py
+
+      - name: Test CI dependency cache configuration
+        run: |
+          python3 -m unittest discover -s tests/python -p test_android_dependency_cache.py -v
+          python3 -m unittest discover -s tests/python -p test_android_configure_only.py -v
+          python3 -m unittest discover -s tests/python -p test_ci_cache_policy.py -v
+
+      - name: Restore Android dependency downloads
+        id: restore-android-vcpkg-downloads
+        uses: actions/cache/restore@v6
+        with:
+          path: .aetherkiri-cache/android/vcpkg-downloads
+          key: ${{ runner.os }}-${{ runner.arch }}-android-vcpkg-downloads-v1-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-android-vcpkg-downloads-v1-
+
+      - name: Bootstrap vcpkg
+        run: python3 .github/scripts/bootstrap-ci-vcpkg.py .devtools/vcpkg
+
+      - name: Configure Android dependency cache
+        id: android-vcpkg-cache
+        run: python3 .github/scripts/configure-vcpkg-file-cache.py "$VCPKG_ROOT/vcpkg" --android
+
+      - name: Restore Android dependency binaries
+        id: restore-android-vcpkg-binaries
+        uses: actions/cache/restore@v6
+        with:
+          path: .aetherkiri-cache/android/vcpkg-binaries
+          # The digest changes with vcpkg, host build tools or the NDK.
+          # Stable keys avoid uploading the same dependencies on every run.
+          key: ${{ runner.os }}-${{ runner.arch }}-android-vcpkg-binaries-v1-${{ env.ANDROID_NDK_VERSION }}-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**', 'CMakePresets.json', '.github/scripts/configure-vcpkg-file-cache.py') }}-${{ steps.android-vcpkg-cache.outputs.toolchain-key }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-android-vcpkg-binaries-v1-${{ env.ANDROID_NDK_VERSION }}-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**', 'CMakePresets.json', '.github/scripts/configure-vcpkg-file-cache.py') }}-
+            ${{ runner.os }}-${{ runner.arch }}-android-vcpkg-binaries-v1-${{ env.ANDROID_NDK_VERSION }}-
+
+      - name: Prepare Android native dependencies
+        run: |
+          ./build.sh android release --configure-only --jobs=4
+          ./build.sh android debug --configure-only --jobs=4
+
+      - name: Save Android dependency downloads
+        if: success() && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-android-vcpkg-downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .aetherkiri-cache/android/vcpkg-downloads
+          key: ${{ steps.restore-android-vcpkg-downloads.outputs.cache-primary-key }}
+
+      - name: Save Android dependency binaries
+        if: success() && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-android-vcpkg-binaries.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .aetherkiri-cache/android/vcpkg-binaries
+          key: ${{ steps.restore-android-vcpkg-binaries.outputs.cache-primary-key }}
+
+      - name: Configure Android signing
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_KEYSTORE_ALIAS: ${{ secrets.ANDROID_RELEASE_KEYSTORE_ALIAS }}
+          ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          signing_dir="${RUNNER_TEMP}/android-signing"
+          mkdir -p "$signing_dir"
+
+          release_secret_count=0
+          [[ -n "${ANDROID_RELEASE_KEYSTORE_BASE64}" ]] && release_secret_count=$((release_secret_count + 1))
+          [[ -n "${ANDROID_RELEASE_KEYSTORE_ALIAS}" ]] && release_secret_count=$((release_secret_count + 1))
+          [[ -n "${ANDROID_RELEASE_KEYSTORE_PASSWORD}" ]] && release_secret_count=$((release_secret_count + 1))
+
+          if [[ "$release_secret_count" -eq 0 ]]; then
+            echo "Android release signing secrets are not configured; building unsigned release APK."
+            echo "ANDROID_RELEASE_SIGNED=0" >> "$GITHUB_ENV"
+            {
+              echo "### Android signing"
+              echo ""
+              echo "Release signing secrets were not available, so CI built an unsigned release APK."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if [[ "$release_secret_count" -ne 3 ]]; then
+            echo "Android release signing secrets are incomplete. Configure all or none of ANDROID_RELEASE_KEYSTORE_BASE64, ANDROID_RELEASE_KEYSTORE_ALIAS, and ANDROID_RELEASE_KEYSTORE_PASSWORD." >&2
+            exit 1
+          fi
+
+          release_keystore="${signing_dir}/release.keystore"
+          printf '%s' "$ANDROID_RELEASE_KEYSTORE_BASE64" | base64 -d > "$release_keystore"
+          chmod 600 "$release_keystore"
+          keytool -list \
+            -keystore "$release_keystore" \
+            -storepass "$ANDROID_RELEASE_KEYSTORE_PASSWORD" \
+            -alias "$ANDROID_RELEASE_KEYSTORE_ALIAS" >/dev/null
+
+          {
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$release_keystore"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=$ANDROID_RELEASE_KEYSTORE_ALIAS"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=$ANDROID_RELEASE_KEYSTORE_PASSWORD"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$release_keystore"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=$ANDROID_RELEASE_KEYSTORE_ALIAS"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$ANDROID_RELEASE_KEYSTORE_PASSWORD"
+            echo "ANDROID_RELEASE_SIGNED=1"
+          } >> "$GITHUB_ENV"
+          perl -0pi -e 's/(name="Android Release".*?package\/signed=)false/${1}true/s' apps/godot_app/export_presets.cfg
+
+      - name: Build Android Release
+        run: |
+          set -euo pipefail
+          chmod +x ./build.sh
+          export CMAKE_C_COMPILER_LAUNCHER=ccache
+          export CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          export NDK_CCACHE=ccache
+          ./build.sh android release --jobs=4
+          if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
+              out/android/arm64-v8a/release/CMakeCache.txt
+            grep -Fx 'AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:BOOL=ON' \
+              out/android/arm64-v8a/release/CMakeCache.txt
+            grep -Fq 'packages/AetherSoftPal/aether_runtime/provider/SoftPalRuntimeProvider.cpp' \
+              out/android/arm64-v8a/release/compile_commands.json
+          fi
+
+      - name: Build Android Debug
+        run: |
+          set -euo pipefail
+          chmod +x ./build.sh
+          export CMAKE_C_COMPILER_LAUNCHER=ccache
+          export CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          export NDK_CCACHE=ccache
+          ./build.sh android debug --jobs=4
+
+      - name: Verify exported APKs
+        run: |
+          set -euo pipefail
+          release_apk=out/godot/android/release/Aether-release.apk
+          test -f "$release_apk"
+          test -f out/godot/android/debug/Aether-debug.apk
+          compile_commands=out/android/arm64-v8a/release/compile_commands.json
+          grep -Fq -- '-DAETHERKIRI_WITH_NATIVE_HOST=1' "$compile_commands"
+          grep -Fq -- '-DAETHER_NATIVE_HOST_WITH_ONSCRIPTER' "$compile_commands"
+          unzip -p "$release_apk" lib/arm64-v8a/libaether_kiri_godot.so > /dev/null
+          unzip -p "$release_apk" lib/arm64-v8a/libsystemnnn.so > /dev/null
+          if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            python3 tools/stage_unity_android.py --verify "$release_apk"
+            python3 tools/stage_unity_android.py --verify out/godot/android/debug/Aether-debug.apk
+          fi
+
+      - name: Verify NeXAS in Aether-release.apk
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/android/release/Aether-release.apk
+
+      - name: Upload Release APK
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-release-apk
+          path: out/godot/android/release/Aether-release.apk
+          retention-days: 7
+
+      - name: Upload Debug APK
+        if: ${{ !inputs.release_version }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-debug-apk
+          path: out/godot/android/debug/Aether-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Report compiler cache statistics
+        if: always() && !cancelled()
+        run: |
+          if command -v ccache >/dev/null 2>&1; then
+            ccache --show-stats
+          fi
+
+      - name: Save Godot host binaries
+        if: success() && env.AETHERKIRI_ENABLE_INTERNAL == 'true' && github.ref_name == github.event.repository.default_branch && steps.godot-host.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ steps.godot-host.outputs.cache-primary-key }}
+
+      - name: Save ccache
+        if: success() && github.ref == 'refs/heads/main' && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ${{ steps.restore-ccache.outputs.cache-primary-key }}

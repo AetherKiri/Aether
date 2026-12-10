@@ -1,0 +1,685 @@
+name: Build macOS
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    paths-ignore:
+      - 'doc/**'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_version:
+        description: SemVer tag injected into every application artifact
+        required: false
+        type: string
+        default: ''
+      release_build_number:
+        description: Base GitHub run number used to derive the store build number
+        required: false
+        type: string
+        default: ''
+    secrets:
+      AETHERSECRET:
+        required: false
+      AETHER_NEXAS_DEPLOY_KEY:
+        required: false
+      AETHER_SOFTPAL_DEPLOY_KEY:
+        required: false
+      AETHER_LEAFTTT_DEPLOY_KEY:
+        required: false
+      AETHER_UNITY_DEPLOY_KEY:
+        required: false
+      AETHER_ELIQ_DEPLOY_KEY:
+        required: false
+      AETHER_EXHIBIT_DEPLOY_KEY:
+        required: false
+      AETHERID:
+        required: false
+      ANDROID_RELEASE_KEYSTORE_BASE64:
+        required: false
+      ANDROID_RELEASE_KEYSTORE_ALIAS:
+        required: false
+      ANDROID_RELEASE_KEYSTORE_PASSWORD:
+        required: false
+      IOS_DISTRIBUTION_CERTIFICATE_BASE64:
+        required: false
+      IOS_DISTRIBUTION_CERTIFICATE_PASSWORD:
+        required: false
+      IOS_PROVISIONING_PROFILE_BASE64:
+        required: false
+      IOS_GAME_IMPORT_PROVISIONING_PROFILE_BASE64:
+        required: false
+      MACOS_INSTALLER_CERTIFICATE_BASE64:
+        required: false
+      MACOS_INSTALLER_CERTIFICATE_PASSWORD:
+        required: false
+      MACOS_PROVISIONING_PROFILE_BASE64:
+        required: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  # Reusable Release calls share the caller workflow name; isolate platforms.
+  group: build-macos-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+env:
+  # GitHub does not expose repository secrets to fork or Dependabot pull
+  # requests. Trusted runs build the complete internal product; untrusted
+  # pull requests retain the public fallback without exposing the SSH key.
+  AETHERKIRI_WITH_INTERNAL: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+  # Forward the checkout decision to build.sh so a stale or partial package
+  # checkout cannot accidentally enable private extensions in public builds.
+  AETHERKIRI_ENABLE_INTERNAL: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+  # Only main publishes shared caches. Branches, PRs and release tags restore
+  # main's snapshots without uploading copies scoped to their own ref.
+  AETHERKIRI_VCPKG_CACHE_WRITE: ${{ github.ref == 'refs/heads/main' && github.actor != 'dependabot[bot]' }}
+  AETHERKIRI_RELEASE_VERSION: ${{ inputs.release_version || '' }}
+  AETHERKIRI_BUILD_NUMBER: ${{ inputs.release_build_number || github.run_number }}
+  AETHERKIRI_BUILD_ATTEMPT: ${{ github.run_attempt }}
+  AETHER_IOS_BUNDLE_ID: ${{ secrets.AETHERID || 'com.liuyu.aether.aether' }}
+  AETHER_APP_BUNDLE_ID: ${{ secrets.AETHERID || 'com.liuyu.aether.aether' }}
+
+jobs:
+  macos:
+    # Upstream bot candidates run only the secretless RFVP provider checks.
+    if: >-
+      ${{ !startsWith(github.head_ref, 'rfvp-update/') &&
+          !startsWith(github.ref_name, 'rfvp-update/') &&
+          github.event.pull_request.user.login != 'github-actions[bot]' }}
+    name: Build macOS App
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      CARGO_INCREMENTAL: '0'
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+      AETHERKIRI_ENABLE_RFVP: 'ON'
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      GODOT_RELEASE: 4.7.2-stable
+      GODOT_TEMPLATE_VERSION: 4.7.2.stable
+      AETHERKIRI_MACOS_ARCH: arm64
+      AETHERKIRI_ENABLE_N2SYSTEM: 'ON'
+
+    steps:
+      - name: Verify Xcode 27.1 toolchain
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          test "$(xcodebuild -version | awk '/^Xcode / { print $2 }')" = 27.1
+          xcrun --sdk macosx --show-sdk-version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Set up .NET for N2System NativeAOT
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Test Mac App Store nested signing
+        run: |
+          python3 -m unittest discover -s tests/python -p test_n2system_packaging.py -v
+          python3 -m unittest discover -s tests/python -p test_macos_app_store_signing.py -v
+          python3 -m unittest discover -s tests/python -p test_runtime_submodule_initialization.py -v
+          python3 -m unittest discover -s tests/python -p test_ctest_inventory.py -v
+
+      - name: Initialize private runtime submodules
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
+          AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
+          AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
+          AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
+          AETHER_UNITY_DEPLOY_KEY: ${{ secrets.AETHER_UNITY_DEPLOY_KEY }}
+          AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
+          AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
+        run: .github/scripts/initialize-private-runtime-submodules.sh
+
+      - name: Set up Rust for native runtimes
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+          # rust-objcopy needs the matching LLVM dylib on Apple runners.
+          components: llvm-tools
+
+      - name: Resolve private runtime dependency cache
+        id: private-runtime-cache-key
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        run: |
+          key="$(packages/AetherInternal/tools/prepare_ci_dependencies.sh \
+            --platform macos --print-cache-key)"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore private runtime dependencies
+        id: restore-private-runtime-dependencies
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: packages/AetherInternal/.ci-cache/runtime-dependencies/macos
+          key: ${{ runner.os }}-${{ steps.private-runtime-cache-key.outputs.key }}
+
+      - name: Initialize private runtime dependencies
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        run: packages/AetherInternal/tools/prepare_ci_dependencies.sh --platform macos
+
+      - name: Save private runtime dependencies
+        if: success() && env.AETHERKIRI_WITH_INTERNAL == 'true' && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-private-runtime-dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: packages/AetherInternal/.ci-cache/runtime-dependencies/macos
+          key: ${{ steps.restore-private-runtime-dependencies.outputs.cache-primary-key }}
+
+      - name: Set up Java for Flash
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Initialize public runtime packages
+        if: env.AETHERKIRI_WITH_INTERNAL != 'true'
+        run: |
+          git submodule update --init --depth 1 packages/AetherONScripterYuri
+          git submodule update --init --recursive --depth 1 packages/psdfile
+          git submodule update --init --depth 1 packages/AetherSiglus
+          git submodule update --init --depth 1 packages/AetherMinori
+          git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS packages/ReMajiro
+          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN
+          git submodule update --init --depth 1 packages/AetherKrkr
+          git submodule update --init --depth 1 packages/AetherArtemis
+          git submodule update --init --depth 1 packages/AetherMAGES
+          git submodule update --init --recursive --depth 1 packages/AetherN2System
+          git submodule update --init --depth 1 packages/rfvp
+          git submodule update --init --depth 1 packages/ruffle
+          git submodule update --init --recursive --depth 1 packages/AetherSystem4 packages/AetherSystem35 packages/AetherSystem3
+
+      - name: Set application release version
+        if: env.AETHERKIRI_RELEASE_VERSION != ''
+        run: |
+          release_build_number=$((AETHERKIRI_BUILD_NUMBER * 100 + AETHERKIRI_BUILD_ATTEMPT))
+          python3 .github/scripts/set-release-version.py \
+            "$AETHERKIRI_RELEASE_VERSION" \
+            --build-number "$release_build_number" \
+            --github-env "$GITHUB_ENV"
+
+      - name: Check Mac App Store signing configuration
+        if: env.AETHERKIRI_RELEASE_VERSION != ''
+        env:
+          IOS_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
+          IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          MACOS_INSTALLER_CERTIFICATE_BASE64: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_BASE64 }}
+          MACOS_INSTALLER_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_PASSWORD }}
+          MACOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.MACOS_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in IOS_DISTRIBUTION_CERTIFICATE_BASE64 IOS_DISTRIBUTION_CERTIFICATE_PASSWORD \
+                      MACOS_INSTALLER_CERTIFICATE_BASE64 MACOS_INSTALLER_CERTIFICATE_PASSWORD \
+                      MACOS_PROVISIONING_PROFILE_BASE64; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Tagged macOS releases require GitHub Actions secret $name."
+              missing=1
+            fi
+          done
+          [[ "$missing" -eq 0 ]] || exit 1
+          echo "MACOS_APP_STORE_SIGNING=1" >> "$GITHUB_ENV"
+
+      - name: Verify private runtime packages
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        run: |
+          set -euo pipefail
+          test -f packages/AetherInternal/cmake/AetherInternalConfig.cmake
+          test -f packages/AetherELIQ/cmake/AetherELIQConfig.cmake
+          test "$(git -C packages/AetherELIQ rev-parse HEAD)" = \
+            "$(git rev-parse HEAD:packages/AetherELIQ)"
+          test -f packages/AetherSoftPal/cmake/AetherSoftPalConfig.cmake
+          test "$(git -C packages/AetherSoftPal rev-parse HEAD)" = \
+            "$(git rev-parse HEAD:packages/AetherSoftPal)"
+          git submodule status --recursive
+
+      - name: Install Build Systems
+        run: |
+          missing=()
+          for formula in cmake ninja pkgconf autoconf automake autoconf-archive libtool gettext coreutils bison nasm ccache mono sevenzip; do
+            if ! brew list --versions "$formula" >/dev/null; then
+              missing+=("$formula")
+            fi
+          done
+          if ((${#missing[@]})); then
+            brew install "${missing[@]}"
+          fi
+          echo "$(brew --prefix gettext)/bin" >> $GITHUB_PATH
+          echo "$(brew --prefix bison)/bin" >> $GITHUB_PATH
+          rustup target add aarch64-apple-darwin
+
+      - name: Check macOS SDK headers
+        run: python3 -m unittest discover -s tests/python -p test_macos_sdk.py -v
+
+      - name: Install Godot export tools
+        run: |
+          set -euo pipefail
+          mkdir -p .godot "${RUNNER_TEMP}/godot-templates"
+          curl --fail --location --retry 5 --retry-delay 5 --retry-all-errors \
+            -o "${RUNNER_TEMP}/godot-macos.zip" \
+            "https://github.com/godotengine/godot-builds/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_macos.universal.zip"
+          unzip -tq "${RUNNER_TEMP}/godot-macos.zip"
+          unzip -q "${RUNNER_TEMP}/godot-macos.zip" -d .godot
+          chmod +x ".godot/Godot.app/Contents/MacOS/Godot"
+
+          curl --fail --location --retry 5 --retry-delay 5 --retry-all-errors \
+            -o "${RUNNER_TEMP}/godot-export-templates.tpz" \
+            "https://github.com/godotengine/godot-builds/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_export_templates.tpz"
+          unzip -tq "${RUNNER_TEMP}/godot-export-templates.tpz"
+          unzip -q "${RUNNER_TEMP}/godot-export-templates.tpz" -d "${RUNNER_TEMP}/godot-templates"
+          template_dir="${HOME}/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_VERSION}"
+          mkdir -p "${template_dir}"
+          cp -a "${RUNNER_TEMP}/godot-templates/templates/." "${template_dir}/"
+
+          echo "GODOT_BIN=${GITHUB_WORKSPACE}/.godot/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+          echo "GODOT_EXPORT_TEMPLATE=${template_dir}/macos.zip" >> "$GITHUB_ENV"
+
+      - name: Resolve native compiler cache key
+        id: native-cache-key
+        run: python3 .github/scripts/native-cache-key.py
+
+      - name: Restore Godot host binaries
+        if: env.AETHERKIRI_ENABLE_INTERNAL == 'true'
+        id: godot-host
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ runner.os }}-macos-godot-host-v1-xcode27.1-${{ hashFiles('packages/AetherInternal/src/godot_guest/native/**', 'packages/AetherInternal/src/godot_guest/prepare_source.py', 'packages/AetherInternal/src/godot_guest/sdk.py') }}
+
+      - name: Restore ccache
+        id: restore-ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ${{ runner.os }}-macos-xcode-27.1-ccache-v3-${{ steps.native-cache-key.outputs.key }}
+          restore-keys: |
+            ${{ runner.os }}-macos-xcode-27.1-ccache-v3-
+            ${{ runner.os }}-macos-xcode-27.1-ccache-v2-
+            ${{ runner.os }}-macos-xcode-27.1-ccache-
+
+      - name: Setup ccache config
+        run: |
+          ccache --max-size=1G
+          ccache --set-config=compiler_check=content
+          ccache --cleanup
+          ccache -z
+
+      - name: Check out the public vcpkg registry
+        uses: actions/checkout@v7
+        with:
+          repository: microsoft/vcpkg
+          path: .devtools/vcpkg
+          # Manifest overrides may refer to port trees older than the baseline.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Bootstrap vcpkg
+        run: python3 .github/scripts/bootstrap-ci-vcpkg.py .devtools/vcpkg
+
+      - name: Configure vcpkg binary cache
+        env:
+          VCPKG_PACKAGES_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/configure-vcpkg-binary-cache.sh "$VCPKG_ROOT/vcpkg"
+
+      - name: Restore vcpkg source cache
+        id: restore-vcpkg-downloads
+        uses: actions/cache/restore@v6
+        with:
+          path: .devtools/vcpkg/downloads
+          key: ${{ runner.os }}-vcpkg-downloads-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}
+          restore-keys: |
+            ${{ runner.os }}-vcpkg-downloads-
+
+      - name: Build macOS Release
+        run: |
+          set -euo pipefail
+          chmod +x ./build.sh
+          export CMAKE_C_COMPILER_LAUNCHER=ccache
+          export CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ./build.sh macos release --jobs=4
+          grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/macos/release/CMakeCache.txt
+          test -s out/macos/release/bridge/rfvp_runtime/libaether_rfvp_runtime.a
+          if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
+              out/macos/release/CMakeCache.txt
+            grep -Fx 'AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:BOOL=ON' \
+              out/macos/release/CMakeCache.txt
+            grep -Fq 'packages/AetherSoftPal/aether_runtime/provider/SoftPalRuntimeProvider.cpp' \
+              out/macos/release/compile_commands.json
+          fi
+
+      - name: Save vcpkg source cache
+        if: success() && github.ref == 'refs/heads/main' && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-vcpkg-downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .devtools/vcpkg/downloads
+          key: ${{ runner.os }}-vcpkg-downloads-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**') }}
+
+      - name: Free completed macOS Release intermediates
+        run: |
+          python3 -m unittest discover -s tests/python -p test_apple_build_cleanup.py -v
+          python3 .github/scripts/clean-apple-build-intermediates.py macos-release
+
+      - name: Build macOS Debug
+        run: |
+          set -euo pipefail
+          chmod +x ./build.sh
+          export CMAKE_C_COMPILER_LAUNCHER=ccache
+          export CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ./build.sh macos debug --jobs=4
+          grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/macos/debug/CMakeCache.txt
+          test -s out/macos/debug/bridge/rfvp_runtime/libaether_rfvp_runtime.a
+
+      - name: Verify native Godot project switching
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        run: |
+          python3 packages/AetherInternal/tests/godot_guest/scopes/run.py \
+            --editor "$GODOT_BIN" --host out/godot/macos/debug/Aether.app/Contents/MacOS/Aether
+
+      - name: Run OnscripterYuri Godot smoke test
+        env:
+          AETHERKIRI_SMOKE_GAME: ${{ github.workspace }}/tests/fixtures/onscripter_smoke
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/playback_backend_test.gd
+          "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/xsystem_tools_test.gd
+          "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/xsystem_mod_bridge_test.gd
+          for backend in "Native Session" "Godot"; do
+            AETHERKIRI_RENDER_BACKEND="$backend" "$GODOT_BIN" --headless \
+              --path apps/godot_app \
+              --script res://scripts/smoke_test.gd
+          done
+
+      - name: Verify game detection and shared launch routing
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/game-detection-parity.log"
+          "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/game_detection_parity_test.gd 2>&1 | tee "$log"
+          grep -E '^game_detection_parity_test: [0-9]+ filesystem cases, [0-9]+ provider cases, 0 failures$' "$log"
+          fixture="$(mktemp -d "$RUNNER_TEMP/launch-routing.XXXXXX")"
+          cp -R tests/fixtures/onscripter_smoke "$fixture/native"
+          cp -R tests/fixtures/onscripter_smoke "$fixture/legacy"
+          export AETHERKIRI_SIMULATE_VERSION=1.2.2-alpha.1
+          export AETHERKIRI_EXPECT_SYSTEM3=1 AETHERKIRI_EXPECT_XSYSTEM35=1
+          export SDL_AUDIODRIVER=dummy
+          AETHERKIRI_BACKEND="Native Session" AETHERKIRI_EXPECT_ONS_HOST=native \
+            "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/game_detection_launch_test.gd \
+              -- "${fixture##*/}" native legacy "$fixture/native"
+          AETHERKIRI_BACKEND=Godot AETHERKIRI_EXPECT_ONS_HOST=legacy \
+            "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/game_detection_launch_test.gd \
+              -- "${fixture##*/}" legacy native "$fixture/legacy"
+
+      - name: Test embedded Unity frames and input
+        run: |
+          "$GODOT_BIN" --headless --path apps/godot_app --script res://tests/unity_embedded_surface_test.gd
+
+      - name: Test N2System session hosts and WA2 audio
+        env:
+          ALSOFT_DRIVERS: 'null'
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/n2system_runtime_smoke.gd
+          "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/wa2_audio_host_test.gd
+
+      - name: Test Astryx UI and session statistics
+        run: |
+          set -euo pipefail
+          python3 -m unittest tools.tests.test_stage_app_icons -v
+          "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/app_icon_test.gd
+          "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/astryx_localization_test.gd
+          "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/play_duration_test.gd
+          "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/astryx_mobile_input_test.gd
+          "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/virtual_button_editor_test.gd
+          "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/astryx_navigation_test.gd
+          "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/archive_import_test.gd
+          "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/astryx_archive_dialog_test.gd
+          "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/library_startup_test.gd
+
+      - name: Run complete public and integrated private unit tests
+        env:
+          # Exercise playback/completion without depending on the runner's
+          # CoreAudio output device to advance the audio clock.
+          ALSOFT_DRIVERS: 'null'
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests/python -p 'test_runtime_selection.py' -v
+          # Reuse Debug objects with the existing standalone-test link configuration.
+          # Explicitly enable suites whose cached defaults were OFF for the app.
+          # Recompute NeXAS selection without the app's Godot host.
+          test_build_dir="${GITHUB_WORKSPACE}/out/macos/debug"
+          configure_log="${RUNNER_TEMP}/aetherkiri-test-configure.log"
+
+          cmake -S . -B "$test_build_dir" \
+            -D ENABLE_TESTS=ON \
+            -D BUILD_TOOLS=ON \
+            -D BUILD_ENGINE_API=OFF \
+            -D BUILD_GODOT_EXTENSION=OFF \
+            -D AETHERKIRI_ENABLE_QLIE=OFF \
+            -D AETHERKIRI_BUILD_QLIE_TESTS="$AETHERKIRI_WITH_INTERNAL" \
+            -U AETHERKIRI_ENABLE_NEXAS \
+            -D BUILD_NATIVE_HOST=ON \
+            -D AETHERKIRI_ENABLE_ONSCRIPTER=ON \
+            -D AETHERKIRI_ENABLE_SYSTEM3=ON \
+            -D AETHERKIRI_ENABLE_XSYSTEM35=ON \
+            -D AETHERKIRI_BUILD_ENTISGLS_TESTS=ON \
+            -D AETHERKIRI_BUILD_SYSTEMC_TESTS=ON \
+            -D AETHERKIRI_BUILD_ESCUDE_TESTS=ON \
+            -D AETHERKIRI_BUILD_YURIS_CORE_TESTS=ON \
+            -D AETHERKIRI_BUILD_YURIS_PROVIDER_TESTS=ON \
+            -D VCPKG_MANIFEST_INSTALL=OFF \
+            -D VCPKG_INSTALLED_DIR="${GITHUB_WORKSPACE}/out/macos/debug/vcpkg_installed" \
+            -D CMAKE_C_COMPILER_LAUNCHER=ccache \
+            -D CMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            2>&1 | tee "$configure_log"
+
+          if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            grep -F "AetherInternal E-mote/Live2D package: enabled" "$configure_log"
+          else
+            grep -F "AetherInternal package: unavailable; using public fallbacks" "$configure_log"
+          fi
+
+          cmake --build "$test_build_dir" --parallel 4
+          ctest --test-dir "$test_build_dir" --show-only=human
+          inventory_file="${RUNNER_TEMP}/aetherkiri-test-inventory.json"
+          ctest --test-dir "$test_build_dir" --show-only=json-v1 > "$inventory_file"
+          required_suites=(
+            --require-executable aether-native-host-onscripter
+            --require-executable aether-game-detection-test
+            --require-executable cmvs-provider-test
+            --require-executable siglus-runtime-jpeg
+            --require-executable mages-runtime-provider
+            --require-executable mages-host-events
+            --require-executable n2system-runtime-provider
+            --require-executable aether_xsystem35_embedded_midi_contract
+            --require-executable aetherartemis-runtime-tests
+          )
+          if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            required_suites+=(
+              --require-executable engine-api-diagnostics
+              --require-executable advhd-runtime-tests
+              --require-executable advhd-registration-tests
+              --require-executable aether_systemc_tests
+              --require-executable aether_systemc_vm_tests
+              --require-executable aether_systemc_runtime_tests
+              --require-executable aether_systemc_native_ui_tests
+              --require-executable aether_systemc_metadata_tests
+              --require-executable aether_systemc_effects_tests
+              --require-executable exhibit-runtime-test
+              --require-executable exhibit-game-test
+              --require-executable exhibit-save-test
+              --require-executable aether_escude_tests
+              --require-executable aether_yuris_compiled_tests
+              --require-executable aether_yuris_provider_tests
+              --require-executable bgi-runtime-vm
+              --require-executable bgi-runtime-provider
+              --require-executable aethereliq-runtime-tests
+              --require-executable aethereliq-audio-tests
+              --require-executable aethereliq-render-tests
+              --require-executable aethereliq-provider-tests
+            )
+          fi
+          python3 tools/check_ctest_inventory.py "$inventory_file" "${required_suites[@]}"
+          ctest \
+            --test-dir "$test_build_dir" \
+            --output-on-failure \
+            --no-tests=error \
+            --parallel 4
+
+          # The xp3 archive tools are built in this step so their standalone
+          # links cannot silently regress again (issue #241 Phase 2 fallout).
+          tools/bin/mac/dbg/xp3 --help >/dev/null
+          tools/bin/mac/dbg/xp3_select --help >/dev/null
+
+      - name: Free macOS Debug intermediates after unit tests
+        run: python3 .github/scripts/clean-apple-build-intermediates.py macos-debug
+
+      - name: Verify built .app
+        run: |
+          set -euo pipefail
+          for build_type in release debug; do
+            APP_PATH="out/godot/macos/${build_type}/Aether.app"
+            if [[ ! -d "$APP_PATH" ]]; then
+              echo "Built Godot ${build_type} .app bundle not found: $APP_PATH" >&2
+              exit 1
+            fi
+            if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+              python3 tools/unity_legacy_sdk.py --macos-app "$APP_PATH"
+            fi
+            app_architectures="$(lipo -archs "$APP_PATH/Contents/MacOS/Aether")"
+            if [[ "$app_architectures" != "arm64" ]]; then
+              echo "Built Godot ${build_type} macOS app is not arm64-only: $app_architectures" >&2
+              exit 1
+            fi
+            codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+            if [[ "$build_type" == "release" ]]; then
+              uses_non_exempt_encryption="$(
+                plutil -extract ITSAppUsesNonExemptEncryption raw "$APP_PATH/Contents/Info.plist" \
+                  2>/dev/null || true
+              )"
+              if [[ "$uses_non_exempt_encryption" != "false" ]]; then
+                echo "The packaged macOS Release is missing the exempt-encryption declaration." >&2
+                exit 1
+              fi
+              if [[ -n "$AETHERKIRI_RELEASE_VERSION" ]]; then
+                info_plist="$APP_PATH/Contents/Info.plist"
+                actual_bundle_id="$(plutil -extract CFBundleIdentifier raw "$info_plist")"
+                actual_version="$(plutil -extract CFBundleShortVersionString raw "$info_plist")"
+                actual_build="$(plutil -extract CFBundleVersion raw "$info_plist")"
+                if [[ "$actual_bundle_id" != "$AETHER_IOS_BUNDLE_ID" ||
+                      "$actual_version" != "$AETHER_APPLE_VERSION" ||
+                      "$actual_build" != "$AETHER_BUILD_NUMBER" ]]; then
+                  echo "The packaged macOS release metadata does not match the tag." >&2
+                  exit 1
+                fi
+              fi
+              while IFS= read -r -d '' runtime_binary; do
+                if file -b "$runtime_binary" | grep -q 'Mach-O' &&
+                   xcrun nm -m "$runtime_binary" 2>/dev/null | grep -q 'non-external'; then
+                  echo "Local symbols remain in packaged macOS Release binary: $runtime_binary" >&2
+                  exit 1
+                fi
+              done < <(find "$APP_PATH/Contents/MacOS" "$APP_PATH/Contents/Frameworks" -type f -print0)
+            fi
+          done
+
+      - name: Package Mac App Store installer
+        if: env.MACOS_APP_STORE_SIGNING == '1'
+        env:
+          IOS_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
+          IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          MACOS_INSTALLER_CERTIFICATE_BASE64: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_BASE64 }}
+          MACOS_INSTALLER_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_PASSWORD }}
+          MACOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.MACOS_PROVISIONING_PROFILE_BASE64 }}
+          AETHER_APPLE_TEAM_ID: 3JL7FE9XQT
+        run: |
+          .github/scripts/package-macos-app-store.sh \
+            out/godot/macos/release/Aether.app \
+            out/godot/macos/app-store
+
+      # upload-artifact drops permissions, hidden files and symlinks, which
+      # breaks the signature of a bare .app. Upload a ditto archive instead.
+      - name: Archive Release App
+        run: |
+          set -euo pipefail
+          mkdir -p out/godot/macos/release-archive
+          ditto -c -k --keepParent out/godot/macos/release/Aether.app \
+            out/godot/macos/release-archive/Aether-macos.zip
+          check_dir="$(mktemp -d)"
+          trap 'rm -rf "$check_dir"' EXIT
+          ditto -x -k out/godot/macos/release-archive/Aether-macos.zip "$check_dir"
+          test -x "$check_dir/Aether.app/Contents/MacOS/Aether"
+          codesign --verify --deep --strict "$check_dir/Aether.app"
+
+      - name: Verify NeXAS in the signed macOS archive
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/macos/release-archive/Aether-macos.zip
+
+      - name: Upload Release App
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-release-app
+          path: out/godot/macos/release-archive/Aether-macos.zip
+          if-no-files-found: error
+          # The archive is already compressed by ditto.
+          compression-level: 0
+          retention-days: 7
+
+      - name: Verify NeXAS in Aether-Mac-App-Store.pkg
+        if: (env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != '') && env.MACOS_APP_STORE_SIGNING == '1'
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/macos/app-store/Aether-Mac-App-Store.pkg
+
+      - name: Upload Mac App Store installer
+        if: success() && env.MACOS_APP_STORE_SIGNING == '1'
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-release-app-store-pkg
+          path: out/godot/macos/app-store/Aether-Mac-App-Store.pkg
+          retention-days: 7
+
+      - name: Report compiler cache statistics
+        if: always() && !cancelled()
+        run: |
+          if command -v ccache >/dev/null 2>&1; then
+            ccache --show-stats
+          fi
+
+      - name: Save Godot host binaries
+        if: success() && env.AETHERKIRI_ENABLE_INTERNAL == 'true' && github.ref_name == github.event.repository.default_branch && steps.godot-host.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ steps.godot-host.outputs.cache-primary-key }}
+
+      - name: Save ccache
+        if: success() && github.ref == 'refs/heads/main' && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ${{ steps.restore-ccache.outputs.cache-primary-key }}

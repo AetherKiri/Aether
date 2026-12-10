@@ -1,0 +1,513 @@
+name: Build iOS
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    paths-ignore:
+      - 'doc/**'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_version:
+        description: SemVer tag injected into every application artifact
+        required: false
+        type: string
+        default: ''
+      release_build_number:
+        description: Base GitHub run number used to derive the store build number
+        required: false
+        type: string
+        default: ''
+    secrets:
+      AETHERSECRET:
+        required: false
+      AETHER_NEXAS_DEPLOY_KEY:
+        required: false
+      AETHER_SOFTPAL_DEPLOY_KEY:
+        required: false
+      AETHER_LEAFTTT_DEPLOY_KEY:
+        required: false
+      AETHER_UNITY_DEPLOY_KEY:
+        required: false
+      AETHER_ELIQ_DEPLOY_KEY:
+        required: false
+      AETHER_EXHIBIT_DEPLOY_KEY:
+        required: false
+      AETHERID:
+        required: false
+      ANDROID_RELEASE_KEYSTORE_BASE64:
+        required: false
+      ANDROID_RELEASE_KEYSTORE_ALIAS:
+        required: false
+      ANDROID_RELEASE_KEYSTORE_PASSWORD:
+        required: false
+      IOS_DISTRIBUTION_CERTIFICATE_BASE64:
+        required: false
+      IOS_DISTRIBUTION_CERTIFICATE_PASSWORD:
+        required: false
+      IOS_PROVISIONING_PROFILE_BASE64:
+        required: false
+      IOS_GAME_IMPORT_PROVISIONING_PROFILE_BASE64:
+        required: false
+      MACOS_INSTALLER_CERTIFICATE_BASE64:
+        required: false
+      MACOS_INSTALLER_CERTIFICATE_PASSWORD:
+        required: false
+      MACOS_PROVISIONING_PROFILE_BASE64:
+        required: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  # Reusable Release calls share the caller workflow name; isolate platforms.
+  group: build-ios-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+env:
+  # GitHub does not expose repository secrets to fork or Dependabot pull
+  # requests. Trusted runs build the complete internal product; untrusted
+  # pull requests retain the public fallback without exposing the SSH key.
+  AETHERKIRI_WITH_INTERNAL: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+  # Forward the checkout decision to build.sh so a stale or partial package
+  # checkout cannot accidentally enable private extensions in public builds.
+  AETHERKIRI_ENABLE_INTERNAL: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+  # Only main publishes shared caches. Branches, PRs and release tags restore
+  # main's snapshots without uploading copies scoped to their own ref.
+  AETHERKIRI_VCPKG_CACHE_WRITE: ${{ github.ref == 'refs/heads/main' && github.actor != 'dependabot[bot]' }}
+  AETHERKIRI_RELEASE_VERSION: ${{ inputs.release_version || '' }}
+  AETHERKIRI_BUILD_NUMBER: ${{ inputs.release_build_number || github.run_number }}
+  AETHERKIRI_BUILD_ATTEMPT: ${{ github.run_attempt }}
+  AETHER_IOS_BUNDLE_ID: ${{ secrets.AETHERID || 'com.liuyu.aether.aether' }}
+  AETHER_APP_BUNDLE_ID: ${{ secrets.AETHERID || 'com.liuyu.aether.aether' }}
+
+jobs:
+  ios:
+    # Upstream bot candidates run only the secretless RFVP provider checks.
+    if: >-
+      ${{ !startsWith(github.head_ref, 'rfvp-update/') &&
+          !startsWith(github.ref_name, 'rfvp-update/') &&
+          github.event.pull_request.user.login != 'github-actions[bot]' }}
+    name: Build iOS App
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      # Each CI build tree is used once; incremental Rust data only consumes disk.
+      CARGO_INCREMENTAL: '0'
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+      AETHERKIRI_ENABLE_RFVP: 'ON'
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      GODOT_RELEASE: 4.7.2-stable
+      GODOT_TEMPLATE_VERSION: 4.7.2.stable
+
+    steps:
+      - name: Verify Xcode 27.1 toolchain
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          test "$(xcodebuild -version | awk '/^Xcode / { print $2 }')" = 27.1
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk macosx --show-sdk-version
+
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Set up .NET for N2System NativeAOT
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Initialize private runtime submodules
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
+          AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
+          AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
+          AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
+          AETHER_UNITY_DEPLOY_KEY: ${{ secrets.AETHER_UNITY_DEPLOY_KEY }}
+          AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
+          AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
+        run: .github/scripts/initialize-private-runtime-submodules.sh
+
+      - name: Set up Rust for native runtimes
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+          # rust-objcopy needs the matching LLVM dylib on Apple runners.
+          components: llvm-tools
+
+      - name: Resolve private runtime dependency cache
+        id: private-runtime-cache-key
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        run: |
+          key="$(packages/AetherInternal/tools/prepare_ci_dependencies.sh \
+            --platform apple --print-cache-key)"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore private runtime dependencies
+        id: restore-private-runtime-dependencies
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: packages/AetherInternal/.ci-cache/runtime-dependencies/apple
+          key: ${{ runner.os }}-${{ steps.private-runtime-cache-key.outputs.key }}
+
+      - name: Initialize private runtime dependencies
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        run: packages/AetherInternal/tools/prepare_ci_dependencies.sh --platform apple
+
+      - name: Save private runtime dependencies
+        if: success() && env.AETHERKIRI_WITH_INTERNAL == 'true' && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-private-runtime-dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: packages/AetherInternal/.ci-cache/runtime-dependencies/apple
+          key: ${{ steps.restore-private-runtime-dependencies.outputs.cache-primary-key }}
+
+      - name: Set up Java for Flash
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Initialize public runtime packages
+        if: env.AETHERKIRI_WITH_INTERNAL != 'true'
+        run: |
+          git submodule update --init --depth 1 packages/AetherONScripterYuri
+          git submodule update --init --recursive --depth 1 packages/psdfile
+          git submodule update --init --depth 1 packages/AetherSiglus
+          git submodule update --init --depth 1 packages/AetherMinori
+          git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS
+          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN
+          git submodule update --init --depth 1 packages/AetherKrkr
+          git submodule update --init --depth 1 packages/AetherArtemis
+          git submodule update --init --depth 1 packages/AetherMAGES
+          git submodule update --init --recursive --depth 1 packages/AetherN2System
+          git submodule update --init --depth 1 packages/rfvp
+          git submodule update --init --depth 1 packages/ruffle
+          git submodule update --init --recursive --depth 1 packages/AetherSystem4 packages/AetherSystem35 packages/AetherSystem3
+
+      - name: Set application release version
+        if: env.AETHERKIRI_RELEASE_VERSION != ''
+        run: |
+          release_build_number=$((AETHERKIRI_BUILD_NUMBER * 100 + AETHERKIRI_BUILD_ATTEMPT))
+          python3 .github/scripts/set-release-version.py \
+            "$AETHERKIRI_RELEASE_VERSION" \
+            --build-number "$release_build_number" \
+            --github-env "$GITHUB_ENV"
+
+      - name: Check App Store signing configuration
+        if: env.AETHERKIRI_RELEASE_VERSION != ''
+        env:
+          IOS_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
+          IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_GAME_IMPORT_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_GAME_IMPORT_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in IOS_DISTRIBUTION_CERTIFICATE_BASE64 IOS_DISTRIBUTION_CERTIFICATE_PASSWORD \
+                      IOS_PROVISIONING_PROFILE_BASE64 IOS_GAME_IMPORT_PROVISIONING_PROFILE_BASE64; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Tagged iOS releases require GitHub Actions secret $name."
+              missing=1
+            fi
+          done
+          [[ "$missing" -eq 0 ]] || exit 1
+          echo "IOS_APP_STORE_SIGNING=1" >> "$GITHUB_ENV"
+
+      - name: Test iOS game import and extension packaging
+        run: |
+          python3 -m unittest discover -s tests/python -p test_ios_ipa_packaging.py -v
+          python3 -m unittest discover -s tests/python -p test_ios_build_tools.py -v
+          python3 -m unittest discover -s tests/python -p test_ios_game_import.py -v
+          python3 -m unittest discover -s tests/python -p test_renpy_packaging.py -v
+
+      - name: Verify private runtime packages
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        run: |
+          set -euo pipefail
+          test -f packages/AetherInternal/cmake/AetherInternalConfig.cmake
+          test -f packages/AetherELIQ/cmake/AetherELIQConfig.cmake
+          test "$(git -C packages/AetherELIQ rev-parse HEAD)" = \
+            "$(git rev-parse HEAD:packages/AetherELIQ)"
+          test -f packages/AetherSoftPal/cmake/AetherSoftPalConfig.cmake
+          test "$(git -C packages/AetherSoftPal rev-parse HEAD)" = \
+            "$(git rev-parse HEAD:packages/AetherSoftPal)"
+          git submodule status --recursive
+
+      - name: Install Build Systems
+        run: |
+          missing=()
+          for formula in cmake ninja pkgconf autoconf automake autoconf-archive libtool gettext coreutils bison nasm ccache mono; do
+            if ! brew list --versions "$formula" >/dev/null; then
+              missing+=("$formula")
+            fi
+          done
+          if ((${#missing[@]})); then
+            brew install "${missing[@]}"
+          fi
+          echo "$(brew --prefix gettext)/bin" >> $GITHUB_PATH
+          echo "$(brew --prefix bison)/bin" >> $GITHUB_PATH
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+
+      - name: Install Godot export tools
+        run: |
+          set -euo pipefail
+          mkdir -p .godot
+          curl --fail --location --retry 5 --retry-delay 5 --retry-all-errors \
+            -o "${RUNNER_TEMP}/godot-macos.zip" \
+            "https://github.com/godotengine/godot-builds/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_macos.universal.zip"
+          unzip -tq "${RUNNER_TEMP}/godot-macos.zip"
+          unzip -q "${RUNNER_TEMP}/godot-macos.zip" -d .godot
+          chmod +x ".godot/Godot.app/Contents/MacOS/Godot"
+          rm -f "${RUNNER_TEMP}/godot-macos.zip"
+
+          curl --fail --location --retry 5 --retry-delay 5 --retry-all-errors \
+            -o "${RUNNER_TEMP}/godot-export-templates.tpz" \
+            "https://github.com/godotengine/godot-builds/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_export_templates.tpz"
+          unzip -tq "${RUNNER_TEMP}/godot-export-templates.tpz"
+          template_dir="${HOME}/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_VERSION}"
+          mkdir -p "${template_dir}"
+          # iOS only needs ios.zip. Extracting every platform twice and retaining
+          # the download exhausts disk while packaging the all-runtime Debug IPA.
+          unzip -p "${RUNNER_TEMP}/godot-export-templates.tpz" templates/ios.zip > "${template_dir}/ios.zip"
+          unzip -tq "${template_dir}/ios.zip"
+          rm -f "${RUNNER_TEMP}/godot-export-templates.tpz"
+
+          echo "GODOT_BIN=${GITHUB_WORKSPACE}/.godot/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+          echo "GODOT_EXPORT_TEMPLATE=${template_dir}/ios.zip" >> "$GITHUB_ENV"
+
+      - name: Resolve native compiler cache key
+        id: native-cache-key
+        run: python3 .github/scripts/native-cache-key.py
+
+      - name: Restore Godot host binaries
+        if: env.AETHERKIRI_ENABLE_INTERNAL == 'true'
+        id: godot-host
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ runner.os }}-ios-godot-host-v1-xcode27.1-${{ hashFiles('packages/AetherInternal/src/godot_guest/native/**', 'packages/AetherInternal/src/godot_guest/prepare_source.py', 'packages/AetherInternal/src/godot_guest/sdk.py') }}
+
+      - name: Restore ccache
+        id: restore-ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ${{ runner.os }}-ios-xcode-27.1-ccache-v3-${{ steps.native-cache-key.outputs.key }}
+          restore-keys: |
+            ${{ runner.os }}-ios-xcode-27.1-ccache-v3-
+            ${{ runner.os }}-ios-xcode-27.1-ccache-v2-
+            ${{ runner.os }}-ios-xcode-27.1-ccache-
+
+      - name: Setup ccache config
+        run: |
+          ccache --max-size=1G
+          ccache --set-config=compiler_check=content
+          ccache --cleanup
+          ccache -z
+
+      - name: Check out the public vcpkg registry
+        uses: actions/checkout@v7
+        with:
+          repository: microsoft/vcpkg
+          path: .devtools/vcpkg
+          # Manifest overrides may refer to port trees older than the baseline.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Bootstrap vcpkg
+        run: python3 .github/scripts/bootstrap-ci-vcpkg.py .devtools/vcpkg
+
+      - name: Configure vcpkg binary cache
+        env:
+          VCPKG_PACKAGES_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/configure-vcpkg-binary-cache.sh "$VCPKG_ROOT/vcpkg"
+
+      - name: Build iOS Release
+        run: |
+          set -euo pipefail
+          chmod +x ./build.sh
+          export CMAKE_C_COMPILER_LAUNCHER=ccache
+          export CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ./build.sh ios release --jobs=4 --package-ipa 2>&1 | tee "${RUNNER_TEMP}/ios-release-build.log"
+          grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/ios/release/CMakeCache.txt
+          test -s out/ios/release/bridge/rfvp_runtime/libaether_rfvp_runtime.a
+          grep -Fq -- '-DAETHERKIRI_WITH_NATIVE_HOST=1' \
+            out/ios/release/compile_commands.json
+          if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+            grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
+              out/ios/release/CMakeCache.txt
+            grep -Fx 'AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:BOOL=ON' \
+              out/ios/release/CMakeCache.txt
+            grep -Fq 'packages/AetherSoftPal/aether_runtime/provider/SoftPalRuntimeProvider.cpp' \
+              out/ios/release/compile_commands.json
+          fi
+          if grep -E "SCRIPT ERROR|Failed to load script|Can't open GDExtension|Can't open dynamic library" "${RUNNER_TEMP}/ios-release-build.log"; then
+            echo "Godot iOS release export logged script or GDExtension load errors." >&2
+            exit 1
+          fi
+
+      - name: Package App Store IPA
+        if: env.IOS_APP_STORE_SIGNING == '1'
+        env:
+          IOS_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
+          IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_GAME_IMPORT_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_GAME_IMPORT_PROVISIONING_PROFILE_BASE64 }}
+          AETHER_APPLE_TEAM_ID: 3JL7FE9XQT
+        run: |
+          .github/scripts/package-ios-app-store.sh \
+            out/godot/ios/release/Aether.xcodeproj \
+            out/godot/ios/release
+
+      - name: Verify iOS Release ABI surface
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/verify-ios-app-store-apis.py \
+            out/godot/ios/release/Aether-Release-Unsigned.ipa
+          release_binary="${RUNNER_TEMP}/Aether-release"
+          unzip -p \
+            out/godot/ios/release/Aether-Release-Unsigned.ipa \
+            Payload/Aether.app/Aether > "$release_binary"
+          test -s "$release_binary"
+          archive_members="$(xcrun ar -t apps/godot_app/bin/ios/release/libaether_kiri_godot.a)"
+          grep -Fx 'runtime_session.cpp.o' <<< "$archive_members"
+          exported_symbols="$(xcrun nm -gjU "$release_binary")"
+          if grep -E '^_engine_' <<< "$exported_symbols"; then
+            echo "The private engine C ABI remains dynamically exported." >&2
+            exit 1
+          fi
+          if xcrun nm -m "$release_binary" 2>/dev/null | grep -q 'non-external'; then
+            echo "Local symbols remain in the packaged iOS executable." >&2
+            exit 1
+          fi
+          xcrun otool -hv "$release_binary"
+          info_plist="${RUNNER_TEMP}/Aether-release-Info.plist"
+          unzip -p \
+            out/godot/ios/release/Aether-Release-Unsigned.ipa \
+            Payload/Aether.app/Info.plist > "$info_plist"
+          bluetooth_purpose="$(
+            plutil -extract NSBluetoothAlwaysUsageDescription raw "$info_plist" \
+              2>/dev/null || true
+          )"
+          if [[ -z "$bluetooth_purpose" ]]; then
+            echo "The packaged iOS release is missing its Bluetooth purpose string." >&2
+            exit 1
+          fi
+          uses_non_exempt_encryption="$(
+            plutil -extract ITSAppUsesNonExemptEncryption raw "$info_plist" \
+              2>/dev/null || true
+          )"
+          if [[ "$uses_non_exempt_encryption" != "false" ]]; then
+            echo "The packaged iOS release is missing the exempt-encryption declaration." >&2
+            exit 1
+          fi
+          if [[ -n "$AETHERKIRI_RELEASE_VERSION" ]]; then
+            actual_bundle_id="$(plutil -extract CFBundleIdentifier raw "$info_plist")"
+            actual_version="$(plutil -extract CFBundleShortVersionString raw "$info_plist")"
+            actual_build="$(plutil -extract CFBundleVersion raw "$info_plist")"
+            if [[ "$actual_bundle_id" != "$AETHER_IOS_BUNDLE_ID" ||
+                  "$actual_version" != "$AETHER_APPLE_VERSION" ||
+                  "$actual_build" != "$AETHER_BUILD_NUMBER" ]]; then
+              echo "The packaged iOS release metadata does not match the tag." >&2
+              exit 1
+            fi
+          fi
+
+      - name: Free completed iOS Release intermediates
+        run: |
+          python3 -m unittest discover -s tests/python -p test_apple_build_cleanup.py -v
+          python3 .github/scripts/clean-apple-build-intermediates.py ios-release
+
+      - name: Build iOS Debug
+        run: |
+          set -euo pipefail
+          chmod +x ./build.sh
+          export CMAKE_C_COMPILER_LAUNCHER=ccache
+          export CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ./build.sh ios debug --jobs=4 --package-ipa 2>&1 | tee "${RUNNER_TEMP}/ios-debug-build.log"
+          grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/ios/debug/CMakeCache.txt
+          test -s out/ios/debug/bridge/rfvp_runtime/libaether_rfvp_runtime.a
+          grep -Fq -- '-DAETHERKIRI_WITH_NATIVE_HOST=1' \
+            out/ios/debug/compile_commands.json
+          if grep -E "SCRIPT ERROR|Failed to load script|Can't open GDExtension|Can't open dynamic library" "${RUNNER_TEMP}/ios-debug-build.log"; then
+            echo "Godot iOS debug export logged script or GDExtension load errors." >&2
+            exit 1
+          fi
+
+      - name: Verify exported Xcode project and IPA
+        run: |
+          set -euo pipefail
+          for build_type in release debug; do
+            if [[ ! -d "out/godot/ios/${build_type}/Aether.xcodeproj" ]]; then
+              echo "Godot iOS ${build_type} Xcode project not found" >&2
+              exit 1
+            fi
+            if [[ ! -d "out/godot/ios/${build_type}/Aether" ]]; then
+              echo "Godot iOS ${build_type} project sources not found" >&2
+              exit 1
+            fi
+            build_type_cap="$(echo "${build_type:0:1}" | tr '[:lower:]' '[:upper:]')${build_type:1}"
+            if [[ ! -f "out/godot/ios/${build_type}/Aether-${build_type_cap}-Unsigned.ipa" ]]; then
+              echo "Godot iOS ${build_type} unsigned IPA not found" >&2
+              exit 1
+            fi
+            if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
+              python3 tools/unity_legacy_sdk.py --ios-ipa "out/godot/ios/${build_type}/Aether-${build_type_cap}-Unsigned.ipa"
+            fi
+          done
+
+      - name: Verify NeXAS in Aether-Release-Unsigned.ipa
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/ios/release/Aether-Release-Unsigned.ipa
+
+      - name: Upload Release Unsigned IPA
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-release-unsigned-ipa
+          path: out/godot/ios/release/Aether-Release-Unsigned.ipa
+          retention-days: 7
+
+      - name: Verify NeXAS in Aether-App-Store.ipa
+        if: (env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != '') && env.IOS_APP_STORE_SIGNING == '1'
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/ios/release/Aether-App-Store.ipa
+
+      - name: Upload App Store IPA
+        if: success() && env.IOS_APP_STORE_SIGNING == '1'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-release-app-store-ipa
+          path: out/godot/ios/release/Aether-App-Store.ipa
+          retention-days: 7
+
+      - name: Report compiler cache statistics
+        if: always() && !cancelled()
+        run: |
+          if command -v ccache >/dev/null 2>&1; then
+            ccache --show-stats
+          fi
+
+      - name: Save Godot host binaries
+        if: success() && env.AETHERKIRI_ENABLE_INTERNAL == 'true' && github.ref_name == github.event.repository.default_branch && steps.godot-host.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/aether-godot-sdk/bin
+          key: ${{ steps.godot-host.outputs.cache-primary-key }}
+
+      - name: Save ccache
+        if: success() && github.ref == 'refs/heads/main' && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ${{ steps.restore-ccache.outputs.cache-primary-key }}

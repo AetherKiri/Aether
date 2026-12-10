@@ -9,7 +9,7 @@ import subprocess
 
 
 GIB = 2**30
-# Only caches owned by build.yml are managed. In particular, Gradle's split
+# Only caches owned by the platform Build workflows are managed. In particular, Gradle's split
 # caches and unrelated workflows are untouched.
 FAMILIES = (
     r"(Linux-(?:android|linux-(?:x86_64|arm64))-ccache)-v\d+-",

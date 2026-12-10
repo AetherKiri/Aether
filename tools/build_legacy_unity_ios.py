@@ -14,6 +14,7 @@ from unity_legacy_sdk import RELEASES, arm64_uuid, sha256
 from stage_ios_game_import import app_target, read_project
 
 HOST = Path(__file__).resolve().parents[1] / "bridge/unity_runtime/legacy_ios_host.mm"
+WEBVIEW = HOST.with_name("legacy_ios_webview.mm")
 
 
 def command(args):
@@ -143,7 +144,7 @@ def compile_player(version, sdk, build, managed):
     sources = next(objects[p]["files"] for p in app["buildPhases"] if objects[p]["isa"] == "PBXSourcesBuildPhase")
     paths = {f.name: f for f in root.rglob("*") if f.is_file()}
     units = [paths[Path(objects[objects[i]["fileRef"]]["path"]).name] for i in sources]
-    units = [u for u in units if u.name != "main.mm"] + [HOST]
+    units = [u for u in units if u.name != "main.mm"] + [HOST, WEBVIEW]
     registration = build / "RegisterMonoModules.cpp"
     generate_registration(libraries / "libiPhone-lib-il2cpp.a", registration)
     units = [registration if u.name == registration.name else u for u in units]
@@ -212,7 +213,7 @@ def compile_player(version, sdk, build, managed):
     framework = build / (name + ".framework")
     framework.mkdir(exist_ok=True)
     dylib = framework / name
-    frameworks = sorted({"AVKit", "Metal", *re.findall(r"(\w+)\.framework in Frameworks", (root / "Unity-iPhone.xcodeproj/project.pbxproj").read_text())})
+    frameworks = sorted({"AVKit", "Metal", "WebKit", *re.findall(r"(\w+)\.framework in Frameworks", (root / "Unity-iPhone.xcodeproj/project.pbxproj").read_text())})
     # The SDK crash reporter reads the Mach header of the host executable.
     args = [clang, *target, "-dynamiclib", "-Wl,-dead_strip", "-Wl,-U,__mh_execute_header", "-Wl,-install_name,@rpath/" + framework.name + "/" + name,
             "@" + str(response), libraries / "libiPhone-lib-il2cpp.a", managed,
@@ -236,7 +237,7 @@ def stage_players(sdks, cache, frameworks, resources):
                     "--frameworks", frameworks], check=True)
     managed = frameworks / "AetherUnityManaged.framework/AetherUnityManaged"
     interpreter_id = arm64_uuid(managed)
-    recipe = HOST.read_bytes() + Path(__file__).read_bytes() + subprocess.check_output(["xcodebuild", "-version"])
+    recipe = HOST.read_bytes() + WEBVIEW.read_bytes() + Path(__file__).read_bytes() + subprocess.check_output(["xcodebuild", "-version"])
     recipe += subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-version"])
     catalog = {}
     for version, sdk in sdks.items():

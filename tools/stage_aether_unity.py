@@ -274,8 +274,21 @@ def attach_ios(project):
             del objects[ref]
     objects[key] = phase
     append(app["buildPhases"], key)
-    for name in sorted(p.name for p in (project.parent / "Aether/unity-frameworks").glob("*.framework")):
+    frameworks = {p.name for p in (project.parent / "Aether/unity-frameworks").glob("*.framework")}
+    for name in sorted(frameworks):
         attach(name, "Aether/unity-frameworks/" + name, "wrapper.framework", phase, True)
+    purpose_strings = {}
+    if "UnityFramework.framework" in frameworks:
+        purpose_strings["NSCameraUsageDescription"] = "Allow Aether to use your camera when an imported game uses a camera feature."
+    if "AetherUnity2017.framework" in frameworks:
+        purpose_strings["NSLocationWhenInUseUsageDescription"] = "Allow Aether to provide your location to an imported game while you play a location-based feature."
+    if purpose_strings:
+        configs = objects[app["buildConfigurationList"]]["buildConfigurations"]
+        info_paths = {project.parent / objects[key]["buildSettings"]["INFOPLIST_FILE"].strip('"') for key in configs}
+        for path in info_paths:
+            info = plistlib.loads(path.read_bytes())
+            info.update(purpose_strings)
+            path.write_bytes(plistlib.dumps(info))
     write_project(project, doc)
 
 

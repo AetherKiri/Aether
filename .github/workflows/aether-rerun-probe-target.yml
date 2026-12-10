@@ -1,0 +1,13 @@
+name: Aether rerun probe target
+on:
+  push:
+    branches: [codex/actions-rerun-token-probe]
+permissions: {}
+jobs:
+  synthetic:
+    name: Synthetic failure
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Fail first two attempts
+        run: test "$GITHUB_RUN_ATTEMPT" -ge 3

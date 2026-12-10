@@ -1,0 +1,45 @@
+name: Aether rerun probe driver
+on:
+  push:
+    branches: [codex/actions-rerun-token-probe]
+permissions:
+  actions: write
+jobs:
+  probe:
+    if: github.repository == 'AetherKiri/Aether'
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - name: Verify two job reruns with GITHUB_TOKEN
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="repos/$GITHUB_REPOSITORY/actions"
+          run=""
+          for ((i=0; i<20; i++)); do
+            run="$(gh api "$root/runs?branch=$GITHUB_REF_NAME&head_sha=$GITHUB_SHA&per_page=10" --jq '.workflow_runs[] | select(.path == ".github/workflows/aether-rerun-probe-target.yml") | .id')"
+            [[ -z "$run" ]] || break
+            sleep 5
+          done
+          [[ "$run" =~ ^[0-9]+$ ]]
+          echo "Target run: $run"
+          for attempt in 1 2 3; do
+            state=""
+            for ((i=0; i<36; i++)); do
+              state="$(gh api "$root/runs/$run" --jq '[.run_attempt, .status, .conclusion] | @tsv')"
+              if [[ "$state" == "$attempt"$'\t'"completed"$'\t'* ]]; then break; fi
+              sleep 5
+            done
+            echo "Observed: $state"
+            if (( attempt == 3 )); then
+              [[ "$state" == "$attempt"$'\tcompleted\tsuccess' ]]
+              exit 0
+            fi
+            [[ "$state" == "$attempt"$'\tcompleted\tfailure' ]]
+            job="$(gh api "$root/runs/$run/attempts/$attempt/jobs" --jq '.jobs[] | select(.name == "Synthetic failure" and .conclusion == "failure") | .id')"
+            [[ "$job" =~ ^[0-9]+$ ]]
+            gh api --method POST "$root/jobs/$job/rerun" --silent
+            echo "Job-only rerun accepted by GitHub for attempt $attempt"
+          done

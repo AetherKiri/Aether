@@ -1812,6 +1812,8 @@ jobs:
 
       - name: Run private runtime unit tests
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        env:
+          ALSOFT_DRIVERS: 'null'
         run: |
           cmake -S . -B out/linux/debug \
             -D ENABLE_TESTS=ON -D AETHERKIRI_BUILD_QLIE_TESTS=ON \

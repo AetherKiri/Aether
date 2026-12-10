@@ -417,12 +417,6 @@ if(AETHERKIRI_ENABLE_KRKR2)
     endforeach()
 endif()
 
-if(ENABLE_TESTS AND NOT (ANDROID OR IOS OR WEB OR EMSCRIPTEN) AND
-   AETHERKIRI_ENABLE_ARTEMIS_RUNTIME AND
-   COMMAND aetherartemis_add_tests)
-    aetherartemis_add_tests()
-endif()
-
 # AetherInternal contributes sources to public targets but does not own the
 # obfuscation policy. Register only package-owned source units for protected
 # iOS Release builds.

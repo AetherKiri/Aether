@@ -11,6 +11,10 @@ set(TEST_CONFIG_DIR "${CMAKE_CURRENT_BINARY_DIR}")
 set(TEST_FILES_PATH ${CMAKE_CURRENT_SOURCE_DIR}/test_files)
 configure_file(test_config.h.in test_config.h)
 
+if(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME AND COMMAND aetherartemis_add_tests)
+    aetherartemis_add_tests()
+endif()
+
 # The standalone KiriKiri tests compile the runtime-neutral transform hook.
 if(TARGET krkr2core)
     set(KRKR2_TEXT_TRANSFORM_SOURCE

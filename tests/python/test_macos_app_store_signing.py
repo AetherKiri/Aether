@@ -40,6 +40,7 @@ class AppleTools:
         self.display_errors = {}
         self.verify_errors = set()
         self.header_types = {}
+        self.sections = {}
         self.imports = {}
 
     def add(self, path, kind="EXECUTE", architectures=("x86_64", "arm64"), entitlements=None):
@@ -63,6 +64,8 @@ class AppleTools:
             stdout = " ".join(self.code[path][1]).encode()
         elif args[0] == "nm" and args[1:5] == ["-arch", "all", "-u", "-j"]:
             stdout = self.imports.get(path, b"")
+        elif args[0] == "otool" and "-l" in args:
+            stdout = self.sections.get(path, b"")
         elif args[0] == "otool":
             kind, architectures = self.code[path]
             types = self.header_types.get(path, [kind] * len(architectures))
@@ -311,6 +314,13 @@ class MacAppStoreSigningTests(unittest.TestCase):
         bundle = self.tools.add(self.app / "Contents/PlugIns/display.bundle", kind="BUNDLE")
         bundle.write_bytes(b"CGSMainConnectionID\0")
         with self.assertRaisesRegex(ValueError, "display.bundle.*CGSMainConnectionID"):
+            self.verify()
+
+    def test_rejects_interpose_sections_in_embedded_libraries(self):
+        library = self.tools.add(self.frameworks / "presentation.dylib", "DYLIB")
+        self.tools.sections[library] = b"Section\n  sectname __interpose\n   segname __DATA\n"
+        self.sign()
+        with self.assertRaisesRegex(ValueError, "rejects the __interpose section"):
             self.verify()
 
     def test_invalid_or_unsigned_helper_signature_fails_validation(self):

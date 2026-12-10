@@ -809,6 +809,8 @@ jobs:
       - name: Verify iOS Release ABI surface
         run: |
           set -euo pipefail
+          python3 .github/scripts/verify-ios-app-store-apis.py \
+            out/godot/ios/release/Aether-Release-Unsigned.ipa
           release_binary="${RUNNER_TEMP}/Aether-release"
           unzip -p \
             out/godot/ios/release/Aether-Release-Unsigned.ipa \

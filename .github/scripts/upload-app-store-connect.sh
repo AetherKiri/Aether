@@ -67,6 +67,7 @@ xcrun altool \
     --output-format json
 
 echo "Uploading $platform package to App Store Connect..."
+upload_result="$private_key_dir/upload.json"
 xcrun altool \
     --upload-app \
     --file "$package_path" \
@@ -74,6 +75,23 @@ xcrun altool \
     --apiKey "$api_key_id" \
     --apiIssuer "$api_issuer_id" \
     --output-format json \
-    --show-progress
+    --show-progress | tee "$upload_result"
 
-echo "$platform package upload was accepted by App Store Connect."
+delivery_id="$(python3 - "$upload_result" <<'PY'
+import json
+from pathlib import Path
+import sys
+from uuid import UUID
+
+result = json.loads(Path(sys.argv[1]).read_text())
+print(UUID(result["details"]["delivery-uuid"]))
+PY
+)"
+echo "Waiting for App Store Connect to process the $platform package..."
+xcrun altool \
+    --build-status \
+    --delivery-id "$delivery_id" \
+    --wait \
+    --apiKey "$api_key_id" \
+    --apiIssuer "$api_issuer_id" \
+    --output-format json

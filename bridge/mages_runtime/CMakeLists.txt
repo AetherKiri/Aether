@@ -130,6 +130,10 @@ target_link_libraries(aether_mages_runtime PRIVATE
     # Shared with KiriKiri2: one process-wide default output follower.
     aether_openal_device_follower
 )
+if(APPLE)
+    target_link_libraries(aether_mages_runtime PRIVATE
+        "-framework CoreFoundation")
+endif()
 
 if(AETHERKIRI_INTERNAL_ENABLED AND COMMAND aetherinternal_extend_mages)
     aetherinternal_extend_mages(aether_mages_runtime)

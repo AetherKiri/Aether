@@ -386,6 +386,25 @@ jobs:
                 --title "chore: update version to ${VERSION}" \
                 --body "Generated automatically after publishing GitHub Release ${RELEASE_TAG}. Updates the checked-in Godot, Apple, and Android version metadata to match the released artifacts."
             )"
+
+            # Only opt in the PR this run just created. Never enable auto-merge
+            # on a pre-existing PR, and do not fall back to a direct merge.
+            auto_merge_query='mutation($id: ID!, $head: GitObjectID!) {
+              enablePullRequestAutoMerge(input: {pullRequestId: $id, expectedHeadOid: $head, mergeMethod: MERGE}) {
+                pullRequest { autoMergeRequest { enabledAt } }
+              }
+            }'
+            if pr_id="$(gh pr view "$pr_url" --repo "$GITHUB_REPOSITORY" --json id --jq .id)" &&
+              head_sha="$(git rev-parse HEAD)" &&
+              [[ -n "$pr_id" ]] &&
+              enabled_at="$(gh api graphql -f query="$auto_merge_query" -f id="$pr_id" -f head="$head_sha" \
+                --jq '.data.enablePullRequestAutoMerge.pullRequest.autoMergeRequest.enabledAt // empty')" &&
+              [[ -n "$enabled_at" ]]; then
+              echo "Auto-merge requested for ${pr_url}; GitHub enforces all branch requirements." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::Could not enable auto-merge for the version PR; it remains open."
+              echo "Auto-merge not enabled for ${pr_url}. Review the version PR manually." >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
 
           {

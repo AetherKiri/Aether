@@ -38,8 +38,16 @@ def main():
     if not args.platform:
         runpy.run_path(str(PRIVATE / "stage.py"))["stage"](PROJECT)
     else:
-        runpy.run_path(str(PRIVATE / "sdk.py"))["install"](args.platform, args.arch, args.mode,
-                                                           args.output, args.template_dir, args.simulator)
+        sdk = runpy.run_path(str(PRIVATE / "sdk.py"))
+        sdk["install"](args.platform, args.arch, args.mode, args.output, args.template_dir, args.simulator)
+        if args.platform == "ios" and os.environ.get("GITHUB_ACTIONS") == "true":
+            # The exported project and the binary cache already have the host.
+            # Xcode linking and IPA compression need room for the finished app.
+            cache = Path(os.environ.get("AETHER_GODOT_SDK_CACHE", Path.home() / ".cache/aether-godot-sdk"))
+            source = cache / "work" / ("godot-" + sdk["TAG"])
+            with sdk["locked"](cache / "work.lock"):
+                if source.is_dir():
+                    shutil.rmtree(source)
 
 
 if __name__ == "__main__":

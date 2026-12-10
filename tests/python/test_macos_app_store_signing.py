@@ -340,12 +340,25 @@ class MacAppStoreAdHocSigningTests(unittest.TestCase):
             self.command("clang", "-arch", "x86_64", "-arch", "arm64", "-mmacosx-version-min=11.0",
                          source, "-o", helper)
             shutil.copy2(helper, main)
+            helpers = app / "Contents/Helpers/Player"
+            player = helpers / "Player.app"
+            player_content = player / "Contents"
+            player_main = player_content / "MacOS/Player"
+            player_main.parent.mkdir(parents=True)
+            (player_content / "Info.plist").write_bytes(plistlib.dumps({
+                "CFBundleExecutable": "Player", "CFBundleIdentifier": "test.aether.signing.player",
+                "CFBundlePackageType": "APPL",
+            }))
+            tool = helpers / "import-tool"
+            shutil.copy2(helper, tool)
+            shutil.copy2(helper, player_main)
             for flag, filename in [("-dynamiclib", "library.dylib"), ("-bundle", "extension.so")]:
                 self.command("clang", "-arch", "x86_64", "-arch", "arm64", "-mmacosx-version-min=11.0",
                              flag, source, "-o", frameworks / filename)
             existing = root / "existing.plist"
             existing.write_bytes(plistlib.dumps({JIT: True}))
             self.command("codesign", "--force", "--sign", "-", "--entitlements", existing, helper)
+            self.command("codesign", "--force", "--sign", "-", "--entitlements", existing, player)
             library = frameworks / "library.dylib"
             # macOS 15 requires this opt-in to embed initial library
             # entitlements. Re-signing must retain these existing keys too.
@@ -404,6 +417,8 @@ class MacAppStoreAdHocSigningTests(unittest.TestCase):
             SIGNING.verify(app, "arm64")
             for architecture in ("x86_64", "arm64"):
                 self.assertEqual(SIGNING.read_entitlements(helper, architecture), {**HELPER_ENTITLEMENTS, JIT: True})
+                self.assertEqual(SIGNING.read_entitlements(tool, architecture), HELPER_ENTITLEMENTS)
+                self.assertEqual(SIGNING.read_entitlements(player, architecture), {**HELPER_ENTITLEMENTS, JIT: True})
                 self.assertEqual(SIGNING.read_entitlements(main, architecture), {SANDBOX: True, FILE_ACCESS: True})
                 self.assertEqual(SIGNING.read_entitlements(library, architecture), {JIT: True})
                 self.assertEqual(SIGNING.read_entitlements(framework_library, architecture), {JIT: True})

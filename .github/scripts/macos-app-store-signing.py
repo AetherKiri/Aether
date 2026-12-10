@@ -83,11 +83,18 @@ def check_inheritance(entitlements, path):
         raise ValueError(f"Helper has App Sandbox entitlements incompatible with inheritance: {path}: {incompatible}")
 
 
+def main_executable(app):
+    with (app / "Contents/Info.plist").open("rb") as stream:
+        return app / "Contents/MacOS" / plistlib.load(stream)["CFBundleExecutable"]
+
+
 def sign_nested(app, target_arch, identity, keychain):
-    frameworks = app / "Contents/Frameworks"
+    app = app.absolute()
+    contents = app / "Contents"
+    main = main_executable(app)
     # Complete inspection before changing any signatures. All slices must be
     # compatible with the single entitlements plist codesign applies to them.
-    code = list(code_files(frameworks, target_arch))
+    code = [entry for entry in code_files(contents, target_arch) if entry[0] != main]
     helpers = {}
     originals = {}
     library_entitlements = {}
@@ -106,19 +113,23 @@ def sign_nested(app, target_arch, identity, keychain):
             library_entitlements[path.resolve()] = entitlements
 
     bundles = {}
-    for directory, _, _ in os.walk(frameworks, followlinks=False):
+    for directory, _, _ in os.walk(contents, followlinks=False):
         bundle = Path(directory)
-        if bundle.suffix != ".framework" or bundle.is_symlink():
-            continue
-        info = bundle / "Resources/Info.plist"
-        if not info.is_file():
-            info = bundle / "Info.plist"
-        with info.open("rb") as stream:
-            executable = plistlib.load(stream)["CFBundleExecutable"]
-        binary = (bundle / executable).resolve()
-        if binary not in library_entitlements:
-            raise ValueError(f"Framework executable is not an embedded Mach-O library: {bundle}")
-        bundles[bundle] = library_entitlements[binary]
+        if bundle.suffix == ".framework":
+            info = bundle / "Resources/Info.plist"
+            if not info.is_file():
+                info = bundle / "Info.plist"
+            with info.open("rb") as stream:
+                executable = plistlib.load(stream)["CFBundleExecutable"]
+            binary = (bundle / executable).resolve()
+            if binary not in library_entitlements:
+                raise ValueError(f"Framework executable is not an embedded Mach-O library: {bundle}")
+            bundles[bundle] = (library_entitlements[binary], True)
+        elif bundle.suffix == ".app":
+            binary = main_executable(bundle)
+            if binary not in helpers:
+                raise ValueError(f"Nested application is missing its Mach-O executable: {bundle}")
+            bundles[bundle] = (helpers[binary], False)
 
     signing_args = ["codesign", "--force", "--sign", identity, "--keychain", keychain, "--timestamp"]
     with tempfile.TemporaryDirectory(prefix="aether-helper-entitlements-") as directory:
@@ -133,7 +144,7 @@ def sign_nested(app, target_arch, identity, keychain):
                     extra.append("--force-library-entitlements")
             run(*signing_args, *extra, path)
 
-        # Seal leaves before their enclosing frameworks, then the caller signs
+        # Seal leaves before their enclosing bundles, then the caller signs
         # the main app. Never use --deep for signing.
         for path, _, _ in sorted(code, key=lambda item: len(item[0].parts), reverse=True):
             if path in helpers:
@@ -143,7 +154,8 @@ def sign_nested(app, target_arch, identity, keychain):
                 # preservation. Reapply only the captured original keys.
                 sign(path, library_entitlements[path.resolve()], library=True)
         for bundle in sorted(bundles, key=lambda path: len(path.parts), reverse=True):
-            sign(bundle, bundles[bundle], library=True)
+            entitlements, library = bundles[bundle]
+            sign(bundle, entitlements, library=library)
         for path, architectures, kind in code:
             if kind != "EXECUTE":
                 for architecture in architectures:
@@ -161,9 +173,7 @@ def check_window_api_references(path):
 
 
 def verify(app, target_arch):
-    with (app / "Contents/Info.plist").open("rb") as stream:
-        executable = plistlib.load(stream)["CFBundleExecutable"]
-    main = app / "Contents/MacOS" / executable
+    main = main_executable(app)
     found_main = False
     # Scan all Contents, not only Frameworks, so newly embedded executables
     # cannot escape the check. Libraries, scripts and resource aliases differ.

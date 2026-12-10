@@ -191,6 +191,9 @@ def verify(app, target_arch):
     # Scan all Contents, not only Frameworks, so newly embedded executables
     # cannot escape the check. Libraries, scripts and resource aliases differ.
     for path, architectures, kind in code_files(app / "Contents", target_arch):
+        sections = run("otool", "-arch", "all", "-l", path).stdout.splitlines()
+        if any(line.split() == [b"sectname", b"__interpose"] for line in sections):
+            raise ValueError(f"App Store Connect rejects the __interpose section in {path}")
         check_window_api_references(path)
         if kind != "EXECUTE":
             continue

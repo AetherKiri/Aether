@@ -17,6 +17,22 @@ if [[ "$(cat "$AETHER_NATIVE_LIB_DIR/entisgls-runtime.txt")" == "$entisgls_libra
 else
     rm -f "$frameworks_dir/$entisgls_library" "$resources_dir/default.otf"
 fi
+mages_library=libImpacto.dylib
+if [[ -f "$AETHER_NATIVE_LIB_DIR/mages-runtime.txt" &&
+      "$(cat "$AETHER_NATIVE_LIB_DIR/mages-runtime.txt")" == "$mages_library" ]]; then
+    libraries+=("$mages_library")
+    mkdir -p "$resources_dir/mages-data"
+    rsync -a --delete "$AETHER_NATIVE_LIB_DIR/mages-data/" "$resources_dir/mages-data/"
+else
+    rm -f "$frameworks_dir/$mages_library"
+    rm -rf "$resources_dir/mages-data"
+fi
+majiro_library=libaether_majiro_runtime.dylib
+if [[ "$(cat "$AETHER_NATIVE_LIB_DIR/majiro-runtime.txt")" == "$majiro_library" ]]; then
+    libraries+=("$majiro_library")
+else
+    rm -f "$frameworks_dir/$majiro_library"
+fi
 renpy_sdk="$(cat "$AETHER_NATIVE_LIB_DIR/renpy-runtime-publish.txt")"
 renpy_native="$frameworks_dir/renpy-runtime"
 renpy_resources="$resources_dir/renpy-runtime"

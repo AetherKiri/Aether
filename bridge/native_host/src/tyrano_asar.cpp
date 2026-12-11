@@ -60,9 +60,14 @@ public:
         const auto same_time = [](timespec a, timespec b) {
             return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec;
         };
-        return initial_.st_size == current.st_size &&
-               same_time(initial_.st_mtimespec, current.st_mtimespec) &&
+        if (initial_.st_size != current.st_size) return false;
+#ifdef __APPLE__
+        return same_time(initial_.st_mtimespec, current.st_mtimespec) &&
                same_time(initial_.st_ctimespec, current.st_ctimespec);
+#else
+        return same_time(initial_.st_mtim, current.st_mtim) &&
+               same_time(initial_.st_ctim, current.st_ctim);
+#endif
     }
 
     std::string Read(uint64_t offset, size_t length) override {

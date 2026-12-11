@@ -39,7 +39,9 @@ configuration="Release"
 if [[ "$mode" == debug ]]; then configuration="Debug"; fi
 features=""
 runtime_options=()
-for runtime in onscripter:ONSCRIPTER system3:SYSTEM3 xsystem35:XSYSTEM35; do
+AETHERKIRI_ENABLE_XSYSTEM4="${AETHERKIRI_ENABLE_XSYSTEM4:-OFF}"
+AETHERKIRI_ENABLE_SYSTEMNNN="${AETHERKIRI_ENABLE_SYSTEMNNN:-OFF}"
+for runtime in onscripter:ONSCRIPTER system3:SYSTEM3 xsystem35:XSYSTEM35 xsystem4:XSYSTEM4 systemnnn:SYSTEMNNN; do
     feature="${runtime%%:*}"
     option="AETHERKIRI_ENABLE_${runtime#*:}"
     enabled="${!option:-ON}"
@@ -60,6 +62,7 @@ cmake -S "$root" -B "$build_dir" -G Ninja \
     "-DAETHERKIRI_ONSCRIPTERYURI_DIR=${AETHERKIRI_ONSCRIPTERYURI_DIR:-$root/packages/AetherONScripterYuri}" \
     -DAETHERKIRI_ENABLE_INTERNAL=OFF -DBUILD_GODOT_EXTENSION=OFF \
     -DBUILD_NATIVE_HOST=ON -DBUILD_NATIVE_HOST_SHARED=ON -DBUILD_FLUTTER_ANDROID_HOST=ON \
+    "-DBUILD_NATIVE_HOST_MOVIES=$AETHERKIRI_ENABLE_SYSTEMNNN" \
     -DENABLE_TESTS=OFF -DBUILD_TOOLS=OFF
 cmake --build "$build_dir" --target aether_flutter_android --parallel "${JOBS:-4}"
 
@@ -71,6 +74,7 @@ mkdir -p "$stage_dir/jni"
 rm -rf "$stage_dir/jni/$abi"
 mv "$jni_stage/$abi" "$stage_dir/jni/"
 cp "$root/apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf" "$stage_dir/assets/"
+cp "$root/bridge/tyrano_runtime/host.js" "$stage_dir/assets/aether_tyrano_host.js"
 
 if ! $native_only; then
     cd "$app_dir"

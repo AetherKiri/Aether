@@ -29,6 +29,10 @@ struct SaveLocations {
 // any files. These paths follow the Godot library's backup rules.
 SaveLocations ResolveSaveLocations(const SaveLocationRequest &request);
 
+// Returns the existing per-game host root used by SystemC's legacy migration.
+std::filesystem::path SystemCLegacyWritableRoot(const std::filesystem::path &game_root,
+                                               const std::filesystem::path &user_root);
+
 // Prepares the game-local WA2 flags bank using the same migration rules as
 // archive restore. An empty path means the flags directory is unavailable.
 std::filesystem::path PrepareWa2SystemFlags(const std::filesystem::path &game_root,
@@ -37,6 +41,10 @@ std::filesystem::path PrepareWa2SystemFlags(const std::filesystem::path &game_ro
 // Prepares TyranoScript's game-local bank and returns its storage file.
 std::filesystem::path PrepareTyranoStorage(const std::filesystem::path &game_root,
                                            const std::filesystem::path &user_root);
+
+// Prepares the current MAGES profile bank and returns the engine's writable root.
+std::filesystem::path PrepareMagesWritableRoot(const std::filesystem::path &game_root,
+                                               const std::filesystem::path &user_root);
 
 SaveArchiveResult ExportGameSaveArchive(std::string_view title, const SaveLocationRequest &request,
                                        const std::filesystem::path &output);

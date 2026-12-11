@@ -51,6 +51,7 @@ def verify(abi: str, ndk: Path, apk: Path) -> None:
                 raise ValueError(f"{path.name} has unstaged dependencies: {sorted(missing)}")
         required_assets = {
             "assets/aetherkiri-runtime-cjk.otf",
+            "assets/aether_tyrano_host.js",
             "assets/flutter_assets/assets/godot/ui/astryx/library_selected.svg",
             "assets/flutter_assets/assets/godot/fonts/Figtree-Regular.ttf",
         }

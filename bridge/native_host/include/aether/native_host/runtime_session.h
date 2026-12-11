@@ -8,12 +8,16 @@
 
 namespace aether::native_host {
 
+struct LaunchRoute;
+
 // Register linked Providers once and report the IDs available to this host.
 const std::vector<std::string> &RegisterProviders();
 bool SupportsRuntime(std::string_view runtime);
 bool UseNativeSession(std::string_view runtime, std::string_view selection, bool prerelease);
 bool RuntimeRequestedExit(std::string_view message);
-engine_result_t ConfigureRfvpLaunch(engine_handle_t engine, const char *config_root);
+engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_view runtime,
+                                          const char *config_root);
+std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_storage);
 
 // Owns an engine ABI handle. One native host session may be active in the
 // process at a time. The caller serializes operations on this session, and

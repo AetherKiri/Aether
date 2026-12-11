@@ -82,19 +82,44 @@ endif()
 # engine_api dispatch target. Mirror the build gates that used to live in
 # engine_api so krkr2_legacy_services.cpp declares exactly the registration
 # symbols the extension objects provide.
-if(AETHERKIRI_INTERNAL_ENABLED)
-    if(COMMAND aetherinternal_extend_catsystem2)
-        aetherinternal_extend_catsystem2(aether_krkr2_runtime)
-        target_compile_definitions(aether_krkr2_runtime PRIVATE
-            AETHERKIRI_INTERNAL_CATSYSTEM2=1)
-    endif()
+if(AETHERKIRI_STANDALONE_CATSYSTEM2 AND
+   (NOT AetherInternal_FOUND OR NOT AETHERINTERNAL_PACKAGE_API_VERSION EQUAL 9 OR
+    NOT COMMAND aetherinternal_extend_catsystem2))
+    message(FATAL_ERROR "AetherInternal does not provide the required CatSystem2 build contract")
+endif()
 
-    if(COMMAND aetherinternal_extend_artemis)
-        aetherinternal_extend_artemis(aether_krkr2_runtime)
-        target_compile_definitions(aether_krkr2_runtime PRIVATE
-            AETHERKIRI_INTERNAL_ARTEMIS=1)
-    endif()
+if((AETHERKIRI_INTERNAL_ENABLED OR AETHERKIRI_STANDALONE_CATSYSTEM2) AND
+   COMMAND aetherinternal_extend_catsystem2)
+    aetherinternal_extend_catsystem2(aether_krkr2_runtime)
+    target_compile_definitions(aether_krkr2_runtime PRIVATE
+        AETHERKIRI_INTERNAL_CATSYSTEM2=1)
+endif()
 
+if(AETHERKIRI_STANDALONE_ARTEMIS AND
+   (NOT AetherInternal_FOUND OR NOT AETHERINTERNAL_PACKAGE_API_VERSION EQUAL 9 OR
+    NOT COMMAND aetherinternal_extend_artemis))
+    message(FATAL_ERROR "AetherInternal does not provide the required Artemis build contract")
+endif()
+
+# The Artemis provider links the official E-mote adapter itself. Its Cubism
+# adapter also calls the existing KiriKiri Live2D bridge when the SDK is present.
+if(AETHERKIRI_STANDALONE_ARTEMIS AND NOT AETHERKIRI_INTERNAL_ENABLED AND NOT BUILD_GPU_BRIDGE AND
+   EXISTS "${AETHERINTERNAL_CUBISM_ROOT}/Core" AND EXISTS "${AETHERINTERNAL_CUBISM_ROOT}/Framework")
+    if(NOT AETHERINTERNAL_REQUIRED_LIVE2D_HOST_API_VERSION EQUAL AETHERKIRI_LIVE2D_HOST_API_VERSION OR
+       NOT COMMAND aetherinternal_extend_live2d)
+        message(FATAL_ERROR "AetherInternal does not provide the required Live2D build contract")
+    endif()
+    get_target_property(krkr2plugin_sources krkr2plugin SOURCES)
+    list(REMOVE_ITEM krkr2plugin_sources krkrlive2d_stub.cpp)
+    set_property(TARGET krkr2plugin PROPERTY SOURCES "${krkr2plugin_sources}")
+    aetherinternal_extend_live2d(krkr2plugin)
+endif()
+
+if((AETHERKIRI_INTERNAL_ENABLED OR AETHERKIRI_STANDALONE_ARTEMIS) AND
+   COMMAND aetherinternal_extend_artemis)
+    aetherinternal_extend_artemis(aether_krkr2_runtime)
+    target_compile_definitions(aether_krkr2_runtime PRIVATE
+        AETHERKIRI_INTERNAL_ARTEMIS=1)
 endif()
 
 # The AetherInternal extension functions above run find_package(OpenAL) in

@@ -12,6 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import 'alice_fixture.dart';
+import 'system4_fixture.dart';
+import 'systemnnn_fixture.dart';
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -204,6 +206,69 @@ void main() {
       await _exit(tester);
     },
     skip: !Platform.isAndroid,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  testWidgets(
+    'Android System 4 renders and answers its scoped checkpoint dialogs',
+    (tester) async {
+      expect(
+        system4FrameSmoke,
+        isTrue,
+        reason: 'Enable the System 4 frame fixture.',
+      );
+      await exerciseSystem4Playback(
+        tester,
+        verifyFrame: () async {
+          final dialog = tester.element(find.text('Checkpoint saved'));
+          final barrier = ModalRoute.of(dialog)?.barrierColor;
+          final color = Color.alphaBlend(
+            barrier ?? Colors.transparent,
+            const Color.fromARGB(255, 35, 62, 86),
+          ).toARGB32();
+          final expectedRed = (color >> 16) & 255;
+          final expectedGreen = (color >> 8) & 255;
+          final expectedBlue = color & 255;
+          await binding.convertFlutterSurfaceToImage();
+          await _expectGameColor(
+            tester,
+            binding,
+            'system4-checkpoint-frame',
+            (r, g, b) =>
+                (r - expectedRed).abs() <= 4 &&
+                (g - expectedGreen).abs() <= 4 &&
+                (b - expectedBlue).abs() <= 4,
+            ink: 100,
+          );
+        },
+      );
+    },
+    skip:
+        !Platform.isAndroid ||
+        !const bool.fromEnvironment('AETHER_EXPECT_XSYSTEM4'),
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  testWidgets(
+    'Android SystemNNN plays its startup movie and reloads a PC save',
+    (tester) async {
+      await exerciseSystemNnnPlayback(
+        tester,
+        verifyPausedMovie: () async {
+          await binding.convertFlutterSurfaceToImage();
+          await _expectGameColor(
+            tester,
+            binding,
+            'systemnnn-startup-movie',
+            (r, g, b) =>
+                r >= 34 && r <= 86 && (r - g).abs() <= 2 && (r - b).abs() <= 2,
+          );
+        },
+      );
+    },
+    skip:
+        !Platform.isAndroid ||
+        !const bool.fromEnvironment('AETHER_EXPECT_SYSTEMNNN'),
     timeout: const Timeout(Duration(minutes: 2)),
   );
 }

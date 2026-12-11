@@ -9,7 +9,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Future<void> exerciseSystemNnnPlayback(WidgetTester tester) async {
+Future<void> exerciseSystemNnnPlayback(
+  WidgetTester tester, {
+  Future<void> Function()? verifyPausedMovie,
+}) async {
   final root = await Directory.systemTemp.createTemp('aether-systemnnn-');
   addTearDown(() async {
     try {
@@ -18,7 +21,7 @@ Future<void> exerciseSystemNnnPlayback(WidgetTester tester) async {
       await root.delete(recursive: true);
     }
   });
-  await _writeSystemNnnFixture(root);
+  await writeSystemNnnFixture(root);
 
   final savedShell = await ShellData.load();
   addTearDown(savedShell.save);
@@ -46,6 +49,15 @@ Future<void> exerciseSystemNnnPlayback(WidgetTester tester) async {
   );
   final play = find.byKey(ValueKey('play-${root.path}'));
   final texture = find.byType(Texture);
+  Future<void> tapGame(double x, double y) async {
+    final stage = tester.getRect(texture);
+    await tester.tapAt(
+      Offset(stage.left + stage.width * x, stage.top + stage.height * y),
+    );
+    await tester.pump(const Duration(milliseconds: 120));
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+  }
+
   Future<bool> frameRatio(double ratio) async =>
       texture.evaluate().isNotEmpty &&
       (tester.getSize(texture).aspectRatio - ratio).abs() < 0.001;
@@ -97,6 +109,7 @@ Future<void> exerciseSystemNnnPlayback(WidgetTester tester) async {
     'Paused SystemNNN player',
     () async => paused.evaluate().isNotEmpty,
   );
+  await verifyPausedMovie?.call();
   await Future<void>.delayed(const Duration(seconds: 2));
   expect(
     await frameRatio(2),
@@ -110,9 +123,18 @@ Future<void> exerciseSystemNnnPlayback(WidgetTester tester) async {
     () => frameRatio(4 / 3),
   );
 
-  final title = tester.getRect(texture);
+  // Open the engine's settings and let it request desktop window modes.
+  await tapGame(0.5, 0.5);
+  await tapGame(0.45, 0.25);
+  expect(texture, findsOneWidget);
+  await tapGame(0.25, 0.25);
+  expect(texture, findsOneWidget);
+  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  await tester.pump(const Duration(milliseconds: 120));
+  await Future<void>.delayed(const Duration(milliseconds: 120));
+
   // The fallback New game row sits just below the upper third of the stage.
-  await tester.tapAt(Offset(title.center.dx, title.top + title.height * 0.33));
+  await tapGame(0.5, 0.33);
   final slot = File('${root.path}/SaV/data0.sav');
   await _waitFor(tester, 'PC quicksave in the existing SaV bank', () async {
     await tester.sendKeyEvent(LogicalKeyboardKey.f5);
@@ -120,7 +142,16 @@ Future<void> exerciseSystemNnnPlayback(WidgetTester tester) async {
   });
   final savedBytes = await slot.readAsBytes();
   expect(savedBytes, isNotEmpty);
+  // Finish revealing the first line and advance it so read history changes.
+  for (var press = 0; press < 2; press++) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump(const Duration(milliseconds: 100));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+  }
   await close();
+  final progress = File('${root.path}/SaV/emberfall-sdl.progress');
+  final progressBytes = await progress.readAsBytes();
+  expect(progressBytes.take(4), ascii.encode('EGP2'));
 
   final lastSlot = File('${root.path}/SaV/.last-slot');
   final lastLoad = await lastSlot.lastModified();
@@ -131,7 +162,22 @@ Future<void> exerciseSystemNnnPlayback(WidgetTester tester) async {
     return (await lastSlot.lastModified()).isAfter(lastLoad);
   });
   expect(await slot.readAsBytes(), savedBytes);
+  expect(await progress.readAsBytes(), progressBytes);
   await close();
+
+  await open();
+  await _waitFor(
+    tester,
+    'SystemNNN title before exit',
+    () => frameRatio(4 / 3),
+  );
+  await tapGame(0.5, 2 / 3);
+  await _waitFor(
+    tester,
+    'Game library after the engine exits',
+    () async => texture.evaluate().isEmpty && play.evaluate().isNotEmpty,
+  );
+  expect(find.textContaining('unavailable Android service'), findsNothing);
 }
 
 Future<void> _waitFor(
@@ -153,7 +199,7 @@ Future<void> _waitFor(
   fail('Timed out waiting for $description. Visible text $visibleText');
 }
 
-Future<void> _writeSystemNnnFixture(Directory root) async {
+Future<void> writeSystemNnnFixture(Directory root) async {
   final scripts = await Directory('${root.path}/spt').create();
   final init = await Directory('${root.path}/init').create();
   final movies = await Directory('${root.path}/movie').create();
@@ -162,6 +208,19 @@ Future<void> _writeSystemNnnFixture(Directory root) async {
     ascii.encode('fixture,').map((value) => value ^ 0xff).toList(),
   );
   await File('${init.path}/nothing.xtx').writeAsString('nextMode printMovie\n');
+  await File('${init.path}/config.xtx').writeAsString('''
+expRadioNumber 1
+skipModeButtonExistFlag 0
+autoModeButtonExistFlag 0
+screen1Button1PrintX 140
+screen1Button1PrintY 120
+screen1Button1SizeX 120
+screen1Button1SizeY 60
+screen2Button1PrintX 300
+screen2Button1PrintY 120
+screen2Button1SizeX 120
+screen2Button1SizeY 60
+''');
   await File(
     '${init.path}/printMovie.xtx',
   ).writeAsString('movieFileName startup.y4m\nnextMode title\n');

@@ -2,7 +2,7 @@
   "name": "aether-flutter-android",
   "version-string": "1",
   "builtin-baseline": "9eec002df1cd109f8f104cd966a763daf9751489",
-  "dependencies": ["nlohmann-json", "spdlog"],
+  "dependencies": ["nlohmann-json", "openssl", "spdlog"],
   "features": {
     "onscripter": {
       "description": "Dependencies for embedded ONScripterYuri",
@@ -32,6 +32,34 @@
         "libwebp",
         {"name": "sdl2", "default-features": false},
         {"name": "sdl2-mixer", "features": ["mpg123"]},
+        "uchardet",
+        "zlib"
+      ]
+    },
+    "systemnnn": {
+      "description": "Dependencies for embedded SystemNNN and its movie playback",
+      "dependencies": [
+        {"name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "swresample", "swscale"]},
+        "libiconv",
+        "libpng",
+        {"name": "openal-soft", "default-features": false},
+        {"name": "sdl2", "default-features": false},
+        {"name": "sdl2-ttf", "features": ["harfbuzz"]},
+        "zlib"
+      ]
+    },
+    "xsystem4": {
+      "description": "Dependencies for embedded AliceSoft System 4",
+      "dependencies": [
+        "cglm",
+        {"name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "swresample", "swscale", "bink2"]},
+        "freetype",
+        "libffi",
+        "libjpeg-turbo",
+        "libpng",
+        {"name": "libsndfile", "default-features": false, "features": ["external-libs"]},
+        "libwebp",
+        {"name": "sdl2", "default-features": false},
         "uchardet",
         "zlib"
       ]

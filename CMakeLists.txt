@@ -77,6 +77,17 @@ if(LINUX)
     aetherkiri_migrate_linux_vcpkg_cache()
 endif()
 
+option(BUILD_NATIVE_HOST_ADVHD "Build opt-in standalone macOS ADVHD playback" OFF)
+option(BUILD_NATIVE_HOST_METAL_PROVIDER_FRAGMENTS "Build portable fragment filters for the standalone macOS Metal provider host" OFF)
+if(BUILD_NATIVE_HOST_ADVHD)
+    set(BUILD_NATIVE_HOST_METAL_PROVIDER_FRAGMENTS ON)
+endif()
+if(BUILD_NATIVE_HOST_METAL_PROVIDER_FRAGMENTS AND BUILD_NATIVE_HOST AND DEFINED BUILD_GODOT_EXTENSION
+    AND NOT BUILD_GODOT_EXTENSION AND NOT VCPKG_TARGET_ANDROID AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin"
+    AND (NOT DEFINED CMAKE_SYSTEM_NAME OR CMAKE_SYSTEM_NAME STREQUAL "Darwin"))
+    list(APPEND VCPKG_MANIFEST_FEATURES metal-provider-fragments)
+endif()
+
 project(AetherKiri)
 
 if(APPLE AND NOT IOS)
@@ -160,9 +171,6 @@ set(AETHERKIRI_ELIQ_DIR "${_aetherkiri_eliq_default_dir}"
     CACHE PATH "path to an AetherELIQ runtime checkout")
 unset(_aetherkiri_eliq_default_dir)
 include(cmake/AetherKiriRuntimes.cmake)
-if(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
-    add_compile_definitions(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
-endif()
 
 option(ENABLE_TESTS "enable tests execute build(exclude android)" ON)
 if(ENABLE_TESTS AND NOT (IOS OR ANDROID OR WEB OR EMSCRIPTEN))
@@ -201,6 +209,27 @@ endif()
 option(BUILD_NATIVE_HOST_ARCHIVE_IMPORT "include archive import in the standalone native host" OFF)
 option(BUILD_FLUTTER_ANDROID_HOST "build the standalone JNI host for Flutter on Android" OFF)
 option(BUILD_FLUTTER_IOS_HOST "build the standalone native framework for Flutter on iOS" OFF)
+
+set(AETHERKIRI_STANDALONE_CATSYSTEM2 OFF)
+if(BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION AND
+   CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND AETHERKIRI_ENABLE_CATSYSTEM2)
+    set(AETHERKIRI_STANDALONE_CATSYSTEM2 ON)
+endif()
+
+set(AETHERKIRI_STANDALONE_ARTEMIS OFF)
+if(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
+    if(BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+        # The preview uses single-config Ninja. Keep SDK objects out of
+        # configurations that can also produce a standalone Release binary.
+        if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT CMAKE_CONFIGURATION_TYPES)
+            set(AETHERKIRI_STANDALONE_ARTEMIS ON)
+            add_compile_definitions(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
+        endif()
+    else()
+        add_compile_definitions(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
+    endif()
+endif()
+
 option(BUILD_GPU_BRIDGE "build legacy external GPU bridge renderer" OFF)
 option(AETHERKIRI_ENABLE_CODE_OBFUSCATION
        "obfuscate private Internal translation units in release builds" OFF)
@@ -264,13 +293,17 @@ include(cmake/AetherKiriBinaryProtection.cmake)
 include(cmake/RustToolchain.cmake)
 
 set(AETHERKIRI_INTERNAL_ENABLED OFF)
-if(AETHERKIRI_ENABLE_INTERNAL)
-    # Use a normal (non-cache) package hint so a previous configured checkout
-    # cannot keep a removed/private submodule enabled through stale cache.
+if(AETHERKIRI_ENABLE_INTERNAL OR AETHERKIRI_STANDALONE_CATSYSTEM2 OR AETHERKIRI_STANDALONE_ARTEMIS OR
+   (BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION AND CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND
+    (AETHERKIRI_ENABLE_BGI OR AETHERKIRI_ENABLE_KAGUYA OR AETHERKIRI_ENABLE_ESCUDE OR
+     AETHERKIRI_ENABLE_YURIS OR AETHERKIRI_ENABLE_SYSTEMC OR BUILD_NATIVE_HOST_ADVHD)))
+    # The package config loads once. Discover it before either the legacy
+    # engine or the standalone host needs its directory-scoped metadata.
     set(AetherInternal_DIR "${AETHERKIRI_INTERNAL_DIR}/cmake")
     unset(AetherInternal_FOUND)
-    find_package(AetherInternal CONFIG QUIET
-        NO_DEFAULT_PATH)
+    find_package(AetherInternal CONFIG QUIET NO_DEFAULT_PATH)
+endif()
+if(AETHERKIRI_ENABLE_INTERNAL)
     if(AetherInternal_FOUND)
         if(NOT AETHERINTERNAL_PACKAGE_API_VERSION EQUAL 9 OR
            NOT AETHERINTERNAL_REQUIRED_MOTIONPLAYER_API_VERSION EQUAL
@@ -304,6 +337,8 @@ endif()
 
 if(AETHERKIRI_INTERNAL_ENABLED)
     message(STATUS "AetherInternal E-mote/Live2D package: enabled")
+elseif(AetherInternal_FOUND)
+    message(STATUS "AetherInternal package: available for selected standalone providers")
 else()
     message(STATUS "AetherInternal package: unavailable; using public fallbacks")
 endif()
@@ -391,9 +426,9 @@ endif()
 # Godot is the product app shell on the wired platforms. This native build
 # produces engine libraries and the GDExtension host, not standalone launchers.
 
-if(IOS AND AETHERKIRI_ENABLE_ENTISGLS)
-    # FreeType, PNG and game hooks must resolve the same directory-scoped
-    # imported target; separate copies produce duplicate iOS link inputs.
+if((IOS AND AETHERKIRI_ENABLE_ENTISGLS) OR
+   (BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION AND APPLE AND NOT IOS AND AETHERKIRI_ENABLE_SOFTPAL_RUNTIME))
+    # FreeType, PNG and archive import share the directory-scoped ZLIB target.
     find_package(ZLIB REQUIRED)
 endif()
 if((BUILD_FLUTTER_IOS_HOST OR BUILD_FLUTTER_ANDROID_HOST) AND
@@ -409,6 +444,9 @@ endif()
 # The krkr2 engine repository defines the engine targets (external/, core/,
 # plugins/); its integration glue stays in bridge/krkr2_runtime.
 if(AETHERKIRI_ENABLE_KRKR2)
+    if(BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION AND APPLE AND NOT IOS)
+        set(MACOS ON)
+    endif()
     add_subdirectory("${AETHERKIRI_KRKR_DIR}" "${CMAKE_BINARY_DIR}/packages/AetherKrkr")
     # PSD's vendored parser uses multicharacter literals for its FourCC tags.
     foreach(psd_target psdparse psdfile)
@@ -493,13 +531,15 @@ if(AETHERKIRI_ENABLE_XSYSTEM4 AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST OR
    (APPLE OR ANDROID OR UNIX) AND NOT (WEB OR EMSCRIPTEN))
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/xsystem4_runtime)
 endif()
-if(AETHERKIRI_ENABLE_SIGLUS AND BUILD_GODOT_EXTENSION AND
+if(AETHERKIRI_ENABLE_SIGLUS AND
+   (BUILD_GODOT_EXTENSION OR (BUILD_NATIVE_HOST AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")) AND
    NOT (WEB OR EMSCRIPTEN))
     # Web stays excluded until the wasm host path is designed (phase 5).
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/siglus_runtime)
 endif()
 if(AETHERKIRI_ENABLE_MAGES AND
-    (BUILD_GODOT_EXTENSION OR AETHERKIRI_BUILD_NATIVE_RUNTIME_TESTS) AND
+    (BUILD_GODOT_EXTENSION OR AETHERKIRI_BUILD_NATIVE_RUNTIME_TESTS OR
+     (BUILD_NATIVE_HOST AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")) AND
     NOT (WEB OR EMSCRIPTEN))
     # The MAGES. runtime renders offscreen inside the embedded impacto host
     # library (compiled from the packages/AetherMAGES submodule). Built on
@@ -507,8 +547,15 @@ if(AETHERKIRI_ENABLE_MAGES AND
     # runtime submodules.
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/mages_runtime)
 endif()
-if(AETHERKIRI_ENABLE_CMVS AND (BUILD_GODOT_EXTENSION OR ENABLE_TESTS) AND
+if(AETHERKIRI_ENABLE_CMVS AND
+   (BUILD_GODOT_EXTENSION OR ENABLE_TESTS OR (BUILD_NATIVE_HOST AND APPLE AND NOT IOS)) AND
    (APPLE OR ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND NOT (WEB OR EMSCRIPTEN))
+    if(NOT CMVS_CARGO AND CARGO_EXECUTABLE)
+        set(CMVS_CARGO "${CARGO_EXECUTABLE}")
+    endif()
+    if(NOT CMVS_RUSTC AND RUSTC_EXECUTABLE)
+        set(CMVS_RUSTC "${RUSTC_EXECUTABLE}")
+    endif()
     add_subdirectory(packages/AetherCMVS/integrations/aether)
 endif()
 # The Rust provider has targets for Linux, Apple, Android, and Emscripten.
@@ -540,7 +587,8 @@ endif()
 if(AETHERKIRI_INTERNAL_ENABLED)
     aetherinternal_add_runtime_providers("${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
-if(AETHERKIRI_ENABLE_MAJIRO AND (BUILD_GODOT_EXTENSION OR ENABLE_TESTS))
+if(AETHERKIRI_ENABLE_MAJIRO AND
+   (BUILD_GODOT_EXTENSION OR ENABLE_TESTS OR (BUILD_NATIVE_HOST AND APPLE AND NOT IOS)))
     add_subdirectory(bridge/majiro_runtime)
 endif()
 if(AETHERKIRI_ENABLE_RFVP)

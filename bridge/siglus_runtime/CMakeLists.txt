@@ -45,7 +45,12 @@ add_library(aether_siglus_runtime STATIC
     src/siglus_jpeg_decoder.cpp
     src/visualarts_runtime_provider.cpp
 )
-if(APPLE)
+set(siglus_standalone_mac OFF)
+if(BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    set(siglus_standalone_mac ON)
+    target_link_libraries(aether_siglus_runtime PRIVATE "-framework Carbon")
+endif()
+if(APPLE AND NOT siglus_standalone_mac)
     enable_language(OBJCXX)
     target_sources(aether_siglus_runtime PRIVATE src/siglus_shared_frame.mm)
     target_include_directories(aether_siglus_runtime PRIVATE "${CMAKE_SOURCE_DIR}/abi/include")

@@ -1,4 +1,5 @@
 import Foundation
+import Metal
 import UniformTypeIdentifiers
 #if os(iOS)
 import Flutter
@@ -33,7 +34,8 @@ final class MediaLibraryPlugin: NSObject {
     self.kind = kind
     queue = DispatchQueue(label: "org.github.krkr2.flutter.\(kind.rawValue)Library", qos: .userInitiated)
     playback = kind == .video ? VideoPlayback(queue: queue, registry: registry) : nil
-    flash = kind == .flash ? FlashPlayback(registry: registry) : nil
+    flash = kind == .flash && MTLCreateSystemDefaultDevice() != nil
+      ? FlashPlayback(registry: registry) : nil
   }
 
   private struct Source: Codable {

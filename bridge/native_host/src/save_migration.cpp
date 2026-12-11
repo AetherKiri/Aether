@@ -130,6 +130,26 @@ fs::path PrepareTyranoStorage(const fs::path &game_root, const fs::path &user_ro
     return bank->second.root / "local_storage.json";
 }
 
+fs::path PrepareMagesWritableRoot(const fs::path &game_root, const fs::path &user_root) {
+    const auto locations = ResolveSaveLocations({game_root, user_root, "mages"});
+    if (!locations.restore_error.empty()) return {};
+    const auto bank = locations.for_restore.find("main");
+    const auto source = locations.migration_sources.find("main");
+    if (bank == locations.for_restore.end() || source == locations.migration_sources.end()) return {};
+    const auto writable = bank->second.root.parent_path().parent_path();
+
+    // Impacto opens its generated files as well as saves below this directory.
+    std::error_code error;
+    if (fs::exists(writable, error)) {
+        for (fs::recursive_directory_iterator it(writable, error), end; !error && it != end; it.increment(error)) {
+            const auto status = it->symlink_status(error);
+            if (error || (!fs::is_directory(status) && !fs::is_regular_file(status))) return {};
+        }
+    }
+    if (error || !BringBankForward(source->second, bank->second, "mages")) return {};
+    return writable;
+}
+
 SaveArchiveResult ExportGameSaveArchive(std::string_view title, const SaveLocationRequest &request,
                                        const fs::path &output) {
     const auto locations = ResolveSaveLocations(request);

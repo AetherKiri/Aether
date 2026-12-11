@@ -119,11 +119,12 @@ extern "C" bool aether_runtime_playback_open_with_library(
 
         const auto cache_path = routing::PrepareRuntimeGameCache(app_storage, path, managed_library);
         if (cache_path.empty()) return player->fail("The game cache is unavailable.");
-        const auto local_writable = routing::LocalGameWritablePath(route);
+        const auto writable = routing::RuntimeWritablePath(route, app_storage);
+        if (writable.empty()) return player->fail("The game save directory is unavailable.");
         engine_create_desc_t description{};
         description.struct_size = sizeof(description);
         description.api_version = ENGINE_API_VERSION;
-        description.writable_path_utf8 = local_writable.empty() ? app_storage : local_writable.c_str();
+        description.writable_path_utf8 = writable.c_str();
         description.cache_path_utf8 = cache_path.c_str();
         if (player->session.Create(description) != ENGINE_RESULT_OK) return player->fail_engine();
 
@@ -136,8 +137,8 @@ extern "C" bool aether_runtime_playback_open_with_library(
         font.value_utf8 = default_font;
         if (engine_set_option(engine, &runtime) != ENGINE_RESULT_OK ||
             engine_set_option(engine, &font) != ENGINE_RESULT_OK ||
-            (route.runtime == "rfvp" && routing::ConfigureRfvpLaunch(engine,
-                disk.DirectoryExists(path) ? path : route.root.c_str()) != ENGINE_RESULT_OK) ||
+            routing::ConfigureStandaloneRuntime(engine, route.runtime,
+                disk.DirectoryExists(path) ? path : route.root.c_str()) != ENGINE_RESULT_OK ||
             engine_open_game_async(engine, route.entry.c_str(),
                 route.startup_script.empty() ? nullptr : route.startup_script.c_str()) != ENGINE_RESULT_OK) {
             return player->fail_engine();
@@ -242,6 +243,7 @@ extern "C" const uint8_t *aether_runtime_playback_read_frame(aether_runtime_play
         next.pixel_format != ENGINE_PIXEL_FORMAT_RGBA8888 || !next.width || !next.height ||
         next.width > next.stride_bytes / 4 ||
         next.height > std::numeric_limits<size_t>::max() / next.stride_bytes ||
+        (player->launch_runtime == "majiro" && next.frame_serial == 0) ||
         (previous_serial && *previous_serial == next.frame_serial)) return nullptr;
     try {
         player->pixels.resize(static_cast<size_t>(next.stride_bytes) * next.height);

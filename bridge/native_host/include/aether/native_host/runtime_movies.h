@@ -21,7 +21,7 @@ public:
 
 private:
     struct Playback;
-    RuntimeMovies(engine_handle_t engine, bool wa2);
+    RuntimeMovies(engine_handle_t engine, std::string_view runtime);
     std::unique_ptr<Playback> playback_;
 };
 

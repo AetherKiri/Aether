@@ -374,6 +374,18 @@ std::optional<GameImportInfo> InspectGameImport(const LaunchEnvironment &environ
     return info;
 }
 
+std::string LocalGameWritablePath(const LaunchRoute &route) {
+    if (route.root.empty()) return {};
+    if (route.runtime == "system3" || route.runtime == "xsystem35" || route.runtime == "xsystem4" ||
+        route.runtime == "escude") {
+        return Join(route.root, "savedata");
+    }
+    if (route.runtime == "minori" || route.runtime == "mages") {
+        return Join(Join(route.root, "savedata"), route.runtime);
+    }
+    return {};
+}
+
 const char *HostPreferenceName(HostPreference host) {
     switch (host) {
         case HostPreference::Automatic: return "automatic";

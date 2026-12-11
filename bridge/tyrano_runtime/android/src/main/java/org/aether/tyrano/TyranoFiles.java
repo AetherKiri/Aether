@@ -1,6 +1,7 @@
 package org.aether.tyrano;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FilterInputStream;
@@ -9,7 +10,6 @@ import java.io.InputStream;
 import java.net.URI;
 import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -43,6 +43,21 @@ public final class TyranoFiles {
         return file.getPath().startsWith(root.getPath() + File.separator);
     }
 
+    private static String readEntry(File file) throws IOException {
+        final int limit = 16 * 1024 * 1024;
+        if (file.length() > limit) throw new IOException("Game index.html is too large");
+        try (FileInputStream input = new FileInputStream(file)) {
+            ByteArrayOutputStream contents = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                if (count > limit - contents.size()) throw new IOException("Game index.html is too large");
+                contents.write(buffer, 0, count);
+            }
+            return contents.toString("UTF-8");
+        }
+    }
+
     public Response read(String url, String method, String range) {
         Response response = new Response();
         response.status = 403;
@@ -73,8 +88,7 @@ public final class TyranoFiles {
             long total = file.length(), start = 0, end = total;
             byte[] html = null;
             if (file.equals(entry)) {
-                if (total > 16 * 1024 * 1024) throw new IOException("Game index.html is too large");
-                String text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+                String text = readEntry(file);
                 Matcher firstScript = Pattern.compile("<script\\b", Pattern.CASE_INSENSITIVE).matcher(text);
                 int at = firstScript.find() ? firstScript.start() : text.length();
                 // Inject before any game script while preserving its doctype/charset.

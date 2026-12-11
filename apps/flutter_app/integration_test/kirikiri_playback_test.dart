@@ -1,0 +1,121 @@
+import 'dart:io';
+
+import 'package:aether_player/astryx.dart';
+import 'package:aether_player/main.dart';
+import 'package:aether_player/shell_model.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+
+const _startup = '''
+var window = new Window();
+var saved = "savedata/canvas.bmp";
+class SmokeCanvas extends Layer {
+    function SmokeCanvas(owner) {
+        super.Layer(owner, null);
+        setSize(320, 180);
+        setImageSize(320, 180);
+        if (Storages.isExistentStorage(global.saved)) {
+            loadImages(global.saved);
+            saveLayerImage("savedata/reopened.bmp", "bmp");
+        } else {
+            fillRect(0, 0, 320, 180, 0xCF5030);
+        }
+        visible = true;
+    }
+    function onMouseDown(x, y, button, flags) {
+        fillRect(0, 0, 320, 180, 0x30CF50);
+        saveLayerImage(global.saved, "bmp");
+    }
+}
+var canvas = new SmokeCanvas(window);
+window.setInnerSize(320, 180);
+window.visible = true;
+''';
+
+void main() {
+  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.benchmarkLive;
+
+  testWidgets(
+    'KiriKiri imports, plays and reopens the saved canvas',
+    (tester) async {
+      final game = await Directory.systemTemp.createTemp('aether-kirikiri-');
+      final previous = await ShellData.load();
+      addTearDown(() async {
+        try {
+          await runtimeChannel.invokeMethod<void>('close');
+          await previous.save();
+        } finally {
+          await game.delete(recursive: true);
+        }
+      });
+      await File('${game.path}/startup.tjs').writeAsString(_startup);
+      await const ShellData(
+        appearance: (dark: false, backgroundEffects: false, language: 'en'),
+      ).save();
+      await tester.pumpWidget(
+        AetherPlayerApp(chooseFolder: () async => game.path),
+      );
+      final import = find
+          .byWidgetPredicate(
+            (widget) =>
+                widget is AstryxButton &&
+                widget.key == const Key('import-game') &&
+                widget.onPressed != null,
+          )
+          .hitTestable();
+      await _waitFor(tester, () async => import.evaluate().isNotEmpty);
+      await tester.tap(import);
+      final play = find.byKey(ValueKey('play-${game.path}')).hitTestable();
+      await _waitFor(tester, () async => play.evaluate().isNotEmpty);
+      expect((await ShellData.load()).games.single.runtime, 'kirikiri');
+
+      final texture = find.byType(Texture);
+      Future<void> start() async {
+        await tester.tap(play);
+        await _waitFor(tester, () async => texture.evaluate().isNotEmpty);
+        expect(tester.getSize(texture).aspectRatio, closeTo(320 / 180, 0.001));
+      }
+
+      await start();
+      await tester.tapAt(tester.getCenter(texture));
+      final saved = File('${game.path}/savedata/canvas.bmp');
+      await _waitFor(
+        tester,
+        () async =>
+            await saved.exists() && await saved.length() > 320 * 180 * 3,
+      );
+      final bytes = await saved.readAsBytes();
+      expect(bytes.length, greaterThan(320 * 180 * 3));
+      await tester.tap(find.byKey(const Key('exit-game')));
+      final confirmExit = find.byKey(const Key('confirm-exit')).hitTestable();
+      await _waitFor(tester, () async => confirmExit.evaluate().isNotEmpty);
+      await tester.tap(confirmExit);
+      await _waitFor(tester, () async => play.evaluate().isNotEmpty);
+
+      await start();
+      final reopened = File('${game.path}/savedata/reopened.bmp');
+      await _waitFor(
+        tester,
+        () async =>
+            await reopened.exists() && await reopened.length() == bytes.length,
+      );
+      expect(await reopened.readAsBytes(), orderedEquals(bytes));
+    },
+    skip: !const bool.fromEnvironment('AETHER_EXPECT_KIRIKIRI'),
+  );
+}
+
+Future<void> _waitFor(
+  WidgetTester tester,
+  Future<bool> Function() ready,
+) async {
+  final watch = Stopwatch()..start();
+  while (watch.elapsed < const Duration(seconds: 20)) {
+    await tester.pump(const Duration(milliseconds: 32));
+    if (await ready()) return;
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+  fail('The game did not reach the expected state.');
+}

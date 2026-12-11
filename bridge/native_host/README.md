@@ -54,7 +54,8 @@ Standalone builds can enable `BUILD_NATIVE_HOST_PROVIDER_MEDIA` together
 with `BUILD_NATIVE_HOST_MOVIES`. This adds the existing WA2 audio and movie
 completion protocols and the Minori audio and movie platform requests. The
 host drives pause, input, and frame presentation on its session queue. Movies
-reuse the standalone FFmpeg/OpenAL decoder.
+reuse the standalone FFmpeg/OpenAL decoder. SystemC resumes saved audio at
+the recorded offset and preserves loop and completion behavior.
 
 ## macOS arm64 contract test
 

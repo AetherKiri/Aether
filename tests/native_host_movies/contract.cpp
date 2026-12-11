@@ -108,6 +108,46 @@ void ExerciseProviderRequests(const std::filesystem::path &scratch) {
         "report failed Minori movie");
     minori.reset();
 
+    for (const char *runtime : {"bgi", "advhd"}) {
+        auto movies = RuntimeMovies::Create(session.handle(), runtime);
+        Check(movies && movies->Handle({"runtime_movie", movie + "\t64\t48\t0\t0\t1"}) && movies->Frame(frame),
+              "start generic movie request");
+        Check(movies->Handle({"runtime_movie_stop", ""}) &&
+              state.response == "runtime_movie:result=cancel" && !movies->Frame(frame),
+              "cancel generic movie and release its frame");
+        movies->Handle({"runtime_movie", movie + "\t64\t48\t0\t0\t1"});
+        Check(movies->SkipOnPointerDown() && state.response == "runtime_movie:result=skipped",
+              "skip a generic runtime movie from pointer input");
+        movies->Handle({"runtime_movie", movie + "\t64\t48\t0\t0\t0"});
+        movies->SetPaused(true);
+        movies->Tick(400);
+        Check(movies->Frame(frame) && !movies->SkipOnPointerDown(), "pause and retain a non-skippable movie frame");
+        movies->SetPaused(false);
+        movies->Tick(400);
+        Check(state.response == "runtime_movie:result=complete" && !movies->Frame(frame),
+              "finish generic movie on the existing response channel");
+        movies->Handle({"runtime_movie", missing + "\t64\t48\t0\t0\t1"});
+        Check(state.response == "runtime_movie:result=error&message=media_playback_failed",
+              "release generic movie wait on an open error");
+    }
+
+    if (auto yuris = RuntimeMovies::Create(session.handle(), "yuris")) {
+        Check(yuris->Handle({"yuris.video.play", "INTRO\t" + movie + "\t1\t256\t256\t256\t0\t1"}) &&
+              yuris->Frame(frame), "start a named YU-RIS movie");
+        yuris->SetPaused(true);
+        yuris->Tick(400);
+        Check(yuris->Frame(frame), "keep the paused YU-RIS frame");
+        yuris->SetPaused(false);
+        yuris->Tick(400);
+        Check(state.response == "yuris.video:INTRO" && !yuris->Frame(frame),
+            "finish the original YU-RIS channel without falling back to MOVIE");
+        yuris->Handle({"yuris.video.play", "OPENING\t" + movie + "\t1\t256\t256\t256\t0\t1"});
+        Check(yuris->SkipOnPointerDown() && state.response == "yuris.video:OPENING",
+            "skip a named YU-RIS movie and deliver its completion");
+        yuris->Handle({"yuris.video.play", "MISSING\t" + missing});
+        Check(state.response == "yuris.video:MISSING", "release the YU-RIS wait after an open error");
+    }
+
     auto wa2 = RuntimeMovies::Create(session.handle(), "wa2");
     state.movie = movie;
     state.waiting = true;

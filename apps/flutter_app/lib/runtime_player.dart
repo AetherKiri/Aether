@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io' show Platform;
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
@@ -9,7 +11,9 @@ import 'game_controls.dart';
 import 'game_play_time.dart';
 import 'runtime_diagnostics.dart';
 import 'runtime_overlay.dart';
+import 'runtime_settings_form.dart';
 import 'shell_model.dart';
+import 'softpal_editor.dart';
 
 // Event values match engine_input_event_type_t in the shared engine API.
 enum _Input {
@@ -24,6 +28,8 @@ enum _Input {
   const _Input(this.value);
   final int value;
 }
+
+enum _RuntimeAspectMode { stretch, contain, native, cover }
 
 class RuntimePlayerPage extends StatefulWidget {
   const RuntimePlayerPage({
@@ -53,6 +59,7 @@ class RuntimePlayerPage extends StatefulWidget {
 
 class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   static const _platform = runtimeChannel;
+  static final _maxRuntimeScale = _runtimeScaleLimit();
   static final _virtualKeys = {
     LogicalKeyboardKey.backspace: 0x08,
     LogicalKeyboardKey.tab: 0x09,
@@ -79,6 +86,8 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   };
 
   final _gameFocus = FocusNode();
+  final _gameViewport = GlobalKey();
+  final _gameSurface = GlobalKey();
   late final _keys = HeldGameKeys(_sendKey);
   final _pointerButtons = <int, int>{};
   GamePlayTime? _playTime;
@@ -92,7 +101,12 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   int? _session;
   DialogRoute<Object?>? _platformRoute;
   Map<Object?, Object?>? _overlay;
+  Map<String, String>? _softPalEditor;
+  TextEditingController? _softPalName;
+  FocusNode? _softPalFocus;
+  bool _updatingSoftPalName = false;
   Size? _frameSize;
+  _RuntimeAspectMode? _aspectMode;
   bool _busy = true;
   bool _paused = false;
   bool _showControls = false;
@@ -147,6 +161,8 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     _playTime?.pause();
     _platform.setMethodCallHandler(null);
     _gameFocus.dispose();
+    _softPalName?.dispose();
+    _softPalFocus?.dispose();
     super.dispose();
   }
 
@@ -168,7 +184,9 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
             (size['height'] as num).toDouble(),
           );
         });
-        if (_platformRoute == null) _gameFocus.requestFocus();
+        if (_platformRoute == null && _softPalEditor == null) {
+          _gameFocus.requestFocus();
+        }
         if (firstFrame) {
           _launchClock.stop();
           _firstFrameMs = _launchClock.elapsedMilliseconds;
@@ -225,6 +243,48 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         if (_session != null && request['session'] == _session && !_closing) {
           return _requestRuntimeDialog(request['argument'] as String);
         }
+      case 'runtimePlatformDialog':
+        final request = call.arguments as Map<Object?, Object?>;
+        if (_session != null && request['session'] == _session && !_closing) {
+          return _requestRuntimePlatformDialog(request['argument'] as String);
+        }
+      case 'softPalNameEditor':
+        final request = call.arguments as Map<Object?, Object?>;
+        if (_session != null && request['session'] == _session && !_closing) {
+          _updateSoftPalEditor(
+            (request['fields'] as Map).cast<String, String>(),
+          );
+        }
+      case 'softPalStandDialog':
+        final request = call.arguments as Map<Object?, Object?>;
+        if (_session != null && request['session'] == _session && !_closing) {
+          final fields = (request['fields'] as Map).cast<String, String>();
+          return _showPlatformPrompt<String>(
+            (_) => SoftPalStandDialog(
+              fields: fields,
+              title: _text('Stand Text Editor', '立绘文本编辑'),
+              nameLabel: _text('Name', '名称'),
+              textLabel: _text('Dialogue', '对白'),
+              cancel: _text('Cancel', '取消'),
+              confirm: _text('OK', '确定'),
+            ),
+          );
+        }
+      case 'runtimeForm':
+        final request = call.arguments as Map<Object?, Object?>;
+        if (_session != null && request['session'] == _session && !_closing) {
+          final form = runtimeSettingsForm(request['argument'] as String);
+          if (form != null) return _showPlatformPrompt<String>((_) => form);
+        }
+      case 'runtimeMessage':
+        final request = call.arguments as Map<Object?, Object?>;
+        if (_session != null && request['session'] == _session && !_closing) {
+          return _showRuntimeMessage(
+            request['title'] as String,
+            request['message'] as String,
+            request['buttons'] as int,
+          );
+        }
       case 'choices':
         final request = call.arguments as Map<Object?, Object?>;
         if (_session != null && request['session'] == _session && !_closing) {
@@ -235,6 +295,25 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         if (_session != null && request['session'] == _session && !_closing) {
           setState(() => _cursorVisible = request['visible'] != false);
         }
+      case 'runtimeAspectMode':
+        final request = call.arguments;
+        if (request is Map<Object?, Object?> && _acceptsDisplayEvent(request)) {
+          final mode = switch (request['mode']) {
+            'stretch' => _RuntimeAspectMode.stretch,
+            'contain' => _RuntimeAspectMode.contain,
+            'native' => _RuntimeAspectMode.native,
+            'cover' => _RuntimeAspectMode.cover,
+            _ => null,
+          };
+          if (mode != null && _aspectMode != mode) {
+            setState(() => _aspectMode = mode);
+          }
+        }
+      case 'runtimeCursorWarp':
+        final request = call.arguments;
+        if (request is Map<Object?, Object?>) {
+          return _cursorWarpPosition(request);
+        }
       case 'runtimeOverlay':
         final overlay = call.arguments as Map<Object?, Object?>;
         if (_session != null && overlay['session'] == _session && !_closing) {
@@ -242,6 +321,67 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         }
     }
     return null;
+  }
+
+  bool _acceptsDisplayEvent(Map<Object?, Object?> request) =>
+      _session != null &&
+      request['session'] == _session &&
+      !_cancellingLaunch &&
+      !_closing;
+
+  bool _canWarpCursor(Map<Object?, Object?> request) =>
+      _acceptsDisplayEvent(request) &&
+      _textureId != null &&
+      _foreground &&
+      !_paused &&
+      _platformRoute == null &&
+      ModalRoute.of(context)?.isCurrent == true;
+
+  Future<Map<String, double>?> _cursorWarpPosition(
+    Map<Object?, Object?> request,
+  ) async {
+    final u = request['u'];
+    final v = request['v'];
+    if (!_canWarpCursor(request) ||
+        u is! num ||
+        v is! num ||
+        !u.isFinite ||
+        !v.isFinite ||
+        u < 0 ||
+        u >= 1 ||
+        v < 0 ||
+        v >= 1) {
+      return null;
+    }
+    // An aspect or size request from the same tick can change the texture's
+    // rectangle before the cursor request is applied.
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || !_canWarpCursor(request)) return null;
+    final surface = _gameSurface.currentContext?.findRenderObject();
+    final viewport = _gameViewport.currentContext?.findRenderObject();
+    if (surface is! RenderBox ||
+        viewport is! RenderBox ||
+        !surface.hasSize ||
+        !viewport.hasSize) {
+      return null;
+    }
+    final point = surface.localToGlobal(
+      Offset(surface.size.width * u, surface.size.height * v),
+    );
+    final view = View.of(context);
+    final viewSize = view.physicalSize / view.devicePixelRatio;
+    if (!(Offset.zero & viewSize).contains(point) ||
+        !(Offset.zero & viewport.size).contains(
+          viewport.globalToLocal(point),
+        )) {
+      return null;
+    }
+    return {
+      'x': point.dx,
+      'y': point.dy,
+      'viewWidth': viewSize.width,
+      'viewHeight': viewSize.height,
+    };
   }
 
   void _dismissPlatformPrompt() {
@@ -266,9 +406,126 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     final response = await navigator.push(route);
     if (_platformRoute == route) {
       _platformRoute = null;
-      if (mounted && !_closing) _gameFocus.requestFocus();
+      if (mounted && !_closing) {
+        (_softPalEditor == null ? _gameFocus : _softPalFocus)?.requestFocus();
+      }
     }
     return response;
+  }
+
+  void _updateSoftPalEditor(Map<String, String> fields) {
+    final operation = fields['operation'];
+    if (operation == '3') {
+      setState(() => _softPalEditor = null);
+      _gameFocus.requestFocus();
+      return;
+    }
+    if (operation != '1' && _softPalEditor == null) return;
+    _softPalName ??= TextEditingController()..addListener(_sendSoftPalName);
+    _softPalFocus ??= FocusNode(
+      onKeyEvent: (node, event) {
+        final value = _softPalName!.value;
+        if (value.composing.isValid && !value.composing.isCollapsed) {
+          return KeyEventResult.ignored;
+        }
+        final key = event.logicalKey;
+        if (key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter ||
+            key == LogicalKeyboardKey.escape) {
+          return _onKey(node, event);
+        }
+        return KeyEventResult.ignored;
+      },
+    );
+    setState(() => _softPalEditor = fields);
+    if (operation == '1' || operation == '5') {
+      _updatingSoftPalName = true;
+      _softPalName!.value = TextEditingValue(
+        text: limitSoftPalName(fields['text'] ?? '', _softPalNameLimit),
+        selection: const TextSelection.collapsed(offset: 0),
+      );
+      _updatingSoftPalName = false;
+    }
+    if (operation == '1') {
+      _keys.releaseAll();
+      _softPalFocus!.requestFocus();
+    }
+  }
+
+  int get _softPalNameLimit =>
+      (int.tryParse(_softPalEditor?['limit'] ?? '') ?? 32).clamp(1, 32);
+
+  void _sendSoftPalName() {
+    if (_updatingSoftPalName || _softPalEditor == null || _closing) return;
+    final value = _softPalName!.value;
+    final text = limitSoftPalName(value.text, _softPalNameLimit);
+    final offset = value.selection.extentOffset.clamp(0, text.length);
+    final caret = text.substring(0, offset).runes.length;
+    final composing = value.composing.isValid && !value.composing.isCollapsed;
+    unawaited(
+      _platform.invokeMethod<void>('softPalNameChanged', {
+        'session': _session,
+        'argument':
+            'text=${Uri.encodeComponent(text)}&caret=$caret'
+            '&composing=${composing ? 1 : 0}',
+      }),
+    );
+  }
+
+  Widget _softPalNameField(
+    Map<String, String> fields,
+    Size canvas,
+    BoxConstraints constraints,
+  ) {
+    final scaleX = constraints.maxWidth / canvas.width;
+    final scaleY = constraints.maxHeight / canvas.height;
+    int field(String key, int fallback) =>
+        int.tryParse(fields[key] ?? '') ?? fallback;
+    return Positioned(
+      left: field('x', 0) * scaleX,
+      top: field('y', 0) * scaleY,
+      width: field('width', 1).clamp(1, 8192) * scaleX,
+      height: field('height', 1).clamp(1, 8192) * scaleY,
+      child: Material(
+        color: Colors.white,
+        child: TextField(
+          key: const Key('softpal-name-editor'),
+          controller: _softPalName,
+          focusNode: _softPalFocus,
+          enabled: !_paused,
+          cursorColor: Colors.black,
+          style: TextStyle(
+            color: Colors.black,
+            fontSize: field('font_size', 24).clamp(1, 512) * scaleY,
+          ),
+          textAlignVertical: TextAlignVertical.center,
+          decoration: const InputDecoration(
+            isCollapsed: true,
+            border: InputBorder.none,
+            contentPadding: EdgeInsets.symmetric(horizontal: 2),
+          ),
+          inputFormatters: [
+            TextInputFormatter.withFunction((before, after) {
+              if (after.composing.isValid && !after.composing.isCollapsed) {
+                return after;
+              }
+              final text = limitSoftPalName(after.text, _softPalNameLimit);
+              return text == after.text
+                  ? after
+                  : TextEditingValue(
+                      text: text,
+                      selection: TextSelection.collapsed(
+                        offset: after.selection.extentOffset.clamp(
+                          0,
+                          text.length,
+                        ),
+                      ),
+                    );
+            }),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<String?> _requestTextInput(Map<Object?, Object?> request) {
@@ -292,19 +549,89 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     } on FormatException {
       return Future.value(false);
     }
-    final yesNo = fields['yes_no'] == '1';
-    final no = _text('No', '否');
-    final confirm = yesNo ? _text('Yes', '是') : _text('OK', '确定');
+    return _showRuntimeMessage(
+      fields['title'] ?? '',
+      fields['message'] ?? '',
+      fields['yes_no'] == '1' ? 4 : 0,
+    );
+  }
+
+  Future<String> _requestRuntimePlatformDialog(String argument) async {
+    final Map<String, String> fields;
+    try {
+      fields = Uri.splitQueryString(argument);
+    } on FormatException {
+      return 'result=0&text=';
+    }
+    final title = fields['title'] ?? '';
+    final message = fields['message'] ?? '';
+    if (fields['text_field'] == '1') {
+      final maximum = int.tryParse(fields['maximum_characters'] ?? '');
+      final text = await _showPlatformPrompt<String>(
+        (_) => _RuntimeTextPrompt(
+          title: title,
+          prompt: message,
+          initial: fields['text'] ?? '',
+          cancel: _text('Cancel', '取消'),
+          confirm: _text('OK', '确定'),
+          maxLength: maximum != null && maximum > 0 ? maximum : null,
+        ),
+      );
+      return text == null
+          ? 'result=0&text='
+          : 'result=1&text=${Uri.encodeComponent(text)}';
+    }
+    final buttons = <(int, String)>[];
+    for (final entry in (fields['buttons'] ?? '').split('|')) {
+      final separator = entry.indexOf(':');
+      if (separator <= 0) continue;
+      final id = int.tryParse(entry.substring(0, separator));
+      final label = entry.substring(separator + 1);
+      if (id != null && id > 0 && label.isNotEmpty) buttons.add((id, label));
+    }
+    if (buttons.isEmpty) {
+      if (fields['yes_no'] == '1') {
+        buttons.addAll([(1, _text('Yes', '是')), (0, _text('No', '否'))]);
+      } else {
+        buttons.add((1, _text('OK', '确定')));
+      }
+    }
+    final response = await _showPlatformPrompt<int>(
+      (context) => AlertDialog(
+        scrollable: true,
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          for (final (id, label) in buttons)
+            TextButton(
+              onPressed: () => Navigator.pop(context, id),
+              child: Text(label),
+            ),
+        ],
+      ),
+    );
+    return 'result=${response ?? 0}&text=';
+  }
+
+  Future<bool?> _showRuntimeMessage(String title, String message, int buttons) {
+    final ok = _text('OK', '确定');
+    final cancel = _text('Cancel', '取消');
+    final (confirm, decline) = switch (buttons) {
+      1 => (ok, cancel),
+      4 => (_text('Yes', '是'), _text('No', '否')),
+      5 => (_text('Retry', '重试'), cancel),
+      _ => (ok, null),
+    };
     return _showPlatformPrompt<bool>(
       (context) => AlertDialog(
         scrollable: true,
-        title: Text(fields['title'] ?? ''),
-        content: Text(fields['message'] ?? ''),
+        title: Text(title),
+        content: Text(message),
         actions: [
-          if (yesNo)
+          if (decline != null)
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: Text(no),
+              child: Text(decline),
             ),
           FilledButton(
             autofocus: true,
@@ -641,79 +968,140 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
   Widget _gameView() {
     final size = _frameSize!;
-    return AspectRatio(
-      aspectRatio: size.aspectRatio,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          void sendPointer(_Input input, PointerEvent event, int button) {
-            final local = event.localPosition;
-            _sendInput(input, {
-              'pointer': event.pointer,
-              'x': (local.dx / constraints.maxWidth * size.width).clamp(
-                0,
-                size.width - 1,
-              ),
-              'y': (local.dy / constraints.maxHeight * size.height).clamp(
-                0,
-                size.height - 1,
-              ),
-              'button': button,
-              if (event is PointerCancelEvent) 'cancelled': true,
-              if (event is PointerScrollEvent) 'scroll': -event.scrollDelta.dy,
-            });
-          }
-
-          void releasePointer(PointerEvent event) {
-            final button = _pointerButtons.remove(event.pointer);
-            if (button != null) sendPointer(_Input.up, event, button);
-          }
-
-          return Focus(
-            focusNode: _gameFocus,
-            autofocus: true,
-            onKeyEvent: _onKey,
-            onFocusChange: _onFocusChanged,
-            child: Listener(
-              behavior: HitTestBehavior.opaque,
-              onPointerDown: (event) {
-                _gameFocus.requestFocus();
-                final button = (event.buttons & kSecondaryMouseButton) != 0
-                    ? 1
-                    : 0;
-                _pointerButtons[event.pointer] = button;
-                sendPointer(_Input.down, event, button);
-              },
-              onPointerUp: releasePointer,
-              onPointerCancel: releasePointer,
-              onPointerMove: (event) => sendPointer(_Input.move, event, 0),
-              onPointerHover: (event) => sendPointer(_Input.move, event, 0),
-              onPointerSignal: (event) {
-                if (event is PointerScrollEvent) {
-                  sendPointer(_Input.scroll, event, 0);
-                }
-              },
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  MouseRegion(
-                    cursor: _cursorVisible || _paused
-                        ? MouseCursor.defer
-                        : SystemMouseCursors.none,
-                    child: Texture(
-                      textureId: _textureId!,
-                      filterQuality: widget.preferences.scaling.filter,
-                    ),
-                  ),
-                  if (_overlay case final overlay?)
-                    RuntimeOverlayView(overlay: overlay),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
+    final surface = _buildGameSurface(size);
+    final mode = _aspectMode;
+    if (mode == null) {
+      return ClipRect(
+        key: _gameViewport,
+        child: AspectRatio(aspectRatio: size.aspectRatio, child: surface),
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final viewport = constraints.biggest;
+        if (viewport.isEmpty) return const SizedBox.shrink();
+        final scaleX = viewport.width / size.width;
+        final scaleY = viewport.height / size.height;
+        final draw = switch (mode) {
+          _RuntimeAspectMode.stretch => viewport,
+          _RuntimeAspectMode.native => size,
+          _RuntimeAspectMode.contain => _scaledFrame(
+            size,
+            math.min(math.min(scaleX, scaleY), _maxRuntimeScale),
+          ),
+          _RuntimeAspectMode.cover => _scaledFrame(
+            size,
+            math.max(scaleX, scaleY),
+          ),
+        };
+        final rect = Rect.fromLTWH(
+          ((viewport.width - draw.width) / 2).floorToDouble(),
+          ((viewport.height - draw.height) / 2).floorToDouble(),
+          draw.width,
+          draw.height,
+        );
+        return ClipRect(
+          key: _gameViewport,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [Positioned.fromRect(rect: rect, child: surface)],
+          ),
+        );
+      },
     );
   }
+
+  static Size _scaledFrame(Size size, double scale) => Size(
+    (size.width * scale).floorToDouble(),
+    (size.height * scale).floorToDouble(),
+  );
+
+  static double _runtimeScaleLimit() {
+    final value = double.tryParse(
+      Platform.environment['AETHERKIRI_GAME_VIEW_MAX_SCALE'] ?? '',
+    );
+    return value != null && value.isFinite ? value.clamp(.25, 8).toDouble() : 8;
+  }
+
+  Widget _buildGameSurface(Size size) => LayoutBuilder(
+    builder: (context, constraints) {
+      void sendPointer(_Input input, PointerEvent event, int button) {
+        final local = event.localPosition;
+        _sendInput(input, {
+          'pointer': event.pointer,
+          'x': (local.dx / constraints.maxWidth * size.width).clamp(
+            0,
+            size.width - 1,
+          ),
+          'y': (local.dy / constraints.maxHeight * size.height).clamp(
+            0,
+            size.height - 1,
+          ),
+          'button': button,
+          if (event is PointerCancelEvent) 'cancelled': true,
+          if (event is PointerScrollEvent) 'scroll': -event.scrollDelta.dy,
+        });
+      }
+
+      void releasePointer(PointerEvent event) {
+        final button = _pointerButtons.remove(event.pointer);
+        if (button != null) sendPointer(_Input.up, event, button);
+      }
+
+      final gameInput = Focus(
+        focusNode: _gameFocus,
+        autofocus: true,
+        onKeyEvent: _onKey,
+        onFocusChange: _onFocusChanged,
+        child: Listener(
+          key: _gameSurface,
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (event) {
+            _gameFocus.requestFocus();
+            final button = (event.buttons & kSecondaryMouseButton) != 0 ? 1 : 0;
+            _pointerButtons[event.pointer] = button;
+            sendPointer(_Input.down, event, button);
+          },
+          onPointerUp: releasePointer,
+          onPointerCancel: releasePointer,
+          onPointerMove: (event) => sendPointer(_Input.move, event, 0),
+          onPointerHover: (event) => sendPointer(_Input.move, event, 0),
+          onPointerSignal: (event) {
+            if (event is PointerScrollEvent) {
+              sendPointer(_Input.scroll, event, 0);
+            }
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              MouseRegion(
+                cursor: _cursorVisible || _paused
+                    ? MouseCursor.defer
+                    : SystemMouseCursors.none,
+                child: Texture(
+                  textureId: _textureId!,
+                  filterQuality: widget.preferences.scaling.filter,
+                ),
+              ),
+              if (_overlay case final overlay?)
+                RuntimeOverlayView(
+                  overlay: overlay,
+                  fillFrame: _aspectMode != null,
+                ),
+            ],
+          ),
+        ),
+      );
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          gameInput,
+          if (_softPalEditor case final editor?)
+            _softPalNameField(editor, size, constraints),
+        ],
+      );
+    },
+  );
 
   Widget _badge(IconData icon, ColorScheme colors) {
     return Container(
@@ -1037,6 +1425,7 @@ class _RuntimeTextPrompt extends StatefulWidget {
     required this.initial,
     required this.cancel,
     required this.confirm,
+    this.maxLength,
   });
 
   final String title;
@@ -1044,6 +1433,7 @@ class _RuntimeTextPrompt extends StatefulWidget {
   final String initial;
   final String cancel;
   final String confirm;
+  final int? maxLength;
 
   @override
   State<_RuntimeTextPrompt> createState() => _RuntimeTextPromptState();
@@ -1072,6 +1462,7 @@ class _RuntimeTextPromptState extends State<_RuntimeTextPrompt> {
     content: TextField(
       controller: _text,
       autofocus: true,
+      maxLength: widget.maxLength,
       decoration: InputDecoration(labelText: widget.prompt),
       textInputAction: TextInputAction.done,
       onSubmitted: (text) => Navigator.pop(context, text),

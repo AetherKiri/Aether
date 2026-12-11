@@ -18,6 +18,7 @@ internal class AndroidRuntimePlayback(
     private val textures: TextureRegistry,
     private val library: File,
     initialForeground: Boolean,
+    private val openRuntimeUrl: (String) -> Unit,
 ) {
     private class Session(val texture: TextureRegistry.SurfaceProducer) {
         // Texture registry and callbacks belong to the Flutter platform thread.
@@ -37,6 +38,7 @@ internal class AndroidRuntimePlayback(
     private val thread = HandlerThread("AetherRuntime").apply { start() }
     private val owner = Handler(thread.looper)
     private var currentTexture: Session? = null
+    val hasActiveSession: Boolean get() = currentTexture != null
     private var disposed = false
     private var session: Session? = null
     private var foreground = initialForeground
@@ -65,9 +67,9 @@ internal class AndroidRuntimePlayback(
         }
     }
 
-    fun inspect(path: String, result: MethodChannel.Result) {
+    fun inspect(path: String, tyranoAvailable: Boolean, result: MethodChannel.Result) {
         owner.post {
-            val inspected = NativeRuntime.inspect(path.toByteArray())?.let { JSONObject(it).values() }
+            val inspected = NativeRuntime.inspect(path.toByteArray(), tyranoAvailable)?.let { JSONObject(it).values() }
             main.post { result.success(inspected) }
         }
     }
@@ -240,28 +242,44 @@ internal class AndroidRuntimePlayback(
         repeat(16) {
             val request = NativeRuntime.pollRequest(playing.handle)?.let(::JSONObject) ?: return
             val operation = request.getString("operation")
-            if (operation != "dialog") {
-                finish(playing, "This runtime requested an unavailable Android service ($operation).")
-                return
+            val argument = request.getString("argument")
+            when (operation) {
+                "dialog" -> requestDialog(playing, argument)
+                "runtime_end" -> {
+                    finish(playing, null)
+                    return
+                }
+                // The mobile player stays embedded when the game changes desktop window mode.
+                "runtime_window_mode" -> Unit
+                "runtime_open_url" -> main.post {
+                    if (currentTexture === playing && !playing.closing) openRuntimeUrl(argument)
+                }
+                else -> {
+                    finish(playing, "This runtime requested an unavailable Android service ($operation).")
+                    return
+                }
             }
-            main.post {
-                if (currentTexture !== playing || playing.closing) return@post
-                val payload = mapOf("session" to playing.texture.id(), "argument" to request.getString("argument"))
-                channel.invokeMethod("runtimeDialog", payload, object : MethodChannel.Result {
-                    override fun success(result: Any?) = respond(result == true)
-                    override fun error(code: String, message: String?, details: Any?) = respond(false)
-                    override fun notImplemented() = respond(false)
+        }
+    }
 
-                    private fun respond(confirmed: Boolean) {
-                        owner.post {
-                            if (session === playing) {
-                                val response = if (confirmed) "result=1&text=" else "result=0&text="
-                                NativeRuntime.submitResponse(playing.handle, operation.toByteArray(), response.toByteArray())
-                            }
+    private fun requestDialog(playing: Session, argument: String) {
+        main.post {
+            if (currentTexture !== playing || playing.closing) return@post
+            val payload = mapOf("session" to playing.texture.id(), "argument" to argument)
+            channel.invokeMethod("runtimeDialog", payload, object : MethodChannel.Result {
+                override fun success(result: Any?) = respond(result == true)
+                override fun error(code: String, message: String?, details: Any?) = respond(false)
+                override fun notImplemented() = respond(false)
+
+                private fun respond(confirmed: Boolean) {
+                    owner.post {
+                        if (session === playing) {
+                            val response = if (confirmed) "result=1&text=" else "result=0&text="
+                            NativeRuntime.submitResponse(playing.handle, "dialog".toByteArray(), response.toByteArray())
                         }
                     }
-                })
-            }
+                }
+            })
         }
     }
 

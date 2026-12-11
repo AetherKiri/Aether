@@ -58,7 +58,8 @@ void main() {
     await tester.tap(find.widgetWithText(PopupMenuItem<String>, 'Flash SWF'));
     await tester.pumpAndSettle();
     expect(calls, contains('importFile'));
-    expect(find.text('Flash demo'), findsOneWidget);
+    final tile = find.widgetWithText(ListTile, 'Flash demo');
+    expect(tester.widget<ListTile>(tile).onTap, isNull);
     expect(find.byKey(const Key('search-flash')), findsOneWidget);
   });
 

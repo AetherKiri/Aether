@@ -28,7 +28,13 @@ internal object NativeRuntime {
 
     private external fun initialize(context: Context)
     external fun providers(): String
-    external fun inspect(path: ByteArray): String?
+    external fun inspect(path: ByteArray, tyranoAvailable: Boolean): String?
+    external fun createTyranoJob(): Long
+    external fun cancelTyranoJob(handle: Long)
+    external fun tyranoJobProgress(handle: Long): Int
+    external fun destroyTyranoJob(handle: Long)
+    external fun prepareTyrano(handle: Long, path: ByteArray, storage: ByteArray, library: ByteArray): String
+    external fun manageCache(storage: ByteArray, path: ByteArray?, library: ByteArray, clear: Boolean): Long
     external fun create(): Long
     external fun destroy(handle: Long)
     external fun open(

@@ -1,6 +1,10 @@
 #include "aether/native_host/movie_player.h"
 #include "video_subtitles.h"
 
+#if defined(AETHER_NATIVE_HOST_WITH_ESCUDE) || defined(AETHER_NATIVE_HOST_WITH_YURIS)
+#include "audio_clip.h"
+#endif
+
 #include <AL/al.h>
 #include <AL/alc.h>
 
@@ -262,6 +266,49 @@ struct AudioOutput {
 };
 
 } // namespace
+
+#if defined(AETHER_NATIVE_HOST_WITH_ESCUDE) || defined(AETHER_NATIVE_HOST_WITH_YURIS)
+std::optional<PcmAudioClip> DecodeAudioClip(const char *path) {
+    constexpr size_t max_samples = 64 * 1024 * 1024;
+    Decoder decoder;
+    if (decoder.Open(path, AVMEDIA_TYPE_AUDIO) < 0) return {};
+    PcmAudioClip clip;
+    clip.sample_rate = decoder.codec->sample_rate;
+    if (clip.sample_rate <= 0) return {};
+    AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
+    SwrContext *context = nullptr;
+    const int setup = swr_alloc_set_opts2(&context, &stereo, AV_SAMPLE_FMT_S16, clip.sample_rate,
+        &decoder.codec->ch_layout, decoder.codec->sample_fmt, clip.sample_rate, 0, nullptr);
+    const std::unique_ptr<SwrContext, void (*)(SwrContext *)> resampler(context,
+        [](SwrContext *value) { swr_free(&value); });
+    if (setup < 0 || !resampler || swr_init(resampler.get()) < 0) return {};
+
+    for (;;) {
+        const int status = decoder.Read();
+        if (status < 0 && status != AVERROR_EOF) return {};
+        const bool done = status == AVERROR_EOF;
+        const int frames = done ? 0 : decoder.frame->nb_samples;
+        const int capacity = swr_get_out_samples(resampler.get(), frames);
+        if (capacity < 0 || static_cast<size_t>(capacity) > (max_samples - clip.samples.size()) / 2) {
+            return {};
+        }
+        const auto offset = clip.samples.size();
+        clip.samples.resize(offset + static_cast<size_t>(capacity) * 2);
+        if (capacity != 0) {
+            auto *dest = reinterpret_cast<uint8_t *>(clip.samples.data() + offset);
+            const auto *source = done ? nullptr : decoder.frame->extended_data;
+            const int received = swr_convert(resampler.get(), &dest, capacity,
+                const_cast<const uint8_t **>(source), frames);
+            if (received < 0) return {};
+            clip.samples.resize(offset + static_cast<size_t>(received) * 2);
+        }
+        if (done) break;
+        av_frame_unref(decoder.frame);
+    }
+    if (clip.samples.empty()) return {};
+    return clip;
+}
+#endif
 
 struct MoviePlayer::Playback {
     Decoder video;

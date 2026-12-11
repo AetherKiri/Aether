@@ -170,7 +170,20 @@ Future<void> _exercisePlayback(
   await _waitFor(tester, () => play.evaluate().isNotEmpty);
   expect(exit, findsNothing);
   expect(readSave()['launches'], '2');
-  if (packed) expect(readSave(), containsPair('config', 'fixture updated!'));
+  if (packed) {
+    expect(readSave(), containsPair('config', 'fixture updated!'));
+    if (Platform.isAndroid) {
+      expect(
+        await runtimeChannel.invokeMethod<int>('gameCacheUsage', game.path),
+        greaterThan(0),
+      );
+      expect(
+        await runtimeChannel.invokeMethod<int>('clearGameCache', game.path),
+        0,
+      );
+      expect(readSave(), containsPair('restored', '中文存档'));
+    }
+  }
 }
 
 Future<void> _writeAsar(

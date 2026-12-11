@@ -159,7 +159,10 @@ Uint8List _integers(List<int> values) {
   return data.buffer.asUint8List();
 }
 
-Future<void> exerciseSystem4Playback(WidgetTester tester) async {
+Future<void> exerciseSystem4Playback(
+  WidgetTester tester, {
+  Future<void> Function()? verifyFrame,
+}) async {
   final game = await Directory.systemTemp.createTemp('aether-system4-');
   addTearDown(() async {
     try {
@@ -228,6 +231,7 @@ Future<void> exerciseSystem4Playback(WidgetTester tester) async {
   if (system4FrameSmoke) {
     await _waitFor(tester, texture);
     expect(tester.getSize(texture).aspectRatio, closeTo(320 / 240, 0.001));
+    await verifyFrame?.call();
   }
   await acknowledge();
 

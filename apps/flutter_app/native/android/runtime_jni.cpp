@@ -1,6 +1,8 @@
 #include "aether/native_host/launch_router.h"
+#include "aether/native_host/runtime_cache.h"
 #include "aether/native_host/runtime_playback.h"
 #include "aether/native_host/runtime_session.h"
+#include "tyrano_asar.h"
 
 #include <android/native_window_jni.h>
 #include <jni.h>
@@ -20,6 +22,7 @@ extern "C" void Java_org_github_krkr2_aetherkiri_EngineBridge_nativeSetApplicati
 
 namespace {
 namespace routing = aether::native_host;
+namespace fs = std::filesystem;
 using Json = nlohmann::json;
 
 struct Playback {
@@ -52,6 +55,32 @@ Json Error(const aether_runtime_playback *player) {
     const char *message = aether_runtime_playback_error(player);
     return message ? Json(message) : Json(nullptr);
 }
+
+bool EnsureDirectory(const fs::path &path) {
+    std::error_code error;
+    const auto status = fs::symlink_status(path, error);
+    if (status.type() == fs::file_type::not_found) {
+        return fs::create_directory(path, error) && !error;
+    }
+    return !error && fs::is_directory(status);
+}
+
+fs::path TyranoStorage(const fs::path &game) {
+    // Android's folder importer owns this private copy, including any
+    // savedata supplied through SAF. No legacy Godot app grant is required.
+    const auto savedata = game / "savedata";
+    const auto bank = savedata / "tyranoscript";
+    if (!EnsureDirectory(savedata) || !EnsureDirectory(bank)) return {};
+    for (const auto *name : {"local_storage.json", "local_storage.json.bak", "local_storage.json.new"}) {
+        const auto status = fs::symlink_status(bank / name);
+        if (status.type() != fs::file_type::not_found && !fs::is_regular_file(status)) return {};
+    }
+    return bank / "local_storage.json";
+}
+
+aether_tyrano_launch_job *TyranoJob(jlong handle) {
+    return reinterpret_cast<aether_tyrano_launch_job *>(handle);
+}
 } // namespace
 
 #define RUNTIME_JNI(name) Java_org_github_krkr2_aether_flutter_preview_NativeRuntime_##name
@@ -68,11 +97,12 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(providers)(JNIEnv *env, jobject
     return WriteJson(env, providers);
 }
 
-extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(inspect)(JNIEnv *env, jobject, jbyteArray path) {
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(inspect)(
+    JNIEnv *env, jobject, jbyteArray path, jboolean tyrano_available) {
     try {
         const auto &sessions = routing::RegisterProviders();
-        const routing::LaunchCapabilities capabilities{
-            routing::RegisteredLaunchProviders(), sessions, {}, true, false};
+        routing::LaunchCapabilities capabilities{routing::RegisteredLaunchProviders(), sessions, {}, true};
+        if (tyrano_available) capabilities.dedicated_players.emplace_back("tyranoscript");
         const routing::LaunchEnvironment environment{
             aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
         const auto info = routing::InspectGameImport(environment, ReadUtf8(env, path));
@@ -81,7 +111,8 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(inspect)(JNIEnv *env, jobject, 
             {"title", info->title.empty() ? "Game" : info->title},
             {"runtime", info->metadata.engine},
             {"metadataSignals", info->metadata.signals},
-            {"canPlay", info->route.host == routing::LaunchHost::Native},
+            {"canPlay", info->route.host == routing::LaunchHost::Native ||
+                        info->route.host == routing::LaunchHost::Dedicated},
             {"routeReason", routing::LaunchReasonName(info->route.reason)},
         };
         if (!info->launch_file.empty()) result["launchFile"] = info->launch_file;
@@ -89,6 +120,79 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(inspect)(JNIEnv *env, jobject, 
     } catch (const std::exception &) {
         return nullptr;
     }
+}
+
+extern "C" JNIEXPORT jlong JNICALL RUNTIME_JNI(createTyranoJob)(JNIEnv *, jobject) {
+    return reinterpret_cast<jlong>(new (std::nothrow) aether_tyrano_launch_job);
+}
+
+extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(cancelTyranoJob)(JNIEnv *, jobject, jlong handle) {
+    if (auto *job = TyranoJob(handle)) job->cancelled.store(true);
+}
+
+extern "C" JNIEXPORT jint JNICALL RUNTIME_JNI(tyranoJobProgress)(JNIEnv *, jobject, jlong handle) {
+    const auto *job = TyranoJob(handle);
+    return job ? job->progress.load() : -1;
+}
+
+extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(destroyTyranoJob)(JNIEnv *, jobject, jlong handle) {
+    delete TyranoJob(handle);
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(prepareTyrano)(
+    JNIEnv *env, jobject, jlong handle, jbyteArray path, jbyteArray storage, jbyteArray library) {
+    const auto failure = [&](const char *reason) { return WriteJson(env, {{"error", reason}}); };
+    auto *job = TyranoJob(handle);
+    if (!job) return failure("session_unavailable");
+    try {
+        if (job->cancelled.load()) return failure("cancelled");
+        const routing::LaunchCapabilities capabilities{{}, {}, {"tyranoscript"}, false};
+        const routing::LaunchEnvironment environment{aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
+        const auto source = ReadUtf8(env, path);
+        const auto route = routing::ResolveLaunch(environment, {routing::LaunchSource::Library, source});
+        if (route.player != "tyranoscript") return failure("invalid_project");
+        if (route.host != routing::LaunchHost::Dedicated) return failure(routing::LaunchReasonName(route.reason));
+        const auto root = fs::canonical(fs::u8path(route.root));
+        const auto relative = fs::u8path(route.entry);
+        auto entry = fs::canonical(root / relative);
+        const auto resolved = entry.lexically_relative(root);
+        if (resolved.empty() || *resolved.begin() == ".." || !fs::is_regular_file(entry))
+            return failure("invalid_project");
+
+        if (relative.extension() == ".asar") {
+            const auto cache = routing::PrepareRuntimeGameCache(
+                ReadUtf8(env, storage).c_str(), source.c_str(), ReadUtf8(env, library).c_str());
+            if (cache.empty()) return failure("asar_preparation_failed");
+            entry = routing::PrepareTyranoAsar(root, relative, fs::u8path(cache), *job);
+            if (job->cancelled.load()) return failure("cancelled");
+            if (entry.empty()) return failure("asar_preparation_failed");
+        }
+        if (job->cancelled.load()) return failure("cancelled");
+        const auto save = TyranoStorage(root);
+        if (save.empty()) return failure("storage_unavailable");
+        return WriteJson(env, {{"entry", entry.u8string()}, {"storage", save.u8string()}});
+    } catch (const std::exception &) {
+        return failure("invalid_project");
+    }
+}
+
+extern "C" JNIEXPORT jlong JNICALL RUNTIME_JNI(manageCache)(
+    JNIEnv *env, jobject, jbyteArray storage, jbyteArray path, jbyteArray library, jboolean clear) {
+    const auto directory = ReadUtf8(env, storage);
+    int64_t bytes = 0;
+    bool success;
+    if (path) {
+        const auto game = ReadUtf8(env, path);
+        const auto managed = ReadUtf8(env, library);
+        success = clear
+            ? aether_runtime_cache_clear_game(directory.c_str(), game.c_str(), managed.c_str())
+            : aether_runtime_cache_measure_game(directory.c_str(), game.c_str(), managed.c_str(), &bytes);
+    } else {
+        success = clear
+            ? aether_runtime_cache_clear(directory.c_str())
+            : aether_runtime_cache_measure(directory.c_str(), &bytes);
+    }
+    return success ? bytes : -1;
 }
 
 extern "C" JNIEXPORT jlong JNICALL RUNTIME_JNI(create)(JNIEnv *, jobject) {

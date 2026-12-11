@@ -416,6 +416,7 @@
 				"$(AETHER_ROOT)/tools/stage_n2system_runtime.py",
 				"$(AETHER_NATIVE_LIB_DIR)/n2system-runtime-publish.txt",
 				"$(AETHER_NATIVE_LIB_DIR)/entisgls-runtime.txt",
+				"$(AETHER_NATIVE_LIB_DIR)/majiro-runtime.txt",
 				"$(AETHER_NATIVE_LIB_DIR)/renpy-runtime-publish.txt",
 				"$(AETHER_NATIVE_LIB_DIR)/libaether_renpy_sdl_hook.dylib",
 				"$(AETHER_ROOT)/tools/stage_renpy_bundle.py",

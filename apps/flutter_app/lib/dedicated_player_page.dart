@@ -297,6 +297,15 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
       creationParamsCodec: const StandardMessageCodec(),
       onPlatformViewCreated: _onViewCreated,
     ),
+    TargetPlatform.android => AndroidView(
+      viewType: _viewType,
+      creationParams: widget.game.folder,
+      creationParamsCodec: const StandardMessageCodec(),
+      onPlatformViewCreated: _onViewCreated,
+      gestureRecognizers: {
+        Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new),
+      },
+    ),
     _ => const SizedBox.shrink(),
   };
 

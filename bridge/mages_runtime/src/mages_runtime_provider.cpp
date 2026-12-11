@@ -555,6 +555,9 @@ namespace aetherkiri::mages {
             if(instance == nullptr || output == nullptr) {
                 return ENGINE_RESULT_INVALID_ARGUMENT;
             }
+#if defined(AETHER_MAGES_STANDALONE_METAL)
+            return CopyString("runtime=mages provider=engine_runtime_provider_v1 render=metal", output, output_size);
+#else
             std::string info =
                 "runtime=mages provider=engine_runtime_provider_v1 "
                  "render=godot-gpu";
@@ -567,6 +570,7 @@ namespace aetherkiri::mages {
                 }
             }
             return CopyString(info, output, output_size);
+#endif
         }
 
         engine_result_t GetDebugInfo(void* runtime, char* output,
@@ -626,6 +630,7 @@ namespace aetherkiri::mages {
             provider.set_surface_size = SetSurfaceSize;
             provider.get_frame_desc = GetFrameDesc;
             provider.read_frame_rgba = ReadFrame;
+#if !defined(AETHER_MAGES_STANDALONE_METAL)
             provider.get_godot_native_frame_texture =
                 [](void* runtime, uint64_t* texture, uint32_t* width, uint32_t* height, uint64_t* serial) {
                     auto* instance = Cast(runtime);
@@ -635,6 +640,7 @@ namespace aetherkiri::mages {
                     if(result == IMPACTO_HOST_OK) instance->delivered_frame_serial = *serial;
                     return MapImpactoResult(result);
                 };
+#endif
             provider.get_host_native_window =
                 [](void*, void**) { return ENGINE_RESULT_NOT_SUPPORTED; };
             provider.get_host_native_view =
@@ -701,6 +707,18 @@ namespace aetherkiri::mages {
         std::lock_guard<std::mutex> lock(g_gpu_mutex);
         g_data_directory = directory;
     }
+
+#if defined(AETHER_MAGES_STANDALONE_METAL)
+    bool HasDataDirectory() {
+        std::string error;
+        const auto data = ResolveDataDir(error);
+        if(data.empty()) return false;
+        const auto root = std::filesystem::path(data);
+        std::error_code status;
+        return std::filesystem::is_directory(root / "profiles", status) &&
+               std::filesystem::is_regular_file(root / "gamedefinitions.lua", status);
+    }
+#endif
 
     void RegisterGpuBridge(const impacto_host_gpu_callbacks_t* callbacks) {
         std::lock_guard<std::mutex> lock(g_gpu_mutex);

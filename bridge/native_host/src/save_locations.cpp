@@ -1,6 +1,7 @@
 #include "aether/native_host/save_locations.h"
 
 #include "aether/game_detection.h"
+#include "majiro_save_path.h"
 #include "path_utils.h"
 #include "save_hash.h"
 
@@ -285,6 +286,12 @@ void AddBank(SaveLocations &result, const std::string &name, const fs::path &loc
 
 } // namespace
 
+fs::path SystemCLegacyWritableRoot(const fs::path &game_root, const fs::path &user_root) {
+    if (game_root.empty() || user_root.empty()) return {};
+    return Normalize(user_root) / "systemc_games" /
+        SaveDigest(Normalize(game_root).generic_u8string()).substr(0, 24);
+}
+
 SaveLocations ResolveSaveLocations(const SaveLocationRequest &request) {
     const auto game = Normalize(request.game_root);
     const auto user = Normalize(request.user_root);
@@ -314,13 +321,14 @@ SaveLocations ResolveSaveLocations(const SaveLocationRequest &request) {
                 LegacyBank::MoveForward, {"local_storage.json"});
     } else if (runtime == "yuris") {
         AddBank(result, "main", paths.saved, paths.Legacy("yuris/" + SaveDigest(game.generic_u8string())), LegacyBank::ReadWrite);
-    } else if (runtime == "majiro" || runtime == "kaguya") {
-        const auto bank = paths.Legacy(runtime + "/" + SaveDigest(game.generic_u8string()) +
-            (runtime == "majiro" ? "/savedata" : ""));
-        AddBank(result, "main", bank);
+    } else if (runtime == "majiro") {
+        const auto writable = MajiroSaveRoot(game, user);
+        AddBank(result, "main", writable.empty() ? writable : writable / "savedata");
+    } else if (runtime == "kaguya") {
+        AddBank(result, "main", paths.Legacy("kaguya/" + SaveDigest(game.generic_u8string())));
     } else if (runtime == "systemc") {
-        AddBank(result, "main", paths.saved,
-                paths.Legacy("systemc_games/" + SaveDigest(game.generic_u8string()).substr(0, 24) + "/systemc"), LegacyBank::ReadWrite);
+        const auto legacy = SystemCLegacyWritableRoot(game, user);
+        AddBank(result, "main", paths.saved, legacy.empty() ? legacy : legacy / "systemc", LegacyBank::ReadWrite);
     } else if (runtime == "siglus" && Directory(game / "save_chs")) {
         AddBank(result, "main", game / "save_chs");
     } else if (runtime == "onscripter" || runtime == "catsystem2") {

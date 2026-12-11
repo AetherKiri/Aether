@@ -7,9 +7,14 @@ import 'package:flutter/material.dart';
 
 /// Draws native presentation layers in the coordinate system of the game.
 class RuntimeOverlayView extends StatelessWidget {
-  const RuntimeOverlayView({super.key, required this.overlay});
+  const RuntimeOverlayView({
+    super.key,
+    required this.overlay,
+    this.fillFrame = false,
+  });
 
   final Map<Object?, Object?> overlay;
+  final bool fillFrame;
 
   static const fontFamily = 'Aether Runtime CJK';
   static Future<void>? _fontLoad;
@@ -70,6 +75,33 @@ class RuntimeOverlayView extends StatelessWidget {
     final height = _number(overlay, 'height');
     final labels = (overlay['labels'] as List).cast<Map<Object?, Object?>>();
     final sprite = overlay['sprite'] as Map<Object?, Object?>?;
+    Widget contents(double scale) => SizedBox(
+      width: width * scale,
+      height: height * scale,
+      child: Stack(
+        children: [
+          for (final label in labels) _label(label, scale),
+          if (sprite != null)
+            _RuntimeSprite(
+              path: sprite['path'] as String,
+              center: Offset(
+                _number(sprite, 'x') * scale,
+                _number(sprite, 'y') * scale,
+              ),
+              scale: scale,
+              frames: sprite['frames'] as int,
+              frame: sprite['frame'] as int,
+            ),
+        ],
+      ),
+    );
+    if (fillFrame) {
+      // Scale the entire layer so its labels and sprites follow the same
+      // horizontal and vertical transform as the texture.
+      return IgnorePointer(
+        child: FittedBox(fit: BoxFit.fill, child: contents(1)),
+      );
+    }
     return IgnorePointer(
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -77,28 +109,7 @@ class RuntimeOverlayView extends StatelessWidget {
             constraints.maxWidth / width,
             constraints.maxHeight / height,
           );
-          return Center(
-            child: SizedBox(
-              width: width * scale,
-              height: height * scale,
-              child: Stack(
-                children: [
-                  for (final label in labels) _label(label, scale),
-                  if (sprite != null)
-                    _RuntimeSprite(
-                      path: sprite['path'] as String,
-                      center: Offset(
-                        _number(sprite, 'x') * scale,
-                        _number(sprite, 'y') * scale,
-                      ),
-                      scale: scale,
-                      frames: sprite['frames'] as int,
-                      frame: sprite['frame'] as int,
-                    ),
-                ],
-              ),
-            ),
-          );
+          return Center(child: contents(scale));
         },
       ),
     );

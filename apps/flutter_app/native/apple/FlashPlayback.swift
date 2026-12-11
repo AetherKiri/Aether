@@ -256,6 +256,61 @@ final class FlashPlayback {
   }
 }
 
+#if os(macOS)
+@objc(AetherHostedFlashAudio)
+final class AetherHostedFlashAudio: NSObject {
+  private let audio = FlashAudio()
+
+  @objc func fill(_ session: UnsafeMutableRawPointer) {
+    audio?.fill(OpaquePointer(session))
+  }
+
+  @objc func setPaused(_ paused: Bool) {
+    if paused {
+      audio?.pause()
+    } else {
+      audio?.resume()
+    }
+  }
+
+  @objc func stop() { audio?.stop() }
+
+  @objc(legacyBankForGamePath:)
+  static func legacyBank(for gamePath: String) -> String {
+    let files = FileManager.default
+    guard let support = files.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+      return ""
+    }
+    let godot = support.appendingPathComponent("Godot/app_userdata/AetherKiri", isDirectory: true)
+    let games = godot.appendingPathComponent("cache/games", isDirectory: true)
+    let game = URL(fileURLWithPath: gamePath).standardizedFileURL
+    let identity = game.path.hasPrefix(godot.path + "/")
+      ? "user://" + game.path.dropFirst(godot.path.count + 1) : game.path
+    func digest(_ value: String) -> String {
+      SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    func directory(_ url: URL) -> Bool {
+      guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else {
+        return false
+      }
+      return values.isDirectory == true && values.isSymbolicLink != true
+    }
+    let suffix = "--" + digest(identity).prefix(16)
+    let current = ((try? files.contentsOfDirectory(at: games, includingPropertiesForKeys: nil)) ?? [])
+      .filter { $0.lastPathComponent.hasSuffix(suffix) && directory($0) }
+      .sorted { $0.path < $1.path }
+    let oldHash = digest(game.path)
+    let previous = [
+      games.appendingPathComponent(oldHash, isDirectory: true),
+      godot.appendingPathComponent("yuris/\(oldHash)/cache", isDirectory: true),
+    ]
+    return (current + previous).filter(directory)
+      .map { $0.appendingPathComponent("flash", isDirectory: true) }
+      .first(where: directory)?.path ?? ""
+  }
+}
+#endif
+
 private final class FlashAudio {
   private let engine = AVAudioEngine()
   private let node = AVAudioPlayerNode()

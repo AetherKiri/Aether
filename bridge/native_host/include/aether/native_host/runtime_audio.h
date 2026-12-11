@@ -20,7 +20,7 @@ public:
 
 private:
     struct State;
-    RuntimeAudio(engine_handle_t engine, bool wa2);
+    RuntimeAudio(engine_handle_t engine, std::string_view runtime);
     std::unique_ptr<State> state_;
 };
 

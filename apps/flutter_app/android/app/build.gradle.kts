@@ -10,6 +10,7 @@ val defaultAetherAbi = if (flutterPlatform == "android-x64") "x86_64" else "arm6
 val aetherAbi = providers.gradleProperty("aetherAndroidAbi").orElse(defaultAetherAbi).get()
 require(aetherAbi in setOf("arm64-v8a", "x86_64")) { "Unsupported Aether Android ABI: $aetherAbi" }
 val aetherStage = rootProject.layout.projectDirectory.dir("../build/aether_android")
+val tyranoSources = rootProject.layout.projectDirectory.dir("../../../bridge/tyrano_runtime/android/src/main/java")
 
 android {
     namespace = "org.github.krkr2.aether.flutter.preview"
@@ -24,6 +25,7 @@ android {
     kotlinOptions {
         jvmTarget = JavaVersion.VERSION_17.toString()
     }
+    sourceSets.getByName("main").java.srcDir(tyranoSources)
 
     defaultConfig {
         applicationId = "org.github.krkr2.aether.flutter.preview"
@@ -49,8 +51,9 @@ for (mode in listOf("debug", "profile", "release")) {
             val stage = aetherStage.dir(mode)
             val libraries = listOf("libaether_flutter_android.so", "libaether_native_host.so", "libengine_api.so", "libc++_shared.so")
             val missing = libraries.filterNot { stage.file("jni/$aetherAbi/$it").asFile.isFile }
-            check(missing.isEmpty() && stage.file("assets/aetherkiri-runtime-cjk.otf").asFile.isFile) {
-                "Stage the Aether native host and font for $mode/$aetherAbi with build_android.sh --$mode --native-only."
+            val assets = listOf("aetherkiri-runtime-cjk.otf", "aether_tyrano_host.js")
+            check(missing.isEmpty() && assets.all { stage.file("assets/$it").asFile.isFile }) {
+                "Stage the Aether native host and assets for $mode/$aetherAbi with build_android.sh --$mode --native-only."
             }
         }
     }

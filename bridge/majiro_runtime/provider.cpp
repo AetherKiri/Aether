@@ -121,7 +121,7 @@ namespace {
         p.probe = [](void *, const char *path) -> int32_t {
             return path && mj_probe(path) ? 100 : 0;
         };
-        p.create = [](void *, const engine_runtime_host_v1_t *host,
+        p.create = [](void *media_host, const engine_runtime_host_v1_t *host,
                       const engine_create_desc_t *d, void **out) {
             if(!out)
                 return ENGINE_RESULT_INVALID_ARGUMENT;
@@ -136,6 +136,8 @@ namespace {
             try {
                 auto i = std::make_unique<Instance>();
                 i->host = *host;
+                if (media_host)
+                    i->host.reserved_ptr[1] = media_host;
                 i->bank = (std::filesystem::u8path(d->writable_path_utf8) /
                            "savedata")
                               .u8string();

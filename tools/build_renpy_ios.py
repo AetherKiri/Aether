@@ -182,7 +182,7 @@ def main():
             "UIRequiresFullScreen":True, "UIApplicationSupportsIndirectInputEvents":True,
             "UISupportedInterfaceOrientations":["UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"]}))
         run(compiler + ["-fobjc-arc", "-std=c++17", "-I" + str(REPO / "bridge/godot_extension/src"),
-            REPO / "tests/renpy_mobile/ios_host_smoke.mm", REPO / "bridge/godot_extension/src/renpy_native_ios.mm",
+            REPO / "tests/renpy_mobile/ios_host_smoke.mm", REPO / "bridge/renpy_runtime/apple/renpy_native_ios.mm",
             "-o", app / "RenpyNativeSmoke", "-framework", "UIKit", "-framework", "Foundation", "-framework", "QuartzCore", "-framework", "CoreGraphics",
             "-Wl,-rpath,@executable_path/Frameworks"])
         for name in (app / "Frameworks").glob("*.framework"):

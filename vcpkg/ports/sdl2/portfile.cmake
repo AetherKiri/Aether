@@ -26,6 +26,14 @@ vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_OPTIONS
         x11      SDL_X11
 )
 
+if("wasm-pthreads" IN_LIST FEATURES)
+    list(APPEND FEATURE_OPTIONS -DSDL_PTHREADS=ON)
+    # AudioContext lives on the browser thread even when SDL is opened by
+    # an embedded runtime running on a pthread.
+    vcpkg_replace_string("${SOURCE_PATH}/src/audio/emscripten/SDL_emscriptenaudio.c"
+        "this->spec.freq = EM_ASM_INT({" "this->spec.freq = MAIN_THREAD_EM_ASM_INT({")
+endif()
+
 if ("x11" IN_LIST FEATURES)
     message(WARNING "You will need to install Xorg dependencies to use feature x11:\nsudo apt install libx11-dev libxft-dev libxext-dev\n")
 endif()

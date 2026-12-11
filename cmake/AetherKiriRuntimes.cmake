@@ -4,11 +4,30 @@
 option(AETHERKIRI_RUNTIMES_DEFAULT "Enable supported runtimes by default" ON)
 foreach(_aetherkiri_runtime IN ITEMS
         KRKR2 ARTEMIS_RUNTIME CATSYSTEM2 WA2 ONSCRIPTER SYSTEMNNN SYSTEM3 XSYSTEM35
-        XSYSTEM4 SIGLUS MAGES CMVS MINORI ENTISGLS BGI SYSTEMC KAGUYA ESCUDE YURIS ADVHD
-        EXHIBIT FLASH TYRANO RENPY)
+        XSYSTEM4 MINORI ENTISGLS BGI SYSTEMC KAGUYA ESCUDE YURIS ADVHD
+        FLASH TYRANO RENPY)
     option(AETHERKIRI_ENABLE_${_aetherkiri_runtime}
         "Enable the ${_aetherkiri_runtime} runtime" ${AETHERKIRI_RUNTIMES_DEFAULT})
 endforeach()
+set(_aetherkiri_exhibit_default ${AETHERKIRI_RUNTIMES_DEFAULT})
+set(_aetherkiri_siglus_default ${AETHERKIRI_RUNTIMES_DEFAULT})
+set(_aetherkiri_cmvs_default ${AETHERKIRI_RUNTIMES_DEFAULT})
+set(_aetherkiri_mages_default ${AETHERKIRI_RUNTIMES_DEFAULT})
+if(ANDROID AND BUILD_FLUTTER_ANDROID_HOST)
+    set(_aetherkiri_exhibit_default OFF)
+    set(_aetherkiri_siglus_default OFF)
+    set(_aetherkiri_cmvs_default OFF)
+    set(_aetherkiri_mages_default OFF)
+endif()
+option(AETHERKIRI_ENABLE_EXHIBIT "Enable the EXHIBIT runtime" ${_aetherkiri_exhibit_default})
+option(AETHERKIRI_ENABLE_SIGLUS "Enable the SIGLUS runtime" ${_aetherkiri_siglus_default})
+option(AETHERKIRI_ENABLE_CMVS "Enable the CMVS runtime" ${_aetherkiri_cmvs_default})
+option(AETHERKIRI_ENABLE_MAGES "Enable the MAGES runtime" ${_aetherkiri_mages_default})
+unset(_aetherkiri_exhibit_default)
+unset(_aetherkiri_siglus_default)
+unset(_aetherkiri_cmvs_default)
+unset(_aetherkiri_mages_default)
+
 # NativeAOT supplies desktop and mobile hosts. Web has no supported host.
 set(_aetherkiri_n2system_default ${AETHERKIRI_RUNTIMES_DEFAULT})
 if(WEB OR EMSCRIPTEN)
@@ -39,6 +58,16 @@ endif()
 option(AETHERKIRI_ENABLE_MAJIRO "Enable the native Majiro runtime" ${_majiro_default})
 unset(_majiro_default)
 option(AETHERKIRI_ENABLE_SOFTPAL_RUNTIME "Enable the SoftPal runtime" OFF)
+set(AETHERKIRI_NEXAS_DIR "${CMAKE_SOURCE_DIR}/packages/AetherNeXAS"
+    CACHE PATH "Path to an AetherNeXAS package checkout")
+set(_nexas_default OFF)
+if(NOT WEB AND NOT EMSCRIPTEN AND AETHERKIRI_RUNTIMES_DEFAULT AND
+   AETHERKIRI_ENABLE_KRKR2 AND BUILD_ENGINE_API AND BUILD_GODOT_EXTENSION AND
+   EXISTS "${AETHERKIRI_NEXAS_DIR}/cmake/AetherNeXASConfig.cmake")
+    set(_nexas_default ON)
+endif()
+option(AETHERKIRI_ENABLE_NEXAS "Enable the NeXAS runtime" ${_nexas_default})
+unset(_nexas_default)
 
 # QLIE is available on native product builds with the private package.
 set(_aetherkiri_qlie_default OFF)

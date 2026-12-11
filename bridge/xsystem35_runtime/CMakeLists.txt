@@ -15,12 +15,21 @@ find_package(Threads REQUIRED)
 find_package(Iconv REQUIRED)
 find_package(uchardet CONFIG REQUIRED)
 
-enable_language(ASM)
 set(generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${generated}")
 set(soundfont "${AETHERKIRI_XSYSTEM35_DIR}/soundfonts/TimGM6mb.sf2")
-configure_file(src/embedded_soundfont.S.in "${generated}/embedded_soundfont.S" @ONLY)
-set_source_files_properties("${generated}/embedded_soundfont.S" PROPERTIES OBJECT_DEPENDS "${soundfont}")
+if(BUILD_FLUTTER_WINDOWS_HOST)
+    enable_language(RC)
+    configure_file(src/windows/embedded_soundfont.rc.in "${generated}/embedded_soundfont.rc" @ONLY)
+    set_source_files_properties("${generated}/embedded_soundfont.rc"
+        PROPERTIES OBJECT_DEPENDS "${soundfont}")
+else()
+    enable_language(ASM)
+    configure_file(src/embedded_soundfont.S.in "${generated}/embedded_soundfont.S" @ONLY)
+    set_source_files_properties("${generated}/embedded_soundfont.S"
+        PROPERTIES OBJECT_DEPENDS "${soundfont}")
+    set(soundfont_source "${generated}/embedded_soundfont.S")
+endif()
 set(PACKAGE xsystem35)
 set(XSYSTEM35_VERSION 2.20.0)
 set(XSYSTEM35_SDL_VERSION 2)
@@ -43,7 +52,7 @@ file(GLOB sources CONFIGURE_DEPENDS "${AETHERKIRI_XSYSTEM35_DIR}/src/*.c")
 list(FILTER sources EXCLUDE REGEX "(_test|src_tests|nanojpeg|debug[^/]*|midi\.[^/]*|mixer\.[^/]*|pcm\.[^/]*|bgm\.[^/]*|cdrom\.emscripten)\\.c$")
 list(APPEND sources
     "${AETHERKIRI_XSYSTEM35_DIR}/src/microui/microui.c"
-    "${generated}/embedded_soundfont.S"
+    ${soundfont_source}
     "${AETHERKIRI_XSYSTEM35_DIR}/src/midi.tsf.c"
     "${AETHERKIRI_XSYSTEM35_DIR}/src/midi.sdlmixer.c"
     "${AETHERKIRI_XSYSTEM35_DIR}/src/mixer.sdl2mixer.c"
@@ -55,10 +64,32 @@ foreach(line IN LISTS module_lines)
     string(STRIP "${line}" relative)
     list(APPEND modules "${AETHERKIRI_XSYSTEM35_DIR}/modules/${relative}")
 endforeach()
+if(BUILD_FLUTTER_WINDOWS_HOST)
+    include(cmake/PrepareWindowsSources.cmake)
+    aether_xsystem35_prepare_windows_sources("${AETHERKIRI_XSYSTEM35_DIR}" "${generated}" sources)
+    aether_xsystem35_prepare_windows_notices("${AETHERKIRI_XSYSTEM35_DIR}")
+    add_library(aether_xsystem35_windows_io STATIC src/windows/windows_io.cpp)
+    target_compile_features(aether_xsystem35_windows_io PRIVATE cxx_std_17)
+    target_link_libraries(aether_xsystem35_windows_io PRIVATE Freetype::Freetype
+        $<IF:$<TARGET_EXISTS:SDL2::SDL2>,SDL2::SDL2,SDL2::SDL2-static>)
+endif()
 add_library(aether_xsystem35_core STATIC ${sources} ${modules} "${generated}/nls_catalog.h")
 target_compile_definitions(aether_xsystem35_core PRIVATE XSYSTEM35_EMBEDDED XSYSTEM35_BUNDLED_SOUNDFONT SDL_MAIN_HANDLED _DEFAULT_SOURCE)
-target_compile_options(aether_xsystem35_core PRIVATE -Wno-pointer-sign
-    "$<$<COMPILE_LANGUAGE:C>:-include;${AETHERKIRI_XSYSTEM35_DIR}/src/embedded_io.h>")
+if(BUILD_FLUTTER_WINDOWS_HOST)
+    target_compile_features(aether_xsystem35_core PRIVATE c_std_11)
+    target_include_directories(aether_xsystem35_core PRIVATE src/windows src/windows/compat)
+    target_compile_definitions(aether_xsystem35_core PRIVATE CJSON_HIDE_SYMBOLS)
+    target_link_libraries(aether_xsystem35_core PRIVATE aether_xsystem35_windows_io)
+    set(embedded_io "${CMAKE_CURRENT_SOURCE_DIR}/src/windows/embedded_io.h")
+else()
+    set(embedded_io "${AETHERKIRI_XSYSTEM35_DIR}/src/embedded_io.h")
+endif()
+if(MSVC)
+    target_compile_options(aether_xsystem35_core PRIVATE "$<$<COMPILE_LANGUAGE:C>:/FI${embedded_io};/utf-8>")
+else()
+    target_compile_options(aether_xsystem35_core PRIVATE
+        "$<$<COMPILE_LANGUAGE:C>:-Wno-pointer-sign;-include;${embedded_io}>")
+endif()
 target_include_directories(aether_xsystem35_core PRIVATE "${generated}"
     "${AETHERKIRI_XSYSTEM35_DIR}/src" "${AETHERKIRI_XSYSTEM35_DIR}/modules"
     "${AETHERKIRI_XSYSTEM35_DIR}/modules/lib")
@@ -72,6 +103,10 @@ if(UNIX AND NOT APPLE)
 endif()
 
 add_library(aether_xsystem35_runtime STATIC src/xsystem35_runtime_provider.cpp)
+if(BUILD_FLUTTER_WINDOWS_HOST)
+    target_sources(aether_xsystem35_runtime INTERFACE "${generated}/embedded_soundfont.rc")
+    target_compile_definitions(aether_xsystem35_runtime PRIVATE AETHER_XSYSTEM35_WINDOWS_HOST)
+endif()
 target_compile_features(aether_xsystem35_runtime PRIVATE cxx_std_17)
 target_include_directories(aether_xsystem35_runtime PUBLIC "${CMAKE_CURRENT_LIST_DIR}/include"
     PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../abi/include" "${AETHERKIRI_XSYSTEM35_DIR}/src")

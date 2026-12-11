@@ -1,0 +1,28 @@
+{
+  "name": "aether-flutter-windows",
+  "version-string": "1",
+  "builtin-baseline": "9eec002df1cd109f8f104cd966a763daf9751489",
+  "dependencies": [
+    "bzip2",
+    "libiconv",
+    "libjpeg-turbo",
+    "lua",
+    "nlohmann-json",
+    "spdlog",
+    {"name": "sdl2", "default-features": false},
+    {"name": "sdl2-image", "features": ["libjpeg-turbo", "libwebp"]},
+    {"name": "sdl2-mixer", "features": ["mpg123"]},
+    {"name": "sdl2-ttf", "features": ["harfbuzz"]}
+  ],
+  "features": {
+    "xsystem35": {
+      "description": "Enable encoding detection for the optional AliceSoft System 3.5/3.9 runtime",
+      "dependencies": ["uchardet"]
+    },
+    "n2system": {
+      "description": "Build the private media and audio libraries for N2System",
+      "dependencies": ["ffmpeg", "openal-soft"]
+    }
+  },
+  "overrides": [{"name": "lua", "version": "5.4.8"}]
+}

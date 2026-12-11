@@ -1,4 +1,20 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="import_unavailable">Android 界面预览暂不支持游戏导入和播放。</string>
+    <string name="archive_import_unavailable">此 Android 版本支持导入游戏目录。</string>
+    <string name="runtime_unavailable">无法加载 Android 游戏运行时。</string>
+    <string name="archive_import_failed">无法导入选定的压缩包。</string>
+    <string name="archive_select_parts">请选择同一个压缩包的全部分卷。</string>
+    <string name="archive_no_game">在压缩包中未找到游戏。</string>
+    <string name="import_busy">请等待当前游戏导入完成。</string>
+    <string name="folder_picker_unavailable">无法打开 Android 文件选择器。</string>
+    <string name="folder_import_failed">无法复制选定的游戏目录。</string>
+    <string name="exhibit_profile_import_failed">无法读取选定的快捷键配置。</string>
+    <string name="exhibit_profile_export_failed">无法写入选定的快捷键配置。</string>
+    <string name="exhibit_screenshot_failed">无法保存游戏截图。</string>
+    <string name="siglus_capture_failed">无法传输选定的 Siglus 截图。</string>
+    <string name="softpal_file_failed">无法传输选定的 SoftPal 文件。</string>
+    <string name="majiro_file_failed">无法传输选定的 Majiro 文件。</string>
+    <string name="launch_file_picker_title">选择启动文件</string>
+    <string name="launch_file_picker_parent">上一级目录</string>
+    <string name="launch_file_picker_empty">此处没有启动文件或子目录。</string>
+    <string name="launch_file_picker_unavailable">无法读取此游戏目录。</string>
 </resources>

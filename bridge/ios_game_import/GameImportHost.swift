@@ -4,12 +4,21 @@ import UIKit
 @objc(AetherGameImportHost)
 final class GameImportHost: NSObject, @unchecked Sendable {
     @objc static let shared = GameImportHost()
+    static let flutter = GameImportHost(keepsCompletionsOnDisk: true)
     private let worker = DispatchQueue(label: "org.aether.game-import", qos: .userInitiated)
     private let lock = NSLock()
+    private let keepsCompletionsOnDisk: Bool
     private var events: [[String: Any]] = []
+    private var eventsAvailable: (() -> Void)?
     private var draining = false
+    private var drainRequested = false
     private var cleaned = false
     private var activeURLs = Set<String>()
+
+    private init(keepsCompletionsOnDisk: Bool = false) {
+        self.keepsCompletionsOnDisk = keepsCompletionsOnDisk
+        super.init()
+    }
 
     private var documents: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -22,13 +31,17 @@ final class GameImportHost: NSObject, @unchecked Sendable {
 
     private func emit(_ status: String, name: String = "", bytes: Int64 = 0, path: String = "", error: String = "") {
         lock.lock()
-        defer { lock.unlock() }
-        let event: [String: Any] = ["status": status, "name": name, "bytes": bytes, "path": path, "error": error]
-        if status == "progress", events.last?["status"] as? String == status {
-            events[events.count - 1] = event
-        } else {
-            events.append(event)
+        if !keepsCompletionsOnDisk || status == "error" {
+            let event: [String: Any] = ["status": status, "name": name, "bytes": bytes, "path": path, "error": error]
+            if status == "progress", events.last?["status"] as? String == status {
+                events[events.count - 1] = event
+            } else {
+                events.append(event)
+            }
         }
+        let notify = eventsAvailable
+        lock.unlock()
+        notify?()
     }
 
     @objc func takeEventJSON() -> String? {
@@ -37,6 +50,38 @@ final class GameImportHost: NSObject, @unchecked Sendable {
         lock.unlock()
         guard let event, let data = try? JSONSerialization.data(withJSONObject: event) else { return nil }
         return String(data: data, encoding: .utf8)
+    }
+
+    func observeFlutterEvents(_ notify: @escaping () -> Void) {
+        lock.lock()
+        eventsAvailable = notify
+        lock.unlock()
+    }
+
+    func takeFlutterEvents() throws -> [[String: String]] {
+        let pending = try GameImportStore.pendingRegistrations(in: games)
+        lock.lock()
+        let notices = events
+        events.removeAll()
+        let copying = !activeURLs.isEmpty || draining
+        lock.unlock()
+        let status = ["status": "progress", "active": String(copying)]
+        return [status] + notices.map { $0.mapValues { String(describing: $0) } } + pending.map { location in
+            var event = ["status": "complete", "path": location.path, "name": location.lastPathComponent]
+            if (try? location.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                if ["xp3", "exe", "hcb", "ain", "a"].contains(location.pathExtension.lowercased()) {
+                    event["directFile"] = location.lastPathComponent
+                } else {
+                    event["archive"] = "true"
+                }
+            }
+            return event
+        }
+    }
+
+    func acknowledgeFlutterEvent(path: String) throws {
+        guard path.hasPrefix("/"), !path.utf8.contains(0) else { throw CocoaError(.fileWriteInvalidFileName) }
+        try GameImportStore.acknowledgeRegistration(URL(fileURLWithPath: path), in: games)
     }
 
     @objc func acceptURL(_ url: URL) -> Bool {
@@ -57,17 +102,25 @@ final class GameImportHost: NSObject, @unchecked Sendable {
                 if scoped { url.stopAccessingSecurityScopedResource() }
                 self.lock.lock()
                 self.activeURLs.remove(key)
+                let notify = self.eventsAvailable
                 self.lock.unlock()
+                notify?()
             }
             do {
                 guard !GameImportStore.isInside(self.games, url) else {
                     throw GameImportStore.failure("The Games directory or its parent cannot be imported into itself.")
                 }
                 try self.cleanInterrupted()
-                let destination = try GameImportStore.importDirect(url, into: self.games, cancelled: { background.isCancelled }, progress: { bytes in
-                    self.emit("progress", name: url.lastPathComponent, bytes: bytes)
-                })
-                self.emit("complete", name: destination.lastPathComponent, path: destination.path)
+                let destination = try GameImportStore.importDirect(
+                    url, into: self.games, cancelled: { background.isCancelled },
+                    preparePayload: self.keepsCompletionsOnDisk ? GameImportStore.markPendingRegistration : nil,
+                    progress: { bytes in
+                        if !self.keepsCompletionsOnDisk { self.emit("progress", name: url.lastPathComponent, bytes: bytes) }
+                    }
+                )
+                if !self.keepsCompletionsOnDisk {
+                    self.emit("complete", name: destination.lastPathComponent, path: destination.path)
+                }
                 // Open-in delivery may leave an OS-owned copy in Inbox. Remove
                 // only that copy after success, never the external source.
                 let inbox = self.documents.appendingPathComponent("Inbox", isDirectory: true)
@@ -99,8 +152,13 @@ final class GameImportHost: NSObject, @unchecked Sendable {
     }
 
     @objc func consumePending() {
+        if keepsCompletionsOnDisk && GameImportStore.sharedGroup == nil { return }
         lock.lock()
-        guard !draining else { lock.unlock(); return }
+        guard !draining else {
+            if keepsCompletionsOnDisk { drainRequested = true }
+            lock.unlock()
+            return
+        }
         draining = true
         lock.unlock()
         worker.async {
@@ -109,11 +167,19 @@ final class GameImportHost: NSObject, @unchecked Sendable {
                 background.finish()
                 self.lock.lock()
                 self.draining = false
+                let drainAgain = self.drainRequested
+                self.drainRequested = false
+                let notify = self.eventsAvailable
                 self.lock.unlock()
+                notify?()
+                if drainAgain { self.consumePending() }
             }
             do { try self.cleanInterrupted() } catch { self.emit("error", error: error.localizedDescription) }
-            var roots = [self.localIncoming]
-            if let shared = try? GameImportStore.sharedRoot() { roots.append(shared) }
+            var roots = self.keepsCompletionsOnDisk ? [] : [self.localIncoming]
+            do { roots.append(try GameImportStore.sharedRoot()) }
+            catch {
+                if self.keepsCompletionsOnDisk { self.emit("error", error: error.localizedDescription) }
+            }
             for root in roots {
                 do {
                     try GameImportStore.cleanLegacyPartials(in: root)
@@ -121,8 +187,16 @@ final class GameImportHost: NSObject, @unchecked Sendable {
                         if background.isCancelled { break }
                         do {
                             self.emit("progress")
-                            let destination = try GameImportStore.promote(job, into: self.games, cancelled: { background.isCancelled }, progress: { bytes in self.emit("progress", bytes: bytes) })
-                            self.emit("complete", name: destination.lastPathComponent, path: destination.path)
+                            if self.keepsCompletionsOnDisk {
+                                _ = try GameImportStore.promoteForRegistration(job, into: self.games,
+                                                                              cancelled: { background.isCancelled })
+                                self.emit("complete")
+                            } else {
+                                let destination = try GameImportStore.promote(
+                                    job, into: self.games, cancelled: { background.isCancelled },
+                                    progress: { bytes in self.emit("progress", bytes: bytes) })
+                                self.emit("complete", name: destination.lastPathComponent, path: destination.path)
+                            }
                         } catch {
                             self.emit("error", error: error.localizedDescription)
                         }
@@ -131,8 +205,10 @@ final class GameImportHost: NSObject, @unchecked Sendable {
                     self.emit("error", error: error.localizedDescription)
                 }
             }
-            do { try GameImportStore.revealLegacyWork(in: self.games) }
-            catch { self.emit("error", error: error.localizedDescription) }
+            if !self.keepsCompletionsOnDisk {
+                do { try GameImportStore.revealLegacyWork(in: self.games) }
+                catch { self.emit("error", error: error.localizedDescription) }
+            }
         }
     }
 }

@@ -24,6 +24,10 @@
  *  enhancement/upscale pipeline; it does not change engine input geometry. */
 #define ENGINE_OPTION_FRAME_OUTPUT        "frame_output"
 
+/** KiriKiri host pointer coordinates. Set before opening a game. Defaults to
+ *  the engine surface. Standalone players use the published frame. */
+#define ENGINE_OPTION_KIRIKIRI_INPUT_COORDINATES "kirikiri.input_coordinates"
+
 /** Maximum elapsed time, in milliseconds, applied to one Artemis visual
  *  update. Zero disables host-side hitch smoothing. Script clocks, audio and
  *  video continue to use the caller-provided elapsed time. */
@@ -107,6 +111,9 @@
 
 #define ENGINE_FRAME_OUTPUT_SURFACE        "surface"
 #define ENGINE_FRAME_OUTPUT_RAW_SOURCE     "raw_source"
+
+#define ENGINE_KIRIKIRI_INPUT_SURFACE         "surface"
+#define ENGINE_KIRIKIRI_INPUT_PUBLISHED_FRAME "published_frame"
 
 #define ENGINE_MEMORY_PROFILE_BALANCED    "balanced"
 #define ENGINE_MEMORY_PROFILE_AGGRESSIVE  "aggressive"

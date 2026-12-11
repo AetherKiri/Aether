@@ -153,12 +153,18 @@ impl StorageBackend for Storage {
             Err(error) if error.kind() == io::ErrorKind::NotFound => (),
             Err(_) => return None,
         }
-        // Old .sol filenames are hashes of the exact object key: migrate on
-        // lookup, never by copying all titles' SharedObjects into one game.
         let legacy = self.legacy.as_ref()?;
         real_directory(legacy).ok()?;
-        let path = legacy.join(format!("{:x}.sol", Sha256::digest(name.as_bytes())));
-        let value = read_regular(&path).ok()?;
+        // Look up the portable per-object bank used by the hosted Godot player.
+        // Flat .sol files used the hash of the original absolute object key.
+        let value = match Self::read_local(&legacy.join(bank.file_name()?)) {
+            Ok(value) => value,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let path = legacy.join(format!("{:x}.sol", Sha256::digest(name.as_bytes())));
+                read_regular(&path).ok()?
+            }
+            Err(_) => return None,
+        };
         if value.is_empty() {
             return None;
         }
@@ -186,6 +192,35 @@ impl StorageBackend for Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restores_a_hosted_bank_without_mixing_movies() {
+        let base = std::env::temp_dir().join(format!("aether-flash-hosted-{}", unique_tag()));
+        let legacy = base.join("godot/cache/games/game/flash");
+        let local = base.join("flutter/cache/games/game/flash");
+        let source_key = "localhost/library/old/Intro.swf/progress";
+        let target_key = "localhost/library/new/Intro.swf/progress";
+        let mut source = Storage::new(&legacy, None, "file:///library/old/Intro.swf").unwrap();
+        assert!(source.put(source_key, b"completed cutscene"));
+        let mut target =
+            Storage::new(&local, Some(&legacy), "file:///library/new/Intro.swf").unwrap();
+        assert_eq!(
+            target.get(target_key).as_deref(),
+            Some(&b"completed cutscene"[..])
+        );
+        assert!(
+            target
+                .get("localhost/library/new/Separate.swf/progress")
+                .is_none()
+        );
+        target.remove_key(target_key);
+        assert!(target.get(target_key).is_none());
+        assert_eq!(
+            source.get(source_key).as_deref(),
+            Some(&b"completed cutscene"[..])
+        );
+        fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn migrates_one_object_without_resurrecting_old_copies() {

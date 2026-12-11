@@ -88,6 +88,167 @@ shutil.copyfile(pathlib.Path(os.environ['GODOT_TEST_FIXTURES']) / source,
         self.assertFalse((self.root / "github-env").exists())
 
 
+@unittest.skipUnless(shutil.which("bash") and shutil.which("cmake"), "requires bash and cmake")
+class FlutterAppleShaderDependencyTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="aether flutter ios ")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        app = self.root / "apps/flutter_app"
+        app.mkdir(parents=True)
+        self.ios_script = app / "build_ios.sh"
+        self.macos_script = app / "build_macos.sh"
+        for script in (self.ios_script, self.macos_script):
+            shutil.copyfile(REPO / "apps/flutter_app" / script.name, script)
+        probe = "native/apple/probe_private_frame_effects.cmake"
+        (app / probe).parent.mkdir(parents=True)
+        shutil.copyfile(REPO / "apps/flutter_app" / probe, app / probe)
+
+        self.package = self.root / "packages/AetherInternal"
+        for runtime in ("bgi", "kaguya", "escude", "systemc", "yuris"):
+            project = self.package / f"src/{runtime}_runtime/CMakeLists.txt"
+            project.parent.mkdir(parents=True)
+            project.touch()
+        emote = self.package / "third_party/emote_sdk/lib/ios/x86_64-simulator/libemotedriver.a"
+        emote.parent.mkdir(parents=True)
+        emote.touch()
+        self.package_config = self.package / "cmake/AetherInternalConfig.cmake"
+        self.package_config.parent.mkdir()
+
+        tools = self.root / "tools"
+        tools.mkdir()
+        vcpkg = tools / "vcpkg"
+        vcpkg.write_text("""#!/usr/bin/env bash
+set -eu
+[[ "$1" == install && "$3" == --triplet ]]
+printf '%s\n' "$@" > "$AETHER_QA_RECEIPTS/$4"
+if [[ "$4" != arm64-ios-simulator-flutter ]]; then exit 71; fi
+""")
+        vcpkg.chmod(0o755)
+        cmake = tools / "cmake"
+        cmake.write_text("""#!/usr/bin/env bash
+set -eu
+if [[ "$3" == -P ]]; then exec "$AETHER_QA_CMAKE" "$@"; fi
+if [[ "${AETHER_QA_STOP_AFTER_CONFIGURE:-}" == YES ]]; then
+    printf '%s\n' "$@" > "$AETHER_QA_RECEIPTS/configure"
+    exit 71
+fi
+if [[ "$1" == --build ]]; then
+    mkdir -p "$2"
+    : > "$2/entisgls-runtime-path.txt"
+fi
+""")
+        cmake.chmod(0o755)
+        self.env = dict(PATH=str(tools) + os.pathsep + os.environ["PATH"],
+                        VCPKG_ROOT=str(tools), AETHER_QA_RECEIPTS=str(self.root),
+                        AETHER_QA_CMAKE=shutil.which("cmake"))
+
+    def write_package_config(self, hook):
+        if self.package_config.exists():
+            self.package_config.unlink()
+        if hook:
+            self.package_config.write_text(
+                f"message(STATUS \"Private package loaded\")\nfunction({hook})\nendfunction()\n"
+            )
+
+    def verify_dependency_plan(self, *, simulator=False, hook=None, expected, **env):
+        self.write_package_config(hook)
+        result = subprocess.run(
+            ["bash", str(self.ios_script), "--simulator" if simulator else "--release"],
+            env=dict(self.env, **env), capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 71, result.stdout + result.stderr)
+        for triplet, required in expected.items():
+            ports = (self.root / triplet).read_text().splitlines()
+            self.assertEqual("glslang" in ports, required)
+            self.assertEqual("spirv-cross" in ports, required)
+
+    def test_private_provider_only_stages_shader_dependencies(self):
+        for runtime in ("BGI", "KAGUYA", "ESCUDE", "SYSTEMC", "YURIS"):
+            with self.subTest(runtime=runtime):
+                self.verify_dependency_plan(
+                    hook="aetherinternal_extend_neural_frame_effects",
+                    expected={"arm64-ios-flutter": True},
+                    **{f"AETHERKIRI_ENABLE_{runtime}": "ON"},
+                )
+
+    def test_private_package_hook_and_slice_gate(self):
+        self.verify_dependency_plan(
+            hook="aetherinternal_extend_native_frame_effects", simulator=True,
+            expected={"arm64-ios-simulator-flutter": False, "x64-ios-simulator-flutter": True},
+            AETHERKIRI_ENABLE_CATSYSTEM2="ON",
+        )
+
+    def test_public_and_old_private_builds_keep_minimal_dependencies(self):
+        self.verify_dependency_plan(hook="aetherinternal_extend_neural_frame_effects",
+                                    expected={"arm64-ios-flutter": False})
+        for hook in (None, "aetherinternal_extend_fixed_frame_effects"):
+            with self.subTest(hook=hook):
+                self.verify_dependency_plan(hook=hook, expected={"arm64-ios-flutter": False},
+                                            AETHERKIRI_ENABLE_BGI="ON")
+
+    def test_explicit_fragments_keep_shader_dependencies_without_private_package(self):
+        self.verify_dependency_plan(expected={"arm64-ios-flutter": True},
+                                    BUILD_NATIVE_HOST_METAL_PROVIDER_FRAGMENTS="ON")
+
+    def test_macos_selects_manifest_feature_for_private_provider(self):
+        self.write_package_config("aetherinternal_extend_neural_frame_effects")
+        for options, use_feature in (
+            ({}, False),
+            ({"AETHERKIRI_ENABLE_SYSTEMC": "ON"}, True),
+            ({"AETHERKIRI_ENABLE_SYSTEMC": "ON", "VCPKG_INSTALLED_DIR": str(self.root / "deps")}, False),
+        ):
+            with self.subTest(options=options):
+                result = subprocess.run(
+                    ["bash", str(self.macos_script)],
+                    env=dict(self.env, AETHER_QA_STOP_AFTER_CONFIGURE="YES", **options),
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 71, result.stdout + result.stderr)
+                args = (self.root / "configure").read_text().splitlines()
+                setting = "ON" if use_feature else "OFF"
+                self.assertIn(f"-DAETHERKIRI_NATIVE_FRAME_EFFECTS_SHADER_DEPENDENCIES={setting}", args)
+                self.assertFalse(any(arg.startswith("-DVCPKG_MANIFEST_FEATURES=") for arg in args))
+                self.assertEqual("-DVCPKG_MANIFEST_INSTALL=OFF" in args,
+                                 "VCPKG_INSTALLED_DIR" in options)
+
+    def test_macos_manifest_feature_changes_in_same_cache(self):
+        root_cmake = (REPO / "CMakeLists.txt").read_text()
+        rules = root_cmake[root_cmake.index("option(BUILD_NATIVE_HOST_ADVHD"):
+                           root_cmake.index("project(AetherKiri)")]
+        (self.root / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.28)\n"
+            "set(CMAKE_HOST_SYSTEM_NAME Darwin)\n"
+            f"{rules}\n"
+            "message(STATUS \"features=${VCPKG_MANIFEST_FEATURES}\")\n"
+            "project(ManifestFeatureProbe NONE)\n"
+        )
+        base = [shutil.which("cmake"), "-S", str(self.root), "-B", str(self.root / "build"),
+                "-DBUILD_NATIVE_HOST=ON", "-DBUILD_FLUTTER_MACOS_HOST=ON", "-DBUILD_GODOT_EXTENSION=OFF"]
+        first = subprocess.run(base + ["-DVCPKG_MANIFEST_FEATURES=caller-feature",
+                                       "-DAETHERKIRI_NATIVE_FRAME_EFFECTS_SHADER_DEPENDENCIES=ON"],
+                               env=self.env, capture_output=True, text=True)
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.assertIn("-- features=caller-feature;metal-provider-fragments\n", first.stdout)
+        second = subprocess.run(base + ["-DAETHERKIRI_NATIVE_FRAME_EFFECTS_SHADER_DEPENDENCIES=OFF"],
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertIn("-- features=caller-feature\n", second.stdout)
+
+    def test_apple_builds_select_n2system_checkout(self):
+        for script, flags in ((self.macos_script, []), (self.ios_script, ["--simulator"])):
+            for provider in (self.root / "alternate N2System", None):
+                with self.subTest(script=script.name, provider=provider):
+                    env = dict(self.env, AETHER_QA_STOP_AFTER_CONFIGURE="YES", AETHERKIRI_ENABLE_N2SYSTEM="ON")
+                    if provider:
+                        env["AETHERKIRI_N2SYSTEM_DIR"] = str(provider)
+                    result = subprocess.run(["bash", str(script), *flags], env=env, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 71, result.stdout + result.stderr)
+                    args = (self.root / "configure").read_text().splitlines()
+                    expected = provider or self.root / "packages/AetherN2System"
+                    self.assertIn(f"-DAETHERKIRI_N2SYSTEM_DIR={expected}", args)
+
+
 @unittest.skipUnless(shutil.which("bash"), "requires bash")
 class IOSSDLArchiveTests(unittest.TestCase):
     def stage(self, root, build_type, triplet):

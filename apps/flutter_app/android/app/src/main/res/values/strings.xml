@@ -1,4 +1,20 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="import_unavailable">Game import and playback are not available in the Android interface preview yet.</string>
+    <string name="archive_import_unavailable">This Android build imports game folders.</string>
+    <string name="runtime_unavailable">The Android game runtime could not be loaded.</string>
+    <string name="archive_import_failed">Could not import the selected archive.</string>
+    <string name="archive_select_parts">Select all parts of a single archive.</string>
+    <string name="archive_no_game">No game was found in the archive.</string>
+    <string name="import_busy">Wait for the current game import to finish.</string>
+    <string name="folder_picker_unavailable">No Android file picker is available.</string>
+    <string name="folder_import_failed">Could not copy the selected game folder.</string>
+    <string name="exhibit_profile_import_failed">Could not read the selected shortcut profile.</string>
+    <string name="exhibit_profile_export_failed">Could not write the selected shortcut profile.</string>
+    <string name="exhibit_screenshot_failed">Could not save the game screenshot.</string>
+    <string name="siglus_capture_failed">Could not transfer the selected Siglus capture.</string>
+    <string name="softpal_file_failed">Could not transfer the selected SoftPal document.</string>
+    <string name="majiro_file_failed">Could not transfer the selected Majiro document.</string>
+    <string name="launch_file_picker_title">Choose launch file</string>
+    <string name="launch_file_picker_parent">Parent folder</string>
+    <string name="launch_file_picker_empty">No launch files or folders here.</string>
+    <string name="launch_file_picker_unavailable">Could not read this game folder.</string>
 </resources>

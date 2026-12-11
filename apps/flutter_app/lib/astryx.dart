@@ -9,7 +9,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 String tr(BuildContext context, String en, String zh) =>
     Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
 
-const _iconDir = '../godot_app/assets/ui/astryx/';
+const _iconDir = 'assets/godot/ui/astryx/';
 
 class AstryxPalette {
   const AstryxPalette(this.dark);
@@ -32,24 +32,66 @@ class AstryxPalette {
   Color get onAccent => Color(dark ? 0xFF111111 : 0xFFFFFFFF);
   Color get focus => Color(dark ? 0xFF6D9CFE : 0xFF0074E2);
 
-  ThemeData theme() => ThemeData(
-    colorScheme:
-        ColorScheme.fromSeed(
-          seedColor: accent,
-          brightness: dark ? Brightness.dark : Brightness.light,
-        ).copyWith(
-          primary: accent,
-          onPrimary: onAccent,
-          surface: surface,
-          onSurface: ink,
-          onSurfaceVariant: secondary,
-          outline: inputBorder,
+  ThemeData theme() {
+    final theme = ThemeData(
+      colorScheme:
+          ColorScheme.fromSeed(
+            seedColor: accent,
+            brightness: dark ? Brightness.dark : Brightness.light,
+          ).copyWith(
+            primary: accent,
+            onPrimary: onAccent,
+            surface: surface,
+            onSurface: ink,
+            onSurfaceVariant: secondary,
+            outline: inputBorder,
+          ),
+      scaffoldBackgroundColor: canvas,
+      fontFamily: 'Figtree',
+      textTheme: TextTheme(
+        headlineMedium: const TextStyle(
+          fontSize: 28,
+          height: 1.22,
+          fontWeight: FontWeight.w600,
         ),
-    scaffoldBackgroundColor: canvas,
-    fontFamily: 'Figtree',
-    splashFactory: NoSplash.splashFactory,
-    dividerTheme: DividerThemeData(color: border, thickness: 1, space: 1),
-  );
+        headlineSmall: const TextStyle(
+          fontSize: 24,
+          height: 1.25,
+          fontWeight: FontWeight.w600,
+        ),
+        titleLarge: const TextStyle(
+          fontSize: 18,
+          height: 1.3,
+          fontWeight: FontWeight.w600,
+        ),
+        titleMedium: const TextStyle(
+          fontSize: 16,
+          height: 1.35,
+          fontWeight: FontWeight.w600,
+        ),
+        bodyLarge: const TextStyle(fontSize: 16, height: 1.4),
+        bodyMedium: const TextStyle(fontSize: 15, height: 1.4),
+        bodySmall: TextStyle(fontSize: 13, height: 1.4, color: secondary),
+        labelLarge: const TextStyle(
+          fontSize: 14,
+          height: 1.3,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      splashFactory: NoSplash.splashFactory,
+      dividerTheme: DividerThemeData(color: border, thickness: 1, space: 1),
+    );
+    return theme.copyWith(
+      listTileTheme: ListTileThemeData(
+        titleTextStyle: theme.textTheme.titleMedium,
+        subtitleTextStyle: theme.textTheme.bodySmall,
+      ),
+      dialogTheme: DialogThemeData(
+        titleTextStyle: theme.textTheme.titleLarge,
+        contentTextStyle: theme.textTheme.bodyMedium,
+      ),
+    );
+  }
 }
 
 class AstryxIcon extends StatelessWidget {
@@ -153,12 +195,8 @@ class AstryxButton extends StatelessWidget {
         minimumSize: WidgetStatePropertyAll(Size(0, height)),
         padding: WidgetStatePropertyAll(padding),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        textStyle: const WidgetStatePropertyAll(
-          TextStyle(
-            fontFamily: 'Figtree',
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-          ),
+        textStyle: WidgetStatePropertyAll(
+          Theme.of(context).textTheme.labelLarge,
         ),
       ),
       child: child,
@@ -174,7 +212,7 @@ Widget astryxChoice(
   BuildContext context, {
   required List<(String, Widget)> options,
   required String value,
-  required ValueChanged<String> onChanged,
+  required ValueChanged<String>? onChanged,
   double height = 44,
   required String keyPrefix,
 }) {
@@ -184,29 +222,80 @@ Widget astryxChoice(
     proportionalWidth: true,
     backgroundColor: palette.subtle,
     thumbColor: palette.surface,
+    disabledChildren: onChanged == null
+        ? {for (final (id, _) in options) id}
+        : const {},
     padding: const EdgeInsets.all(2),
     onValueChanged: (choice) {
-      if (choice != null) onChanged(choice);
+      if (choice != null) onChanged?.call(choice);
     },
     children: {
       for (final (id, child) in options)
-        id: SizedBox(
+        id: ConstrainedBox(
           key: Key('$keyPrefix-$id'),
-          height: height - 4,
+          constraints: BoxConstraints(minHeight: height - 4),
           child: Center(
             widthFactor: 1,
             child: DefaultTextStyle.merge(
-              style: TextStyle(
-                color: palette.ink,
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                fontFamily: 'Figtree',
-              ),
+              style: Theme.of(
+                context,
+              ).textTheme.labelLarge!.copyWith(color: palette.ink),
               child: child,
             ),
           ),
         ),
     },
+  );
+}
+
+Widget astryxSearchField(
+  BuildContext context, {
+  required Key key,
+  required TextEditingController controller,
+  required String hint,
+  required ValueChanged<String> onChanged,
+  required VoidCallback onClear,
+  ValueChanged<String>? onSubmitted,
+}) {
+  final palette = AstryxPalette.of(context);
+  final typography = Theme.of(context).textTheme.bodyMedium!;
+  final edge = OutlineInputBorder(
+    borderRadius: BorderRadius.circular(10),
+    borderSide: BorderSide(color: palette.border),
+  );
+  return TextField(
+    key: key,
+    controller: controller,
+    textInputAction: TextInputAction.search,
+    onChanged: onChanged,
+    onSubmitted: onSubmitted,
+    onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+    style: typography,
+    decoration: InputDecoration(
+      enabledBorder: edge,
+      focusedBorder: edge.copyWith(
+        borderSide: BorderSide(color: palette.focus, width: 2),
+      ),
+      hintText: hint,
+      hintStyle: typography.copyWith(color: palette.secondary),
+      isDense: true,
+      filled: true,
+      fillColor: Color.alphaBlend(palette.subtle, palette.surface),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      prefixIcon: Center(
+        widthFactor: 1,
+        child: AstryxIcon('search', size: 20, color: palette.secondary),
+      ),
+      suffixIcon: controller.text.isEmpty
+          ? null
+          : TextFieldTapRegion(
+              child: IconButton(
+                tooltip: tr(context, 'Clear search', '清空搜索'),
+                icon: const Icon(Icons.close, size: 18),
+                onPressed: onClear,
+              ),
+            ),
+    ),
   );
 }
 

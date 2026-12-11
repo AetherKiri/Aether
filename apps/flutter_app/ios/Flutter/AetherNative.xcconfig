@@ -1,0 +1,7 @@
+AETHER_FLUTTER_NATIVE_DIR = $(FLUTTER_APPLICATION_PATH)/build/aether_ios/$(PLATFORM_NAME)
+AETHER_FLUTTER_NATIVE_DIR[config=Release] = $(FLUTTER_APPLICATION_PATH)/build/aether_ios/$(PLATFORM_NAME)/Release
+AETHER_FLUTTER_NATIVE_DIR[config=Profile] = $(FLUTTER_APPLICATION_PATH)/build/aether_ios/$(PLATFORM_NAME)/Release
+FRAMEWORK_SEARCH_PATHS = $(inherited) "$(AETHER_FLUTTER_NATIVE_DIR)"
+HEADER_SEARCH_PATHS = $(inherited) "$(SRCROOT)/../../../abi/include"
+OTHER_LDFLAGS = $(inherited) -framework AetherFlutterNative
+CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*] = $(AETHER_SAVE_SYNC_ENTITLEMENTS)

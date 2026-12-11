@@ -207,6 +207,12 @@ func _run() -> void:
     var view := FlashView.new()
     app.add_child(view)
     view.setup(app)
+    var flash_entry := {"path": game, "name": "Flash fixture"}
+    _expect(view.open_entry(flash_entry, {"host": "none"}) == app._t("flash.unavailable"),
+        "An unavailable route does not launch the Flash player")
+    if not ClassDB.class_exists("AetherFlashPlayer"):
+        _expect(view.open_entry(flash_entry, {"host": "dedicated", "entry": game}) == app._t("flash.unavailable"),
+            "A build without the native Flash player reports the capability fallback")
     var native := InputPlayer.new()
     view.add_child(native)
     view.native = native

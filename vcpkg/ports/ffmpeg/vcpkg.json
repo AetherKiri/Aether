@@ -15,6 +15,18 @@
     "avformat": { "description": "Build the libavformat library" },
     "swresample": { "description": "Build the libswresample library" },
     "swscale": { "description": "Build the libswscale library" },
+    "wa2-web": {
+      "description": "Build a local ASF movie decoder for the standalone Flutter Web player",
+      "supports": "emscripten"
+    },
+    "minori-web": {
+      "description": "Build a local AVI movie decoder for the standalone Flutter Web player",
+      "supports": "emscripten"
+    },
+    "kirikiri-web": {
+      "description": "Build local audio and video codecs for the standalone Flutter KiriKiri Web player",
+      "supports": "emscripten"
+    },
     "bink2": {
       "description": "Bink 2 software video decoder from Librempeg (GPL-3.0-or-later; turns this FFmpeg build into a GPL version 3 build)"
     }

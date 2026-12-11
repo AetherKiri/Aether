@@ -13,9 +13,10 @@ find_package(SDL2_ttf CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 
 set(core "${AETHERKIRI_SYSTEM3_DIR}")
+set(system3_music_decoder "${core}/src/sys/music_decoder.cpp")
 file(GLOB vm_sources CONFIGURE_DEPENDS "${core}/src/sys/*.cpp")
 list(FILTER vm_sources EXCLUDE REGEX "/mako_midi\\.cpp$")
-add_library(aether_system3_core STATIC
+set(system3_sources
     ${vm_sources}
     "${core}/src/embedded.cpp"
     "${core}/src/config.cpp"
@@ -30,15 +31,29 @@ add_library(aether_system3_core STATIC
     "${core}/deps/ymfm/src/ymfm_opn.cpp"
     "${core}/deps/ymfm/src/ymfm_adpcm.cpp"
     "${core}/deps/ymfm/src/ymfm_ssg.cpp")
+if(BUILD_FLUTTER_WINDOWS_HOST)
+    include(cmake/PrepareWindowsSources.cmake)
+    aether_system3_prepare_windows_sources("${core}" system3_sources)
+    aether_system3_prepare_windows_notices("${core}")
+endif()
+add_library(aether_system3_core STATIC ${system3_sources})
 target_compile_features(aether_system3_core PRIVATE cxx_std_17)
 target_compile_definitions(aether_system3_core PRIVATE SYSTEM3_EMBEDDED
     SYSTEM3_SDL_VERSION=2 SDL_MAIN_HANDLED RESOURCE_PATH="")
-target_compile_options(aether_system3_core PRIVATE
-    -include "${core}/src/embedded_symbols.h")
 target_include_directories(aether_system3_core PRIVATE
     "${core}/src" "${core}/src/sys" "${core}/deps/ymfm/src"
     "${core}/deps/dr_libs" "${core}/deps/stb")
-set_source_files_properties("${core}/src/sys/music_decoder.cpp" PROPERTIES COMPILE_OPTIONS "-w")
+if(BUILD_FLUTTER_WINDOWS_HOST)
+    target_include_directories(aether_system3_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(aether_system3_core PRIVATE NOMINMAX)
+endif()
+if(MSVC)
+    target_compile_options(aether_system3_core PRIVATE "/FI${core}/src/embedded_symbols.h" /utf-8)
+    set_source_files_properties("${system3_music_decoder}" PROPERTIES COMPILE_OPTIONS "/w")
+else()
+    target_compile_options(aether_system3_core PRIVATE -include "${core}/src/embedded_symbols.h")
+    set_source_files_properties("${system3_music_decoder}" PROPERTIES COMPILE_OPTIONS "-w")
+endif()
 target_link_libraries(aether_system3_core PRIVATE
     $<IF:$<TARGET_EXISTS:SDL2::SDL2>,SDL2::SDL2,SDL2::SDL2-static>
     $<IF:$<TARGET_EXISTS:SDL2_ttf::SDL2_ttf>,SDL2_ttf::SDL2_ttf,SDL2_ttf::SDL2_ttf-static>)

@@ -1,0 +1,3 @@
+The C++ Oboe sources embedded by oboe-sys 0.6.1 include code from
+The Android Open Source Project, copyright 2015–2023, distributed
+under the Apache License, Version 2.0.

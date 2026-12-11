@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <RestoreAdditionalProjectSources>$(RestoreAdditionalProjectSources);$(AetherVeldridPackageSource)</RestoreAdditionalProjectSources>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'NitroSharp.Rebuild'">
+    <PackageReference Update="Veldrid" Version="[$(AetherVeldridPackageVersion)]" />
+  </ItemGroup>
+</Project>

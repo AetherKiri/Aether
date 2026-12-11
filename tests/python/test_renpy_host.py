@@ -7,7 +7,7 @@ import tempfile
 import struct
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -181,6 +181,72 @@ class RenpyArchiveTests(unittest.TestCase):
                     self.assertIs(sys.modules["__main__"], previous_main)
                     self.assertEqual(renpy.config_seen, {"fixed_resolution": None, "fixed_resolution_filter": "linear"})
                     self.assertEqual(vars(renpy.config), {}, "Compatibility settings must not leak into another game")
+
+
+class RenpyEmbeddedInputTests(unittest.TestCase):
+    def setUp(self):
+        self.delivered = []
+        self.host = SimpleNamespace(_ready=True, input_event=self.delivered.append,
+                                    release_keys=Mock(), release_pointer=Mock())
+        pygame = SimpleNamespace(event=SimpleNamespace(poll=Mock()))
+        modules = {"renpy": SimpleNamespace(pygame=pygame), "renpy.pygame": pygame,
+                   "greenlet": SimpleNamespace(greenlet=Mock(), getcurrent=Mock()),
+                   "aether_renpy_host": self.host}
+        module_patch = patch.dict(sys.modules, modules)
+        module_patch.start()
+        self.addCleanup(module_patch.stop)
+        spec = importlib.util.spec_from_file_location("embedded_tests",
+            REPO / "apps/godot_app/renpy_runtime/embedded.py")
+        self.embedded = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.embedded)
+
+    def test_pause_discards_only_old_modifier_edges_from_embedded_input(self):
+        names = ["ctrl", "control", "shift", "alt", "meta", "LCTRL", "RCTRL", "LSHIFT",
+                 "RSHIFT", "LALT", "RALT", "LGUI", "RGUI"]
+        preserved = [{"type": "key", "key": "a", "pressed": True, "mod": 192},
+                     {"type": "text", "text": "字"}, {"type": "composition", "text": "かな"},
+                     {"type": "controls_frame", "x": 0.1}, {"type": "move", "x": 0.4},
+                     {"type": "button", "button": 1, "pressed": True}]
+        modifiers = [{"type": "key", "key": name, "pressed": down}
+                     for name in names for down in (True, False)]
+        self.embedded.input_events(preserved[:2] + modifiers + preserved[2:])
+        self.embedded.pause(True)
+        self.host.release_keys.assert_called_once_with()
+        self.host.release_pointer.assert_called_once_with()
+        self.assertEqual(self.delivered, [])
+        self.embedded.pause(False)
+        self.embedded.input_events(modifiers)
+        self.embedded._drain_input()
+        self.assertEqual(self.delivered, preserved + modifiers)
+
+    def test_pause_keeps_fresh_native_inputs_and_the_batch_limit(self):
+        queued = [{"type": "text", "text": "before pause"},
+                  {"type": "key", "key": "RCTRL", "pressed": True}]
+        self.embedded.pause(True, len(queued))
+        self.embedded.pause(False)
+        queued.append({"type": "key", "key": "LGUI", "pressed": True})
+        self.embedded.pause(True, len(queued))
+        self.embedded.pause(False)
+        fresh = [{"type": "key", "key": "LGUI", "pressed": False},
+                 {"type": "key", "key": "RCTRL", "pressed": True}]
+        batch = queued + fresh + [{"type": "text", "text": str(i)} for i in range(256)]
+        self.embedded.input_events(batch)
+        self.embedded.input_events(fresh)
+        self.embedded._drain_input()
+        self.assertEqual(self.delivered, queued[:1] + batch[len(queued):256] + fresh)
+
+    def test_new_session_keeps_its_first_modifier_after_previous_session_paused(self):
+        self.embedded.input_events([{"type": "text", "text": "previous session"}])
+        self.embedded.pause(True, 1)
+        with patch.object(sys, "argv", []):
+            self.embedded.open_session(REPO / "apps/godot_app/renpy_runtime/manifest.json")
+        new_host = sys.modules["aether_renpy_host"]
+        new_host._ready = True
+        new_host.input_event = self.delivered.append
+        fresh = {"type": "key", "key": "RCTRL", "pressed": True}
+        self.embedded.input_events([fresh])
+        self.embedded._drain_input()
+        self.assertEqual(self.delivered, [fresh])
 
 
 class RenpyHostTests(unittest.TestCase):

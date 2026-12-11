@@ -79,6 +79,98 @@ TEST_CASE("Native detection matches the legacy provider routing matrix") {
     }
 }
 
+TEST_CASE("VisualArts scenario probes supersede ambiguous markers and preserve content hints") {
+    for (const auto *fallback : {"siglus", "kirikiri"}) {
+        CAPTURE(fallback);
+        detection::Result result;
+        result.engine = fallback;
+        result.launch_file = "recorded.xp3";
+        result.signals = {result.engine == "siglus" ? "siglus-marker" : "kirikiri-xp3-or-default",
+                          "content:README.md"};
+        std::vector<std::string> probes;
+        detection::ApplyProviderProbes(result, "/virtual game", [&](const char *id, const char *root) {
+            CHECK(std::string_view(root) == "/virtual game");
+            probes.emplace_back(id);
+            return std::string_view(id) == "avg32" ? 0 : 95;
+        });
+        CHECK(probes == std::vector<std::string>{"qlie", "avg32", "reallive"});
+        CHECK(result.engine == "reallive");
+        CHECK(result.provider_score == 95);
+        CHECK(result.launch_file.empty());
+        CHECK(result.signals == std::vector<std::string>{"content:README.md", "visualarts-scenario"});
+    }
+}
+
+TEST_CASE("Localized Siglus package names retain Siglus without a legacy scenario") {
+    const TestDirectory directory;
+    for (const auto *marker : {"GameexeZH.dat", "SceneZH.pck"}) {
+        const auto content = directory.root / marker;
+        std::ofstream(content) << "localized";
+        auto metadata = detection::Inspect(detection::DiskFiles(), directory.root.u8string());
+        CHECK(metadata.engine == "siglus");
+        CHECK(metadata.signals == std::vector<std::string>{"siglus-marker"});
+        detection::ApplyProviderProbes(metadata, metadata.root, [](const char *, const char *) { return 0; });
+        CHECK(metadata.engine == "siglus");
+        CHECK(metadata.provider_score == 0);
+        REQUIRE(fs::remove(content));
+    }
+}
+
+TEST_CASE("CMVS recognizes canonical CVNS PSS0 alongside legacy PS2A") {
+    using namespace aether::native_host;
+    const TestDirectory directory;
+    const auto pack = directory.root / "data/pack";
+    REQUIRE(fs::create_directories(pack));
+    // An empty CPZ1 index and a PSS0 script containing one yield instruction.
+    std::string archive(16, '\0');
+    archive.replace(0, 4, "CPZ1");
+    std::string start(50, '\0');
+    start.replace(0, 4, "PSS0");
+    start[4] = 48;
+    start[20] = start[40] = 2;
+    start[49] = 0x20;
+    std::ofstream(pack / "script.cpz", std::ios::binary).write(archive.data(), archive.size());
+    const auto write_start = [&](const char *name, const std::string &bytes) {
+        std::ofstream(pack / name, std::ios::binary).write(bytes.data(), bytes.size());
+    };
+    const auto &files = detection::DiskFiles();
+    const auto root = directory.root.u8string();
+    const auto classify = [&] { return detection::Inspect(files, root); };
+
+    write_start("start.pss", "PS2A");
+    CHECK(classify().engine == "kirikiri");
+    REQUIRE(fs::remove(pack / "start.pss"));
+    write_start("start.ps3", start);
+    CHECK(classify().engine == "kirikiri");
+    REQUIRE(fs::remove(pack / "start.ps3"));
+
+    write_start("start.pss", start);
+    const auto cvns = classify();
+    CHECK(cvns.engine == "cmvs");
+    CHECK(cvns.signals == std::vector<std::string>{"cmvs-pss0-cpz"});
+    CHECK(cvns.launch_file.empty());
+    for (const auto enabled : {false, true}) {
+        const auto runtimes = enabled ? std::vector<std::string>{"cmvs"} : std::vector<std::string>{};
+        const LaunchEnvironment environment{files, {runtimes, runtimes, {}, true}, {}, {}, {}};
+        const auto imported = InspectGameImport(environment, root);
+        REQUIRE(imported);
+        CHECK(imported->metadata.engine == "cmvs");
+        CHECK(imported->route.entry == root);
+        CHECK(imported->route.engine_option == "cmvs");
+        CHECK(imported->route.host == (enabled ? LaunchHost::Native : LaunchHost::None));
+        if (!enabled) CHECK(imported->route.reason == LaunchReason::ProviderMissing);
+    }
+
+    for (const auto *legacy : {"start.ps2", "start.ps3"}) {
+        write_start(legacy, "PS2A");
+        CHECK(classify().engine == "cmvs");
+        CHECK(classify().signals == std::vector<std::string>{"cmvs-ps2a-cpz"});
+        REQUIRE(fs::remove(pack / legacy));
+    }
+    std::ofstream(pack / "script.cpz") << "wrong archive";
+    CHECK(classify().engine == "kirikiri");
+}
+
 TEST_CASE("Artemis with an EVB translation and no real XP3 opens as a directory") {
     TestDirectory dir;
     std::ofstream(dir.root / "root.pfs", std::ios::binary) << "pf8";
@@ -195,45 +287,91 @@ TEST_CASE("Godot uses the selected game pack and ignores unrelated PCK formats")
     CHECK(ResolveLaunch(environment, request).entry == "Game.PCK");
 }
 
-TEST_CASE("Launch routing requires evidence before falling back to KiriKiri") {
+TEST_CASE("Launch routing rejects an ordinary executable without affecting import") {
     using namespace aether::native_host;
-    TestDirectory directory;
+    const TestDirectory directory;
     const auto root = directory.root.u8string();
     const auto executable = directory.root / "Game.exe";
     const auto &files = detection::DiskFiles();
-    LaunchCapabilities capabilities{{}, {}, {}, true};
-    const LaunchEnvironment environment{files, capabilities, [&](const std::string &path) {
+    const LaunchCapabilities capabilities{{}, {"kirikiri"}, {}, true};
+    const LaunchEnvironment environment{files, capabilities, [&](const auto &path) {
         return detection::Inspect(files, path);
     }, {}, {}};
-    LaunchRequest request{LaunchSource::Library, root, "Game.exe"};
+
+    const auto empty_card = InspectGameImport(environment, root);
+    REQUIRE(empty_card);
+    CHECK(empty_card->metadata.engine == "kirikiri");
+    CHECK(empty_card->route.reason == LaunchReason::UnsupportedGame);
     std::ofstream(executable, std::ios::binary) << "MZ ordinary Windows launcher";
 
     for (const auto source : {LaunchSource::Library, LaunchSource::Direct, LaunchSource::Probe}) {
-        request.source = source;
-        request.path = source == LaunchSource::Library ? root : executable.u8string();
+        const LaunchRequest request{source, source == LaunchSource::Library ? root : executable.u8string(), "Game.exe"};
         const auto route = ResolveLaunch(environment, request);
         CHECK(route.host == LaunchHost::None);
         CHECK(route.reason == LaunchReason::UnsupportedGame);
+        CHECK(std::string_view(LaunchReasonName(route.reason)) == "unsupported_game");
     }
+    const auto card = InspectGameImport(environment, root);
+    REQUIRE(card);
+    CHECK(card->metadata.engine == "kirikiri");
+    CHECK(card->launch_file == "Game.exe");
+    CHECK(card->route.reason == LaunchReason::UnsupportedGame);
+    const auto direct_card = InspectGameImport(environment, executable.u8string());
+    REQUIRE(direct_card);
+    CHECK(direct_card->title == "Game.exe");
+    CHECK(direct_card->route.reason == LaunchReason::UnsupportedGame);
+
+    // An XP3 signature at an unaligned offset is not a bound executable.
+    std::ofstream(executable, std::ios::binary) << "MZ" << std::string(15, '\0') << "XP3\r\n \n\x1a\x8b\x67\x01";
+    CHECK(ResolveLaunch(environment, {LaunchSource::Direct, executable.u8string()}).reason ==
+          LaunchReason::UnsupportedGame);
+}
+
+TEST_CASE("Recognized archives, loose projects and optional providers preserve auto launch") {
+    using namespace aether::native_host;
+    const TestDirectory directory;
+    const auto root = directory.root.u8string();
+    const auto executable = directory.root / "Game.exe";
+    std::ofstream(executable, std::ios::binary) << "MZ ordinary Windows launcher";
+    const auto &files = detection::DiskFiles();
+    LaunchCapabilities capabilities{{}, {}, {}, true};
+    LaunchEnvironment environment{files, capabilities, [&](const auto &path) {
+        return detection::Inspect(files, path);
+    }, {}, {}};
+    LaunchRequest request{LaunchSource::Direct, executable.u8string()};
 
     SECTION("XP3 bound to the selected executable") {
         std::ofstream(executable, std::ios::binary) << "MZ" << std::string(14, '\0') << "XP3\r\n \n\x1a\x8b\x67\x01";
     }
     SECTION("Loose project under data") {
         REQUIRE(fs::create_directory(directory.root / "data"));
-        std::ofstream(directory.root / "data" / "startup.tjs") << "// KiriKiri";
+        std::ofstream(directory.root / "data" / "STARTUP.TJS") << "// KiriKiri";
         request.path = root;
     }
     SECTION("XP3 with a custom extension") {
         std::ofstream(directory.root / "data.bin", std::ios::binary) << "XP3\r\n \n\x1a\x8b\x67\x01";
         request.path = root;
     }
+    SECTION("7z repacked as a data file") {
+        std::ofstream(directory.root / "game.DAT", std::ios::binary) << "7z\xbc\xaf\x27\x1c";
+        request.path = root;
+    }
+    SECTION("Hand-selected archive") {
+        const auto archive = directory.root / "second.XP3";
+        std::ofstream(archive) << "archive identity";
+        request.source = LaunchSource::Library;
+        request.path = root;
+        request.selected_file = "second.XP3";
+        CHECK(ResolveLaunch(environment, request).entry == archive.u8string());
+    }
     SECTION("Provider eligible for automatic dispatch") {
         static TestProbe probe;
-        probe = {executable.u8string(), 1};
+        probe = {"/global/game.exe", 1};
         static const auto provider = TestProvider("auto-only", probe);
         REQUIRE(engine_register_runtime_provider(&provider) == ENGINE_RESULT_OK);
         capabilities.providers = {"auto-only"};
+        CHECK(ResolveLaunch(environment, request).reason == LaunchReason::UnsupportedGame);
+        environment.globalize = [](const std::string &) { return "/global/game.exe"; };
     }
 
     const auto route = ResolveLaunch(environment, request);

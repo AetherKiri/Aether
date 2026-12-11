@@ -10,6 +10,7 @@ vcpkg_from_github(
         guiddef.patch
         fix-mingw.patch
         temporary-spill-stream.patch
+        match-transcode-termination-signatures.patch
 )
 
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/CMakeLists.txt" DESTINATION "${SOURCE_PATH}")

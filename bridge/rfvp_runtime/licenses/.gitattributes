@@ -1,0 +1,4 @@
+**/COPYING* -text
+**/LICENSE* -text
+**/NOTICE-Cargo.toml -text
+symphonia-0.5.5/LICENSE whitespace=-blank-at-eol

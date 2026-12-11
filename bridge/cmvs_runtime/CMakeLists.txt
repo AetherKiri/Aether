@@ -1,0 +1,5 @@
+if(ANDROID)
+    include("${CMAKE_CURRENT_LIST_DIR}/Android.cmake")
+else()
+    include("${CMAKE_CURRENT_LIST_DIR}/Linux.cmake")
+endif()

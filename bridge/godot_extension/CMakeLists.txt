@@ -130,14 +130,18 @@ if(NOT (WEB OR EMSCRIPTEN))
 endif()
 
 if(APPLE OR ANDROID)
-    add_subdirectory("${CMAKE_SOURCE_DIR}/bridge/archive_import" "${CMAKE_BINARY_DIR}/bridge/archive_import")
+    if(NOT TARGET aether_archive_import)
+        add_subdirectory("${CMAKE_SOURCE_DIR}/bridge/archive_import" "${CMAKE_BINARY_DIR}/bridge/archive_import")
+    endif()
     target_sources(aether_kiri_godot PRIVATE src/archive_reader.cpp)
     target_link_libraries(aether_kiri_godot PRIVATE aether_archive_import)
     target_compile_definitions(aether_kiri_godot PRIVATE AETHERKIRI_WITH_ARCHIVE_IMPORT=1)
 endif()
 
 if(AETHERKIRI_ENABLE_FLASH AND NOT (WEB OR EMSCRIPTEN))
-    add_subdirectory("${CMAKE_SOURCE_DIR}/bridge/flash_runtime" "${CMAKE_BINARY_DIR}/bridge/flash_runtime")
+    if(NOT TARGET aether_flash_native)
+        add_subdirectory("${CMAKE_SOURCE_DIR}/bridge/flash_runtime" "${CMAKE_BINARY_DIR}/bridge/flash_runtime")
+    endif()
     target_link_libraries(aether_kiri_godot PRIVATE aether_flash_native)
     target_compile_definitions(aether_kiri_godot PRIVATE AETHERKIRI_WITH_FLASH=1)
 endif()
@@ -146,9 +150,7 @@ if(APPLE)
     if(IOS)
         target_link_libraries(aether_kiri_godot PRIVATE "-framework PhotosUI" "-framework Photos")
         if(AETHERKIRI_ENABLE_RENPY)
-            target_sources(aether_kiri_godot PRIVATE src/renpy_native_ios.mm)
-            set_source_files_properties(src/renpy_native_ios.mm
-                PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
+            target_link_libraries(aether_kiri_godot PRIVATE aether_renpy_uikit)
         endif()
         target_sources(aether_kiri_godot PRIVATE
             src/mobile_window_ios.mm
@@ -159,28 +161,11 @@ if(APPLE)
             "-framework AVKit" "-framework AVFoundation" "-framework CoreMedia"
             "-framework CoreVideo" "-framework QuartzCore")
     elseif(AETHERKIRI_ENABLE_RENPY)
-        add_library(aether_renpy_sdl_hook SHARED "${CMAKE_SOURCE_DIR}/bridge/renpy_runtime/sdl_dynamic_hook.cpp")
-        add_custom_command(TARGET aether_renpy_sdl_hook POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E make_directory
-                "${CMAKE_SOURCE_DIR}/apps/godot_app/bin/macos/$<LOWER_CASE:$<CONFIG>>"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:aether_renpy_sdl_hook>"
-                "${CMAKE_SOURCE_DIR}/apps/godot_app/bin/macos/$<LOWER_CASE:$<CONFIG>>/libaether_renpy_sdl_hook.dylib")
+        target_link_libraries(aether_kiri_godot PRIVATE aether_renpy_appkit)
         add_dependencies(aether_kiri_godot aether_renpy_sdl_hook)
-        target_sources(aether_kiri_godot PRIVATE src/renpy_native_macos.mm)
-        set_source_files_properties(src/renpy_native_macos.mm
-            PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
     endif()
     if(AETHERKIRI_ENABLE_TYRANO)
-    file(READ "${CMAKE_SOURCE_DIR}/bridge/tyrano_runtime/host.js" AETHER_TYRANO_HOST_JS)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-        "${CMAKE_SOURCE_DIR}/bridge/tyrano_runtime/host.js")
-    configure_file("${CMAKE_SOURCE_DIR}/bridge/tyrano_runtime/host_script.h.in"
-        "${CMAKE_CURRENT_BINARY_DIR}/tyrano_host_script.h" @ONLY)
-    target_include_directories(aether_kiri_godot PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-    target_sources(aether_kiri_godot PRIVATE src/tyrano_webview.mm)
-    set_source_files_properties(src/tyrano_webview.mm
-        PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
-    target_link_libraries(aether_kiri_godot PRIVATE "-framework WebKit" "-framework CoreGraphics")
+        target_link_libraries(aether_kiri_godot PRIVATE aether_tyrano_apple)
     endif()
     find_package(lz4 CONFIG REQUIRED)
     find_package(LibLZMA REQUIRED)
@@ -202,9 +187,10 @@ if(APPLE)
         add_library(aether_kiri_godot_swift STATIC
             src/apple_app_icon.swift
             src/apple_native_file_picker.swift
-            src/apple_save_transfer.swift
-            src/apple_save_sync_store.swift
-            src/apple_save_sync.swift
+            ../native_host/apple/AppleSaveTransfer.swift
+            ../native_host/apple/AppleSaveSyncStore.swift
+            ../native_host/apple/AppleSaveSync.swift
+            src/apple_save_sync_bridge.swift
             src/apple_storekit.swift
             ../ios_game_import/GameImportStore.swift
             ../ios_game_import/GameImportHost.swift)
@@ -223,9 +209,10 @@ if(APPLE)
         add_library(aether_kiri_godot_swift STATIC
             src/apple_app_icon.swift
             src/apple_native_file_picker.swift
-            src/apple_save_transfer.swift
-            src/apple_save_sync_store.swift
-            src/apple_save_sync.swift
+            ../native_host/apple/AppleSaveTransfer.swift
+            ../native_host/apple/AppleSaveSyncStore.swift
+            ../native_host/apple/AppleSaveSync.swift
+            src/apple_save_sync_bridge.swift
             src/apple_storekit.swift)
         set_property(TARGET aether_kiri_godot_swift PROPERTY
             Swift_LANGUAGE_VERSION 5)
@@ -315,6 +302,13 @@ if(AETHERKIRI_INTERNAL_ENABLED AND
     aetherinternal_extend_godot_extension(
         aether_kiri_godot
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    if(TARGET aether_advhd_runtime)
+        aether_link_advhd_save_storage(aether_kiri_godot)
+        target_compile_definitions(aether_kiri_godot PRIVATE AETHERKIRI_WITH_ADVHD_SAVE_BANK=1)
+    endif()
+    if(TARGET aether_systemc_runtime)
+        aether_link_systemc_save_storage(aether_kiri_godot)
+    endif()
 endif()
 
 if(TARGET aetherkiri_wa2_runtime)
@@ -493,8 +487,7 @@ if(IOS)
         list(APPEND _runtime_targets_to_bundle aether_exhibit_provider aether_exhibit_core)
     endif()
     if(AETHERKIRI_ENABLE_NEXAS)
-        list(APPEND _runtime_targets_to_bundle
-            nexas_abi nexas_save_store nexas_runtime nexas_vm_core)
+        list(APPEND _runtime_targets_to_bundle nexas_abi nexas_save_store nexas_runtime nexas_vm_core)
     endif()
     if(_runtime_targets_to_bundle)
         set(_runtime_archives)
@@ -662,7 +655,7 @@ if(APPLE AND NOT IOS AND TARGET engine_api)
             "${_aetherkiri_macos_godot_bin}/libengine_api.dylib"
         VERBATIM
     )
-    if(TARGET aether_renpy_sdl_hook)
+    if(AETHERKIRI_ENABLE_RENPY AND TARGET aether_renpy_sdl_hook)
         add_custom_command(TARGET aether_kiri_godot POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "$<TARGET_FILE:aether_renpy_sdl_hook>"

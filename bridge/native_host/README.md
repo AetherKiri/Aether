@@ -50,6 +50,13 @@ the Provider. Standalone desktop hosts can stage the bundle with
 `n2system-runtime-publish.txt` manifest. Android packages the JNI libraries
 and iOS links the NativeAOT archive using the existing platform build rules.
 
+Standalone builds can enable `BUILD_NATIVE_HOST_PROVIDER_MEDIA` together
+with `BUILD_NATIVE_HOST_MOVIES`. This adds the existing WA2 audio and movie
+completion protocols and the Minori audio and movie platform requests. The
+host drives pause, input, and frame presentation on its session queue. Movies
+reuse the standalone FFmpeg/OpenAL decoder. SystemC resumes saved audio at
+the recorded offset and preserves loop and completion behavior.
+
 ## macOS arm64 contract test
 
 From the repository root, set `VCPKG_ROOT` to a vcpkg checkout and run:
@@ -99,7 +106,8 @@ Regression probes report the host as `host.engine_host`. A future dedicated
 
 Device playback checks cover launch, input, pause and resume, audio, loading
 a save created with the other host, and exit. WA2 needs a retail game pass
-for music, voice and audio completion. Minori needs a retail game pass for
-music, voice, movies, platform replies and cleanup on exit. The asset-free
-Minori test exercises startup failure and session release. The WA2 tests
-exercise its fallback UI and the Godot audio adapter.
+for music, voice and audio completion. Minori's generated macOS Flutter fixture
+covers dialogue, choices, save cancellation, Unicode save names and continuing
+the story after reopening a save. Retail Minori audio, movies and media cleanup
+on exit still need gameplay verification. The WA2 tests exercise its fallback
+UI and the Godot audio adapter.

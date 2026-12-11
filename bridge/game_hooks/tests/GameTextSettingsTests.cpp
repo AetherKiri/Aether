@@ -41,7 +41,7 @@ int main() {
         first.Write("patch.ttf", "patch font");
         const auto selected_font = fs::canonical(first.root / fs::u8path("字体/自定义.OTF"));
         GameHooks hooks;
-        for(const std::string engine : {"onscripter", "yuris", "systemc", "rfvp", "bgi", "advhd", "escude", "softpal", "catsystem2", "entisgls"}) {
+        for(const std::string engine : {"onscripter", "yuris", "systemc", "rfvp", "bgi", "advhd", "escude", "softpal", "catsystem2", "entisgls", "majiro"}) {
             fs::remove(first.root / "aether_config.json");
             Check(GameTextSettings::Load(first.root, engine).font.empty(), "missing config must inherit");
             for(const std::string encoding : {"", "CP932", "GBK", "GB18030", "BIG5", "CP949", "UTF-8"}) {
@@ -83,10 +83,58 @@ int main() {
         fs::create_directory_symlink(second.root, first.root / "outside");
         first.Config("", "outside/outside.ttf");
         Reject([&] { GameTextSettings::Load(first.root, "bgi"); });
+        fs::create_symlink(first.root / "patch.ttf", first.root / "linked.ttf");
+        for(const std::string unavailable : {"missing.ttf", "linked.ttf", "outside/outside.ttf"}) {
+            first.Config("GBK", unavailable);
+            const auto settings = GameTextSettings::Load(first.root, "majiro");
+            Check(settings.encoding == "GBK" && settings.font.empty(), "Majiro must retain encoding when its font is unavailable");
+        }
+        first.Config("GBK", "../patch.ttf");
+        Reject([&] { GameTextSettings::Load(first.root, "majiro"); });
+        first.Config("GBK", "字体\\\\自定义.OTF");
+        Reject([&] { GameTextSettings::Load(first.root, "majiro"); });
         first.Config("ISO-8859-1");
         Reject([&] { GameTextSettings::Load(first.root, "bgi"); });
+        Reject([&] { GameTextSettings::Load(first.root, "majiro"); });
+        Reject([&] { GameTextSettings::Load(first.root, "kaguya"); });
+        for(const std::string encoding : {"", "CP932", "GBK", "GB18030", "BIG5", "CP949", "UTF-8"}) {
+            first.Config(encoding, "missing.ttf");
+            const auto settings = GameTextSettings::Load(first.root, "kaguya");
+            Check(settings.encoding == encoding && settings.font.empty(), "KaGuYa encoding must preserve the provider's font selection");
+        }
+        Check(GameTextSettings::Load(second.root, "kaguya").encoding.empty(), "KaGuYa must detect encoding without a game override");
+        for(const std::string engine : {"systemc", "yuris"}) {
+            for(const std::string encoding : {"AUTO", "CP932", "GBK", "GB18030", "BIG5", "CP949", "UTF-8"}) {
+                Check(GameTextSettings::ScriptEncodingOverride(engine, "\t" + encoding + "\n") == encoding,
+                      "script encoding overrides must trim whitespace");
+            }
+            Check(GameTextSettings::ScriptEncodingOverride(engine, " cp932 ") == "CP932", "canonical overrides must ignore case");
+            Check(GameTextSettings::ScriptEncodingOverride(engine, "invalid").empty(), "invalid overrides must leave the provider default");
+            Check(GameTextSettings::ScriptEncodingOverride(engine, "").empty(), "empty overrides must leave the provider default");
+        }
+        Check(GameTextSettings::ScriptEncodingOverride("systemc", "CP936").empty(), "SystemC environment must require canonical names");
+        Check(GameTextSettings::ScriptEncodingOverride("yuris", "shift_jis") == "CP932", "YU-RIS must accept the Shift-JIS alias");
+        Check(GameTextSettings::ScriptEncodingOverride("yuris", " cp936 ") == "GBK", "YU-RIS must accept the GBK alias");
+        Check(GameTextSettings::ScriptEncodingOverride("yuris", "windows_949") == "CP949", "YU-RIS must accept the CP949 alias");
+        for(const std::string engine : {"systemc", "yuris", "rfvp"}) {
+            first.Write("aether_config.json", R"({"text":{"legacy_encoding":"CP932"}})");
+            const auto legacy = GameTextSettings::Load(first.root, engine);
+            Check(legacy.encoding.empty() && GameTextSettings::LoadPortableLegacyEncoding(first.root, engine) == "CP932",
+                "portable legacy choices must stay separate from explicit JSON");
+            hooks.Load(first.root, engine);
+            Check(hooks.Encoding() == "GBK",
+                "an existing Lua patch must remain above the portable fallback");
+            first.Write("aether_config.json", R"({"text":{"legacy_encoding":"GBK","encoding":""}})");
+            Check(GameTextSettings::LoadPortableLegacyEncoding(first.root, engine).empty(),
+                "explicit automatic mode must suppress the portable fallback");
+        }
+        first.Write("aether_config.json", R"({"text":{"legacy_encoding":"GB18030"}})");
+        Check(GameTextSettings::LoadPortableLegacyEncoding(first.root, "rfvp").empty(),
+            "ignore old values the target engine cannot use");
+        Check(GameTextSettings::LoadPortableLegacyEncoding(first.root, "bgi").empty(),
+            "portable legacy migrations are limited to engines with old library fields");
         Check(GameTextSettings::Load(first.root, "kirikiri").encoding.empty(), "unselected engines must retain their existing behavior");
-        std::cout << "GAME_TEXT_SETTINGS_OK: 10 engines, inheritance, patch priority, isolation, malformed data and paths\n";
+        std::cout << "GAME_TEXT_SETTINGS_OK: 12 engines, inheritance, patch priority, isolation, malformed data and paths\n";
         return 0;
     } catch(const std::exception& error) {
         std::cerr << error.what() << '\n';

@@ -1,7 +1,7 @@
 #include "onscripter_save_storage.h"
+#include "onscripter_save_name.h"
 
 #include <atomic>
-#include <cctype>
 #include <fstream>
 #include <system_error>
 
@@ -69,7 +69,7 @@ uint32_t MigrateSaveFiles(const fs::path &source,
     }
     while (iterator != end) {
         const fs::directory_entry entry = *iterator;
-        if (entry.is_regular_file(error) && IsOnsSaveFileName(entry.path())) {
+        if (fs::is_regular_file(entry.symlink_status(error)) && IsOnsSaveFileName(entry.path())) {
             error.clear();
             const fs::path target = destination / entry.path().filename();
             const bool copied_now = fs::copy_file(
@@ -96,25 +96,7 @@ uint32_t MigrateSaveFiles(const fs::path &source,
 } // namespace
 
 bool IsOnsSaveFileName(const fs::path &path) {
-    const std::string name = path.filename().string();
-    if (name == "envdata" || name == "gloval.sav" ||
-        name == "kidoku.dat" || name == "NScrllog.dat" ||
-        name == "NScrflog.dat" || name == "stdout.txt" ||
-        name == "stderr.txt") {
-        return true;
-    }
-    constexpr const char *prefix = "save";
-    constexpr const char *suffix = ".dat";
-    if (name.size() <= 4 + 4 || name.compare(0, 4, prefix) != 0 ||
-        name.compare(name.size() - 4, 4, suffix) != 0) {
-        return false;
-    }
-    for (size_t index = 4; index + 4 < name.size(); ++index) {
-        if (!std::isdigit(static_cast<unsigned char>(name[index]))) {
-            return false;
-        }
-    }
-    return true;
+    return IsOnsSaveName(path.filename().string());
 }
 
 SaveStorageResult PrepareSaveStorage(const fs::path &game_root,

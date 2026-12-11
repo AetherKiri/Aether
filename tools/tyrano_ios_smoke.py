@@ -41,8 +41,8 @@ def main():
     (app / "Info.plist").write_bytes(plistlib.dumps(plist))
     sdk = run(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"], capture_output=True).stdout.strip()
     run(["xcrun", "--sdk", "iphonesimulator", "clang++", "-std=c++17", "-fobjc-arc", "-x", "objective-c++",
-         "-target", "arm64-apple-ios16.0-simulator", "-isysroot", sdk, "-I", str(output), "-I", str(repo / "bridge/godot_extension/src"),
-         str(repo / "tests/tyrano_mobile/ios_host_smoke.mm"), str(repo / "bridge/godot_extension/src/tyrano_webview.mm"),
+         "-target", "arm64-apple-ios16.0-simulator", "-isysroot", sdk, "-I", str(output), "-I", str(repo / "bridge/tyrano_runtime/apple"),
+         str(repo / "tests/tyrano_mobile/ios_host_smoke.mm"), str(repo / "bridge/tyrano_runtime/apple/tyrano_webview.mm"),
          "-framework", "UIKit", "-framework", "Foundation", "-framework", "WebKit", "-framework", "CoreGraphics", "-framework", "UniformTypeIdentifiers", "-o", str(app / "Probe")])
     run(["codesign", "--force", "--sign", "-", str(app)])
     installed = False

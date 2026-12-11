@@ -9,6 +9,9 @@ crate-type = ["staticlib"]
 
 [workspace]
 
+[features]
+android-egl = []
+
 [dependencies]
 ruffle_core = { path = "../../packages/ruffle/core", features = ["audio", "mp3", "aac", "lzma", "default_font", "default_compatibility_rules"] }
 ruffle_render_wgpu = { path = "../../packages/ruffle/render/wgpu" }

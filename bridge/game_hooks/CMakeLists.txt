@@ -6,7 +6,6 @@ endif()
 
 find_package(Lua 5.4 REQUIRED)
 find_package(ZLIB REQUIRED)
-find_package(OpenSSL REQUIRED)
 find_package(zstd CONFIG REQUIRED)
 if(NOT TARGET zstd::libzstd)
     if(TARGET zstd::libzstd_static)
@@ -22,22 +21,31 @@ endif()
 add_library(aether_game_hooks STATIC src/AetherGameHooks.cpp src/AetherResourceCache.cpp)
 target_compile_features(aether_game_hooks PUBLIC cxx_std_17)
 target_include_directories(aether_game_hooks PUBLIC include PRIVATE ${LUA_INCLUDE_DIR})
-target_link_libraries(aether_game_hooks PRIVATE aether_game_text_settings ${LUA_LIBRARIES} ZLIB::ZLIB zstd::libzstd Boost::locale OpenSSL::Crypto)
-if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND VCPKG_INSTALLED_DIR AND VCPKG_TARGET_TRIPLET)
-    # iOS Boost.Locale archives use GNU libiconv's libiconv_* symbols; macOS
-    # uses the SDK implementation and its vcpkg port has no GNU archive.
-    # FindIconv may instead select the Apple SDK's iconv_* implementation.
-    # Keep its SDK target intact for other consumers and supply GNU's archive
-    # here without propagating its headers into the platform include paths.
-    set(_game_hooks_vcpkg_prefix "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
-    find_library(AETHER_GAME_HOOKS_ICONV_LIBRARY_RELEASE NAMES iconv
-        PATHS "${_game_hooks_vcpkg_prefix}/lib" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
-    find_library(AETHER_GAME_HOOKS_ICONV_LIBRARY_DEBUG NAMES iconv
-        PATHS "${_game_hooks_vcpkg_prefix}/debug/lib" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
-    include(SelectLibraryConfigurations)
-    select_library_configurations(AETHER_GAME_HOOKS_ICONV)
-    target_link_libraries(aether_game_hooks PRIVATE ${AETHER_GAME_HOOKS_ICONV_LIBRARIES})
-    unset(_game_hooks_vcpkg_prefix)
+target_link_libraries(aether_game_hooks PRIVATE aether_game_text_settings ${LUA_LIBRARIES} ZLIB::ZLIB zstd::libzstd Boost::locale)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND BUILD_FLUTTER_IOS_HOST AND NOT BUILD_GODOT_EXTENSION)
+    # Flutter's iOS triplets build Boost.Locale with the SDK's iconv.
+    find_package(Iconv REQUIRED)
+    target_link_libraries(aether_game_hooks PRIVATE Iconv::Iconv)
+    target_compile_definitions(aether_game_hooks PRIVATE AETHER_GAME_HOOKS_COMMON_CRYPTO=1)
+else()
+    find_package(OpenSSL REQUIRED)
+    target_link_libraries(aether_game_hooks PRIVATE OpenSSL::Crypto)
+    if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND VCPKG_INSTALLED_DIR AND VCPKG_TARGET_TRIPLET)
+        # iOS Boost.Locale archives use GNU libiconv's libiconv_* symbols; macOS
+        # uses the SDK implementation and its vcpkg port has no GNU archive.
+        # FindIconv may instead select the Apple SDK's iconv_* implementation.
+        # Keep its SDK target intact for other consumers and supply GNU's archive
+        # here without propagating its headers into the platform include paths.
+        set(_game_hooks_vcpkg_prefix "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
+        find_library(AETHER_GAME_HOOKS_ICONV_LIBRARY_RELEASE NAMES iconv
+            PATHS "${_game_hooks_vcpkg_prefix}/lib" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+        find_library(AETHER_GAME_HOOKS_ICONV_LIBRARY_DEBUG NAMES iconv
+            PATHS "${_game_hooks_vcpkg_prefix}/debug/lib" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+        include(SelectLibraryConfigurations)
+        select_library_configurations(AETHER_GAME_HOOKS_ICONV)
+        target_link_libraries(aether_game_hooks PRIVATE ${AETHER_GAME_HOOKS_ICONV_LIBRARIES})
+        unset(_game_hooks_vcpkg_prefix)
+    endif()
 endif()
 set_target_properties(aether_game_hooks PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_executable(aether_lua_probe EXCLUDE_FROM_ALL tests/GameHooksProbe.cpp)

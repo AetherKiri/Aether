@@ -36,7 +36,10 @@ enum class Menu { None, System, Save, Load, Settings = 5, Backlog, Extras, Notic
 
 class Runtime {
 public:
-    Runtime(const engine_runtime_host_v1_t &host, const engine_create_desc_t *desc) : host_(host) {
+    Runtime(const engine_runtime_host_v1_t &host, const engine_runtime_media_host_v1_t *standalone_media,
+            const engine_create_desc_t *desc)
+        : host_(host), media_(standalone_media ? standalone_media :
+                    static_cast<const engine_runtime_media_host_v1_t *>(host.reserved_ptr[1])) {
         if (desc && desc->cache_path_utf8) cache_ = fs::u8path(desc->cache_path_utf8);
     }
     ~Runtime() {
@@ -265,7 +268,8 @@ public:
             return;
         }
         if (event.type == ENGINE_INPUT_EVENT_BACK) { Back(); return; }
-        if (event.key_code == 17 && (event.type == ENGINE_INPUT_EVENT_KEY_DOWN || event.type == ENGINE_INPUT_EVENT_KEY_UP))
+        const bool control = event.key_code == 17 || event.key_code == 0xa2 || event.key_code == 0xa3;
+        if (control && (event.type == ENGINE_INPUT_EVENT_KEY_DOWN || event.type == ENGINE_INPUT_EVENT_KEY_UP))
             game_->set_ctrl_skip(event.type == ENGINE_INPUT_EVENT_KEY_DOWN);
         if (event.type != ENGINE_INPUT_EVENT_KEY_DOWN || (event.modifiers & 0x80)) return;
         switch (event.key_code) {
@@ -893,7 +897,7 @@ private:
     }
 
     const engine_runtime_media_host_v1_t *Media() const {
-        return static_cast<const engine_runtime_media_host_v1_t *>(host_.reserved_ptr[1]);
+        return media_;
     }
     void CloseMovie() {
         if (!movie_) return;
@@ -957,6 +961,7 @@ private:
     }
 
     engine_runtime_host_v1_t host_;
+    const engine_runtime_media_host_v1_t *media_;
     fs::path cache_;
     std::unique_ptr<SadisticBloodPatch> patch_;
     fs::path root_;
@@ -1010,7 +1015,7 @@ engine_result_t Copy(const std::string &text, char *out, uint32_t size, uint32_t
     return ENGINE_RESULT_OK;
 }
 
-engine_runtime_provider_v1_t Provider() {
+engine_runtime_provider_v1_t Provider(engine_runtime_media_host_v1_t *standalone_media) {
     engine_runtime_provider_v1_t v{};
     v.struct_size = sizeof(v); v.api_version = ENGINE_RUNTIME_PROVIDER_API_VERSION;
     v.runtime_id_utf8 = "systemnnn"; v.display_name_utf8 = "SystemNNN / Emberfall"; v.priority = 90;
@@ -1022,10 +1027,12 @@ engine_runtime_provider_v1_t Provider() {
             return nnn::resource::find_file(nnn::resource::find_directory(root, "spt"), "sys.spt").empty() ? 0 : 95;
         } catch (...) { return 0; }
     };
-    v.create = [](void *, const engine_runtime_host_v1_t *host, const engine_create_desc_t *desc, void **out) {
+    v.provider_user_data = standalone_media;
+    v.create = [](void *data, const engine_runtime_host_v1_t *host, const engine_create_desc_t *desc, void **out) {
         if (!host || !out) return ENGINE_RESULT_INVALID_ARGUMENT;
+        *out = nullptr;
         try {
-            *out = new Runtime(*host, desc);
+            *out = new Runtime(*host, static_cast<const engine_runtime_media_host_v1_t *>(data), desc);
             return ENGINE_RESULT_OK;
         } catch (...) {
             return ENGINE_RESULT_INTERNAL_ERROR;
@@ -1088,8 +1095,8 @@ engine_runtime_provider_v1_t Provider() {
 }
 } // namespace
 
-void RegisterProvider() {
-    static const auto provider = Provider();
+void RegisterProvider(engine_runtime_media_host_v1_t *standalone_media) {
+    static const auto provider = Provider(standalone_media);
     engine_register_runtime_provider(&provider);
 }
 } // namespace aether::systemnnn

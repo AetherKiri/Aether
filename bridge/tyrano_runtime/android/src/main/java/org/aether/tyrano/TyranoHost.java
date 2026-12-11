@@ -38,9 +38,10 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Iterator;
 
-/** Invoked through Godot's JavaClassWrapper. All WebView work stays on the UI thread. */
+/** Hosts the game in Godot's activity overlay or in an embedded view. */
 public final class TyranoHost implements Application.ActivityLifecycleCallbacks {
     private final Activity activity;
+    private final FrameLayout embeddedParent;
     private final ArrayDeque<String> events = new ArrayDeque<>();
     private final ArrayList<JsResult> dialogs = new ArrayList<>();
     private final ArrayList<AlertDialog> dialogWindows = new ArrayList<>();
@@ -58,11 +59,17 @@ public final class TyranoHost implements Application.ActivityLifecycleCallbacks 
     private final ViewTreeObserver.OnWindowFocusChangeListener focus = value -> applyState();
 
     public static TyranoHost create(Activity activity, String entry, String storagePath) {
-        return new TyranoHost(activity, entry, storagePath);
+        return new TyranoHost(activity, null, entry, storagePath);
     }
 
-    private TyranoHost(Activity activity, String entry, String storagePath) {
+    public static TyranoHost createInView(Activity activity, FrameLayout parent, String entry, String storagePath) {
+        if (parent == null) throw new IllegalArgumentException("A TyranoScript parent view is required");
+        return new TyranoHost(activity, parent, entry, storagePath);
+    }
+
+    private TyranoHost(Activity activity, FrameLayout parent, String entry, String storagePath) {
         this.activity = activity;
+        this.embeddedParent = parent;
         try {
             if (activity == null) throw new IOException("The Android activity is unavailable");
             File save = new File(storagePath).getCanonicalFile();
@@ -130,10 +137,10 @@ public final class TyranoHost implements Application.ActivityLifecycleCallbacks 
     private void attach() {
         if (closed) return;
         try {
-            container = activity.findViewById(android.R.id.content);
+            container = embeddedParent != null ? embeddedParent : activity.findViewById(android.R.id.content);
             if (container == null) throw new IOException("The Android content view is unavailable");
-            surface = findSurface(container);
-            web = new WebView(activity);
+            surface = embeddedParent == null ? findSurface(container) : null;
+            web = new WebView(embeddedParent != null ? embeddedParent.getContext() : activity);
             web.setBackgroundColor(Color.BLACK);
             WebSettings settings = web.getSettings();
             settings.setJavaScriptEnabled(true);
@@ -196,18 +203,24 @@ public final class TyranoHost implements Application.ActivityLifecycleCallbacks 
                     return true;
                 }
             });
-            web.setOnKeyListener((view, key, event) -> {
-                if (key != KeyEvent.KEYCODE_BACK) return false;
-                if (event.getAction() == KeyEvent.ACTION_UP) push("close", "");
-                return true;
-            });
-            container.addView(web, new FrameLayout.LayoutParams(1, 1));
-            container.addOnLayoutChangeListener(layout);
+            if (embeddedParent == null) {
+                web.setOnKeyListener((view, key, event) -> {
+                    if (key != KeyEvent.KEYCODE_BACK) return false;
+                    if (event.getAction() == KeyEvent.ACTION_UP) push("close", "");
+                    return true;
+                });
+            }
+            if (embeddedParent != null) {
+                container.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            } else {
+                container.addView(web, new FrameLayout.LayoutParams(1, 1));
+                container.addOnLayoutChangeListener(layout);
+                if (surface != null) surface.addOnLayoutChangeListener(layout);
+                layoutWeb();
+            }
             container.getViewTreeObserver().addOnWindowFocusChangeListener(focus);
-            if (surface != null) surface.addOnLayoutChangeListener(layout);
             activity.getApplication().registerActivityLifecycleCallbacks(this);
             registered = true;
-            layoutWeb();
             web.loadUrl(entryURL);
         } catch (Exception failure) { push("error", failure.toString()); }
     }

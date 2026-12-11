@@ -326,10 +326,12 @@ struct Work {
         }
         if (fd >= 0) close(fd);
     }
-    bool create(const fs::path &games) {
-        std::error_code ec;
-        fs::create_directories(games, ec);
-        if (ec) return false;
+    bool create(const fs::path &games, bool create_destination = true) {
+        if (create_destination) {
+            std::error_code ec;
+            fs::create_directories(games, ec);
+            if (ec) return false;
+        }
         auto pattern = (games / "Extracting-XXXXXX").string();
         if (!mkdtemp(pattern.data())) return false;
         path = pattern;
@@ -428,7 +430,8 @@ Result Job::inspect(const std::string &path, const std::string &password) {
 }
 
 Result Job::extract(const std::string &path, const std::string &games, const std::string &password,
-                    const std::string &layout_name, const std::string &policy_name, const std::string &library) {
+                    const std::string &layout_name, const std::string &policy_name, const std::string &library,
+                    bool create_destination) {
     Layout layout;
     uint32_t policy;
     if (!parse_plan(layout_name, policy_name, layout, policy) || !fs::path(games).is_absolute()) {
@@ -442,7 +445,7 @@ Result Job::extract(const std::string &path, const std::string &games, const std
     Context context(ctx, aether_unzip_context_destroy);
     if (r.status != AU_OK) return r;
     Work work;
-    if (!work.create(games)) { r.status = errno == ENOSPC ? AU_NO_SPACE : AU_IO; return r; }
+    if (!work.create(games, create_destination)) { r.status = errno == ENOSPC ? AU_NO_SPACE : AU_IO; return r; }
     auto options = aether_unzip_options_default();
     Stream stream{*this};
     options.cancel = cancelled;

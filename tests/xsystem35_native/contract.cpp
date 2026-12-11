@@ -1,3 +1,4 @@
+#include "../alicesoft_modifier_input.h"
 #include "xsystem35_runtime_provider.h"
 #include <chrono>
 #include <filesystem>
@@ -126,6 +127,7 @@ int main() {
             std::this_thread::sleep_for(std::chrono::milliseconds(60));
             Require(provider->tick(runtime, 16) == ENGINE_RESULT_OK,
                     provider->get_last_error(runtime));
+            aether::tests::CheckAliceSoftModifierInput(*provider, runtime);
             Require(fs::current_path() == cwd, "game changed process cwd");
             engine_frame_desc_t frame{};
             frame.struct_size = sizeof(frame);

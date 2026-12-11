@@ -10,6 +10,9 @@ dependencies:
   flutter:
     sdk: flutter
 
+  flutter_web_plugins:
+    sdk: flutter
+
   flutter_localizations:
     sdk: flutter
 
@@ -27,36 +30,37 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - ../godot_app/assets/icons/astryx/icon_80x80.png
-    - ../godot_app/assets/icons/astryx/dark/icon_80x80.png
-    - ../godot_app/assets/ui/astryx/about.svg
-    - ../godot_app/assets/ui/astryx/back.svg
-    - ../godot_app/assets/ui/astryx/cards.svg
-    - ../godot_app/assets/ui/astryx/chevron_right.svg
-    - ../godot_app/assets/ui/astryx/community.svg
-    - ../godot_app/assets/ui/astryx/compatibility.svg
-    - ../godot_app/assets/ui/astryx/delete.svg
-    - ../godot_app/assets/ui/astryx/diagnostics.svg
-    - ../godot_app/assets/ui/astryx/flash.svg
-    - ../godot_app/assets/ui/astryx/flash_selected.svg
-    - ../godot_app/assets/ui/astryx/folder.svg
-    - ../godot_app/assets/ui/astryx/interface.svg
-    - ../godot_app/assets/ui/astryx/library.svg
-    - ../godot_app/assets/ui/astryx/library_selected.svg
-    - ../godot_app/assets/ui/astryx/list.svg
-    - ../godot_app/assets/ui/astryx/play.svg
-    - ../godot_app/assets/ui/astryx/plus.svg
-    - ../godot_app/assets/ui/astryx/render.svg
-    - ../godot_app/assets/ui/astryx/search.svg
-    - ../godot_app/assets/ui/astryx/settings.svg
-    - ../godot_app/assets/ui/astryx/settings_selected.svg
-    - ../godot_app/assets/ui/astryx/star.svg
-    - ../godot_app/assets/ui/astryx/telegram.svg
-    - ../godot_app/assets/ui/astryx/video.svg
-    - ../godot_app/assets/ui/astryx/video_selected.svg
+    - assets/xsystem_modifiers.json
+    - assets/godot/icons/astryx/icon_80x80.png
+    - assets/godot/icons/astryx/dark/icon_80x80.png
+    - assets/godot/ui/astryx/about.svg
+    - assets/godot/ui/astryx/back.svg
+    - assets/godot/ui/astryx/cards.svg
+    - assets/godot/ui/astryx/chevron_right.svg
+    - assets/godot/ui/astryx/community.svg
+    - assets/godot/ui/astryx/compatibility.svg
+    - assets/godot/ui/astryx/delete.svg
+    - assets/godot/ui/astryx/diagnostics.svg
+    - assets/godot/ui/astryx/flash.svg
+    - assets/godot/ui/astryx/flash_selected.svg
+    - assets/godot/ui/astryx/folder.svg
+    - assets/godot/ui/astryx/interface.svg
+    - assets/godot/ui/astryx/library.svg
+    - assets/godot/ui/astryx/library_selected.svg
+    - assets/godot/ui/astryx/list.svg
+    - assets/godot/ui/astryx/play.svg
+    - assets/godot/ui/astryx/plus.svg
+    - assets/godot/ui/astryx/render.svg
+    - assets/godot/ui/astryx/search.svg
+    - assets/godot/ui/astryx/settings.svg
+    - assets/godot/ui/astryx/settings_selected.svg
+    - assets/godot/ui/astryx/star.svg
+    - assets/godot/ui/astryx/telegram.svg
+    - assets/godot/ui/astryx/video.svg
+    - assets/godot/ui/astryx/video_selected.svg
   fonts:
     - family: Figtree
       fonts:
-        - asset: ../godot_app/assets/fonts/Figtree-Regular.ttf
-        - asset: ../godot_app/assets/fonts/Figtree-Semibold.ttf
+        - asset: assets/godot/fonts/Figtree-Regular.ttf
+        - asset: assets/godot/fonts/Figtree-Semibold.ttf
           weight: 600

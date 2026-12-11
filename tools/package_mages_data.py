@@ -1,10 +1,11 @@
-"""Pack the embedded engine's read-only data for Godot exports."""
+"""Pack the embedded engine's read-only data for export."""
+import hashlib
 import pathlib
 import sys
 import tempfile
 import zipfile
 
-source, destination = map(pathlib.Path, sys.argv[1:])
+source, destination, *digest = map(pathlib.Path, sys.argv[1:])
 destination.parent.mkdir(parents=True, exist_ok=True)
 with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as file:
     temporary = pathlib.Path(file.name)
@@ -27,5 +28,11 @@ try:
                 if path.is_file():
                     add(path, str(pathlib.PurePosixPath(prefix) / path.relative_to(root)))
     temporary.replace(destination)
+    if digest:
+        sha256 = hashlib.sha256()
+        with destination.open("rb") as package:
+            for block in iter(lambda: package.read(1024 * 1024), b""):
+                sha256.update(block)
+        digest[0].write_text(sha256.hexdigest() + "\n", encoding="ascii")
 finally:
     temporary.unlink(missing_ok=True)

@@ -9,6 +9,7 @@
 #   SIGLUS_RS_SRC       pristine submodule checkout
 #   SIGLUS_RS_WORKSPACE destination workspace (created/refreshed)
 #   SIGLUS_OVERLAY_DIR  directory containing files/ and patches/
+#   SIGLUS_FALLBACK_FONT optional licensed font for an embedding host
 #
 # Refresh policy: a marker file records a fingerprint of (overlay contents +
 # upstream source tree). Any drift wipes the workspace and reapplies from
@@ -64,6 +65,10 @@ foreach(f IN LISTS overlay_patches)
     file(SHA512 "${f}" f_hash)
     string(APPEND fingerprint "patch:${f}:${f_hash}\n")
 endforeach()
+if(SIGLUS_FALLBACK_FONT)
+    file(SHA512 "${SIGLUS_FALLBACK_FONT}" fallback_font_hash)
+    string(APPEND fingerprint "fallback-font:${fallback_font_hash}\n")
+endif()
 
 string(SHA512 fingerprint "${fingerprint}")
 
@@ -100,6 +105,10 @@ endforeach()
 if(overlay_files)
     file(COPY ${overlay_files}
          DESTINATION "${SIGLUS_RS_WORKSPACE}/crates/siglus_scene_vm/src/")
+endif()
+if(SIGLUS_FALLBACK_FONT)
+    file(COPY_FILE "${SIGLUS_FALLBACK_FONT}"
+        "${SIGLUS_RS_WORKSPACE}/crates/siglus_scene_vm/assets/fonts/default.ttf")
 endif()
 
 # ---------------------------------------------------------------------------

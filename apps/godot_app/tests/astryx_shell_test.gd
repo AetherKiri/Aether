@@ -9,6 +9,7 @@ class TestHost:
     var opened_video := ""
     var cover_picker_opened := false
     var launch_picker_opened := false
+    var library_export_requested := false
     var cover_cleared := false
     var removal_requested := ""
     var game_removal_requested := ""
@@ -65,6 +66,8 @@ class TestHost:
         cover_picker_opened = true
     func _set_launch_file_for_selected() -> void:
         launch_picker_opened = true
+    func _export_game_library_cards() -> void:
+        library_export_requested = true
     func _clear_cover_for_selected() -> void:
         # The host action also writes the shared user:// cover index. Keep this
         # presenter test in memory while verifying delegation and the new state.
@@ -584,6 +587,26 @@ func _exercise_game_text_settings() -> void:
     await _click("AstryxEdit_game_encoding")
     await _select_value("AstryxSetting_game_encoding", "")
     await _click("AstryxSaveDetail_encoding")
+    app.selected_game.yurisScriptEncoding = "CP936"
+    controller.view.refresh_content(true)
+    await _settle()
+    _expect(controller.view.find_child("AstryxExportLegacyGameText", true, false) == null,
+        "An explicitly empty encoding hides migration of a stale library choice")
+    var legacy_document: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(config_path))
+    legacy_document.text.erase("encoding")
+    var legacy_file := FileAccess.open(config_path, FileAccess.WRITE)
+    legacy_file.store_string(JSON.stringify(legacy_document))
+    legacy_file.close()
+    controller.view.refresh_content(true)
+    await _settle()
+    var legacy_export := controller.view.find_child("AstryxExportLegacyGameText", true, false) as Button
+    _expect(legacy_export != null and legacy_export.is_visible_in_tree() and not legacy_export.disabled,
+        "The selected game's valid legacy choice has a Text export action")
+    var classic_tools: FlowContainer = app._detail_tools(app.selected_game)
+    var classic_export := classic_tools.get_node_or_null("ExportLegacyGameText") as Button
+    _expect(classic_export != null and classic_export.visible, "Classic detail can export the same legacy choice")
+    classic_tools.free()
+    app.selected_game.erase("yurisScriptEncoding")
     app.text_runtime = "entisgls"
     controller.view.refresh_content(true)
     await _settle()
@@ -1154,6 +1177,16 @@ func _run() -> void:
         await _click("AstryxSection_" + category)
         _check_settings_geometry()
         if category == "storage":
+            if OS.get_name() in ["macOS", "iOS", "Android"]:
+                var library_export := _button("AstryxExportGameLibraryCards")
+                var classic_export := app.find_child("ExportGameLibraryCards", true, false) as Button
+                var export_label := app._game_save_transfer().library_export_label()
+                _expect(library_export != null and library_export.text == export_label and library_export.accessibility_name == export_label,
+                    "Storage exposes an accessible library export action")
+                _expect(classic_export != null and classic_export.text == export_label and classic_export.accessibility_name == export_label,
+                    "Classic storage exposes the same accessible action")
+                await _click("AstryxExportGameLibraryCards")
+                _expect(app.library_export_requested, "The Storage action delegates to the library export host")
             _write(app.cache_base.path_join("cache/abandoned-engine/audio.bin"))
             controller.view.refresh_content(true)
             await _settle()

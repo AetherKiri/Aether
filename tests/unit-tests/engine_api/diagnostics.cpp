@@ -13,6 +13,7 @@
 
 #include "engine_api.h"
 #include "engine_input_queue_gate.h"
+#include "engine_runtime_auto.h"
 #include "engine_runtime_provider.h"
 #include "engine_startup_thread.h"
 
@@ -919,6 +920,44 @@ TEST_CASE("built-in kirikiri backend is exposed through the provider registry") 
   claim.runtime_id_utf8 = "auto";
   REQUIRE(engine_register_runtime_provider(&claim) ==
           ENGINE_RESULT_INVALID_ARGUMENT);
+}
+
+TEST_CASE("The host auto query uses the dispatch winner without opening a provider") {
+  constexpr const char* launch = ".provider-auto-query";
+  static bool opened_expected_provider = false;
+  static const auto providers = [] {
+    std::array<engine_runtime_provider_v1_t, 3> candidates = {
+        kFakeProvider, kFakeProvider, kFakeProvider};
+    candidates[0].runtime_id_utf8 = "auto-query-lower-priority";
+    candidates[1].runtime_id_utf8 = "auto-query-expected";
+    candidates[2].runtime_id_utf8 = "auto-query-later";
+    for (auto& candidate : candidates) {
+      candidate.probe = [](void*, const char* path) -> int32_t {
+        return std::strcmp(path, ".provider-auto-query") == 0 ? 100 : 0;
+      };
+    }
+    candidates[0].priority = 1;
+    candidates[1].priority = candidates[2].priority = 2;
+    candidates[1].open_game = [](void* runtime, const char* path, const char* script) {
+      opened_expected_provider = true;
+      return FakeOpen(runtime, path, script);
+    };
+    return candidates;
+  }();
+  for (const auto& provider : providers) {
+    REQUIRE(engine_register_runtime_provider(&provider) == ENGINE_RESULT_OK);
+  }
+
+  REQUIRE_FALSE(aetherkiri_auto_runtime_matches(nullptr, "kirikiri"));
+  REQUIRE(aetherkiri_auto_runtime_matches(".provider-auto-no-match", "kirikiri"));
+  REQUIRE_FALSE(aetherkiri_auto_runtime_matches(launch, providers[0].runtime_id_utf8));
+  REQUIRE(aetherkiri_auto_runtime_matches(launch, providers[1].runtime_id_utf8));
+  REQUIRE_FALSE(aetherkiri_auto_runtime_matches(launch, providers[2].runtime_id_utf8));
+  REQUIRE_FALSE(opened_expected_provider);
+
+  Handle handle;
+  REQUIRE(engine_open_game(handle.value, launch, nullptr) == ENGINE_RESULT_OK);
+  REQUIRE(opened_expected_provider);
 }
 
 TEST_CASE("kirikiri registry entry probes KiriKiri directories") {

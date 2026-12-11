@@ -6,19 +6,33 @@ class FakePlayer extends Node:
     var result := ""
     var path := ""
     var action := ""
+    var accepts := true
     func native_save_transfer_begin(value: String, archive: String, _folder: String, _title: String) -> bool:
         action = value
         path = archive
-        return true
+        return accepts
     func native_save_transfer_take_result() -> String:
         var value := result
         result = ""
         return value
 
+class FakeJsonPicker extends Node:
+    var payload := ""
+    var filename := ""
+    var status := "saved"
+    func save_json(data: String, name: String) -> String:
+        payload = data
+        filename = name
+        await get_tree().process_frame
+        return status
+
 class Host extends Node:
     var game_running := false
     var player := FakePlayer.new()
     var selected_game := {}
+    var json_picker := FakeJsonPicker.new()
+    var file_dialog: FileDialog
+    var launch_route: Dictionary
     var detected_engines := {}
     var startup_overrides := {}
     func _game_display_title(game: Dictionary) -> String:
@@ -32,9 +46,25 @@ class Host extends Node:
             return "qlie"
         return _game_runtime_kind(path)
     func _resolve_launch(game: Dictionary) -> Dictionary:
-        if String(game.get("engine", "")) == "siglus":
-            return {"runtime": "reallive", "root": String(game.path).path_join("game-files")}
-        return {"runtime": String(game.get("engine", "")), "root": game.path}
+        if not launch_route.is_empty():
+            return launch_route
+        var path := String(game.path)
+        var runtime := String(game.get("engine", ""))
+        var startup := String(game.get("startupScript", ""))
+        if runtime == "qlie" or _game_runtime_kind_for_launch(path, startup) == "qlie":
+            return {"host": "legacy", "runtime": "qlie", "root": path,
+                "engine_option": "qlie", "entry": path, "startup_script": startup}
+        if runtime == "siglus":
+            return {"runtime": "reallive", "root": path.path_join("game-files")}
+        return {"runtime": runtime, "root": path}
+    func _media_records_backup() -> FakeJsonPicker:
+        return json_picker
+    func _create_file_dialog(title: String, mode: int, filters: PackedStringArray) -> FileDialog:
+        file_dialog = FileDialog.new()
+        file_dialog.title = title
+        file_dialog.file_mode = mode
+        file_dialog.filters = filters
+        return file_dialog
 
 class Service extends "res://scripts/game_save_transfer.gd":
     var storage := ""
@@ -85,6 +115,28 @@ func finish() -> void:
     print("Save transfer failures: %d" % failures)
     quit(0 if failures == 0 else 1)
 
+func check_automatic_save_entry(root: String) -> void:
+    var game := {"path": root, "engine": "kirikiri", "launchFile": ""}
+    host.launch_route = {"host": "legacy", "engine_option": "auto", "entry": root}
+    check(service._automatic_save_entry("kirikiri", game) == root,
+        "Save routing uses the actual directory even when the legacy host is chosen")
+    host.launch_route.host = "native"
+    check(service._automatic_save_entry("kirikiri", game) == root,
+        "Save routing uses the same directory for native automatic playback")
+    for override in [{"launchFile": "data.xp3"}, {"archiveFileEntry": true}, {"startupScript": "custom.tjs"}]:
+        check(service._automatic_save_entry("kirikiri", game.merged(override, true)).is_empty(),
+            "Explicit launch choices keep their original save routing")
+    check(service._automatic_save_entry("artemis", game).is_empty(), "Known Artemis cards keep their existing route")
+    host.launch_route.startup_script = root.path_join("custom.tjs")
+    check(service._automatic_save_entry("kirikiri", game).is_empty(), "A routed custom startup keeps its original save routing")
+    host.launch_route.erase("startup_script")
+    host.launch_route.engine_option = "kirikiri"
+    check(service._automatic_save_entry("kirikiri", game).is_empty(), "An explicit engine option prevents automatic save routing")
+    host.launch_route.engine_option = "auto"
+    host.launch_route.host = "unavailable"
+    check(service._automatic_save_entry("kirikiri", game).is_empty(), "An unavailable launch route leaves saves alone")
+    host.launch_route = {}
+
 func _initialize() -> void:
     call_deferred("run")
 
@@ -93,10 +145,12 @@ func run() -> void:
     var path := fixture.get_current_dir()
     host = Host.new()
     host.add_child(host.player)
+    host.add_child(host.json_picker)
     root.add_child(host)
     service = Service.new()
     service.storage = path.path_join("storage")
     host.add_child(service)
+    check_automatic_save_entry(path)
     var game := {"name": "Game A", "engine": "siglus", "path": path.path_join("A")}
     var other := {"name": "Game B", "engine": "catsystem2", "path": path.path_join("B")}
     var save := String(game.path).path_join("game-files/savedata_rs/save000.sav")
@@ -178,6 +232,12 @@ func run() -> void:
             check(service.file_dialog_opened and FileAccess.file_exists(service.archive_path), platform + " offers the completed ZIP through a save picker")
             check(host.player.action.is_empty(), platform + " does not call the unsupported native share bridge")
             service._finish("")
+    await check_qlie_exports(path)
+    await check_legacy_text_exports(path)
+    await check_library_exports(path)
+    await finish()
+
+func check_qlie_exports(path: String) -> void:
     service.platform = "iOS"
     var qlie_root := path.path_join("QLIE")
     var qlie := {"name": "QLIE", "engine": "kirikiri", "path": qlie_root}
@@ -210,4 +270,126 @@ func run() -> void:
             override_zip.close()
         host.player.result = '{"status":"presented"}'
         await settle("")
-    await finish()
+
+func check_legacy_text_exports(path: String) -> void:
+    var game := {"name": "Private Name", "engine": "rfvp", "path": path.path_join("private"), "rfvpEncoding": "CP936"}
+    var config := String(game.path).path_join("aether_config.json")
+    put(config, '{"text":{"font_file":""}}')
+    var expected: Dictionary = JSON.parse_string('{"format":"aether.game-text","version":1,"runtime":"rfvp","text":{"legacy_encoding":"GBK"}}')
+    service.platform = "iOS"
+    service.export_legacy_text(game, "rfvp")
+    var shared := host.player.path
+    check(service.busy and service.phase == "text_share" and host.player.action == "share", "iOS uses the shared native transfer owner")
+    check(JSON.parse_string(FileAccess.get_file_as_string(shared)) == expected, "The staged iOS JSON omits the title and local path")
+    service.start("download", {"engine": "rfvp"})
+    check(service.phase == "text_share" and host.player.path == shared, "A save operation cannot consume the JSON share result")
+    host.player.result = '{"status":"shared"}'
+    if not await settle(""):
+        return
+    check(FileAccess.file_exists(shared), "A successful iOS share keeps the document readable by the recipient")
+    service.export_legacy_text(game, "rfvp")
+    var cancelled := host.player.path
+    host.player.result = '{"status":"cancelled"}'
+    if not await settle(""):
+        return
+    check(not FileAccess.file_exists(cancelled), "Cancelling an iOS share deletes its staging copy")
+    host.player.accepts = false
+    service.export_legacy_text(game, "rfvp")
+    check(not service.busy and not FileAccess.file_exists(host.player.path), "A rejected native request cleans up its staging copy")
+
+    service.platform = "Android"
+    service.export_legacy_text(game, "rfvp")
+    if not await settle(""):
+        return
+    check(host.json_picker.filename == service.TEXT_EXPORT_NAME and JSON.parse_string(host.json_picker.payload) == expected,
+        "Android sends the interoperable JSON to the existing document picker")
+    host.json_picker.status = "cancelled"
+    var displayed := service.notices.size()
+    service.export_legacy_text(game, "rfvp")
+    if not await settle(""):
+        return
+    check(service.notices.size() == displayed, "Cancelling Android export shows no success notice")
+
+    service.platform = "macOS"
+    service.export_legacy_text(game, "rfvp")
+    var selected := path.path_join("exported.json")
+    check(host.file_dialog != null and host.file_dialog.file_mode == FileDialog.FILE_MODE_SAVE_FILE, "macOS offers a JSON save dialog")
+    host.file_dialog.file_selected.emit(selected)
+    host.file_dialog.queue_free()
+    await process_frame
+    check(JSON.parse_string(FileAccess.get_file_as_string(selected)) == expected, "Desktop writes the selected export")
+    service.export_legacy_text(game, "rfvp")
+    host.file_dialog.file_selected.emit(config)
+    host.file_dialog.queue_free()
+    await process_frame
+    check(FileAccess.get_file_as_string(config) == '{"text":{"font_file":""}}', "The export cannot replace the game configuration")
+    put(config, '{"text":{"encoding":""}}')
+    service.export_legacy_text(game, "rfvp")
+    check(not service.busy, "An explicitly empty choice suppresses a stale library export")
+
+func check_library_exports(path: String) -> void:
+    var original := path.path_join("aetherkiri_games.json")
+    var games := [
+        {"path": path, "title": "本編 🎮", "launchFile": "", "lastPlayed": 1710111111, "playDurationSeconds": 172},
+        {"path": path.path_join("直接起動 🎮.HCB"), "title": "Moved direct file", "archiveFileEntry": true, "launchFile": "Ignore.hcb"},
+    ]
+    put(original, JSON.stringify(games))
+    var saved_original := FileAccess.get_file_as_string(original)
+    var expected: Dictionary = JSON.parse_string(JSON.stringify(service.GameLibraryCards.document(games)))
+    var busy_states: Array[bool] = []
+    service.busy_changed.connect(func(active: bool): busy_states.append(active))
+
+    service.platform = "iOS"
+    host.player.accepts = true
+    service.export_library_cards(games)
+    var shared := host.player.path
+    check(service.busy and service.phase == "library_share" and host.player.action == "share", "iOS shares the completed library JSON through the existing bridge")
+    check(JSON.parse_string(FileAccess.get_file_as_string(shared)) == expected, "The iOS share contains the exact library envelope")
+    service.export_library_cards(games)
+    check(host.player.path == shared, "A second request does not replace the pending share")
+    host.player.result = '{"status":"shared"}'
+    if not await settle(""):
+        return
+    check(FileAccess.file_exists(shared), "The recipient can still read a successful iOS share")
+    check(busy_states == [true, false], "The export action is disabled only while the share is active")
+
+    service.export_library_cards(games)
+    var cancelled := host.player.path
+    host.player.result = '{"status":"cancelled"}'
+    if not await settle(""):
+        return
+    check(not FileAccess.file_exists(cancelled), "Cancelling an iOS export cleans up the temporary copy")
+
+    service.platform = "Android"
+    host.json_picker.status = "saved"
+    service.export_library_cards(games)
+    if not await settle(""):
+        return
+    check(host.json_picker.filename == service.GameLibraryCards.FILE_NAME and not host.json_picker.payload.contains("🎮"),
+        "Android sends JNI-safe JSON to its document picker")
+    check(JSON.parse_string(host.json_picker.payload) == expected, "Android Unicode and history round-trip through JNI escaping")
+    var android_cards: Array = JSON.parse_string(host.json_picker.payload).games
+    check(android_cards[1].get("directFile") == "直接起動 🎮.HCB" and not android_cards[1].has("launchFile"),
+        "The direct basename also survives native document transport")
+
+    service.platform = "macOS"
+    service.export_library_cards(games)
+    var export := path.path_join("saved-library.json")
+    check(host.file_dialog.current_file == service.GameLibraryCards.FILE_NAME, "The desktop dialog proposes a library JSON filename")
+    host.file_dialog.file_selected.emit(export)
+    host.file_dialog.queue_free()
+    await process_frame
+    check(JSON.parse_string(FileAccess.get_file_as_string(export)) == expected, "Desktop writes only the selected output")
+
+    service.export_library_cards(games)
+    host.file_dialog.file_selected.emit(original)
+    host.file_dialog.queue_free()
+    await process_frame
+    check(FileAccess.get_file_as_string(original) == saved_original, "The user catalog cannot be overwritten by the export")
+
+    var picker := host.file_dialog
+    var oversized := []
+    oversized.resize(1025)
+    oversized.fill({"title": "X".repeat(service.GameLibraryCards.MAXIMUM_TITLE_BYTES)})
+    service.export_library_cards(oversized)
+    check(not service.busy and host.file_dialog == picker and service.notices[-1].contains("1 MiB"), "Oversized exports report the limit before opening a picker")

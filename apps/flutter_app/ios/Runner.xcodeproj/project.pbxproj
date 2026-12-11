@@ -11,6 +11,22 @@
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
 		3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */ = {isa = PBXBuildFile; fileRef = 3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */; };
+		A37E12010000000000000045 /* AppleSaveTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000044 /* AppleSaveTransfer.swift */; };
+		A37E12010000000000000047 /* MediaLibraryPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000046 /* MediaLibraryPlugin.swift */; };
+		A37E120100000000000000D3 /* GodotMediaLibraryState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E120100000000000000D2 /* GodotMediaLibraryState.swift */; };
+		A37E12010000000000000049 /* VideoPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000048 /* VideoPlayback.swift */; };
+		A37E1201000000000000004B /* FlashPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E1201000000000000004A /* FlashPlayback.swift */; };
+		A37E12010000000000000077 /* TyranoPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000076 /* TyranoPlayback.swift */; };
+		A37E12010000000000000079 /* RenpyPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000078 /* RenpyPlayback.swift */; };
+		A37E1201000000000000004D /* aetherkiri-runtime-cjk.otf in Resources */ = {isa = PBXBuildFile; fileRef = A37E1201000000000000004C /* aetherkiri-runtime-cjk.otf */; };
+		A37E1201000000000000004F /* RuntimePlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E1201000000000000004E /* RuntimePlayback.swift */; };
+		A37E12010000000000000091 /* SiglusGamepad.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000090 /* SiglusGamepad.swift */; };
+		A37E12010000000000000093 /* SiglusPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000092 /* SiglusPresentation.swift */; };
+		A37E12010000000000000051 /* AppleSaveSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000050 /* AppleSaveSync.swift */; };
+		A37E12010000000000000053 /* AppleSaveSyncStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000052 /* AppleSaveSyncStore.swift */; };
+		A37E12010000000000000055 /* AppleSaveSyncGame.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000054 /* AppleSaveSyncGame.swift */; };
+		A37E120100000000000000D5 /* GameImportHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E120100000000000000D4 /* GameImportHost.swift */; };
+		A37E120100000000000000D7 /* GameImportStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E120100000000000000D6 /* GameImportStore.swift */; };
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
@@ -53,6 +69,22 @@
 		3A5BEFD78ADE69110B591760 /* Pods-RunnerTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.release.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.release.xcconfig"; sourceTree = "<group>"; };
 		3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = AppFrameworkInfo.plist; path = Flutter/AppFrameworkInfo.plist; sourceTree = "<group>"; };
 		74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Runner-Bridging-Header.h"; sourceTree = "<group>"; };
+		A37E12010000000000000044 /* AppleSaveTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/native_host/apple/AppleSaveTransfer.swift; sourceTree = SOURCE_ROOT; };
+		A37E12010000000000000046 /* MediaLibraryPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/MediaLibraryPlugin.swift; sourceTree = SOURCE_ROOT; };
+		A37E120100000000000000D2 /* GodotMediaLibraryState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/GodotMediaLibraryState.swift; sourceTree = SOURCE_ROOT; };
+		A37E12010000000000000048 /* VideoPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/VideoPlayback.swift; sourceTree = SOURCE_ROOT; };
+		A37E1201000000000000004A /* FlashPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/FlashPlayback.swift; sourceTree = SOURCE_ROOT; };
+		A37E12010000000000000076 /* TyranoPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/TyranoPlayback.swift; sourceTree = SOURCE_ROOT; };
+		A37E12010000000000000078 /* RenpyPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/RenpyPlayback.swift; sourceTree = SOURCE_ROOT; };
+		A37E1201000000000000004C /* aetherkiri-runtime-cjk.otf */ = {isa = PBXFileReference; lastKnownFileType = file; path = ../../godot_app/assets/fonts/aetherkiri-runtime-cjk.otf; sourceTree = SOURCE_ROOT; };
+		A37E1201000000000000004E /* RuntimePlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimePlayback.swift; sourceTree = "<group>"; };
+		A37E12010000000000000090 /* SiglusGamepad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/SiglusGamepad.swift; sourceTree = SOURCE_ROOT; };
+		A37E12010000000000000092 /* SiglusPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiglusPresentation.swift; sourceTree = "<group>"; };
+		A37E12010000000000000050 /* AppleSaveSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/native_host/apple/AppleSaveSync.swift; sourceTree = SOURCE_ROOT; };
+		A37E12010000000000000052 /* AppleSaveSyncStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/native_host/apple/AppleSaveSyncStore.swift; sourceTree = SOURCE_ROOT; };
+		A37E12010000000000000054 /* AppleSaveSyncGame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/native_host/apple/AppleSaveSyncGame.swift; sourceTree = SOURCE_ROOT; };
+		A37E120100000000000000D4 /* GameImportHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/ios_game_import/GameImportHost.swift; sourceTree = SOURCE_ROOT; };
+		A37E120100000000000000D6 /* GameImportStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/ios_game_import/GameImportStore.swift; sourceTree = SOURCE_ROOT; };
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
@@ -148,6 +180,22 @@
 				1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */,
 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
+				A37E12010000000000000044 /* AppleSaveTransfer.swift */,
+				A37E12010000000000000046 /* MediaLibraryPlugin.swift */,
+				A37E120100000000000000D2 /* GodotMediaLibraryState.swift */,
+				A37E12010000000000000048 /* VideoPlayback.swift */,
+				A37E1201000000000000004A /* FlashPlayback.swift */,
+				A37E12010000000000000076 /* TyranoPlayback.swift */,
+				A37E12010000000000000078 /* RenpyPlayback.swift */,
+				A37E1201000000000000004C /* aetherkiri-runtime-cjk.otf */,
+				A37E1201000000000000004E /* RuntimePlayback.swift */,
+				A37E12010000000000000090 /* SiglusGamepad.swift */,
+				A37E12010000000000000092 /* SiglusPresentation.swift */,
+				A37E12010000000000000050 /* AppleSaveSync.swift */,
+				A37E12010000000000000052 /* AppleSaveSyncStore.swift */,
+				A37E12010000000000000054 /* AppleSaveSyncGame.swift */,
+				A37E120100000000000000D4 /* GameImportHost.swift */,
+				A37E120100000000000000D6 /* GameImportStore.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -201,6 +249,7 @@
 				97C146EC1CF9000F007C117D /* Resources */,
 				9705A1C41CF9048500538489 /* Embed Frameworks */,
 				3B06AD1E1E4923F5004D2608 /* Thin Binary */,
+				F52E3C63C6FD4E85823F7431 /* Embed Aether Native Framework */,
 				F199EFEDCE32C05A5B30C941 /* [CP] Embed Pods Frameworks */,
 			);
 			buildRules = (
@@ -267,12 +316,40 @@
 				3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */,
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
+				A37E1201000000000000004D /* aetherkiri-runtime-cjk.otf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		F52E3C63C6FD4E85823F7431 /* Embed Aether Native Framework */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/embed_native.sh",
+				"$(SRCROOT)/../native/stage_fallback_fonts.sh",
+				"$(SRCROOT)/../../godot_app/assets/fonts/aetherkiri-runtime-symbols.ttf",
+				"$(SRCROOT)/../../godot_app/assets/fonts/NotoSansSymbols2-OFL.txt",
+				"$(AETHER_FLUTTER_NATIVE_DIR)/AetherFlutterNative.framework/AetherFlutterNative",
+				"$(AETHER_FLUTTER_NATIVE_DIR)/renpy-runtime-publish.txt",
+				"$(SRCROOT)/../../godot_app/renpy_runtime/embedded.py",
+				"$(SRCROOT)/../../godot_app/renpy_runtime/host.py",
+				"$(SRCROOT)/../../godot_app/renpy_runtime/overlay.rpy",
+				"$(AETHER_FLUTTER_NATIVE_DIR)/entisgls-runtime.txt",
+			);
+			name = "Embed Aether Native Framework";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/AetherFlutterNative.framework/AetherFlutterNative",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/font-fallbacks/aetherkiri-runtime-symbols.ttf",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/font-fallbacks/NotoSansSymbols2-OFL.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "/bin/bash \"$SRCROOT/embed_native.sh\"\n";
+		};
 		3B06AD1E1E4923F5004D2608 /* Thin Binary */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -381,6 +458,21 @@
 			buildActionMask = 2147483647;
 			files = (
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
+				A37E12010000000000000045 /* AppleSaveTransfer.swift in Sources */,
+				A37E12010000000000000047 /* MediaLibraryPlugin.swift in Sources */,
+				A37E120100000000000000D3 /* GodotMediaLibraryState.swift in Sources */,
+				A37E12010000000000000049 /* VideoPlayback.swift in Sources */,
+				A37E1201000000000000004B /* FlashPlayback.swift in Sources */,
+				A37E12010000000000000077 /* TyranoPlayback.swift in Sources */,
+				A37E12010000000000000079 /* RenpyPlayback.swift in Sources */,
+				A37E1201000000000000004F /* RuntimePlayback.swift in Sources */,
+				A37E12010000000000000091 /* SiglusGamepad.swift in Sources */,
+				A37E12010000000000000093 /* SiglusPresentation.swift in Sources */,
+				A37E12010000000000000051 /* AppleSaveSync.swift in Sources */,
+				A37E12010000000000000053 /* AppleSaveSyncStore.swift in Sources */,
+				A37E12010000000000000055 /* AppleSaveSyncGame.swift in Sources */,
+				A37E120100000000000000D5 /* GameImportHost.swift in Sources */,
+				A37E120100000000000000D7 /* GameImportStore.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);
@@ -459,7 +551,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = iphoneos;
@@ -588,7 +680,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MTL_ENABLE_DEBUG_INFO = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
@@ -639,7 +731,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = iphoneos;

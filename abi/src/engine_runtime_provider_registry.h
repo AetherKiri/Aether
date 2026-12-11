@@ -21,6 +21,8 @@ struct RegisteredProvider {
 };
 
 std::vector<RegisteredProvider> SnapshotProviders();
+const RegisteredProvider* SelectAutoProvider(
+    const std::vector<RegisteredProvider>& providers, const char* launch_path_utf8);
 engine_runtime_fragment_shader_host_v1_t SnapshotFragmentShaderHost();
 
 }  // namespace aetherkiri::runtime

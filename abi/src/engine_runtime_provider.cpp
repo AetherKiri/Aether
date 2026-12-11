@@ -1,5 +1,7 @@
 #include "engine_runtime_provider_registry.h"
 
+#include "engine_runtime_auto.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -98,6 +100,36 @@ std::vector<RegisteredProvider> SnapshotProviders() {
   return g_providers;
 }
 
+const RegisteredProvider* SelectAutoProvider(
+    const std::vector<RegisteredProvider>& providers, const char* launch_path_utf8) {
+  const RegisteredProvider* selected = nullptr;
+  int32_t selected_score = 0;
+  for (const auto& candidate : providers) {
+    // The built-in KiriKiri backend is the automatic fallback when no other
+    // runtime claims a directory, not a probe participant; probing it would
+    // let it steal directories that other providers already recognize.
+    if (candidate.is_legacy_builtin) continue;
+    int32_t score = 0;
+    try {
+      score = candidate.api->probe(candidate.api->provider_user_data,
+                                   launch_path_utf8);
+    } catch (...) {
+      score = 0;
+    }
+    if (score <= 0) continue;
+    if (selected == nullptr || score > selected_score ||
+        (score == selected_score &&
+         candidate.api->priority > selected->api->priority) ||
+        (score == selected_score &&
+         candidate.api->priority == selected->api->priority &&
+         candidate.registration_order < selected->registration_order)) {
+      selected = &candidate;
+      selected_score = score;
+    }
+  }
+  return selected;
+}
+
 engine_runtime_fragment_shader_host_v1_t SnapshotFragmentShaderHost() {
   std::lock_guard<std::mutex> guard(g_fragment_shader_mutex);
   return {sizeof(engine_runtime_fragment_shader_host_v1_t),
@@ -108,6 +140,20 @@ engine_runtime_fragment_shader_host_v1_t SnapshotFragmentShaderHost() {
 }  // namespace aetherkiri::runtime
 
 extern "C" {
+
+bool aetherkiri_auto_runtime_matches(const char* launch_path_utf8, const char* runtime_id) {
+  if (launch_path_utf8 == nullptr || *launch_path_utf8 == '\0' || runtime_id == nullptr) {
+    return false;
+  }
+  try {
+    const auto providers = aetherkiri::runtime::SnapshotProviders();
+    const auto* selected = aetherkiri::runtime::SelectAutoProvider(providers, launch_path_utf8);
+    return selected != nullptr ? selected->runtime_id == runtime_id
+                               : std::strcmp(runtime_id, "kirikiri") == 0;
+  } catch (...) {
+    return false;
+  }
+}
 
 engine_result_t engine_register_runtime_provider(
     const engine_runtime_provider_v1_t* provider) {

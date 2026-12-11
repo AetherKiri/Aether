@@ -73,14 +73,22 @@ def main():
     parser.add_argument("--cache", type=Path, default=REPO / ".devtools/renpy/8.5.3")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--ndk", type=Path)
+    parser.add_argument("--android-flutter", action="store_true", help="prepare the standalone Flutter SDL Activity")
     args = parser.parse_args()
+    if args.android_flutter and args.platform != "android":
+        parser.error("--android-flutter requires the Android target")
     cache = args.cache.resolve(); cache.mkdir(parents=True, exist_ok=True)
     fingerprint = hashlib.sha256()
     fingerprint.update((args.platform + "/" + args.arch).encode())
+    if args.android_flutter:
+        fingerprint.update(b"/flutter")
     inputs = [*REPO.glob("tools/*renpy*.py"), *REPO.glob("bridge/renpy_runtime/ios_sdl_adapter.mm"),
-              *REPO.glob("bridge/renpy_runtime/android/**/*.cpp"), *REPO.glob("bridge/renpy_runtime/android/**/*.java")]
+              *REPO.glob("bridge/renpy_runtime/android/**/*.cpp"), *REPO.glob("bridge/renpy_runtime/android/src/**/*.java")]
     if args.platform.startswith("ios"):
         inputs.append(REPO / "bridge/renpy_runtime/ios_review.swift")
+    if args.android_flutter:
+        inputs.extend(REPO.glob("bridge/renpy_runtime/android/flutter/**/*.java"))
+        inputs.extend(REPO / "apps/godot_app/renpy_runtime" / name for name in ("embedded.py", "host.py", "overlay.rpy"))
     for file in sorted(inputs):
         fingerprint.update(file.relative_to(REPO).as_posix().encode()); fingerprint.update(file.read_bytes())
     identity = fingerprint.hexdigest()
@@ -158,8 +166,12 @@ def main():
         ndk = args.ndk or os.environ.get("ANDROID_NDK_HOME") or os.environ.get("ANDROID_NDK")
         if not ndk: parser.error("--ndk or ANDROID_NDK_HOME is required")
         abi = "arm64-v8a" if args.arch == "arm64" else "x86_64"
-        subprocess.run(["python3", str(REPO / "tools/build_renpy_android.py"), "--rapt", str(fetch(cache, "rapt.zip")), "--ndk", str(ndk), "--abi", abi, *common], check=True)
-    ready.write_text(json.dumps({"identity":identity, "version":VERSION, "platform":args.platform, "arch":args.arch}))
+        extra = ["--flutter"] if args.android_flutter else []
+        subprocess.run(["python3", str(REPO / "tools/build_renpy_android.py"), "--rapt", str(fetch(cache, "rapt.zip")), "--ndk", str(ndk), "--abi", abi, *extra, *common], check=True)
+    record = {"identity":identity, "version":VERSION, "platform":args.platform, "arch":args.arch}
+    if args.android_flutter:
+        record["android_host"] = "flutter"
+    ready.write_text(json.dumps(record))
     print(output)
 
 

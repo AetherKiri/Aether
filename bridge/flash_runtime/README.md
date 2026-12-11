@@ -19,6 +19,12 @@ The app's bundled CJK font supplies device-font fallback. Remote downloads,
 browser scripting, and Flash playback in Web exports are currently unavailable.
 Playback requires a Metal, Vulkan, or DX12 adapter supported by wgpu.
 
+The standalone host can enable `BUILD_NATIVE_HOST_FLASH` in a
+`BUILD_NATIVE_HOST` build. The `aether_flash_session` target wraps the same
+Ruffle backend and owns the frame buffer. It exposes RGBA frames, stereo PCM,
+input and pause through `aether/native_host/flash_session.h`. The caller owns
+file access and supplies the local and optional legacy save banks.
+
 ## Build
 
 Use current stable Rust and Java 17 or newer. All Rust runtimes in the final
@@ -52,6 +58,10 @@ mouse and key events, pause/resume, MP3 mixing, and persistent SharedObjects:
 RUSTUP_TOOLCHAIN=stable cargo test --locked \
   --manifest-path bridge/flash_runtime/Cargo.toml -- --ignored --nocapture
 ```
+
+On desktop, the optional `aether-flash-session-contract` CMake target uses the
+same Ruffle fixtures through the standalone C API. Pass
+`packages/ruffle/tests/tests/swfs` to the built executable.
 
 After building the Godot extension, run the actual player smoke test with a
 window. It verifies changing textures, pause, restart, virtual controls, viewport

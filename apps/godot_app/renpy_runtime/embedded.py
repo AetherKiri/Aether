@@ -13,10 +13,23 @@ _runner = None
 _deadline = 0.0
 _poll = pygame.event.poll
 _input = []
+_native_inputs_before_pause = 0
+
+
+def _without_modifiers(events):
+    names = ("ctrl", "control", "shift", "alt", "meta", "LCTRL", "RCTRL", "LSHIFT",
+             "RSHIFT", "LALT", "RALT", "LGUI", "RGUI")
+    return (event for event in events if event.get("type") != "key" or event.get("key") not in names)
 
 
 def input_events(events):
-    _input.extend(events[:256])
+    global _native_inputs_before_pause
+    events = events[:256]
+    if _native_inputs_before_pause:
+        _input.extend(_without_modifiers(events[:_native_inputs_before_pause]))
+        events = events[_native_inputs_before_pause:]
+        _native_inputs_before_pause = 0
+    _input.extend(events)
 
 
 def _drain_input():
@@ -54,8 +67,9 @@ pygame.event.wait = _wait_event
 
 
 def open_session(manifest):
-    global _runner
+    global _runner, _native_inputs_before_pause
     _input.clear()
+    _native_inputs_before_pause = 0
     if _runner is not None and not _runner.dead:
         raise RuntimeError("A Ren'Py game is already running")
     import renpy
@@ -101,8 +115,13 @@ def close_session():
     pygame.display.destroy()
 
 
-def pause(value):
+def pause(value, native_input_count=0):
+    global _native_inputs_before_pause
     import renpy
+    if value:
+        # The Apple host submits this prefix with the next tick, ahead of any new input.
+        _native_inputs_before_pause = native_input_count
+        _input[:] = _without_modifiers(_input)
     if hasattr(renpy, "audio"):
         (renpy.audio.audio.pause_all if value else renpy.audio.audio.unpause_all)()
     host = sys.modules.get("aether_renpy_host")

@@ -1,7 +1,7 @@
 #include "tyrano_player.h"
-#include "tyrano_webview.h"
 #include <godot_cpp/classes/display_server.hpp>
 #ifdef __APPLE__
+#include "tyrano_webview.h"
 #include <TargetConditionals.h>
 #endif
 #ifdef __ANDROID__

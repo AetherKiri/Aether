@@ -15,8 +15,41 @@ function(aetherkiri_prepare_rfvp root rfvp_dir output)
     if(NOT output STREQUAL "${CMAKE_CURRENT_BINARY_DIR}/prepared")
         message(FATAL_ERROR "Refusing to refresh rfvp sources outside its build directory")
     endif()
+    set(crates rfvp rfvp-bitmap na_wmv_player na_mpeg2_decoder anzu-hal game-network)
+    if(ANDROID)
+        # Flutter configures the same ABI tree for packaging. Keep the prepared
+        # source mtimes (and Cargo's local-crate cache) across identical setups.
+        file(GLOB prepare_inputs CONFIGURE_DEPENDS "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../rust/*.rs")
+        list(APPEND prepare_inputs "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../Cargo.lock"
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/unused-embedded-helpers.patch"
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/east-asian-encodings.patch"
+            "${rfvp_dir}/LICENSE" "${rfvp_dir}/README.md"
+            "${root}/apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf")
+        foreach(crate IN LISTS crates)
+            file(GLOB_RECURSE inputs CONFIGURE_DEPENDS "${rfvp_dir}/crates/${crate}/*")
+            list(FILTER inputs EXCLUDE REGEX "/(target|fonts)/")
+            list(APPEND prepare_inputs ${inputs})
+        endforeach()
+        set(digests "")
+        foreach(input IN LISTS prepare_inputs)
+            cmake_path(NORMAL_PATH input)
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${input}")
+            file(SHA256 "${input}" digest)
+            string(APPEND digests "${input} ${digest}\n")
+        endforeach()
+        string(SHA256 fingerprint "${digests}")
+        set(stamp "${output}/android-source-digest")
+        if(EXISTS "${stamp}" AND EXISTS "${output}/crates/rfvp/src/aetherkiri_host.rs")
+            file(READ "${stamp}" previous)
+            if(previous STREQUAL fingerprint)
+                return()
+            endif()
+        endif()
+        file(REMOVE "${stamp}")
+    endif()
     file(REMOVE_RECURSE "${output}/crates")
-    foreach(crate rfvp rfvp-bitmap na_wmv_player na_mpeg2_decoder anzu-hal game-network)
+    foreach(crate IN LISTS crates)
         file(COPY "${rfvp_dir}/crates/${crate}"
              DESTINATION "${output}/crates"
              PATTERN "target" EXCLUDE PATTERN "fonts" EXCLUDE)
@@ -82,6 +115,17 @@ function(aetherkiri_prepare_rfvp root rfvp_dir output)
     rfvp_replace("${src}/subsystem/resources/input_manager.rs" "            current_event: PressItem::default(),\n" "")
     rfvp_replace("${output}/crates/rfvp/Cargo.toml"
         "crate-type = [\"rlib\", \"cdylib\"]" "crate-type = [\"rlib\", \"staticlib\"]")
+    if(ANDROID)
+        set(manifest "${output}/crates/rfvp/Cargo.toml")
+        rfvp_replace("${manifest}" "[features]" "[features]\naether-android-host = [\"dep:ndk-context\", \"dep:cpal\", \"cpal/oboe-shared-stdcxx\"]")
+        rfvp_replace("${manifest}" "[target.'cfg(target_os = \"android\")'.dependencies]"
+            "[target.'cfg(target_os = \"android\")'.dependencies]\ncpal = { version = \"0.15.3\", optional = true }")
+    endif()
+    if(ANDROID OR (WIN32 AND BUILD_FLUTTER_WINDOWS_HOST))
+        # The Flutter host links the WMV decoder through rfvp's Rust archive.
+        rfvp_replace("${output}/crates/na_wmv_player/Cargo.toml"
+            "crate-type = [\"rlib\", \"cdylib\", \"staticlib\"]" "crate-type = [\"rlib\"]")
+    endif()
     # The generated workspace defines the build profiles for its member crates.
     rfvp_replace("${output}/crates/rfvp/Cargo.toml"
         "[profile.test]\ninherits = \"release\"\n" "")
@@ -279,4 +323,7 @@ impl AudioBackend for KiraBackend {
             "alloc::vec![${value}; N].into_boxed_slice()")
     endforeach()
 
+    if(ANDROID)
+        file(WRITE "${stamp}" "${fingerprint}")
+    endif()
 endfunction()

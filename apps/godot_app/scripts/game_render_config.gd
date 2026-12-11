@@ -132,18 +132,21 @@ static func save(game_root: String, patch: Dictionary) -> Error:
     document["rendering"] = rendering
     return write_document(loaded.path, document)
 
-static func write_document(path: String, document: Dictionary) -> Error:
+static func write_document(path: String, document: Dictionary, preserve_fields: bool = false) -> Error:
     # Presets are identified by name. Do not serialize a custom editor draft or
     # an old chain alongside them, including when saving text or cover settings.
     var stored := document.duplicate(true)
     var rendering = stored.get("rendering", {})
-    if rendering is Dictionary and rendering.get("frame_enhancement_kind") == "preset":
+    if not preserve_fields and rendering is Dictionary and rendering.get("frame_enhancement_kind") == "preset":
         rendering.erase("frame_enhancement_custom_chain")
+    var serialized := JSON.stringify(stored, "  ", true, preserve_fields) + "\n"
+    if preserve_fields and serialized.to_utf8_buffer().size() > 1024 * 1024:
+        return ERR_INVALID_DATA
     var temporary := "%s.%d.%d.tmp" % [path, OS.get_process_id(), Time.get_ticks_usec()]
     var file := FileAccess.open(temporary, FileAccess.WRITE)
     if file == null:
         return FileAccess.get_open_error()
-    file.store_string(JSON.stringify(stored, "  ") + "\n")
+    file.store_string(serialized)
     file.flush()
     var error := file.get_error()
     file.close()

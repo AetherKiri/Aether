@@ -1,3 +1,4 @@
+#include "../alicesoft_modifier_input.h"
 #include "system3_runtime_provider.h"
 #include "embedded_symbols.h"
 #include "fileio.h"
@@ -172,6 +173,7 @@ int main() {
             input.type = ENGINE_INPUT_EVENT_POINTER_UP;
             Require(provider->send_input(runtime, &input) == ENGINE_RESULT_OK,
                     "pointer up");
+            aether::tests::CheckAliceSoftModifierInput(*provider, runtime);
             input.type = ENGINE_INPUT_EVENT_KEY_DOWN;
             input.key_code = 13;
             Require(provider->send_input(runtime, &input) == ENGINE_RESULT_OK,

@@ -1,0 +1,3 @@
+-keep class org.aether.renpy.** { *; }
+-keep class org.aether.sdl.** { *; }
+-keep class org.renpy.android.** { *; }

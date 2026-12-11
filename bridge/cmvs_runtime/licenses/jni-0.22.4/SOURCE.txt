@@ -1,0 +1,3 @@
+The published jni 0.22.4 Cargo package omits the workspace license files.
+The license files come from the source revision recorded in .cargo_vcs_info.json.
+https://github.com/jni-rs/jni-rs/tree/5ae9458a4ec44c5318f37ddc7569c1d4ae8a69e7

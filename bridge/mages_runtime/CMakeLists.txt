@@ -21,6 +21,18 @@ if(NOT EXISTS "${MAGES_HOST_SOURCE}/src/host/impacto_host.cpp")
 endif()
 
 find_package(OpenAL CONFIG REQUIRED)
+set(mages_standalone_apple OFF)
+set(mages_standalone_android OFF)
+if(BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION AND
+   (CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR (IOS AND BUILD_FLUTTER_IOS_HOST)))
+    set(mages_standalone_apple ON)
+    enable_language(OBJCXX)
+    add_subdirectory(metal)
+endif()
+if(ANDROID AND BUILD_FLUTTER_ANDROID_HOST AND NOT BUILD_GODOT_EXTENSION)
+    set(mages_standalone_android ON)
+    add_subdirectory(gles)
+endif()
 
 # Build the embedded impacto host library from the submodule. The option
 # values are set before add_subdirectory so impacto's own CMakeLists picks
@@ -39,6 +51,23 @@ if(ANDROID)
     # auto-discover the host's libstdc++ modules when targeting Android.
     set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 endif()
+if(mages_standalone_android OR
+   (mages_standalone_apple AND (BUILD_FLUTTER_MACOS_HOST OR BUILD_FLUTTER_IOS_HOST)))
+    # FetchContent uses the first declaration. Pin the decoder verified in
+    # Flutter releases before Impacto declares its moving master branch.
+    include(FetchContent)
+    set(_libatrac9_patches "${MAGES_HOST_SOURCE}/vendor/patches/LibAtrac9")
+    FetchContent_Declare(libatrac9
+        GIT_REPOSITORY "https://github.com/Thealexbarney/LibAtrac9.git"
+        GIT_TAG "efca2e3af35562a09a9bb6deed90e45b4b824dc4"
+        PATCH_COMMAND "${CMAKE_COMMAND}" -E copy
+            "${_libatrac9_patches}/CMakeLists.txt" <SOURCE_DIR>/CMakeLists.txt
+        COMMAND "${CMAKE_COMMAND}" -E copy
+            "${_libatrac9_patches}/libatrac9.h" <SOURCE_DIR>/C/src/libatrac9.h
+        SYSTEM
+        EXCLUDE_FROM_ALL
+    )
+endif()
 add_subdirectory("${MAGES_HOST_SOURCE}" "${CMAKE_BINARY_DIR}/aethermages-impacto")
 
 # Existing FetchContent trees may still contain the earlier codec patch.
@@ -56,28 +85,50 @@ file(GLOB_RECURSE MAGES_DATA_FILES CONFIGURE_DEPENDS
     "${MAGES_HOST_SOURCE}/profiles/*"
     "${MAGES_HOST_SOURCE}/resources/*"
     "${MAGES_HOST_SOURCE}/src/shaders/*")
-set(MAGES_DATA_PACKAGE "${CMAKE_SOURCE_DIR}/apps/godot_app/mages_runtime/data.zip")
-add_custom_command(OUTPUT "${MAGES_DATA_PACKAGE}"
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/package_mages_data.py"
-        "${MAGES_HOST_SOURCE}" "${MAGES_DATA_PACKAGE}"
-    DEPENDS ${MAGES_DATA_FILES} "${MAGES_HOST_SOURCE}/gamedefinitions.lua"
-        "${CMAKE_SOURCE_DIR}/tools/package_mages_data.py"
-    COMMENT "Packing MAGES engine data for Godot exports"
-    VERBATIM)
-add_custom_target(aether_mages_stage_data ALL
-    DEPENDS "${MAGES_DATA_PACKAGE}"
-    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-        "${MAGES_HOST_SOURCE}/gamedefinitions.lua"
-        "${MAGES_DATA_DIR}/gamedefinitions.lua"
-    COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different
-        "${MAGES_HOST_SOURCE}/profiles" "${MAGES_DATA_DIR}/profiles"
-    COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different
-        "${MAGES_HOST_SOURCE}/resources" "${MAGES_DATA_DIR}/resources"
-    COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different
-        "${MAGES_HOST_SOURCE}/src/shaders" "${MAGES_DATA_DIR}/shaders"
-    COMMENT "Staging AetherMAGES engine data tree"
-    VERBATIM
-)
+if(NOT mages_standalone_apple)
+    if(mages_standalone_android)
+        set(MAGES_DATA_PACKAGE "${CMAKE_CURRENT_BINARY_DIR}/aether-mages-data.zip")
+        set(MAGES_DATA_DIGEST "${CMAKE_CURRENT_BINARY_DIR}/aether-mages-data.sha256")
+    else()
+        set(MAGES_DATA_PACKAGE "${CMAKE_SOURCE_DIR}/apps/godot_app/mages_runtime/data.zip")
+    endif()
+    add_custom_command(OUTPUT "${MAGES_DATA_PACKAGE}" ${MAGES_DATA_DIGEST}
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/package_mages_data.py"
+            "${MAGES_HOST_SOURCE}" "${MAGES_DATA_PACKAGE}" ${MAGES_DATA_DIGEST}
+        DEPENDS ${MAGES_DATA_FILES} "${MAGES_HOST_SOURCE}/gamedefinitions.lua"
+            "${CMAKE_SOURCE_DIR}/tools/package_mages_data.py"
+        COMMENT "Packing MAGES engine data for export"
+        VERBATIM)
+endif()
+if(mages_standalone_android)
+    add_custom_target(aether_mages_stage_data ALL
+        DEPENDS "${MAGES_DATA_PACKAGE}" "${MAGES_DATA_DIGEST}")
+    install(FILES "${MAGES_DATA_PACKAGE}" "${MAGES_DATA_DIGEST}"
+        DESTINATION assets COMPONENT FlutterAndroid)
+else()
+    add_custom_target(aether_mages_stage_data ALL
+        DEPENDS "${MAGES_DATA_PACKAGE}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${MAGES_HOST_SOURCE}/gamedefinitions.lua"
+            "${MAGES_DATA_DIR}/gamedefinitions.lua"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different
+            "${MAGES_HOST_SOURCE}/profiles" "${MAGES_DATA_DIR}/profiles"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different
+            "${MAGES_HOST_SOURCE}/resources" "${MAGES_DATA_DIR}/resources"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different
+            "${MAGES_HOST_SOURCE}/src/shaders" "${MAGES_DATA_DIR}/shaders"
+        COMMENT "Staging AetherMAGES engine data tree"
+        VERBATIM
+    )
+endif()
+
+if(mages_standalone_apple)
+    add_custom_command(TARGET aether_mages_stage_data POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${MAGES_HOST_SOURCE}/LICENSE" "${MAGES_HOST_SOURCE}/THIRDPARTY.md"
+            "${MAGES_DATA_DIR}"
+        VERBATIM)
+endif()
 
 add_library(aether_mages_runtime STATIC
     src/mages_runtime_provider.cpp
@@ -93,8 +144,14 @@ target_include_directories(aether_mages_runtime PUBLIC
     "${MAGES_HOST_SOURCE}/src/host"
 )
 
-target_compile_definitions(aether_mages_runtime PRIVATE
-    AETHERKIRI_MAGES_DATA_DIR="${MAGES_DATA_DIR}")
+if(NOT ((IOS AND mages_standalone_apple) OR mages_standalone_android))
+    target_compile_definitions(aether_mages_runtime PRIVATE
+        AETHERKIRI_MAGES_DATA_DIR="${MAGES_DATA_DIR}")
+endif()
+if(mages_standalone_android)
+    target_compile_definitions(aether_mages_runtime PRIVATE AETHER_MAGES_STANDALONE_GLES=1)
+    target_link_libraries(aether_mages_runtime PRIVATE aether_mages_gles)
+endif()
 
 # The provider only calls the stable C ABI of the host library built above.
 target_link_libraries(aether_mages_runtime PUBLIC
@@ -102,11 +159,18 @@ target_link_libraries(aether_mages_runtime PUBLIC
     impacto
 )
 add_dependencies(aether_mages_runtime aether_mages_stage_data)
+if(mages_standalone_apple)
+    target_sources(aether_mages_runtime PRIVATE src/mages_standalone_apple.mm)
+    target_compile_definitions(aether_mages_runtime PRIVATE AETHER_MAGES_STANDALONE_METAL=1)
+    target_link_libraries(aether_mages_runtime PRIVATE aether_mages_metal)
+    set_target_properties(aether_mages_runtime PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED ON)
+    set_source_files_properties(src/mages_standalone_apple.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+endif()
 
 # On macOS, impacto is built as a separate SHARED library. Stage it into the
 # Godot export bin directory (same location as aether_kiri_godot.dylib) so
 # the extension can load it at runtime via @rpath.
-if(APPLE AND NOT IOS)
+if(APPLE AND NOT IOS AND NOT mages_standalone_apple)
     add_custom_command(TARGET aether_mages_runtime POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory
             "${CMAKE_SOURCE_DIR}/apps/godot_app/bin/macos/$<LOWER_CASE:$<CONFIG>>"

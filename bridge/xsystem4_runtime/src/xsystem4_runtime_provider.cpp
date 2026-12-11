@@ -1,4 +1,5 @@
 #include "xsystem4_runtime_provider.h"
+#include "ain_save_identity.h"
 #include "offscreen_context.h"
 #include "shader_resources.h"
 extern "C" {
@@ -25,7 +26,11 @@ void xsystem4_audio_pause(bool paused);
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+#if __has_include(<uchardet.h>)
+#include <uchardet.h>
+#else
 #include <uchardet/uchardet.h>
+#endif
 
 namespace aetherkiri::xsystem4 {
     namespace {
@@ -75,30 +80,49 @@ namespace aetherkiri::xsystem4 {
             return !error && ((ini && ain) || (alt_ini && alt_script) ||
                               (chs_ini && chs_table && (ain || chs_script)));
         }
-        std::string GameIdentity(const std::string &root) {
-            uint64_t value = 14695981039346656037ull;
-            auto append = [&](const std::string &data) {
+        bool SameAinFile(const fs::path &base, const fs::path &alias) {
+            std::error_code error;
+            if(!fs::is_regular_file(fs::symlink_status(base, error)) ||
+               !fs::is_regular_file(fs::symlink_status(alias, error))) return false;
+            const auto size = fs::file_size(base, error);
+            if(error) return false;
+            const auto alias_size = fs::file_size(alias, error);
+            if(error || alias_size != size) return false;
+            std::ifstream left(base, std::ios::binary);
+            std::ifstream right(alias, std::ios::binary);
+            if(!left || !right) return false;
+            const auto read = [](std::ifstream &stream, size_t count) {
+                std::string data(count, '\0');
+                stream.read(data.data(), static_cast<std::streamsize>(count));
+                data.resize(static_cast<size_t>(stream.gcount()));
+                return data;
+            };
+            return EqualAinBytes(size, [&](uint64_t, size_t count) { return read(left, count); },
+                                      [&](uint64_t, size_t count) { return read(right, count); });
+        }
+        AinSaveIdentity GameIdentity(const std::string &root) {
+            uint64_t canonical = 14695981039346656037ull;
+            uint64_t previous = canonical;
+            const auto append = [](uint64_t value, std::string_view data) {
                 for(unsigned char c : data) {
                     value ^= c;
                     value *= 1099511628211ull;
                 }
+                return value;
             };
             // iOS container prefixes change after an app update. Identify the
             // script content rather than the absolute import path so saves
             // remain reachable.
-            std::vector<fs::path> scripts;
+            std::vector<std::pair<std::string, fs::path>> scripts;
             for(const auto &entry : fs::directory_iterator(fs::u8path(root)))
                 if(entry.is_regular_file() &&
                    Lower(entry.path().extension().u8string()) == ".ain")
-                    scripts.push_back(entry.path());
+                    scripts.emplace_back(Lower(entry.path().filename().u8string()), entry.path());
             std::sort(scripts.begin(), scripts.end(),
-                      [](const auto &a, const auto &b) {
-                          return Lower(a.filename().u8string()) <
-                              Lower(b.filename().u8string());
-                      });
-            for(const auto &script : scripts) {
-                append(Lower(script.filename().u8string()));
-                append(std::to_string(fs::file_size(script)));
+                      [](const auto &a, const auto &b) { return a.first < b.first; });
+            for(const auto &entry : scripts) {
+                const auto &script = entry.second;
+                const auto size = std::to_string(fs::file_size(script));
                 std::ifstream stream(script, std::ios::binary);
                 std::string data(65536, '\0');
                 stream.read(data.data(), data.size());
@@ -106,11 +130,16 @@ namespace aetherkiri::xsystem4 {
                 if(stream.bad())
                     throw std::runtime_error(
                         "Could not read the System 4 script identity");
-                append(data);
+                const auto hash = [&](uint64_t value) { return append(append(append(value, entry.first), size), data); };
+                previous = hash(previous);
+                if(!IsIdenticalAinAlias(scripts, entry, SameAinFile)) canonical = hash(canonical);
             }
-            std::ostringstream result;
-            result << std::hex << value;
-            return result.str();
+            const auto hex = [](uint64_t value) {
+                std::ostringstream result;
+                result << std::hex << value;
+                return result.str();
+            };
+            return {hex(canonical), canonical == previous ? std::string{} : hex(previous)};
         }
         bool LooksLikeGbk(const std::string &sample) {
             if(sample.empty())
@@ -485,9 +514,8 @@ namespace aetherkiri::xsystem4 {
                 if(self->writable.empty())
                     throw std::runtime_error(
                         "A writable save directory is required");
-                self->saves = (fs::u8path(self->writable) / "xsystem4" /
-                               GameIdentity(self->root))
-                                  .u8string();
+                self->saves = SelectLocalAinSaveBank(fs::u8path(self->writable) / "xsystem4",
+                                                    GameIdentity(self->root)).u8string();
                 fs::create_directories(fs::u8path(self->saves));
                 {
                     std::lock_guard<std::mutex> guard(self->mutex);
@@ -719,11 +747,20 @@ namespace aetherkiri::xsystem4 {
                 case 13:
                     return SDL_SCANCODE_RETURN;
                 case 16:
+                case 0xA0:
                     return SDL_SCANCODE_LSHIFT;
+                case 0xA1:
+                    return SDL_SCANCODE_RSHIFT;
                 case 17:
+                case 0xA2:
                     return SDL_SCANCODE_LCTRL;
+                case 0xA3:
+                    return SDL_SCANCODE_RCTRL;
                 case 18:
+                case 0xA4:
                     return SDL_SCANCODE_LALT;
+                case 0xA5:
+                    return SDL_SCANCODE_RALT;
                 case 27:
                     return SDL_SCANCODE_ESCAPE;
                 case 32:

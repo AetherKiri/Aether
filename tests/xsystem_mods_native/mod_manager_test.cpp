@@ -107,6 +107,23 @@ int main() {
         put(store / "pending.json", Json({{"previous", previous}, {"files", {{"Game.ain", true}}}}).dump());
         expect(run(game, "list")["ok"], "recover interrupted transaction");
         expect(get(game / "Game.ain") == "original", "recovery restores bytes");
+#ifndef _WIN32
+        auto outside = temp / "outside.ald";
+        put(outside, "outside");
+        put(game / "ADISK.ALD", "interrupted");
+        fs::create_directories(store / "rollback");
+        fs::create_symlink(outside, store / "rollback/ADISK.ALD");
+        put(store / "pending.json", Json({{"previous", previous}, {"files", {{"ADISK.ALD", true}}}}).dump());
+        const auto linked_recovery = aether::xsystem::recover_mods_for_launch(game.u8string());
+        expect(linked_recovery.error == "unsafe_path" && !linked_recovery.recovered, "refuse linked rollback");
+        expect(get(outside) == "outside" && get(game / "ADISK.ALD") == "interrupted" &&
+               fs::is_regular_file(store / "pending.json"), "preserve original files and pending recovery");
+        fs::remove(store / "rollback/ADISK.ALD");
+        put(store / "rollback/ADISK.ALD", "original scenario");
+        const auto retry = aether::xsystem::recover_mods_for_launch(game.u8string());
+        expect(retry.error.empty() && retry.recovered && get(game / "ADISK.ALD") == "original scenario",
+               "retry repaired System 3.5 journal");
+#endif
         put(store / "manifest.json", "{invalid");
         expect(!run(game, "uninstall", "123")["ok"], "refuse corrupt journal");
         expect(get(game / "Game.ain") == "original", "corrupt manifest leaves assets alone");

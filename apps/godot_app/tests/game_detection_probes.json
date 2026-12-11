@@ -24,6 +24,7 @@
   {"name":"No Provider claims", "scores":{"exhibit":0,"systemc":0,"n2system":0}, "engine":"kirikiri", "score":0},
   {"name":"Threshold misses", "scores":{"kaguya":89,"majiro":89,"escude":89,"entisgls":89,"advhd":89,"bgi":89}, "engine":"kirikiri", "score":0},
   {"name":"First eligible Provider wins", "scores":{"exhibit":1,"systemc":100,"n2system":100}, "engine":"exhibit", "score":1},
+  {"name":"Majiro precedes KaGuYa when both claim a directory", "scores":{"majiro":90,"kaguya":100}, "engine":"majiro", "score":90},
   {"name":"Rejected score allows later probe", "scores":{"escude":89,"entisgls":90,"advhd":100}, "engine":"entisgls", "score":90},
   {"name":"File marker takes precedence", "direct":"onscripter", "scores":{"exhibit":100,"qlie":700}, "engine":"onscripter", "score":0},
   {"name":"Verified QLIE overrides loose marker", "direct":"onscripter", "scores":{"qlie":950}, "engine":"qlie", "score":950},

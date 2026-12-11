@@ -10,7 +10,9 @@
 #include "siglus_shared_frame.h"
 #include "siglus_emote_backend.h"
 #include "siglus_jpeg_decoder.h"
+#if defined(AETHERKIRI_WITH_VISUALARTS)
 #include "visualarts_runtime.h"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -56,16 +58,34 @@ namespace aetherkiri::siglus {
                 return 0;
             }
             try {
+#if defined(AETHERKIRI_WITH_VISUALARTS)
                 const auto engine = visualarts::Probe(game_root_path);
-                if(engine != visualarts::Engine::Unknown) {
+                if (engine != visualarts::Engine::Unknown) {
                     return engine == visualarts::Engine::Siglus ? 90 : 0;
                 }
+#endif
                 const std::filesystem::path root(game_root_path);
                 std::error_code ec;
-                // Some Siglus layouts have only Gameexe.ini at the root.
-                const bool has_gameexe_ini = std::filesystem::exists(root / "Gameexe.ini", ec) ||
-                    std::filesystem::exists(root / "gameexe.ini", ec);
-                return has_gameexe_ini ? 90 : 0;
+#if defined(AETHERKIRI_WITH_VISUALARTS)
+                return std::filesystem::exists(root / "Gameexe.ini", ec) ||
+                    std::filesystem::exists(root / "gameexe.ini", ec) ? 90 : 0;
+#else
+                if(!std::filesystem::is_directory(root, ec)) {
+                    return 0;
+                }
+                // SiglusEngine games are identified by their data files at
+                // the game root: Gameexe.ini/.dat (the latter is the
+                // encrypted form shipped by many trials/retail builds) and
+                // Scene.pck (unique to Siglus).
+                for(const char *name : {"Gameexe.ini", "gameexe.ini",
+                                         "Gameexe.dat", "gameexe.dat",
+                                         "Scene.pck", "scene.pck"}) {
+                    if(std::filesystem::exists(root / name, ec)) {
+                        return 90;
+                    }
+                }
+                return 0;
+#endif
             } catch(...) {
                 return 0;
             }
@@ -302,6 +322,11 @@ namespace aetherkiri::siglus {
             runtime->frame_stride = stride;
             runtime->frame_serial += 1;
             runtime->shared_current = shared && runtime->shared_frame.publish(runtime->frame_serial);
+#if defined(AETHER_SIGLUS_STANDALONE_APPLE)
+            // A pending producer fence is normal. The standalone presenter
+            // keeps displaying the previous frame while this target retires.
+            runtime->shared_current = shared;
+#endif
             const auto published = PerfClock::now();
             if(runtime->shared_current) {
                 runtime->frame_rgba.clear();
@@ -798,9 +823,21 @@ namespace aetherkiri::siglus {
                     auto *instance = Cast(runtime);
                     if(instance == nullptr || texture == nullptr || width == nullptr ||
                        height == nullptr || serial == nullptr) return ENGINE_RESULT_INVALID_ARGUMENT;
-                    if(!instance->shared_current || !instance->shared_frame.get(texture, width, height, serial))
+                    if(!instance->shared_current) return ENGINE_RESULT_NOT_SUPPORTED;
+                    if(!instance->shared_frame.get(texture, width, height, serial)) {
+#if defined(AETHER_SIGLUS_STANDALONE_APPLE)
+                        *texture = *serial = 0;
+                        *width = *height = 0;
+                        return ENGINE_RESULT_OK;
+#else
                         return ENGINE_RESULT_NOT_SUPPORTED;
+#endif
+                    }
+#if defined(AETHER_SIGLUS_STANDALONE_APPLE)
+                    instance->delivered_frame_serial = *serial;
+#else
                     instance->delivered_frame_serial = instance->frame_serial;
+#endif
                     return ENGINE_RESULT_OK;
                 };
             provider.get_host_native_window =

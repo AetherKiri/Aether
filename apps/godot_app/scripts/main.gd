@@ -124,6 +124,8 @@ const AetherDisplayScale = preload("res://scripts/ui/aether_display_scale.gd")
 const AetherShaders = preload("res://scripts/ui/aether_shaders.gd")
 const GameRenderConfig = preload("res://scripts/game_render_config.gd")
 const GameTextConfig = preload("res://scripts/game_text_config.gd")
+const GameSaveTransfer = preload("res://scripts/game_save_transfer.gd")
+const MediaRecordsBackup = preload("res://scripts/media_records_backup.gd")
 const AppUpdater = preload("res://scripts/app_updater.gd")
 const UI_ICON_DIR := "res://assets/ui/icons/"
 const ICON_SETTINGS := UI_ICON_DIR + "gear-fill.svg"
@@ -7055,6 +7057,15 @@ func _rebuild_settings_view() -> void:
 
     var storage_rows := _settings_section(flow, _t("cache.storage"), animate_page, 0.15, ICON_SETTINGS)
     _add_settings_row(storage_rows, _settings_cache_row())
+    if OS.get_name() in ["macOS", "iOS", "Android"]:
+        var transfer := _game_save_transfer()
+        var action := _secondary_dialog_button(transfer.library_export_label())
+        action.name = "ExportGameLibraryCards"
+        action.accessibility_name = transfer.library_export_label()
+        action.disabled = transfer.busy
+        action.pressed.connect(_export_game_library_cards)
+        transfer.busy_changed.connect(action.set_disabled)
+        _add_settings_row(storage_rows, _settings_row(transfer.library_export_heading(), transfer.library_export_description(), action, stack_settings_controls))
 
     var advanced_rows := _settings_section(flow, _t("settings.section.advanced"), animate_page, 0.16, ICON_SETTINGS)
     var advanced_disclosure = AetherDisclosure.new()
@@ -10103,6 +10114,17 @@ func _detail_tools(game: Dictionary) -> FlowContainer:
         tools.add_child(_secondary_dialog_button(XSystemTools.text(self, "MOD 管理", "MOD manager")))
         tools.get_child(-1).pressed.connect(_show_xsystem_mod_manager.bind(game))
     var encodings := GameTextConfig.encodings(detail_runtime)
+    var text_export: Button
+    if OS.get_name() != "Web" and detail_runtime in GameTextConfig.LEGACY_ENCODING_ENGINES:
+        var transfer := _game_save_transfer()
+        text_export = _secondary_dialog_button(transfer.legacy_text_export_label())
+        text_export.name = "ExportLegacyGameText"
+        text_export.visible = _can_export_legacy_text(game, detail_runtime, _read_game_text_config(game, detail_runtime))
+        var path := String(game.get("path", ""))
+        text_export.pressed.connect(func():
+            if String(selected_game.get("path", "")) == path:
+                transfer.export_legacy_text(selected_game, detail_runtime)
+        )
     if encodings.size() > 1 and detail_runtime != "rfvp":
         var encoding := OptionButton.new()
         encoding.custom_minimum_size = Vector2(190, 44)
@@ -10115,8 +10137,12 @@ func _detail_tools(game: Dictionary) -> FlowContainer:
             if not _save_classic_game_encoding(game, detail_runtime, encodings[index]):
                 var saved: String = _read_game_text_config(game, detail_runtime).text.encoding
                 encoding.select(maxi(0, encodings.find(saved)))
+            elif is_instance_valid(text_export):
+                text_export.visible = _can_export_legacy_text(selected_game, detail_runtime, _read_game_text_config(selected_game, detail_runtime))
         )
         tools.add_child(encoding)
+    if text_export != null:
+        tools.add_child(text_export)
     if detail_runtime == RUNTIME_QLIE and OS.get_name() != "Web":
         var edit_startup := _icon_action_button(ICON_PLAY, _t("detail.qlie_startup"),
             _show_qlie_startup_dialog.bind(String(game.get("path", ""))))
@@ -11134,6 +11160,30 @@ func _read_game_text_config(game: Dictionary, runtime: String = "") -> Dictionar
         runtime = _game_runtime_kind(String(game.get("path", "")))
     return GameTextConfig.read(_game_runtime_root(String(game.get("path", ""))), runtime, game)
 
+func _can_export_legacy_text(game: Dictionary, runtime: String, loaded: Dictionary) -> bool:
+    return OS.get_name() != "Web" and not GameTextConfig.legacy_export_document(loaded, game, runtime).is_empty()
+
+func _game_save_transfer() -> GameSaveTransfer:
+    var transfer := get_node_or_null("GameSaveTransfer") as GameSaveTransfer
+    if transfer == null:
+        transfer = GameSaveTransfer.new()
+        transfer.name = "GameSaveTransfer"
+        add_child(transfer)
+    return transfer
+
+func _export_game_library_cards() -> void:
+    var games: Array = GameSaveTransfer.GameLibraryCards.read_catalog(GAME_LIST_FILE) \
+        if FileAccess.file_exists(GAME_LIST_FILE) else _load_game_list()
+    _game_save_transfer().export_library_cards(games)
+
+func _media_records_backup() -> MediaRecordsBackup:
+    var backup := get_node_or_null("MediaRecordsBackup") as MediaRecordsBackup
+    if backup == null:
+        backup = MediaRecordsBackup.new()
+        backup.name = "MediaRecordsBackup"
+        add_child(backup)
+    return backup
+
 func _game_text_encoding(game: Dictionary, runtime: String) -> String:
     var selected_root := _game_runtime_root(String(game.get("path", "")))
     var root := game_render_root if not game_render_root.is_empty() else selected_root
@@ -12072,6 +12122,9 @@ func _refresh_games(inspect_imports: bool = false) -> void:
     var initial_refresh := game_library_loading
     var initial_games := known_games.duplicate(true) if initial_refresh else []
     var loaded_games := _load_game_list()
+    if initial_refresh and OS.get_name() != "Web" and FileAccess.file_exists(GAME_LIST_FILE):
+        var managed_library := ProjectSettings.globalize_path("user://Games").simplify_path().trim_suffix("/") if OS.get_name() == "iOS" else ""
+        GameTextConfig.reconcile_legacy_settings.call_deferred(loaded_games.duplicate(true), managed_library)
     known_games = builtin_demo.reconcile_games(loaded_games)
     var library_changed := known_games != loaded_games
     if _library_uses_refresh_action():
@@ -14379,9 +14432,11 @@ func _start_selected_game_after_entitlements(verified_runtime: String = "") -> v
     var game := selected_game.duplicate(true)
     if verified_runtime == RUNTIME_QLIE:
         game["engine"] = verified_runtime
-    _game_save_sync().prepare_start(game, func():
-        if String(selected_game.get("path", "")) == String(game.get("path", "")):
-            _start_selected_game_after_save_sync()
+    _game_save_sync().prepare_start(game, func(route: Dictionary):
+        var same_launch := ["path", GameLaunchEntry.FIELD, "archiveFileEntry", "startupScript"].all(
+            func(field): return selected_game.get(field) == game.get(field))
+        if same_launch:
+            _start_selected_game_after_save_sync(route)
         else:
             _game_save_sync().stop()
     )
@@ -14459,7 +14514,7 @@ func _check_launch_route(route: Dictionary) -> bool:
     _show_system_alert(message, _t("alert.warning_title"))
     return false
 
-func _start_selected_game_after_save_sync() -> void:
+func _start_selected_game_after_save_sync(planned: Dictionary = {}) -> void:
     var library_path := String(selected_game.get("path", ""))
     if library_path.is_empty() or game_running:
         return
@@ -14467,7 +14522,7 @@ func _start_selected_game_after_save_sync() -> void:
         return
     if not _mount_web_game(selected_game):
         return
-    var route := _resolve_launch(selected_game)
+    var route := _resolve_launch(selected_game) if planned.is_empty() else planned
     if not _check_launch_route(route):
         _game_save_sync().stop()
         return

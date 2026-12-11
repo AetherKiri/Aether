@@ -34,7 +34,7 @@ if(WEB OR EMSCRIPTEN)
     # Web links this static API into the side module and exports its C ABI.
     target_compile_definitions(engine_api PRIVATE ENGINE_API_EXPORT_SYMBOLS)
 elseif(IOS)
-    # The iOS static API is consumed only by the statically linked Godot host.
+    # The iOS hosts consume the API through their static linkage.
     # Keep it out of the final Mach-O dynamic export surface.
     set_target_properties(engine_api PROPERTIES
         C_VISIBILITY_PRESET hidden
@@ -43,6 +43,9 @@ elseif(IOS)
     )
 else()
     target_compile_definitions(engine_api PRIVATE ENGINE_API_BUILD_SHARED)
+endif()
+if((_flutter_exhibit OR _softpal_movie_host) AND NOT BUILD_GODOT_EXTENSION)
+    target_compile_definitions(engine_api PRIVATE ENGINE_API_FLUTTER_PROVIDER_MEDIA)
 endif()
 target_include_directories(engine_api
     PUBLIC
@@ -87,6 +90,9 @@ endif()
 
 if(WIN32)
     target_link_libraries(engine_api PRIVATE dbghelp)
+    if(BUILD_FLUTTER_WINDOWS_HOST)
+        target_compile_definitions(engine_api PRIVATE AETHER_ENGINE_SESSION_PROVIDER_LOG)
+    endif()
     if(BUILD_GODOT_EXTENSION)
         # An implementation-only API change may not relink the extension. Stage
         # this DLL from its own target so Godot never loads the previous build.

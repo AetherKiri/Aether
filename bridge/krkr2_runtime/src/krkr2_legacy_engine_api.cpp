@@ -2,6 +2,13 @@
 #include "engine_api.h"
 #include "engine_input_queue_gate.h"
 
+#if defined(AETHER_KRKR2_FLUTTER_ANDROID_ALERTS)
+#include "flutter_android_alerts.h"
+#endif
+
+#if defined(AETHER_KRKR2_FLUTTER_TEXT_INPUT)
+#include "flutter_text_editor.h"
+#endif
 
 #include <algorithm>
 #include <cstdarg>
@@ -15,6 +22,7 @@
 #include <fstream>
 #include <new>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <mutex>
 #include <thread>
@@ -134,6 +142,7 @@ extern "C" void TVPHostActivateMainWindow();
 extern "C" void TVPHostSetSurfaceSize(uint32_t width, uint32_t height);
 extern "C" void TVPHostSetPreferGpuFrame(bool prefer_gpu_frame);
 extern "C" void TVPHostSetPublishRawSourceFrame(bool publish_raw_source);
+extern "C" void TVPHostSetInputUsesPublishedFrame(bool enabled);
 extern "C" void TVPHostResetForGameSession();
 extern "C" void AetherKiriMotionResetForGameSession();
 extern void TVPClearScnearioCache();
@@ -186,6 +195,7 @@ struct engine_handle_s {
     size_t coalesced_events = 0;
     std::unordered_set<intptr_t> active_pointer_ids;
     bool native_mouse_callbacks_disabled = false;
+    bool uses_published_frame = false;
   } input;
 
   // Render target state
@@ -802,6 +812,11 @@ bool ShouldUseGodotGpuFrameForRenderer(const std::string& renderer) {
 class StartupLogSink final : public spdlog::sinks::sink {
  public:
   void log(const spdlog::details::log_msg& msg) override {
+#if defined(AETHER_KRKR2_FLUTTER_ANDROID_ALERTS)
+    if (msg.level == spdlog::level::info && msg.logger_name == "core") {
+      aether::krkr2_runtime::FlutterAndroidAlerts::Capture({msg.payload.data(), msg.payload.size()});
+    }
+#endif
     PushRuntimeSpdlogToStartupQueue(msg);
   }
 
@@ -1797,6 +1812,9 @@ engine_result_t OpenGameCore(engine_handle_t handle,
     return ENGINE_RESULT_INVALID_ARGUMENT;
   }
 
+  // Startup owns the runtime here. A staged option on another handle
+  // must not change coordinates for the game that currently owns the engine.
+  TVPHostSetInputUsesPublishedFrame(impl->input.uses_published_frame);
   if (!EnsureEngineRuntimeInitialized(impl->frame.surface_width,
                                       impl->frame.surface_height,
                                       impl->render.angle_backend)) {
@@ -1990,6 +2008,18 @@ void RunOpenGameAsync(engine_handle_t handle,
 }
 
 }  // namespace
+
+#if defined(AETHER_KRKR2_FLUTTER_TEXT_INPUT)
+bool aether::krkr2_runtime::CanApplyFocusedTextEdit() {
+  std::lock_guard<std::recursive_mutex> registry_guard(g_registry_mutex);
+  if (!g_runtime_active || !g_runtime_owner) return false;
+  const auto impl = g_runtime_owner;
+  std::lock_guard<std::recursive_mutex> guard(impl->mutex);
+  return impl->owner_thread == std::this_thread::get_id() &&
+         impl->state == ToStateValue(EngineState::kOpened) &&
+         impl->input.pending_events.empty();
+}
+#endif
 
 extern std::string TVPEngineApi_GetGlobalException();
 extern void TVPEngineApi_SetGlobalException(const std::string& msg);
@@ -3075,6 +3105,27 @@ engine_result_t engine_set_option(engine_handle_t handle,
         value == ENGINE_FRAME_OUTPUT_RAW_SOURCE;
     TVPHostSetPublishRawSourceFrame(impl->render.publish_raw_source_frame);
     spdlog::info("engine_set_option: frame_output={}", value);
+    ClearHandleErrorLocked(impl);
+    SetThreadError(nullptr);
+    return ENGINE_RESULT_OK;
+  }
+
+  if (key == ENGINE_OPTION_KIRIKIRI_INPUT_COORDINATES) {
+    const std::string_view value(option->value_utf8);
+    if (value != ENGINE_KIRIKIRI_INPUT_SURFACE &&
+        value != ENGINE_KIRIKIRI_INPUT_PUBLISHED_FRAME) {
+      return SetHandleErrorAndReturnLocked(
+          impl, ENGINE_RESULT_INVALID_ARGUMENT,
+          "kirikiri.input_coordinates must be 'surface' or 'published_frame'");
+    }
+    if (impl->state != ToStateValue(EngineState::kCreated) ||
+        (g_runtime_startup_active && g_runtime_startup_owner == handle)) {
+      return SetHandleErrorAndReturnLocked(
+          impl, ENGINE_RESULT_INVALID_STATE,
+          "kirikiri.input_coordinates must be set before opening a game");
+    }
+    impl->input.uses_published_frame =
+        value == ENGINE_KIRIKIRI_INPUT_PUBLISHED_FRAME;
     ClearHandleErrorLocked(impl);
     SetThreadError(nullptr);
     return ENGINE_RESULT_OK;

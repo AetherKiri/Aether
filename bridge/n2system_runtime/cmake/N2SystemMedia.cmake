@@ -1,30 +1,91 @@
 # The C# bindings share one private FFmpeg 8 image built from the same target
 # packages as the engine. Referencing entry points retains their archive objects
 # and normal dependencies, without whole-archiving unrelated FFmpeg libraries.
-find_package(FFMPEG REQUIRED)
 add_library(aether_n2system_media SHARED "${CMAKE_CURRENT_LIST_DIR}/../src/n2system_media_anchor.c")
-target_include_directories(aether_n2system_media PRIVATE ${FFMPEG_INCLUDE_DIRS} "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(aether_n2system_media PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 set_target_properties(aether_n2system_media PROPERTIES OUTPUT_NAME aether_n2system_media LINKER_LANGUAGE CXX)
 
-# FindFFMPEG includes all enabled components, plus platform and codec dependencies.
-# Omit device/filter archives, keeping its configuration selectors and transitive
-# dependency list intact. CMake accepts framework paths as link libraries.
-set(_n2_media_libraries "")
-set(_n2_media_configuration "")
-foreach(_n2_library IN LISTS FFMPEG_LIBRARIES)
-    if(_n2_library MATCHES "^(optimized|debug|general)$")
-        set(_n2_media_configuration "${_n2_library}")
-        continue()
+if(_n2_linux_standalone)
+    find_package(PkgConfig REQUIRED)
+    set(AETHERKIRI_N2SYSTEM_FFMPEG_ROOT "" CACHE PATH "FFmpeg 8.1 installation for the Linux N2System host")
+    # Other providers can keep using the distro's FFmpeg. Use the optional
+    # prefix only while looking up the ABI used by NitroSharp's C# bindings.
+    set(_n2_original_pkg_config_path "$ENV{PKG_CONFIG_PATH}")
+    if(AETHERKIRI_N2SYSTEM_FFMPEG_ROOT)
+        set(ENV{PKG_CONFIG_PATH} "${AETHERKIRI_N2SYSTEM_FFMPEG_ROOT}/lib/pkgconfig:${AETHERKIRI_N2SYSTEM_FFMPEG_ROOT}/lib64/pkgconfig:${_n2_original_pkg_config_path}")
     endif()
-    if(NOT _n2_library MATCHES "(^|[/\\\\])(lib)?(avdevice|avfilter|postproc)d?([.\\-].*)?$")
-        if(_n2_media_configuration)
-            list(APPEND _n2_media_libraries "${_n2_media_configuration}")
+    unset(__pkg_config_checked_N2SYSTEM_FFMPEG CACHE)
+    pkg_check_modules(N2SYSTEM_FFMPEG REQUIRED
+        libavcodec>=62.28 libavcodec<63
+        libavformat>=62.12 libavformat<63
+        libavutil>=60.26 libavutil<61
+        libswresample>=6.3 libswresample<7
+        libswscale>=9.5 libswscale<10)
+    set(_n2_ffmpeg_notices "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/licenses/ffmpeg")
+    set(_n2_linux_ffmpeg_stage
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_n2_ffmpeg_notices}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_n2_ffmpeg_notices}")
+    set(_n2_linux_ffmpeg_libraries "")
+    foreach(_n2_soname IN ITEMS libavcodec.so.62 libavformat.so.62 libavutil.so.60 libswresample.so.6 libswscale.so.9)
+        string(REGEX REPLACE "[.].*$" "" _n2_module "${_n2_soname}")
+        pkg_get_variable(_n2_library_dir "${_n2_module}" libdir)
+        set(_n2_library "${_n2_library_dir}/${_n2_soname}")
+        if(NOT EXISTS "${_n2_library}")
+            message(FATAL_ERROR "Linux N2System requires the FFmpeg 8.1 shared ABI (${_n2_library} missing)")
         endif()
-        list(APPEND _n2_media_libraries "${_n2_library}")
+        list(APPEND _n2_linux_ffmpeg_libraries "${_n2_library}")
+        list(APPEND _n2_sources "${_n2_library}")
+        list(APPEND _n2_linux_ffmpeg_stage COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${_n2_library}" "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/${_n2_soname}")
+        if(NOT AETHERKIRI_N2SYSTEM_FFMPEG_ROOT AND _n2_library_dir MATCHES "^/usr/lib(/|$)")
+            string(REGEX REPLACE "^[^.]*[.]so[.]" "" _n2_major "${_n2_soname}")
+            set(_n2_copyright "/usr/share/doc/${_n2_module}${_n2_major}/copyright")
+            if(EXISTS "${_n2_copyright}")
+                list(APPEND _n2_sources "${_n2_copyright}")
+                list(APPEND _n2_linux_ffmpeg_stage COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    "${_n2_copyright}" "${_n2_ffmpeg_notices}/${_n2_module}.txt")
+            endif()
+        endif()
+    endforeach()
+    if(AETHERKIRI_N2SYSTEM_FFMPEG_ROOT)
+        set(_n2_ffmpeg_notice_prefix "${AETHERKIRI_N2SYSTEM_FFMPEG_ROOT}/share/licenses/ffmpeg")
+        if(IS_DIRECTORY "${_n2_ffmpeg_notice_prefix}")
+            file(GLOB _n2_ffmpeg_notice_files CONFIGURE_DEPENDS "${_n2_ffmpeg_notice_prefix}/*")
+            list(APPEND _n2_sources ${_n2_ffmpeg_notice_files})
+            list(APPEND _n2_linux_ffmpeg_stage COMMAND "${CMAKE_COMMAND}" -E copy_directory
+                "${_n2_ffmpeg_notice_prefix}" "${_n2_ffmpeg_notices}")
+        endif()
     endif()
+    set(ENV{PKG_CONFIG_PATH} "${_n2_original_pkg_config_path}")
+    target_include_directories(aether_n2system_media PRIVATE ${N2SYSTEM_FFMPEG_INCLUDE_DIRS})
+    target_link_libraries(aether_n2system_media PRIVATE ${_n2_linux_ffmpeg_libraries})
+    target_link_options(aether_n2system_media PRIVATE "LINKER:-z,defs")
+    set_target_properties(aether_n2system_media PROPERTIES
+        BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$ORIGIN")
+else()
+    find_package(FFMPEG REQUIRED)
+    target_include_directories(aether_n2system_media PRIVATE ${FFMPEG_INCLUDE_DIRS})
+
+    # FindFFMPEG includes all enabled components, plus platform and codec dependencies.
+    # Omit device/filter archives, keeping its configuration selectors and transitive
+    # dependency list intact. CMake accepts framework paths as link libraries.
+    set(_n2_media_libraries "")
     set(_n2_media_configuration "")
-endforeach()
-target_link_libraries(aether_n2system_media PRIVATE ${_n2_media_libraries})
+    foreach(_n2_library IN LISTS FFMPEG_LIBRARIES)
+        if(_n2_library MATCHES "^(optimized|debug|general)$")
+            set(_n2_media_configuration "${_n2_library}")
+            continue()
+        endif()
+        if(NOT _n2_library MATCHES "(^|[/\\\\])(lib)?(avdevice|avfilter|postproc)d?([.\\-].*)?$")
+            if(_n2_media_configuration)
+                list(APPEND _n2_media_libraries "${_n2_media_configuration}")
+            endif()
+            list(APPEND _n2_media_libraries "${_n2_library}")
+        endif()
+        set(_n2_media_configuration "")
+    endforeach()
+    target_link_libraries(aether_n2system_media PRIVATE ${_n2_media_libraries})
+endif()
 if(APPLE OR ANDROID)
     # FFmpeg's subtitle and MPEG-TS objects use the platform iconv API, which
     # vcpkg's FindFFMPEG dependency list does not currently carry on these targets.

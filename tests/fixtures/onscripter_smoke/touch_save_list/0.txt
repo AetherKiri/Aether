@@ -1,0 +1,22 @@
+*define
+caption "Aether ONS touch save list"
+savenumber 16
+savename "Save","Load","Slot"
+menusetwindow 18,20,2,6,1,0,#303030
+game
+
+*start
+savefileexist %0,16
+if %0=1 goto *saved
+bg "#24405a",1
+systemcall save
+savefileexist %0,16
+if %0=1 goto *saved
+bg "#ff0000",1
+click
+end
+
+*saved
+bg "#008000",1
+click
+end

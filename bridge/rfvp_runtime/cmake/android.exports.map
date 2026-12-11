@@ -1,0 +1,6 @@
+{
+    global:
+        aether_rfvp_android_initialize;
+        extern "C++" { "aetherkiri::rfvp::RegisterRuntimeProvider()"; };
+    local: *;
+};

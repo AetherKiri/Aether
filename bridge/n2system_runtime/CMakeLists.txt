@@ -6,6 +6,8 @@ endif()
 if(NOT EXISTS "${AETHERKIRI_N2SYSTEM_DIR}/aether_runtime/AetherN2System.Host.csproj")
     message(FATAL_ERROR "Initialize packages/AetherN2System, or disable AETHERKIRI_ENABLE_N2SYSTEM")
 endif()
+# Keep NuGet restore and project references on the same path in symlinked worktrees.
+file(REAL_PATH "${AETHERKIRI_N2SYSTEM_DIR}" AETHERKIRI_N2SYSTEM_DIR)
 find_program(AETHERKIRI_DOTNET_EXECUTABLE dotnet REQUIRED)
 execute_process(COMMAND "${AETHERKIRI_DOTNET_EXECUTABLE}" --list-sdks
     OUTPUT_VARIABLE _n2_sdks RESULT_VARIABLE _n2_sdk_result)
@@ -15,6 +17,8 @@ endif()
 set(_n2_arch "${CMAKE_SYSTEM_PROCESSOR}")
 if(APPLE AND CMAKE_OSX_ARCHITECTURES)
     set(_n2_arch "${CMAKE_OSX_ARCHITECTURES}")
+elseif(BUILD_FLUTTER_WINDOWS_HOST AND CMAKE_VS_PLATFORM_NAME)
+    set(_n2_arch "${CMAKE_VS_PLATFORM_NAME}")
 endif()
 if(_n2_arch MATCHES "^(arm64|aarch64|ARM64)$")
     set(_n2_arch arm64)
@@ -55,6 +59,11 @@ else()
 endif()
 set(AETHERKIRI_N2SYSTEM_RID "${_n2_platform}-${_n2_arch}")
 set(AETHERKIRI_N2SYSTEM_PUBLISH_DIR "${CMAKE_CURRENT_BINARY_DIR}/publish")
+set(_n2_linux_standalone OFF)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND AETHERKIRI_LINUX_SYSTEM_DEPENDENCIES
+   AND BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION)
+    set(_n2_linux_standalone ON)
+endif()
 file(GLOB_RECURSE _n2_sources CONFIGURE_DEPENDS
     "${AETHERKIRI_N2SYSTEM_DIR}/aether_runtime/*.cs"
     "${AETHERKIRI_N2SYSTEM_DIR}/aether_runtime/*.csproj"
@@ -68,6 +77,10 @@ file(GLOB_RECURSE _n2_sources CONFIGURE_DEPENDS
     "${AETHERKIRI_N2SYSTEM_DIR}/third_party/*.csproj"
     "${AETHERKIRI_N2SYSTEM_DIR}/fonts/*")
 list(FILTER _n2_sources EXCLUDE REGEX "/(bin|obj)/")
+if(BUILD_FLUTTER_WINDOWS_HOST)
+    # FreeType, OpenAL, and FFmpeg link to the selected configuration's CRT.
+    string(APPEND AETHERKIRI_N2SYSTEM_PUBLISH_DIR "/$<CONFIG>")
+endif()
 if(IOS)
     include(cmake/N2SystemIOS.cmake)
 else()
@@ -83,7 +96,7 @@ if(_n2_freetype_type STREQUAL "INTERFACE_LIBRARY" AND TARGET freetype)
     set(_n2_freetype_link_target freetype)
     get_target_property(_n2_freetype_type freetype TYPE)
 endif()
-if(_n2_freetype_type STREQUAL "SHARED_LIBRARY")
+if(_n2_freetype_type STREQUAL "SHARED_LIBRARY" OR _n2_linux_standalone)
     set(_n2_freetype_target ${_n2_freetype_link_target})
 else()
     add_library(aether_n2system_freetype SHARED src/native_dependency_anchor.c)
@@ -125,9 +138,13 @@ else()
 endif()
 # NuGet's OpenAL package likewise has no Linux or Apple Silicon image. Keep
 # the audio output library private to this runtime with the same toolchain.
-find_package(OpenAL CONFIG REQUIRED)
+if(_n2_linux_standalone)
+    find_package(OpenAL MODULE REQUIRED)
+else()
+    find_package(OpenAL CONFIG REQUIRED)
+endif()
 get_target_property(_n2_openal_type OpenAL::OpenAL TYPE)
-if(_n2_openal_type STREQUAL "SHARED_LIBRARY")
+if(_n2_openal_type STREQUAL "SHARED_LIBRARY" OR _n2_linux_standalone)
     set(_n2_openal_target OpenAL::OpenAL)
 else()
     add_library(aether_n2system_openal SHARED src/native_dependency_anchor.c)
@@ -171,12 +188,63 @@ else()
 endif()
 include(cmake/N2SystemMedia.cmake)
 set(_n2_runtime_cjk_font "${CMAKE_SOURCE_DIR}/apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf")
+set(_n2_stage_support_libraries
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "$<TARGET_FILE:${_n2_freetype_target}>" "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/${_n2_freetype_name}"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "$<TARGET_FILE:${_n2_openal_target}>" "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/${_n2_openal_name}")
+if(_n2_linux_standalone)
+    # Managed bindings already look up the system FreeType/OpenAL SONAMEs.
+    # Avoid shipping separate copies of those system libraries in the bundle.
+    set(_n2_stage_support_libraries "")
+    set(_n2_linux_notice_dir "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/licenses")
+    set(_n2_linux_notices
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_n2_linux_notice_dir}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${AETHERKIRI_N2SYSTEM_DIR}/LICENSE.TXT"
+            "${_n2_linux_notice_dir}/AetherN2System.txt"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${AETHERKIRI_N2SYSTEM_DIR}/THIRDPARTY.md"
+            "${_n2_linux_notice_dir}/THIRDPARTY.md"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${AETHERKIRI_N2SYSTEM_DIR}/third_party/FFmpeg.AutoGen/LICENSE.txt"
+            "${_n2_linux_notice_dir}/FFmpeg.AutoGen.txt"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${AETHERKIRI_N2SYSTEM_DIR}/third_party/OpenAL-CS/LICENSE"
+            "${_n2_linux_notice_dir}/OpenAL-CS.txt"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_SOURCE_DIR}/apps/godot_app/assets/fonts/OFL.txt"
+            "${_n2_linux_notice_dir}/Aether-CJK-OFL.txt")
+    list(APPEND _n2_sources
+        "${AETHERKIRI_N2SYSTEM_DIR}/LICENSE.TXT"
+        "${AETHERKIRI_N2SYSTEM_DIR}/THIRDPARTY.md"
+        "${AETHERKIRI_N2SYSTEM_DIR}/third_party/FFmpeg.AutoGen/LICENSE.txt"
+        "${AETHERKIRI_N2SYSTEM_DIR}/third_party/OpenAL-CS/LICENSE"
+        "${CMAKE_SOURCE_DIR}/apps/godot_app/assets/fonts/OFL.txt")
+endif()
 set(_n2_stamp "${CMAKE_CURRENT_BINARY_DIR}/nativeaot.stamp")
 set(_n2_publish_command "${AETHERKIRI_DOTNET_EXECUTABLE}" publish
     "${AETHERKIRI_N2SYSTEM_DIR}/aether_runtime/AetherN2System.Host.csproj"
     -c Release -r "${AETHERKIRI_N2SYSTEM_RID}"
     "/p:NativeRid=${AETHERKIRI_N2SYSTEM_RID}"
     -o "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}")
+if(BUILD_FLUTTER_WINDOWS_HOST)
+    # The FFmpeg archives use iconv even when their .pc files omit it.
+    # FindIconv exposes one library path for both Visual Studio configurations.
+    set(_n2_vcpkg_triplet "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
+    foreach(_n2_library IN ITEMS iconv charset)
+        find_library(_n2_${_n2_library}_release NAMES ${_n2_library} lib${_n2_library}
+            PATHS "${_n2_vcpkg_triplet}/lib" NO_DEFAULT_PATH REQUIRED)
+        find_library(_n2_${_n2_library}_debug NAMES ${_n2_library}d lib${_n2_library}d ${_n2_library} lib${_n2_library}
+            PATHS "${_n2_vcpkg_triplet}/debug/lib" NO_DEFAULT_PATH REQUIRED)
+        target_link_libraries(aether_n2system_media PRIVATE
+            optimized "${_n2_${_n2_library}_release}" debug "${_n2_${_n2_library}_debug}")
+    endforeach()
+    set(_n2_stamp "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/nativeaot.stamp")
+    set(_n2_publish_byproducts
+        "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/aether_n2system.dll"
+        "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/aether_n2system_media.dll"
+        "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/${_n2_freetype_name}"
+        "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/${_n2_openal_name}"
+        "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/SDL3.dll"
+        "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/swprintf.dll"
+        "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/Fonts/aetherkiri-runtime-cjk.otf")
+endif()
 if(ANDROID)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     set(_n2_publish_byproducts "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/libaether_n2system.so")
@@ -185,16 +253,22 @@ if(ANDROID)
         --ndk "${CMAKE_ANDROID_NDK}" --abi "${ANDROID_ABI}"
         --output "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}"
         --dotnet "${AETHERKIRI_DOTNET_EXECUTABLE}" --font "${_n2_runtime_cjk_font}")
+    if(BUILD_FLUTTER_ANDROID_HOST AND NOT BUILD_GODOT_EXTENSION)
+        list(APPEND _n2_publish_command --patch-vulkan-loader)
+        list(APPEND _n2_publish_byproducts "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/aether-n2system-veldrid-license.txt")
+        list(APPEND _n2_sources
+            "${CMAKE_SOURCE_DIR}/tools/dependencies/n2system-android.targets"
+            "${CMAKE_SOURCE_DIR}/tools/dependencies/veldrid-android.patch")
+    endif()
 endif()
 add_custom_command(OUTPUT "${_n2_stamp}"
     BYPRODUCTS ${_n2_publish_byproducts}
     COMMAND ${_n2_publish_command}
-    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-        "$<TARGET_FILE:${_n2_freetype_target}>" "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/${_n2_freetype_name}"
-    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-        "$<TARGET_FILE:${_n2_openal_target}>" "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/${_n2_openal_name}"
+    ${_n2_stage_support_libraries}
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
         "$<TARGET_FILE:aether_n2system_media>" "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/$<TARGET_FILE_NAME:aether_n2system_media>"
+    ${_n2_linux_ffmpeg_stage}
+    ${_n2_linux_notices}
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/Fonts"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
         "${_n2_runtime_cjk_font}" "${AETHERKIRI_N2SYSTEM_PUBLISH_DIR}/Fonts/aetherkiri-runtime-cjk.otf"
@@ -236,4 +310,7 @@ set_property(TARGET aether_n2system_runtime PROPERTY AETHERKIRI_N2SYSTEM_PUBLISH
 if(ANDROID)
     set_property(TARGET aether_n2system_runtime PROPERTY AETHERKIRI_N2SYSTEM_SHARED_TARGETS
         aether_n2system_host_image aether_n2system_media ${_n2_freetype_target} ${_n2_openal_target})
+    if(BUILD_FLUTTER_ANDROID_HOST AND NOT BUILD_GODOT_EXTENSION)
+        target_compile_definitions(aether_n2system_runtime PRIVATE AETHER_N2SYSTEM_REQUIRE_ANDROID_VULKAN)
+    endif()
 endif()

@@ -1,5 +1,6 @@
 /* AETHERKIRI_RANGE_FS */
-(function () {
+(function (global) {
+function installRangeFS(FS, Module, ownsSync) {
 // The optimized Web export can omit Emscripten's internal errno table.
 var ERRNO_CODES = { EINVAL: 28, EIO: 29, ENOENT: 44, EPERM: 63 };
 var userFsSyncTimer = 0;
@@ -95,6 +96,7 @@ wrapStreamMutation("write");
 wrapStreamMutation("close");
 }
 
+if (ownsSync) {
 installUserFsSyncHooks();
 
 globalThis.AetherKiriSyncUserFs = function (reason) {
@@ -116,6 +118,7 @@ if (document.visibilityState === "hidden") flushUserFs("hidden");
 });
 }
 }
+}
 
 var AetherKiriRangeFS = {
 DIR_MODE: 16895,
@@ -124,7 +127,8 @@ mounted: {},
 mount: function (mount) {
 var opts = mount.opts || {};
 var root = AetherKiriRangeFS.createNode(null, "/", AetherKiriRangeFS.DIR_MODE, 0, null);
-var createdParents = { "": root };
+var createdParents = Object.create(null);
+createdParents[""] = root;
 function ensureParent(path) {
 var parts = path.split("/").filter(Boolean);
 var parent = root;
@@ -190,7 +194,7 @@ node.size = contents.size;
 node.contents = contents;
 } else {
 node.size = 4096;
-node.contents = {};
+node.contents = Object.create(null);
 }
 if (parent) {
 parent.contents[name] = node;
@@ -295,9 +299,15 @@ FS.mkdirTree(mountPoint);
 }
 var root = FS.mount(AetherKiriRangeFS, { baseUrl: opts && opts.baseUrl || "", files: manifest && manifest.files || [] }, mountPoint);
 AetherKiriRangeFS.mounted[mountPoint] = true;
-seedSavedata(mountPoint, manifest, root);
+if (!opts || !opts.skipSavedata) seedSavedata(mountPoint, manifest, root);
 return true;
 };
+Module["aetherKiriUnmountRangeGame"] = function (mountPoint) {
+if (!AetherKiriRangeFS.mounted[mountPoint]) return;
+FS.unmount(mountPoint);
+delete AetherKiriRangeFS.mounted[mountPoint];
+};
+if (ownsSync) {
 Module["aetherKiriMountHttpGame"] = function (mountPoint, baseUrl, manifestJson) {
 return Module["aetherKiriMountRangeGame"](mountPoint, { baseUrl: baseUrl }, manifestJson);
 };
@@ -325,6 +335,7 @@ return JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e)
 globalThis.AetherKiriIsHttpGameMounted = function (mountPoint) {
 try { return !!Module["aetherKiriIsRangeGameMounted"](mountPoint); } catch (e) { return false; }
 };
+}
 
 function savedataRootForMount(mountPoint) {
 var parts = String(mountPoint || "").split("/").filter(Boolean);
@@ -373,7 +384,7 @@ console.warn("AetherKiri could not import savedata file:", rel, error);
 }
 if (copied > 0) {
 console.log("AetherKiri seeded savedata files:", copied, "skipped:", skipped, "target:", targetRoot);
-scheduleUserFsSync("seed savedata");
+if (ownsSync) scheduleUserFsSync("seed savedata");
 }
 // Engines open savedata relative to the game. Expose the persistent bank
 // after seeding so reads above still see the original files on the range mount.
@@ -392,5 +403,13 @@ link.node_ops = { getattr: AetherKiriRangeFS.node_ops.getattr, readlink: functio
 console.warn("AetherKiri savedata seed failed:", e);
 }
 }
-})();
+}
+if (typeof FS !== "undefined" && typeof Module !== "undefined") {
+installRangeFS(FS, Module, true);
+} else {
+global.AetherKiriInstallRangeFS = function (module) {
+installRangeFS(module.FS, module, false);
+};
+}
+})(globalThis);
 /* AETHERKIRI_RANGE_FS_END */

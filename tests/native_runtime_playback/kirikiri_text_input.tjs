@@ -1,0 +1,80 @@
+Scripts.execStorage("KAGLayer.tjs");
+Scripts.execStorage("EditLayer.tjs");
+
+class FixtureEditor extends EditLayer
+{
+    var filterDelete = false;
+
+    function FixtureEditor(win, parent) { super.EditLayer(win, parent); }
+
+    function onKeyDown(key, shift)
+    {
+        if (key == VK_F2) { second.focus(); return; }
+        if (key == VK_F3) { background.focus(); return; }
+        if (key == VK_F4) { direct.focus(); return; }
+        if (key == VK_F5) { filterDelete = !filterDelete; return; }
+        if (filterDelete && (key == VK_BACK || key == VK_DELETE)) return;
+        super.onKeyDown(key, shift);
+    }
+
+    function onKeyPress(key)
+    {
+        if (key == "x") return;
+        super.onKeyPress(...);
+    }
+}
+
+class DirectEditor extends Layer
+{
+    var received = "";
+
+    function DirectEditor(win, parent)
+    {
+        super.Layer(win, parent);
+        focusable = true;
+        useAttention = true;
+        imeMode = imClose;
+    }
+
+    function onFocus() { setAttentionPos(15, 15); }
+    function onKeyPress(key) { received += key; }
+    function onKeyDown(key, shift)
+    {
+        if (key == VK_F2) { second.text = received; second.focus(); return; }
+        super.onKeyDown(key, shift);
+    }
+}
+
+var window = new Window();
+window.setInnerSize(640, 480);
+var background = new Layer(window, null);
+background.setImageSize(640, 480);
+background.setSizeToImageSize();
+background.colorRect(0, 0, 640, 480, 0x202020);
+background.focusable = true;
+background.visible = true;
+
+var first = new FixtureEditor(window, background);
+var second = new FixtureEditor(window, background);
+var direct = new DirectEditor(window, background);
+direct.setPos(40, 145);
+direct.setImageSize(300, 35);
+direct.setSizeToImageSize();
+direct.colorRect(0, 0, 300, 35, 0x404040);
+direct.visible = true;
+
+function initializeEditor(editor, y)
+{
+    editor.setPos(40, y);
+    editor.setSize(300, 35);
+    editor.maxChars = 6;
+    editor.text = "A😀漢Z";
+    editor.Edit_selAnchor = 4;
+    editor.Edit_selStart = 1;
+    editor.visible = true;
+}
+
+initializeEditor(first, 30);
+initializeEditor(second, 90);
+window.visible = true;
+first.focus();

@@ -9,6 +9,12 @@
 #include <mutex>
 #include <string>
 
+#if defined(__ANDROID__)
+extern "C" bool aether_rfvp_android_initialize(void* java_vm, void* application_context) {
+    return aether_rfvp_init_audio_context(java_vm, application_context);
+}
+#endif
+
 namespace aetherkiri::rfvp {
 namespace {
 TVPGodotGpuBridgeCallbacks g_gpu_bridge{};

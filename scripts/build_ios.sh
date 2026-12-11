@@ -399,14 +399,12 @@ combine_ios_static_extension() {
     )
 
     local siglus_runtime_lib="$CMAKE_BUILD_DIR/bridge/siglus_runtime/libaether_siglus_runtime.a"
-    if [[ -f "$siglus_runtime_lib" ]]; then
-        libs+=("$siglus_runtime_lib")
+    local siglus_archive_path="$CMAKE_BUILD_DIR/bridge/siglus_runtime/rust-archive-path"
+    if [[ -f "$siglus_runtime_lib" && -f "$siglus_archive_path" ]]; then
+        local siglus_rust_lib
+        IFS= read -r siglus_rust_lib < "$siglus_archive_path"
+        libs+=("$siglus_runtime_lib" "$siglus_rust_lib")
     fi
-    while IFS= read -r siglus_launcher_lib; do
-        if [[ -n "$siglus_launcher_lib" && -f "$siglus_launcher_lib" ]]; then
-            libs+=("$siglus_launcher_lib")
-        fi
-    done < <(find "$CMAKE_BUILD_DIR/siglus-rs-target" -name 'libgame_launcher.a' 2>/dev/null || true)
 
     if [[ "$triplet" == "x64-ios-simulator" ]]; then
         godot_cpp_arch="x86_64"

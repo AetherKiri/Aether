@@ -484,7 +484,7 @@ std::string EnsureTrailingSeparator(const std::string &path) {
     if (last == '/' || last == '\\') {
         return path;
     }
-    return path + fs::path::preferred_separator;
+    return path + static_cast<char>(fs::path::preferred_separator);
 }
 
 std::string StableGameDirectoryName(const fs::path &root) {
@@ -669,6 +669,12 @@ SDL_Keycode WindowsVirtualKeyToSdl(int key_code) {
     case 0x2c: return SDLK_PRINTSCREEN;
     case 0x2d: return SDLK_INSERT;
     case 0x2e: return SDLK_DELETE;
+    case 0xa0: return SDLK_LSHIFT;
+    case 0xa1: return SDLK_RSHIFT;
+    case 0xa2: return SDLK_LCTRL;
+    case 0xa3: return SDLK_RCTRL;
+    case 0xa4: return SDLK_LALT;
+    case 0xa5: return SDLK_RALT;
     default:
         return key_code >= 0x20 && key_code <= 0x7e
             ? static_cast<SDL_Keycode>(key_code)
@@ -1467,6 +1473,13 @@ struct Runtime::Impl final : EmbeddedMovieHost {
         // same ABI-visible storage.
         if (ons != nullptr) {
             g_translation_ons.store(nullptr, std::memory_order_release);
+#if defined(AETHERKIRI_ANDROID_STANDALONE_HOST)
+            // The host's private quit event unwinds directly to this thread.
+            // Finish the initialized ONS session before recreating its SDL window.
+            if (startup.load() == StartupState::Succeeded && SDL_WasInit(SDL_INIT_VIDEO) != 0) {
+                ons->quit();
+            }
+#endif
             ons->~ONScripter();
             ons = nullptr;
         }

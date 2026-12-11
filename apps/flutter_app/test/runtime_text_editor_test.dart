@@ -90,6 +90,11 @@ void main() {
       await event('gameTextInputState', focus);
       expect(find.byType(RuntimeTextEditor), findsOneWidget);
       expect(tester.testTextInput.isVisible, isTrue);
+      const arrow = LogicalKeyboardKey.arrowLeft;
+      await tester.sendKeyDownEvent(arrow);
+      await tester.sendKeyRepeatEvent(arrow);
+      await tester.sendKeyUpEvent(arrow);
+      expect(inputs, isEmpty);
       tester.testTextInput.updateEditingValue(
         const TextEditingValue(selection: TextSelection.collapsed(offset: 0)),
       );

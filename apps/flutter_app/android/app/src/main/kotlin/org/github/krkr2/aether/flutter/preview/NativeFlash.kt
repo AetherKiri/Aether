@@ -7,6 +7,8 @@ internal object NativeFlash {
     external fun create(): Long
     external fun destroy(handle: Long)
     external fun open(handle: Long, path: ByteArray, storage: ByteArray, font: ByteArray): Boolean
+    external fun openWithLegacy(handle: Long, path: ByteArray, storage: ByteArray,
+                                legacyStorage: ByteArray, font: ByteArray): Boolean
     external fun tick(handle: Long, elapsed: Double): Boolean
     external fun setPaused(handle: Long, paused: Boolean)
     external fun input(handle: Long, kind: Int, x: Double, y: Double, code: Int, unicode: Int): Boolean

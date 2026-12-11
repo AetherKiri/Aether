@@ -390,6 +390,86 @@ void ExerciseCatSystem2() {
           "the game-local directory remains authoritative once it is present");
 }
 
+#if defined(__APPLE__)
+void ExerciseAppleYurisScaffolding() {
+    const Fixture fixture;
+    const auto root = fs::canonical(fixture.root);
+    const auto support = root / "Library/Application Support";
+    const auto preview = support / "Aether ONS Preview";
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
+    const auto godot = root / "Documents";
+#else
+    const auto godot = support / "Godot/app_userdata/AetherKiri";
+#endif
+    const auto game = root / "Story";
+    const auto local = game / "savedata";
+    const SaveLocationRequest request{game, preview, "yuris"};
+    Put(local / ".DS_Store", "local metadata");
+    Put(local / "cache/retained", "local cache");
+    const auto preview_bank = YurisLegacySaveRoot(request);
+    const auto legacy = godot / preview_bank.lexically_relative(preview);
+    Put(legacy / "observatory.sd", "legacy unmentioned checkpoint");
+    Put(legacy / "observatory.sd.yuris", "legacy unmentioned companion");
+    Put(legacy / "replacement.sd", "pre-restore checkpoint");
+    Put(legacy / "cache/discarded", "old cache");
+
+    const auto archive = root / "pre-launch.zip";
+    const auto exported = ExportGameSaveArchive("Story", request, archive);
+    Check(exported && exported.count == 3 && !fs::exists(local / "observatory.sd"),
+          "a markerless YU-RIS scaffold exports all authorized Godot slots before launch");
+    fs::create_symlink(legacy / "observatory.sd", legacy / "linked.sd");
+
+    const auto broken = root / "broken.zip";
+    const auto backup = root / "backed-up.zip";
+    Put(broken, "not a save archive");
+    Check(!RestoreGameSaveArchive("Story", request, broken, backup) &&
+          !fs::exists(local / "observatory.sd") && !fs::exists(backup),
+          "an invalid YU-RIS archive cannot start migration");
+
+    const auto incoming = root / "incoming.zip";
+    const auto update = root / "update";
+    Put(update / "replacement.sd", "restored checkpoint");
+    Check(static_cast<bool>(ExportSaveArchive("Story", "yuris", {{"main", {update}}}, incoming)),
+          "write a partial YU-RIS archive");
+    const auto restored = RestoreGameSaveArchive("Story", request, incoming, backup);
+    Check(restored && restored.backed_up && Read(local / "replacement.sd") == "restored checkpoint" &&
+          Read(local / "observatory.sd") == "legacy unmentioned checkpoint" &&
+          Read(local / "observatory.sd.yuris") == "legacy unmentioned companion" &&
+          Read(local / ".DS_Store") == "local metadata" && Read(local / "cache/retained") == "local cache" &&
+          !fs::exists(local / "cache/discarded") && !fs::exists(local / "linked.sd") &&
+          fs::is_regular_file(local / ".aether-yuris-migrated"),
+          "partial YU-RIS restore snapshots the old bank and updates only named slots");
+    Check(Read(legacy / "replacement.sd") == "pre-restore checkpoint" &&
+          Read(legacy / "observatory.sd") == "legacy unmentioned checkpoint" &&
+          Read(legacy / "observatory.sd.yuris") == "legacy unmentioned companion", "old YU-RIS bank stays untouched");
+    const auto inspect = root / "backup-check";
+    Check(RestoreSaveArchive("Story", "yuris", {{"main", {inspect}}}, backup, root / "unused.zip") &&
+          Read(inspect / "replacement.sd") == "pre-restore checkpoint" &&
+          Read(inspect / "observatory.sd.yuris") == "legacy unmentioned companion",
+          "pre-restore YU-RIS backup contains the original selected slots");
+
+    const auto after = ExportGameSaveArchive("Story", request, root / "after.zip");
+    Check(PrepareYurisWritableRoot(request) == local && after && after.count == 3,
+          "the initialized local YU-RIS bank stays authoritative and exports only saves");
+    for (const auto &name : {"replacement.sd", "observatory.sd", "observatory.sd.yuris"}) fs::remove(local / name);
+    Check(ExportGameSaveArchive("Story", request, root / "cleared.zip").error == "no_saves" &&
+          PrepareYurisWritableRoot(request) == local && !fs::exists(local / "observatory.sd"),
+          "a cleared YU-RIS bank exports no marker and never revives the old slots");
+
+    const auto unrelated = root / "Unrelated";
+    const auto other_game = root / "Another Story";
+    const SaveLocationRequest redirected{other_game, preview, "yuris"};
+    const auto other_preview_bank = YurisLegacySaveRoot(redirected);
+    Put(unrelated / "slot.sd", "another game's save");
+    Put(other_game / "savedata/.DS_Store", "local metadata");
+    fs::create_directories(other_preview_bank.parent_path());
+    fs::create_directory_symlink(unrelated, other_preview_bank);
+    Check(ExportGameSaveArchive("Another Story", redirected, root / "redirected.zip").error == "no_saves" &&
+          ResolveSaveLocations(redirected).migration_sources.empty(),
+          "a linked legacy YU-RIS bank cannot supply slots to an otherwise empty game");
+}
+#endif
+
 void ExerciseYuris() {
     const Fixture fixture;
     const auto root = fs::canonical(fixture.root);
@@ -502,7 +582,7 @@ void ExerciseYuris() {
           "an empty original bank remains the restore destination before first launch");
     Put(old_bank / "save00002.sd", "same sandbox old Godot save");
     Check(ResolveSaveLocations(apple_request).for_export.at("main").root == old_bank &&
-          ResolveSaveLocations(apple_request).for_restore.at("main").root == old_bank &&
+          ResolveSaveLocations(apple_request).for_restore.at("main").root == apple_local &&
           PrepareYurisWritableRoot({apple_game, preview, "yuris"}) == apple_local &&
           Read(apple_local / "save00002.sd") == "same sandbox old Godot save",
           "Apple playback and save exchange find the original bank within the app data directory");
@@ -521,12 +601,14 @@ void ExerciseYuris() {
     const auto old_hash = "f88d4776122c8c0e937fe2d41f9b8d9bf9076528f78c520d3a22d64cf604b5a3";
     const auto moved_bank = godot / "yuris" / old_hash;
     Put(moved_bank / "qsave.sd", "old iOS container slot");
+    Put(rebased / "savedata/.DS_Store", "older local scaffold");
     SaveLocationRequest moved{rebased, preview, "yuris", {}, {}, {}, {}, library,
                               old_library / "Other/Moon"};
     Check(ResolveSaveLocations(moved).for_export.at("main").root == rebased / "savedata",
           "a different managed game cannot select another game's stored path");
     moved.prior_game_root = old_library / "Collection/Moon";
     Check(ResolveSaveLocations(moved).for_export.at("main").root == moved_bank &&
+          ResolveSaveLocations(moved).for_restore.at("main").root == rebased / "savedata" &&
           PrepareYurisWritableRoot(moved) == rebased / "savedata" &&
           Read(rebased / "savedata/qsave.sd") == "old iOS container slot",
           "a rebased iOS card can still use its original YU-RIS bank");
@@ -2351,6 +2433,15 @@ void ExerciseMigration() {
     Put(tyrano_old / "local_storage.json", "unfinished revision");
     Put(tyrano_old / "local_storage.json.bak", "last committed revision");
     Put(tyrano_old / "local_storage.json.new", "in-progress write");
+    const auto tyrano_local = tyrano / "savedata/tyranoscript";
+    fs::create_directories(tyrano_local);
+    const auto tyrano_prelaunch = fixture.root / "tyrano-prelaunch.zip";
+    const auto tyrano_exported = fixture.root / "tyrano-exported";
+    Check(static_cast<bool>(ExportGameSaveArchive("Tyrano", tyrano_request, tyrano_prelaunch)) &&
+          static_cast<bool>(RestoreSaveArchive("Tyrano", "tyranoscript", {{"main", {tyrano_exported}}},
+                                               tyrano_prelaunch, fixture.root / "unused-prelaunch.zip")) &&
+          Read(tyrano_exported / "local_storage.json") == "last committed revision" && fs::is_empty(tyrano_local),
+          "prelaunch Tyrano export reads the committed legacy backup with an empty local bank");
     const auto tyrano_content = fixture.root / "tyrano-incoming";
     Put(tyrano_content / "local_storage.json", "imported");
     const auto tyrano_archive = fixture.root / "tyrano.zip";
@@ -2420,6 +2511,9 @@ int main(int argc, char **argv) {
 #endif
 #endif
             ExerciseCatSystem2();
+#if defined(__APPLE__)
+            ExerciseAppleYurisScaffolding();
+#endif
             ExerciseYuris();
             ExerciseManagedMajiro();
             ExercisePortableMajiro();

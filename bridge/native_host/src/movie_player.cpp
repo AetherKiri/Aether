@@ -13,6 +13,12 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
+#if defined(AETHER_NATIVE_HOST_MOVIE_TEMPO)
+#include <libavfilter/avfilter.h>
+#include <libavfilter/buffersink.h>
+#include <libavfilter/buffersrc.h>
+#include <libavutil/opt.h>
+#endif
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 }
@@ -135,19 +141,110 @@ private:
     bool active_;
 };
 
+#if defined(AETHER_NATIVE_HOST_MOVIE_TEMPO)
+// OpenAL consumes the time-stretched PCM at its normal sample rate. The
+// chunks handed to it retain their positions on the original media timeline.
+constexpr int kTempoBlock = kAudioRate / 50;
+
+struct AudioTempo {
+    AVFilterGraph *graph = avfilter_graph_alloc();
+    AVFilterContext *source = nullptr;
+    AVFilterContext *sink = nullptr;
+    AVFrame *input = av_frame_alloc();
+    AVFrame *output = av_frame_alloc();
+    int64_t input_pts = 0;
+    int output_offset = 0;
+    double rate;
+
+    explicit AudioTempo(double value) : rate(value) {}
+    ~AudioTempo() {
+        av_frame_free(&input);
+        av_frame_free(&output);
+        avfilter_graph_free(&graph);
+    }
+
+    bool Open() {
+        if (!graph || !input || !output) return false;
+        graph->nb_threads = 1;
+        const auto *abuffer = avfilter_get_by_name("abuffer");
+        const auto *atempo = avfilter_get_by_name("atempo");
+        const auto *abuffersink = avfilter_get_by_name("abuffersink");
+        if (!abuffer || !atempo || !abuffersink) return false;
+        auto *tempo = avfilter_graph_alloc_filter(graph, atempo, "tempo");
+        return tempo &&
+            av_opt_set_double(tempo, "tempo", rate, AV_OPT_SEARCH_CHILDREN) >= 0 &&
+            avfilter_init_str(tempo, nullptr) >= 0 &&
+            avfilter_graph_create_filter(&source, abuffer, "source",
+                "sample_rate=48000:sample_fmt=s16:channel_layout=stereo:time_base=1/48000", nullptr, graph) >= 0 &&
+            avfilter_graph_create_filter(&sink, abuffersink, "sink", nullptr, nullptr, graph) >= 0 &&
+            avfilter_link(source, 0, tempo, 0) >= 0 &&
+            avfilter_link(tempo, 0, sink, 0) >= 0 &&
+            avfilter_graph_config(graph, nullptr) >= 0;
+    }
+
+    int Write(const std::vector<int16_t> &pcm) {
+        av_frame_unref(input);
+        input->format = AV_SAMPLE_FMT_S16;
+        input->sample_rate = kAudioRate;
+        input->nb_samples = static_cast<int>(pcm.size() / kAudioChannels);
+        input->pts = input_pts;
+        av_channel_layout_default(&input->ch_layout, kAudioChannels);
+        const int result = av_frame_get_buffer(input, 0);
+        if (result < 0) return result;
+        std::copy(pcm.begin(), pcm.end(), reinterpret_cast<int16_t *>(input->data[0]));
+        input_pts += input->nb_samples;
+        return av_buffersrc_add_frame_flags(source, input, 0);
+    }
+
+    int Finish() { return av_buffersrc_close(source, input_pts, 0); }
+
+    int Read(const int16_t *&samples) {
+        if (output_offset >= output->nb_samples) {
+            av_frame_unref(output);
+            output_offset = 0;
+            const int result = av_buffersink_get_frame(sink, output);
+            if (result < 0) return result;
+        }
+        // atempo can return a frame much longer than an OpenAL buffer. Keep
+        // its unqueued part here so existing sound cannot fill over a second
+        // of output before applying the next selected rate.
+        const int frames = std::min(kTempoBlock, output->nb_samples - output_offset);
+        if (frames <= 0 || !output->data[0]) return AVERROR(EIO);
+        samples = reinterpret_cast<const int16_t *>(output->data[0]) + output_offset * kAudioChannels;
+        output_offset += frames;
+        return frames;
+    }
+};
+#endif
+
 struct AudioOutput {
+    struct Chunk {
+        int frames;
+        double begin;
+        double end;
+    };
+
     ALCdevice *device = nullptr;
     ALCcontext *context = nullptr;
     ALuint source = 0;
     std::array<ALuint, 6> buffers{};
     std::deque<ALuint> free_buffers;
-    std::deque<int> queued_samples;
-    int64_t played_samples = 0;
+    std::deque<Chunk> queued;
     int64_t clock_base_ms = 0;
     std::optional<int64_t> seek_target_ms;
     SwrContext *resampler = nullptr;
     bool ended = false;
+    bool decoded_ended = false;
     std::vector<int16_t> pcm;
+    int64_t decoded_samples = 0;
+    double queued_through = 0;
+    double played_through = 0;
+#if defined(AETHER_NATIVE_HOST_MOVIE_TEMPO)
+    std::unique_ptr<AudioTempo> tempo;
+    std::unique_ptr<AudioTempo> pending_tempo;
+    bool change_pending = false;
+    bool tempo_flushing = false;
+#endif
 
     ~AudioOutput() {
         if (context) {
@@ -181,20 +278,53 @@ struct AudioOutput {
         return alGetError() == AL_NO_ERROR;
     }
 
-    bool Reset(int64_t position_ms, int64_t target_ms) {
+    static bool CanSetRate() {
+#if defined(AETHER_NATIVE_HOST_MOVIE_TEMPO)
+        return avfilter_get_by_name("atempo") && avfilter_get_by_name("abuffer") &&
+            avfilter_get_by_name("abuffersink");
+#else
+        return false;
+#endif
+    }
+
+    bool SetRate(double rate) {
+#if defined(AETHER_NATIVE_HOST_MOVIE_TEMPO)
+        std::unique_ptr<AudioTempo> next;
+        if (rate != 1.0) {
+            next = std::make_unique<AudioTempo>(rate);
+            if (!next->Open()) return false;
+        }
+        pending_tempo = std::move(next);
+        change_pending = true;
+        return true;
+#else
+        return rate == 1.0;
+#endif
+    }
+
+    bool Reset(int64_t position_ms, int64_t target_ms, double rate) {
+        if (!SetRate(rate)) return false;
+#if defined(AETHER_NATIVE_HOST_MOVIE_TEMPO)
+        tempo = std::move(pending_tempo);
+        change_pending = false;
+        tempo_flushing = false;
+#endif
         AudioContext current(context);
         if (!current) return false;
         alSourceStop(source);
-        if (!queued_samples.empty()) {
+        if (!queued.empty()) {
             std::array<ALuint, 6> discarded{};
-            alSourceUnqueueBuffers(source, static_cast<ALsizei>(queued_samples.size()), discarded.data());
+            alSourceUnqueueBuffers(source, static_cast<ALsizei>(queued.size()), discarded.data());
         }
         free_buffers.assign(buffers.begin(), buffers.end());
-        queued_samples.clear();
-        played_samples = 0;
+        queued.clear();
+        decoded_samples = 0;
+        queued_through = 0;
+        played_through = 0;
         clock_base_ms = position_ms;
         seek_target_ms = target_ms;
         ended = false;
+        decoded_ended = false;
         pcm.clear();
         swr_free(&resampler);
         return alGetError() == AL_NO_ERROR;
@@ -222,6 +352,82 @@ struct AudioOutput {
         return samples;
     }
 
+    int DecodePcm(Decoder &decoder, int frames_per_block = kAudioBlock) {
+        pcm.clear();
+        while (!decoded_ended && pcm.size() < static_cast<size_t>(frames_per_block) * kAudioChannels) {
+            const int result = decoder.Read();
+            if (result < 0 && result != AVERROR_EOF) return result;
+            decoded_ended = result == AVERROR_EOF;
+            if (decoded_ended && !resampler) break;
+            int64_t trim_ms = 0;
+            if (!decoded_ended && seek_target_ms) {
+                const auto *frame = decoder.frame;
+                const auto timestamp = frame->best_effort_timestamp;
+                if (timestamp != AV_NOPTS_VALUE && frame->sample_rate > 0) {
+                    const auto start = av_rescale_q(timestamp, decoder.stream().time_base, kMilliseconds);
+                    const auto duration = av_rescale_q(frame->nb_samples, {1, frame->sample_rate}, kMilliseconds);
+                    if (start + duration <= *seek_target_ms) continue;
+                    trim_ms = std::max<int64_t>(0, *seek_target_ms - start);
+                }
+                seek_target_ms.reset();
+            }
+            const auto offset = pcm.size();
+            const int converted = AppendAudio(decoded_ended ? nullptr : decoder.frame);
+            if (converted < 0) return converted;
+            if (trim_ms > 0) {
+                const auto discard = std::min<int64_t>(converted, trim_ms * kAudioRate / 1000);
+                pcm.erase(pcm.begin() + offset, pcm.begin() + offset + discard * kAudioChannels);
+            }
+        }
+        const auto frames = static_cast<int>(pcm.size() / kAudioChannels);
+        decoded_samples += frames;
+        return frames;
+    }
+
+    int ReadOutput(Decoder &decoder, const int16_t *&samples, double &media_end) {
+#if defined(AETHER_NATIVE_HOST_MOVIE_TEMPO)
+        while (tempo || change_pending) {
+            if (!tempo) {
+                tempo = std::move(pending_tempo);
+                change_pending = false;
+                continue;
+            }
+            // Drain existing sound at its old tempo. This also works for
+            // inputs that cannot seek, and does not discard queued audio.
+            if ((change_pending || decoded_ended) && !tempo_flushing) {
+                const int result = tempo->Finish();
+                if (result < 0) return result;
+                tempo_flushing = true;
+            }
+            const int frames = tempo->Read(samples);
+            if (frames > 0) {
+                media_end = std::min<double>(decoded_samples, queued_through + frames * tempo->rate);
+                return frames;
+            }
+            if (frames == AVERROR_EOF) {
+                // The filter can round its tail. Start the next segment at
+                // the exact number of original samples supplied to it.
+                queued_through = static_cast<double>(decoded_samples);
+                tempo.reset();
+                tempo_flushing = false;
+                continue;
+            }
+            if (frames != AVERROR(EAGAIN)) return frames < 0 ? frames : AVERROR(EIO);
+            if (tempo_flushing) return AVERROR(EIO);
+            const int decoded = DecodePcm(decoder, kTempoBlock);
+            if (decoded < 0) return decoded;
+            if (decoded > 0) {
+                const int result = tempo->Write(pcm);
+                if (result < 0) return result;
+            }
+        }
+#endif
+        const int frames = DecodePcm(decoder);
+        samples = pcm.data();
+        media_end = static_cast<double>(decoded_samples);
+        return frames;
+    }
+
     int Fill(Decoder &decoder) {
         ALint processed = 0;
         alGetSourcei(source, AL_BUFFERS_PROCESSED, &processed);
@@ -229,54 +435,45 @@ struct AudioOutput {
             ALuint buffer = 0;
             alSourceUnqueueBuffers(source, 1, &buffer);
             free_buffers.push_back(buffer);
-            played_samples += queued_samples.front();
-            queued_samples.pop_front();
+            played_through = queued.front().end;
+            queued.pop_front();
         }
         while (!ended && !free_buffers.empty()) {
-            pcm.clear();
-            while (!ended && pcm.size() < kAudioBlock * kAudioChannels) {
-                const int result = decoder.Read();
-                if (result < 0 && result != AVERROR_EOF) return result;
-                ended = result == AVERROR_EOF;
-                if (ended && !resampler) break;
-                int64_t trim_ms = 0;
-                if (!ended && seek_target_ms) {
-                    const auto *frame = decoder.frame;
-                    const auto timestamp = frame->best_effort_timestamp;
-                    if (timestamp != AV_NOPTS_VALUE && frame->sample_rate > 0) {
-                        const auto start = av_rescale_q(timestamp, decoder.stream().time_base, kMilliseconds);
-                        const auto duration = av_rescale_q(frame->nb_samples, {1, frame->sample_rate}, kMilliseconds);
-                        if (start + duration <= *seek_target_ms) continue;
-                        trim_ms = std::max<int64_t>(0, *seek_target_ms - start);
-                    }
-                    seek_target_ms.reset();
-                }
-                const auto offset = pcm.size();
-                const int converted = AppendAudio(ended ? nullptr : decoder.frame);
-                if (converted < 0) return converted;
-                if (trim_ms > 0) {
-                    const auto discard = std::min<int64_t>(converted, trim_ms * kAudioRate / 1000);
-                    pcm.erase(pcm.begin() + offset, pcm.begin() + offset + discard * kAudioChannels);
-                }
+            const int16_t *samples = nullptr;
+            double media_end = 0;
+            const int frames = ReadOutput(decoder, samples, media_end);
+            if (frames < 0) return frames;
+            if (frames == 0) {
+                ended = true;
+                break;
             }
-            if (pcm.empty()) break;
             const auto buffer = free_buffers.front();
             free_buffers.pop_front();
-            alBufferData(buffer, AL_FORMAT_STEREO16, pcm.data(),
-                         static_cast<ALsizei>(pcm.size() * sizeof(int16_t)), kAudioRate);
+            alBufferData(buffer, AL_FORMAT_STEREO16, samples,
+                         static_cast<ALsizei>(frames * kAudioChannels * sizeof(int16_t)), kAudioRate);
             alSourceQueueBuffers(source, 1, &buffer);
-            queued_samples.push_back(static_cast<int>(pcm.size() / kAudioChannels));
+            queued.push_back({frames, queued_through, media_end});
+            queued_through = media_end;
         }
         ALint playback = 0;
         alGetSourcei(source, AL_SOURCE_STATE, &playback);
-        if (!queued_samples.empty() && playback != AL_PLAYING) alSourcePlay(source);
+        if (!queued.empty() && playback != AL_PLAYING) alSourcePlay(source);
         return alGetError() == AL_NO_ERROR ? 0 : AVERROR(EIO);
     }
 
     int64_t PositionMs() const {
         ALint offset = 0;
-        if (!queued_samples.empty()) alGetSourcei(source, AL_SAMPLE_OFFSET, &offset);
-        return clock_base_ms + (played_samples + offset) * 1000 / kAudioRate;
+        if (!queued.empty()) alGetSourcei(source, AL_SAMPLE_OFFSET, &offset);
+        double position = ended && queued.empty() ? decoded_samples : played_through;
+        for (const auto &chunk : queued) {
+            if (offset < chunk.frames) {
+                position = chunk.begin + (chunk.end - chunk.begin) * offset / chunk.frames;
+                break;
+            }
+            offset -= chunk.frames;
+            position = chunk.end;
+        }
+        return clock_base_ms + static_cast<int64_t>(position * 1000 / kAudioRate);
     }
 };
 
@@ -357,6 +554,8 @@ struct MoviePlayer::Playback {
     int64_t regular_frame_ms = 40;
     int64_t position_ms = 0;
     int64_t duration_ms = 0;
+    double rate = 1.0;
+    double clock_fraction_ms = 0;
 
     ~Playback() { sws_freeContext(scale); }
 
@@ -466,6 +665,23 @@ bool MoviePlayer::SetVolume(double volume) {
     return true;
 }
 
+bool MoviePlayer::SetRate(double rate) {
+    if (!playback_ || playback_->state == State::Error ||
+        !std::isfinite(rate) || rate < 0.5 || rate > 2.0) return false;
+    if (playback_->rate == rate) return true;
+    if (auto &output = playback_->output) {
+        if (!output->SetRate(rate)) return false;
+    }
+    playback_->rate = rate;
+    return true;
+}
+
+double MoviePlayer::Rate() const {
+    if (!playback_ || playback_->state == State::Error ||
+        (playback_->output && !AudioOutput::CanSetRate())) return 0.0;
+    return playback_->rate;
+}
+
 bool MoviePlayer::Seek(int64_t position_ms) {
     if (!Seekable()) return false;
     auto &playback = *playback_;
@@ -482,10 +698,11 @@ bool MoviePlayer::Seek(int64_t position_ms) {
             target, kMilliseconds, playback.audio->stream().time_base, AV_ROUND_DOWN);
         const int audio_result = playback.audio->Seek(audio_timestamp);
         if (audio_result < 0) return playback.Fail(AvError(audio_result));
-        if (!playback.output->Reset(position, target)) return playback.Fail("Could not seek movie audio.");
+        if (!playback.output->Reset(position, target, playback.rate)) return playback.Fail("Could not seek movie audio.");
     }
     playback.state = State::Playing;
     playback.position_ms = position;
+    playback.clock_fraction_ms = 0;
     playback.video_ended = false;
     playback.video_pending = false;
     playback.video_end = 0;
@@ -519,10 +736,15 @@ MoviePlayer::State MoviePlayer::Tick(uint32_t elapsed_ms) {
             playback.Fail(AvError(result));
             return playback.state;
         }
-        audio_done = output.ended && output.queued_samples.empty();
+        audio_done = output.ended && output.queued.empty();
         playback.position_ms = std::max(playback.position_ms, output.PositionMs());
     }
-    if (audio_done) playback.position_ms += elapsed_ms;
+    if (audio_done) {
+        const double elapsed = elapsed_ms * playback.rate + playback.clock_fraction_ms;
+        const auto milliseconds = static_cast<int64_t>(elapsed);
+        playback.position_ms += milliseconds;
+        playback.clock_fraction_ms = elapsed - milliseconds;
+    }
 
     for (int count = 0; count < 128 && !playback.video_ended; ++count) {
         if (!playback.video_pending && !playback.ReadVideo()) return playback.state;

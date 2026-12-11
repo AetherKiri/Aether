@@ -1,6 +1,9 @@
 <resources>
     <string name="archive_import_unavailable">此 Android 版本支持导入游戏目录。</string>
     <string name="runtime_unavailable">无法加载 Android 游戏运行时。</string>
+    <string name="archive_import_failed">无法导入选定的压缩包。</string>
+    <string name="archive_select_parts">请选择同一个压缩包的全部分卷。</string>
+    <string name="archive_no_game">在压缩包中未找到游戏。</string>
     <string name="import_busy">请等待当前游戏导入完成。</string>
     <string name="folder_picker_unavailable">无法打开 Android 文件选择器。</string>
     <string name="folder_import_failed">无法复制选定的游戏目录。</string>

@@ -39,6 +39,9 @@ bool aether_video_session_open(aether_video_session *session, const char *absolu
 void aether_video_session_tick(aether_video_session *session, uint32_t elapsed_ms);
 void aether_video_session_set_paused(aether_video_session *session, bool paused);
 bool aether_video_session_seek(aether_video_session *session, int64_t position_ms);
+// Rate is scoped to the current clip. A zero rate indicates no rate control.
+bool aether_video_session_set_rate(aether_video_session *session, double rate);
+double aether_video_session_rate(const aether_video_session *session);
 aether_video_state aether_video_session_state(const aether_video_session *session);
 
 // The RGBA8888 pixels and error message are borrowed until the next mutation.

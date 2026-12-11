@@ -98,6 +98,41 @@ import UniformTypeIdentifiers
         self.chooseLocation([.data], result: result)
       case "chooseSaveArchive":
         self.chooseLocation([.zip], result: result)
+      case "xsystemModsAvailable":
+        guard let arguments = call.arguments as? [String: String], let runtime = arguments["runtime"] else {
+          result(false)
+          return
+        }
+        self.inspections.async {
+          let available = Self.withLocation(arguments) { root in
+            aether_xsystem_mods_available(root.path, runtime)
+          } as? Bool ?? false
+          DispatchQueue.main.async { result(available) }
+        }
+      case "xsystemMods":
+        guard let arguments = call.arguments as? [String: String],
+              let operation = arguments["operation"], ["list", "uninstall"].contains(operation) else {
+          result(Self.saveError("invalid_operation"))
+          return
+        }
+        playback.performWhileIdle({
+          Self.manageXsystemMods(arguments, operation: operation)
+        }, busyCode: "mod_busy", result: result)
+      case "installXsystemMod":
+        guard let values = call.arguments as? [String: Any] else {
+          result(Self.saveError("invalid_game"))
+          return
+        }
+        let arguments = values.compactMapValues { $0 as? String }
+        self.chooseLocation(values["folder"] as? Bool == true ? [.folder] : [.data]) { selection in
+          guard let source = selection as? [String: String] else {
+            result(selection)
+            return
+          }
+          playback.performWhileIdle({
+            Self.manageXsystemMods(arguments, operation: "install", source: source)
+          }, busyCode: "mod_busy", result: result)
+        }
       case "cacheUsage", "clearRuntimeCache":
         let clear = call.method == "clearRuntimeCache"
         playback.performWhileIdle({ Self.manageRuntimeCache(clear: clear) },
@@ -273,6 +308,8 @@ import UniformTypeIdentifiers
         result(nil)
       case "gameTextInputEdit":
         playback.editGameText(call.arguments as? [String: Any], result: result)
+      case "xsystemModifier":
+        playback.xsystemModifier(call.arguments as? [String: Any], result: result)
       case "softPalNameChanged":
         if let fields = call.arguments as? [String: Any],
            let session = fields["session"] as? NSNumber, let value = fields["argument"] as? String {
@@ -282,6 +319,12 @@ import UniformTypeIdentifiers
       case "siglusPad":
         if let fields = call.arguments as? [String: Any], let session = fields["session"] as? NSNumber {
           playback.siglusPad(session.uint64Value, button: fields["button"] as? Int, down: fields["down"] as? Bool == true)
+        }
+        result(nil)
+      case "siglusControllerBlock":
+        if let fields = call.arguments as? [String: Any], let session = fields["session"] as? NSNumber,
+           let blocked = fields["blocked"] as? Bool {
+          playback.setSiglusControllerBlocked(session.uint64Value, blocked: blocked)
         }
         result(nil)
       case "siglusSavePreview":
@@ -706,6 +749,44 @@ import UniformTypeIdentifiers
     defer { aether_ios_free_import(result) }
     let data = Data(bytes: result, count: strlen(result))
     return try? JSONSerialization.jsonObject(with: data)
+  }
+
+  nonisolated private static func manageXsystemMods(
+      _ arguments: [String: String], operation: String, source: [String: String]? = nil) -> Any {
+    guard let runtime = arguments["runtime"], let game = try? gameLocation(arguments) else {
+      return saveError("invalid_game")
+    }
+    let gameScope = game.startAccessingSecurityScopedResource()
+    defer { if gameScope { game.stopAccessingSecurityScopedResource() } }
+    let coordinator = NSFileCoordinator()
+    var coordinationError: NSError?
+    var reply: Any?
+    func run(_ root: URL, _ argument: String) {
+      guard let json = aether_xsystem_mods_run(root.path, runtime, operation, argument) else { return }
+      defer { aether_xsystem_mods_free(json) }
+      reply = try? JSONSerialization.jsonObject(with: Data(bytes: json, count: strlen(json)))
+    }
+    if let source {
+      guard let selected = try? location(source, rebaseManagedLibrary: false) else {
+        return saveError("invalid_source")
+      }
+      let sourceScope = selected.startAccessingSecurityScopedResource()
+      defer { if sourceScope { selected.stopAccessingSecurityScopedResource() } }
+      let rootPath = game.resolvingSymlinksInPath().standardizedFileURL.path
+      let sourcePath = selected.resolvingSymlinksInPath().standardizedFileURL.path
+      if rootPath == sourcePath || sourcePath.hasPrefix(rootPath + "/") || rootPath.hasPrefix(sourcePath + "/") {
+        return saveError("source_overlaps_game")
+      }
+      coordinator.coordinate(readingItemAt: selected, options: [], writingItemAt: game, options: [],
+                             error: &coordinationError) { readable, writable in
+        run(writable, readable.path)
+      }
+    } else {
+      coordinator.coordinate(writingItemAt: game, options: [], error: &coordinationError) { writable in
+        run(writable, arguments["modId"] ?? "")
+      }
+    }
+    return reply ?? saveError("io_failed", coordinationError)
   }
 
   nonisolated private static func coverData(

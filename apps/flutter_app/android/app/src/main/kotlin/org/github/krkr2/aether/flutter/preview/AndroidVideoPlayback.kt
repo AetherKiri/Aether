@@ -64,7 +64,7 @@ internal class AndroidVideoPlayback(
         }
     }
 
-    override fun open(movie: File, progressKey: String, legacyPosition: Long, flashSaveBank: File?, result: MethodChannel.Result) {
+    override fun open(movie: File, progressKey: String, legacyPosition: Long, flashStorage: AndroidFlashStorage?, result: MethodChannel.Result) {
         if (disposed) {
             result.error(ERROR, "The video player is unavailable.", null)
             return
@@ -198,6 +198,14 @@ internal class AndroidVideoPlayback(
                             saveProgress(playing)
                         }
                     }
+                    "setVideoRate" -> {
+                        val rate = (arguments["rate"] as? Number)?.toDouble()
+                        // Advance elapsed playback at the old speed before switching.
+                        if (rate != null && visible(playing) && !playing.pausedByUser) tick(playing)
+                        if (rate == null || !NativeVideo.setRate(playing.handle, rate)) {
+                            error = failure(playing, "The video playback speed could not be changed.")
+                        }
+                    }
                     "selectVideoSubtitle" -> (arguments["track"] as? Number)?.toInt()?.let { track ->
                         NativeVideo.selectSubtitle(playing.handle, track)
                     }
@@ -328,6 +336,7 @@ internal class AndroidVideoPlayback(
         "textureId" to playing.id, "width" to playing.width, "height" to playing.height,
         "position" to state.position, "duration" to state.duration, "seekable" to state.seekable,
         "paused" to (state.status == PAUSED), "ended" to (state.status == ENDED),
+        "rate" to NativeVideo.rate(playing.handle),
         "subtitleTracks" to playing.subtitleTracks, "subtitleTrack" to NativeVideo.selectedSubtitle(playing.handle),
         "caption" to NativeVideo.subtitleText(playing.handle)?.toString(Charsets.UTF_8).orEmpty(),
     )
@@ -353,8 +362,10 @@ internal class AndroidVideoPlayback(
         }
     }
 
-    private fun failure(playing: Session, fallback: String): String =
-        NativeVideo.error(playing.handle)?.toString(Charsets.UTF_8) ?: fallback
+    private fun failure(playing: Session, fallback: String): String {
+        if (playing.handle == 0L) return fallback
+        return NativeVideo.error(playing.handle)?.toString(Charsets.UTF_8) ?: fallback
+    }
 
     private fun openFailed(playing: Session, result: MethodChannel.Result, message: String) {
         destroy(playing, save = false)
@@ -390,6 +401,6 @@ internal class AndroidVideoPlayback(
         const val MILLIS = 1_000_000L
         const val RESUME_THRESHOLD = 2_000L
         const val COMPLETION_THRESHOLD = 15_000L
-        val VIDEO_METHODS = setOf("videoState", "pauseVideo", "videoForeground", "seekVideo", "selectVideoSubtitle")
+        val VIDEO_METHODS = setOf("videoState", "pauseVideo", "videoForeground", "seekVideo", "setVideoRate", "selectVideoSubtitle")
     }
 }

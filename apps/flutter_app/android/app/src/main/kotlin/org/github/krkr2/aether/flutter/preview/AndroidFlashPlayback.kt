@@ -56,12 +56,12 @@ internal class AndroidFlashPlayback(
         }
     }
 
-    override fun open(movie: File, progressKey: String, legacyPosition: Long, flashSaveBank: File?, result: MethodChannel.Result) {
+    override fun open(movie: File, progressKey: String, legacyPosition: Long, flashStorage: AndroidFlashStorage?, result: MethodChannel.Result) {
         if (current != null) {
             result.error("flash_playback_failed", "A Flash session is already open.", null)
             return
         }
-        val saveBank = flashSaveBank ?: File(movie.parentFile, "savedata/flash")
+        val saveBank = flashStorage?.writable ?: File(movie.parentFile, "savedata/flash")
         val next = Session(textures.createSurfaceProducer())
         current = next
         next.texture.setCallback(object : TextureRegistry.SurfaceProducer.Callback {
@@ -78,9 +78,14 @@ internal class AndroidFlashPlayback(
             session = next
             if (rendererAvailable) next.handle = NativeFlash.create()
             val opened = try {
-                next.handle != 0L && NativeFlash.open(
-                    next.handle, movie.absolutePath.toByteArray(), saveBank.absolutePath.toByteArray(), font,
-                )
+                val previousBank = flashStorage?.legacy
+                val path = movie.absolutePath.toByteArray()
+                val storage = saveBank.absolutePath.toByteArray()
+                next.handle != 0L && if (previousBank == null) {
+                    NativeFlash.open(next.handle, path, storage, font)
+                } else {
+                    NativeFlash.openWithLegacy(next.handle, path, storage, previousBank.absolutePath.toByteArray(), font)
+                }
             } catch (_: IOException) {
                 false
             }
@@ -287,3 +292,68 @@ private class FlashAudio(private val track: AudioTrack) {
         }
     }
 }
+
+internal data class AndroidFlashStorage(val writable: File, val legacy: File?)
+
+@Synchronized
+internal fun ownedFlashStorage(
+    sourceDirectory: File,
+    relative: String,
+    directorySource: Boolean,
+    movie: File,
+    filesDir: File,
+): AndroidFlashStorage {
+    val saveDirectory = File(sourceDirectory, "savedata")
+    val rootBank = checkedFlashPath(File(saveDirectory, "flash"))
+    if (!directorySource) return AndroidFlashStorage(rootBank, adjacentFlashSaveBank(movie, filesDir))
+
+    val parentMarker = checkedFlashPath(File(saveDirectory, ".flash-layout-by-parent"))
+    val sharedMarker = checkedFlashPath(File(saveDirectory, ".flash-layout-source-wide"))
+    val hasParentLayout = isFlashLayoutMarker(parentMarker)
+    val hasSharedLayout = isFlashLayoutMarker(sharedMarker)
+    val byParent = when {
+        hasParentLayout && hasSharedLayout -> throw IOException("Conflicting Flash storage layouts")
+        hasParentLayout -> true
+        hasSharedLayout -> false
+        else -> {
+            val names = if (rootBank.exists()) {
+                rootBank.list() ?: throw IOException("Could not read Flash storage")
+            } else emptyArray()
+            val alreadyPlayed = names.any { !it.startsWith(".aether-flash-stage-") }
+            if (!saveDirectory.isDirectory && !saveDirectory.mkdirs()) throw IOException("Could not create Flash storage")
+            val marker = if (alreadyPlayed) sharedMarker else parentMarker
+            if (!marker.createNewFile()) throw IOException("Could not record Flash storage layout")
+            !alreadyPlayed
+        }
+    }
+    if (!byParent) {
+        // Existing objects have opaque keys. Preserve the old bank without
+        // seeding a key that another parent may already use.
+        return AndroidFlashStorage(rootBank, null)
+    }
+    val parent = relative.substringBeforeLast('/', "")
+    val writable = if (parent.isEmpty()) {
+        rootBank
+    } else {
+        checkedFlashPath(File(saveDirectory, "flash-parents/${documentIdentity(parent)}"))
+    }
+    return AndroidFlashStorage(writable, adjacentFlashSaveBank(movie, filesDir))
+}
+
+private fun isFlashLayoutMarker(marker: File): Boolean {
+    if (!marker.exists()) return false
+    if (!marker.isFile) throw IOException("Invalid Flash storage layout")
+    return true
+}
+
+private fun checkedFlashPath(path: File): File {
+    if (path.canonicalFile != path) throw IOException("The Flash storage is redirected")
+    return path
+}
+
+internal fun adjacentFlashSaveBank(movie: File, filesDir: File): File? = runCatching {
+    val parent = movie.parentFile ?: return null
+    val bank = File(parent, "savedata/flash")
+    val root = filesDir.canonicalPath + File.separator
+    bank.takeIf { it.path.startsWith(root) && it.canonicalFile == it && it.isDirectory }
+}.getOrNull()

@@ -59,6 +59,12 @@ void aether_runtime_playback_input(aether_runtime_playback *player, const engine
 bool aether_runtime_playback_get_text_input(aether_runtime_playback *player, aether_runtime_text_input_state *state);
 bool aether_runtime_playback_edit_text(aether_runtime_playback *player, const aether_runtime_text_edit *edit);
 
+// Live System 4/3.5 modifier control on the playback owner thread. An accepted
+// open/read can leave state_json NULL during startup. Otherwise the snapshot is
+// borrowed until the next modifier call or playback close.
+bool aether_runtime_playback_xsystem_modifier(aether_runtime_playback *player, const char *operation,
+                                             const char *payload, const char *profile, const char **state_json);
+
 // Strings are borrowed until the next poll, close, open or destroy.
 typedef struct aether_runtime_platform_request {
     const char *operation;

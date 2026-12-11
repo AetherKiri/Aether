@@ -6,7 +6,9 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <new>
+#include <utility>
 
 struct aether_archive_job {
     aether::archive::Job job;
@@ -16,6 +18,10 @@ namespace {
 
 char *Encode(const aether::archive::Result &result) {
     const auto status = result.status;
+    auto member_names = nlohmann::json::array();
+    for (const auto &member : result.members) {
+        member_names.push_back(std::filesystem::path(member).filename().string());
+    }
     const auto json = nlohmann::json{
         {"status", status},
         {"message", status < 0 ? aether_unzip_error_message(status) : ""},
@@ -27,6 +33,8 @@ char *Encode(const aether::archive::Result &result) {
         {"cancelled", status == AU_CANCELLED},
         {"destination", result.destination},
         {"gamePath", result.game_root},
+        {"archiveName", result.placement.archive_name},
+        {"memberNames", std::move(member_names)},
     }.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     auto *data = static_cast<char *>(std::malloc(json.size() + 1));
     if (data) std::memcpy(data, json.c_str(), json.size() + 1);

@@ -50,7 +50,9 @@ std::filesystem::path PrepareWa2SystemFlags(const std::filesystem::path &game_ro
 std::filesystem::path PrepareTyranoStorage(const std::filesystem::path &game_root,
                                            const std::filesystem::path &user_root);
 
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__ANDROID__)
+std::filesystem::path PrepareAndroidRenpyStorage(const SaveLocationRequest &request);
+#elif defined(__linux__)
 std::filesystem::path PrepareRenpyStorage(const std::filesystem::path &game_root,
                                          const std::filesystem::path &user_root,
                                          const std::filesystem::path &godot_user_root);

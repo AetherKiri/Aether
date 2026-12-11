@@ -109,6 +109,14 @@ extern "C" JNIEXPORT jboolean JNICALL VIDEO_JNI(seek)(JNIEnv *, jobject, jlong h
     return aether_video_session_seek(Session(handle), position_ms);
 }
 
+extern "C" JNIEXPORT jboolean JNICALL VIDEO_JNI(setRate)(JNIEnv *, jobject, jlong handle, jdouble rate) {
+    return aether_video_session_set_rate(Session(handle), rate);
+}
+
+extern "C" JNIEXPORT jdouble JNICALL VIDEO_JNI(rate)(JNIEnv *, jobject, jlong handle) {
+    return aether_video_session_rate(Session(handle));
+}
+
 extern "C" JNIEXPORT jlongArray JNICALL VIDEO_JNI(state)(JNIEnv *env, jobject, jlong handle) {
     const auto state = aether_video_session_state(Session(handle));
     const jlong values[] = {state.status, state.position_ms, state.duration_ms, state.seekable};

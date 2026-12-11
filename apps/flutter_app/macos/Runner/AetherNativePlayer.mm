@@ -1,4 +1,5 @@
 #import "AetherNativePlayer.h"
+#import "AetherMajiroCursor.h"
 
 #include "aether/native_host/yuris_flash_playback.h"
 
@@ -21,6 +22,8 @@
 #include "aether/native_host/runtime_text_input.h"
 #include "aether/native_host/save_exchange.h"
 #include "aether/native_host/save_locations.h"
+#include "aether/native_host/xsystem_modifier.h"
+#include "aether/native_host/xsystem_mods.h"
 
 #include <algorithm>
 #include <atomic>
@@ -53,11 +56,13 @@
 - (void)saveBindings:(NSArray<NSNumber *> *)bindings;
 - (void)keyboard:(int32_t)key down:(BOOL)down modifiers:(int32_t)modifiers;
 - (void)buttonWithDevice:(NSInteger)device control:(NSInteger)control button:(NSInteger)button down:(BOOL)down;
-- (void)axisWithDevice:(NSInteger)device axis:(NSInteger)axis value:(float)value
-              negative:(NSInteger)negative positive:(NSInteger)positive;
+- (void)controllerAxisWithDevice:(NSInteger)device axis:(NSInteger)axis value:(float)value
+                        negative:(NSInteger)negative positive:(NSInteger)positive
+                         enabled:(BOOL)enabled blocked:(BOOL)blocked;
 - (void)virtualButton:(NSInteger)button down:(BOOL)down;
 - (void)releaseVirtual;
 - (void)releaseDevice:(NSInteger)device;
+- (void)releasePhysical;
 - (void)releaseAll;
 @end
 
@@ -67,6 +72,10 @@
                           axis:(void (^)(NSInteger, NSInteger, float))axis
                     disconnect:(void (^)(NSInteger))disconnect;
 - (void)stop;
+@end
+
+@interface NSView (AetherFlutterMouseCursor)
+- (void)didUpdateMouseCursor:(NSCursor *)cursor;
 @end
 
 @interface AetherRuntimeMenuSelection : NSObject
@@ -372,7 +381,7 @@ routing::LaunchCapabilities GameLaunchCapabilities() {
     return capabilities;
 }
 
-routing::LaunchRoute ResolveGame(NSURL *location, NSDictionary *arguments) {
+routing::LaunchRoute ResolveGame(NSURL *location, NSDictionary *arguments, std::string &error) {
     routing::LaunchRequest request;
     request.path = location.fileSystemRepresentation;
     request.source = aether::game_detection::DiskFiles().FileExists(request.path)
@@ -383,8 +392,14 @@ routing::LaunchRoute ResolveGame(NSURL *location, NSDictionary *arguments) {
         request.selected_file = launchFile.UTF8String;
     }
     const auto capabilities = GameLaunchCapabilities();
+    NSString *runtime = arguments[@"runtime"];
+    if (([runtime isEqual:@"xsystem4"] || [runtime isEqual:@"xsystem35"]) &&
+        std::find(capabilities.native_sessions.begin(), capabilities.native_sessions.end(), runtime.UTF8String)
+            != capabilities.native_sessions.end()) {
+        request.previous_runtime = runtime.UTF8String;
+    }
     const routing::LaunchEnvironment environment{aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
-    return routing::ResolveLaunch(environment, request);
+    return routing::ResolvePlaybackLaunch(environment, request, error);
 }
 
 NSDictionary *InspectGame(NSURL *location) {
@@ -652,6 +667,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     FlutterResult _siglusPreviewResult;
     AetherSiglusKeyState *_siglusKeys;
     BOOL _siglusWindowKey;
+    BOOL _siglusControllerBlocked;
     // Accessed only from the AppKit thread.
     NSSavePanel *_runtimeFilePanel;
     NSSharingServicePicker *_siglusSharePicker;
@@ -674,7 +690,17 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     // Main owns the pointer. The serial worker borrows it until completion.
     aether_archive_job *_archiveJob;
     BOOL _minoriRecoveryPending;
+    // These cursor objects and their ownership belong to AppKit's thread.
+    NSCursor *_majiroCursor;
+    NSCursor *_displayedMajiroCursor;
+    uint64_t _majiroCursorSession;
+    uint64_t _majiroCursorRevision;
+    uint64_t _displayedMajiroCursorRevision;
+    NSInteger _displayedMajiroCursorDevice;
+    // The playback owner keeps the adopted installation available for asset reads.
+    std::filesystem::path _majiroCursorRoot;
     routing::RuntimeSession _session;
+    routing::XSystemModifier _xsystemModifier;
     std::filesystem::path _rfvpSaveStage;
     routing::RuntimeTextInput _textInput;
     NSDictionary *_lastGameTextInput;
@@ -741,6 +767,10 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
                            name:NSWindowDidBecomeKeyNotification object:nil];
     [notifications addObserver:player selector:@selector(windowFocusChanged:)
                            name:NSWindowDidResignKeyNotification object:nil];
+    [notifications addObserver:player selector:@selector(majiroCursorSheetChanged:)
+                           name:NSWindowWillBeginSheetNotification object:nil];
+    [notifications addObserver:player selector:@selector(majiroCursorSheetChanged:)
+                           name:NSWindowDidEndSheetNotification object:nil];
     for (NSNotificationName name in @[
         NSWindowWillEnterFullScreenNotification, NSWindowWillExitFullScreenNotification,
         NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification,
@@ -864,6 +894,11 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         NSURL *archive = SaveArchiveURL(call.arguments, NO);
         DiscardSaveArchive(archive);
         result(nil);
+    } else if (([call.method isEqualToString:@"xsystemModsAvailable"] ||
+                [call.method isEqualToString:@"xsystemMods"] ||
+                [call.method isEqualToString:@"installXsystemMod"]) &&
+               [call.arguments isKindOfClass:NSDictionary.class]) {
+        [self manageXSystemMods:call.arguments method:call.method result:result];
     } else if ([call.method isEqualToString:@"chooseFolder"] ||
                [call.method isEqualToString:@"chooseArchive"] ||
                [call.method isEqualToString:@"chooseLaunchFile"] ||
@@ -1145,9 +1180,49 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
             const auto status = engine_submit_platform_response(engine, "majiro_window_menu", [command UTF8String]);
             Complete(result, status == ENGINE_RESULT_OK ? nil : PlayerError(EngineError(engine)));
         });
+    } else if ([call.method isEqualToString:@"majiroCursorAppearance"] &&
+               [call.arguments isKindOfClass:NSDictionary.class]) {
+        [self setMajiroCursorAppearance:call.arguments];
+        result(nil);
     } else if ([call.method isEqualToString:@"gameTextInputEdit"] &&
                [call.arguments isKindOfClass:NSDictionary.class]) {
         [self editGameText:call.arguments result:result];
+    } else if ([call.method isEqualToString:@"xsystemModifier"]) {
+        NSDictionary *fields = [call.arguments isKindOfClass:NSDictionary.class] ? call.arguments : nil;
+        NSNumber *session = fields[@"session"];
+        NSString *operation = fields[@"operation"];
+        NSString *payload = fields[@"payload"] ?: @"";
+        NSString *profile = fields[@"profile"] ?: @"";
+        const auto validString = [](id value) {
+            if (![value isKindOfClass:NSString.class]) return false;
+            NSString *text = value;
+            const char *bytes = text.UTF8String;
+            return bytes && strlen(bytes) == [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+        };
+        if (![session isKindOfClass:NSNumber.class] || !validString(operation) ||
+            !validString(payload) || !validString(profile)) {
+            result(@{@"ok": @NO});
+            return;
+        }
+        const uint64_t generation = session.unsignedLongLongValue;
+        PostPlaybackWork(_ownerThread.get(), _queue, ^{
+            if (self->_sessionGeneration != generation) {
+                Complete(result, @{@"ok": @NO});
+                return;
+            }
+            const char *snapshot = nullptr;
+            const bool ok = self->_xsystemModifier.Perform(self->_session.handle(), self->_runtime, self->_started,
+                operation.UTF8String, payload.UTF8String, profile.UTF8String, &snapshot);
+            NSMutableDictionary *reply = [@{@"ok": @(ok)} mutableCopy];
+            if (ok && snapshot) {
+                NSData *data = [NSData dataWithBytes:snapshot length:strlen(snapshot)];
+                NSDictionary *state = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+                if (state) reply[@"state"] = state;
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                result(self->_sessionGeneration == generation ? reply : @{@"ok": @NO});
+            });
+        });
     } else if ([call.method isEqualToString:@"siglusSavePreview"] &&
                [call.arguments isKindOfClass:NSDictionary.class]) {
         NSDictionary *arguments = call.arguments;
@@ -1170,6 +1245,20 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
             }
             Complete(result, nil);
         });
+    } else if ([call.method isEqualToString:@"siglusControllerBlock"] &&
+               [call.arguments isKindOfClass:NSDictionary.class]) {
+        NSDictionary *arguments = call.arguments;
+        NSNumber *session = arguments[@"session"];
+        NSNumber *blockedValue = arguments[@"blocked"];
+        if ([session isKindOfClass:NSNumber.class] && [blockedValue isKindOfClass:NSNumber.class]) {
+            const BOOL blocked = blockedValue.boolValue;
+            [self sendSiglusControllerEvent:session.unsignedLongLongValue apply:^(AetherNativePlayer *owner) {
+                if (owner->_siglusControllerBlocked == blocked) return;
+                owner->_siglusControllerBlocked = blocked;
+                if (blocked) [owner->_siglusKeys releasePhysical];
+            }];
+        }
+        result(nil);
     } else if ([call.method isEqualToString:@"close"]) {
         PostPlaybackWork(_ownerThread.get(), _queue, ^{
             [self closeSession];
@@ -1344,6 +1433,61 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     else [panel beginWithCompletionHandler:finish];
 }
 
+- (void)manageXSystemMods:(NSDictionary *)arguments method:(NSString *)method result:(FlutterResult)result {
+    const BOOL availability = [method isEqualToString:@"xsystemModsAvailable"];
+    const BOOL install = [method isEqualToString:@"installXsystemMod"];
+    NSString *runtime = arguments[@"runtime"];
+    if (![runtime isKindOfClass:NSString.class]) {
+        result(availability ? @NO : [FlutterError errorWithCode:@"invalid_game" message:nil details:nil]);
+        return;
+    }
+    NSString *operation = install ? @"install" : arguments[@"operation"];
+    if (!availability && !install && ![operation isEqual:@"list"] && ![operation isEqual:@"uninstall"]) {
+        result([FlutterError errorWithCode:@"invalid_operation" message:nil details:nil]);
+        return;
+    }
+    void (^run)(NSURL *) = ^(NSURL *source) {
+        PostPlaybackWork(self->_ownerThread.get(), self->_queue, ^{
+            GameLocation game(arguments);
+            const char *root = game.location().fileSystemRepresentation;
+            if (availability) {
+                Complete(result, @(aether_xsystem_mods_available(root, runtime.UTF8String)));
+                return;
+            }
+            if (self->_session.handle()) {
+                Complete(result, [FlutterError errorWithCode:@"mod_busy" message:nil details:nil]);
+                return;
+            }
+            const BOOL scoped = [source startAccessingSecurityScopedResource];
+            NSString *modID = arguments[@"modId"];
+            const char *value = source ? source.fileSystemRepresentation
+                : [modID isKindOfClass:NSString.class] ? modID.UTF8String : "";
+            char *json = aether_xsystem_mods_run(root, runtime.UTF8String, operation.UTF8String, value);
+            if (scoped) [source stopAccessingSecurityScopedResource];
+            NSData *data = json ? [NSData dataWithBytes:json length:std::strlen(json)] : nil;
+            aether_xsystem_mods_free(json);
+            id reply = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+            Complete(result, reply ?: [FlutterError errorWithCode:@"io_failed" message:nil details:nil]);
+        });
+    };
+    if (!install) {
+        run(nil);
+        return;
+    }
+    NSNumber *folder = arguments[@"folder"];
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseDirectories = [folder isKindOfClass:NSNumber.class] && folder.boolValue;
+    panel.canChooseFiles = !panel.canChooseDirectories;
+    panel.allowsMultipleSelection = NO;
+    void (^complete)(NSModalResponse) = ^(NSModalResponse response) {
+        NSURL *source = response == NSModalResponseOK ? panel.URL : nil;
+        if (source) run(source);
+        else result(nil);
+    };
+    if (NSWindow *window = NSApp.keyWindow) [panel beginSheetModalForWindow:window completionHandler:complete];
+    else [panel beginWithCompletionHandler:complete];
+}
+
 - (void)processArchive:(NSDictionary *)arguments extract:(BOOL)extract result:(FlutterResult)result {
     if (_archiveJob) {
         result(PlayerError(@"An archive import is already running."));
@@ -1390,7 +1534,12 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         Complete(result, PlayerError(@"The game location is unavailable. Import it again to renew access."));
         return;
     }
-    const auto route = ResolveGame(location, arguments);
+    std::string recoveryError;
+    const auto route = ResolveGame(location, arguments, recoveryError);
+    if (!recoveryError.empty()) {
+        Complete(result, PlayerError([NSString stringWithUTF8String:recoveryError.c_str()]));
+        return;
+    }
     NSLog(@"Aether launch runtime=%s host=%s reason=%s", route.runtime.c_str(),
           routing::LaunchHostName(route.host), routing::LaunchReasonName(route.reason));
     if (route.host != routing::LaunchHost::Native) {
@@ -1482,6 +1631,13 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
 
     _folder = std::move(folder);
     _runtime = route.runtime;
+    if (_runtime == "majiro") {
+        _majiroCursorRoot = std::filesystem::u8path(route.root);
+        const auto session = _sessionGeneration.load();
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self->_sessionGeneration == session) self->_majiroCursorSession = session;
+        });
+    }
     if (_runtime == "siglus") [self startSiglusGamepad];
     if (_runtime == "yuris") {
         NSString *game = [NSString stringWithUTF8String:route.root.c_str()] ?: @"";
@@ -1512,7 +1668,8 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         @"textureId": @(_textureId), @"route": LaunchDetails(route), @"session": @(_sessionGeneration.load()),
     } mutableCopy];
     if (_runtime == "minori") opened[@"overlayFontPath"] = font;
-    _waitingForPlatformReady = _runtime == "artemis" || _runtime == "xsystem4";
+    // Majiro can queue the initial cursor before the first frame.
+    _waitingForPlatformReady = _runtime == "artemis" || _runtime == "xsystem4" || _runtime == "majiro";
     if (_waitingForPlatformReady) opened[@"requiresPlatformReady"] = @YES;
     if (_siglusKeys) opened[@"siglusPad"] = @YES;
     Complete(result, opened);
@@ -1535,10 +1692,20 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         dispatch_sync(dispatch_get_main_queue(), ^{ [self closeSession]; });
         return;
     }
-    ++_sessionGeneration;
+    const auto closingSession = _sessionGeneration++;
+    _majiroCursorRoot.clear();
+    if (_runtime == "majiro") {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self->_majiroCursorSession != closingSession) return;
+            [self restoreMajiroCursor];
+            self->_majiroCursor = nil;
+            self->_majiroCursorSession = 0;
+        });
+    }
     [_siglusKeys releaseAll];
     _siglusKeys = nil;
     _siglusWindowKey = NO;
+    _siglusControllerBlocked = NO;
     _siglusDialogID = nil;
     _siglusPreview = nil;
     if (_siglusPreviewResult) {
@@ -1569,6 +1736,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     }
     _textInput.Reset();
     _lastGameTextInput = nil;
+    _xsystemModifier.Reset(_session.handle());
     _session.Close();
     [self clearRfvpSaveStage];
     [self finishMajiroOutputs:YES];
@@ -1668,6 +1836,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
 
 - (void)activityChanged:(NSNotification *)notification {
     const BOOL active = [notification.name isEqualToString:NSApplicationDidBecomeActiveNotification];
+    [self updateMajiroCursorFocus:active && [self majiroCursorWindowReady]];
     PostPlaybackWork(_ownerThread.get(), _queue, ^{
         const BOOL wasPaused = [self isPaused];
         self->_active = active;
@@ -1679,6 +1848,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     if (notification.object != _flutterView.window) return;
     const auto generation = _sessionGeneration.load();
     const BOOL key = [notification.name isEqualToString:NSWindowDidBecomeKeyNotification];
+    [self updateMajiroCursorFocus:key && [self majiroCursorWindowReady]];
     PostPlaybackWork(_ownerThread.get(), _queue, ^{
         if (self->_sessionGeneration != generation || !self->_siglusKeys) return;
         self->_siglusWindowKey = key;
@@ -1744,13 +1914,9 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     return _started && _siglusWindowKey && ![self isPaused] && !_siglusDialogID;
 }
 
-- (void)sendSiglusControllerEvent:(uint64_t)generation requiresFocus:(BOOL)requiresFocus
-                           apply:(void (^)(AetherSiglusKeyState *))apply {
+- (void)sendSiglusControllerEvent:(uint64_t)generation apply:(void (^)(AetherNativePlayer *))apply {
     PostPlaybackWork(_ownerThread.get(), _queue, ^{
-        if (self->_sessionGeneration == generation && self->_siglusKeys &&
-            (!requiresFocus || [self acceptsSiglusInput])) {
-            apply(self->_siglusKeys);
-        }
+        if (self->_sessionGeneration == generation && self->_siglusKeys) apply(self);
     });
 }
 
@@ -1771,23 +1937,26 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         if (self->_sessionGeneration != generation) return;
         NSWindow *window = self->_flutterView.window ?: NSApp.keyWindow;
         const BOOL key = window.isKeyWindow;
-        [self sendSiglusControllerEvent:generation requiresFocus:NO apply:^(AetherSiglusKeyState *) {
-            self->_siglusWindowKey = key;
+        [self sendSiglusControllerEvent:generation apply:^(AetherNativePlayer *owner) {
+            owner->_siglusWindowKey = key;
         }];
         self->_siglusControllers = [[AetherSiglusControllerMonitor alloc]
             initWithButton:^(NSInteger device, NSInteger button, BOOL down) {
-                [player sendSiglusControllerEvent:generation requiresFocus:YES apply:^(AetherSiglusKeyState *keys) {
-                    [keys buttonWithDevice:device control:button button:button down:down];
+                [player sendSiglusControllerEvent:generation apply:^(AetherNativePlayer *owner) {
+                    if ([owner acceptsSiglusInput] && !owner->_siglusControllerBlocked) {
+                        [owner->_siglusKeys buttonWithDevice:device control:button button:button down:down];
+                    }
                 }];
             } axis:^(NSInteger device, NSInteger axis, float value) {
-                [player sendSiglusControllerEvent:generation requiresFocus:YES apply:^(AetherSiglusKeyState *keys) {
+                [player sendSiglusControllerEvent:generation apply:^(AetherNativePlayer *owner) {
                     const bool horizontal = axis == 0;
-                    [keys axisWithDevice:device axis:axis value:value negative:horizontal ? 13 : 11
-                                positive:horizontal ? 14 : 12];
+                    [owner->_siglusKeys controllerAxisWithDevice:device axis:axis value:value
+                        negative:horizontal ? 13 : 11 positive:horizontal ? 14 : 12
+                        enabled:[owner acceptsSiglusInput] blocked:owner->_siglusControllerBlocked];
                 }];
             } disconnect:^(NSInteger device) {
-                [player sendSiglusControllerEvent:generation requiresFocus:NO apply:^(AetherSiglusKeyState *keys) {
-                    [keys releaseDevice:device];
+                [player sendSiglusControllerEvent:generation apply:^(AetherNativePlayer *owner) {
+                    [owner->_siglusKeys releaseDevice:device];
                 }];
             }];
     });
@@ -2783,6 +2952,80 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     });
 }
 
+- (BOOL)majiroCursorWindowReady {
+    NSWindow *window = _flutterView.window;
+    return NSApp.isActive && window.isKeyWindow && !window.attachedSheet;
+}
+
+- (void)rememberMajiroViewCursor:(NSCursor *)cursor {
+    // FlutterView restores its cached cursor after an AppKit cursorUpdate.
+    NSView *view = _flutterView;
+    if ([view respondsToSelector:@selector(didUpdateMouseCursor:)]) {
+        [view didUpdateMouseCursor:cursor];
+    }
+}
+
+- (void)restoreMajiroCursor {
+    if (!_displayedMajiroCursor) return;
+    NSCursor *current = NSCursor.currentCursor;
+    if (!current || current == _displayedMajiroCursor) {
+        current = NSCursor.arrowCursor;
+        [current set];
+    }
+    [self rememberMajiroViewCursor:current];
+    _displayedMajiroCursor = nil;
+}
+
+- (void)updateMajiroCursorFocus:(BOOL)focused {
+    if (!_majiroCursorSession || _majiroCursorSession != _sessionGeneration) return;
+    if (!focused) [self restoreMajiroCursor];
+    [_channel invokeMethod:@"majiroCursorFocus" arguments:@{
+        @"session": @(_majiroCursorSession), @"focused": @(focused),
+    }];
+}
+
+- (void)majiroCursorSheetChanged:(NSNotification *)notification {
+    if (notification.object != _flutterView.window) return;
+    const BOOL ended = [notification.name isEqualToString:NSWindowDidEndSheetNotification];
+    [self updateMajiroCursorFocus:ended && [self majiroCursorWindowReady]];
+}
+
+- (void)setMajiroCursorAppearance:(NSDictionary *)arguments {
+    NSNumber *session = arguments[@"session"], *revision = arguments[@"revision"], *device = arguments[@"device"];
+    NSNumber *active = arguments[@"active"];
+    if (![session isKindOfClass:NSNumber.class] || (revision && ![revision isKindOfClass:NSNumber.class]) ||
+        ![device isKindOfClass:NSNumber.class] || ![active isKindOfClass:NSNumber.class] ||
+        session.unsignedLongLongValue != _majiroCursorSession || _majiroCursorSession != _sessionGeneration) return;
+    if (!active.boolValue) {
+        if ((!revision || _displayedMajiroCursorRevision == revision.unsignedLongLongValue) &&
+            _displayedMajiroCursorDevice == device.integerValue) [self restoreMajiroCursor];
+        return;
+    }
+    if (!_majiroCursor || !revision || revision.unsignedLongLongValue != _majiroCursorRevision ||
+        ![self majiroCursorWindowReady]) return;
+    _displayedMajiroCursor = _majiroCursor;
+    _displayedMajiroCursorRevision = revision.unsignedLongLongValue;
+    _displayedMajiroCursorDevice = device.integerValue;
+    [_displayedMajiroCursor set];
+    [self rememberMajiroViewCursor:_displayedMajiroCursor];
+}
+
+- (void)requestMajiroCursorImage:(const std::string &)argument {
+    NSData *bytes = aether::majiro_cursor::ReadAsset(_majiroCursorRoot, std::filesystem::u8path(argument));
+    if (!bytes) return;
+    const auto session = _sessionGeneration.load();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_sessionGeneration != session || self->_majiroCursorSession != session) return;
+        NSCursor *cursor = aether::majiro_cursor::Decode(bytes);
+        if (!cursor) return;
+        self->_majiroCursor = cursor;
+        [self->_channel invokeMethod:@"majiroCursorImage" arguments:@{
+            @"session": @(session), @"revision": @(++self->_majiroCursorRevision),
+            @"focused": @([self majiroCursorWindowReady]),
+        }];
+    });
+}
+
 - (void)requestRuntimeCursorWarp:(const std::string &)argument {
     const auto fields = DecodeRuntimeForm(argument);
     const auto read = [&](NSString *key, double &value) {
@@ -3065,6 +3308,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
                     });
                 }
             }
+            if (majiro && request.operation == "majiro_cursor_image") [self requestMajiroCursorImage:request.argument];
             if (majiro && request.operation == "majiro_capture_picture") [self requestGameScreenshot:YES];
             if (majiro && request.operation == "majiro_open_manual") [self requestMajiroManual:request.argument];
             if (majiro && request.operation == "runtime_window_on_top") {

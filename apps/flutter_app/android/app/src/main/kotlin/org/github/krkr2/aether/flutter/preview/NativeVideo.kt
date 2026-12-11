@@ -13,6 +13,8 @@ internal object NativeVideo {
     external fun tick(handle: Long, elapsedMs: Int)
     external fun setPaused(handle: Long, paused: Boolean)
     external fun seek(handle: Long, positionMs: Long): Boolean
+    external fun setRate(handle: Long, rate: Double): Boolean
+    external fun rate(handle: Long): Double
     // [aether_video_status, positionMs, durationMs, seekable (0 or 1)]
     external fun state(handle: Long): LongArray
     // [width, height, serial] when a frame is available.

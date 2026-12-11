@@ -1166,6 +1166,14 @@ SaveLocations ResolveSaveLocations(const SaveLocationRequest &request) {
     } else if (runtime == "renpy") {
 #if defined(__APPLE__)
         AddAppleRenpyBank(result, paths, godot, godot_migration_bank);
+#elif defined(__ANDROID__) && defined(AETHER_NATIVE_HOST_WITH_SAVE_ARCHIVES)
+        AddBank(result, "main", paths.saved);
+        const auto legacy = RenpyBank(paths);
+        if (SafeBankBelow(game, paths.saved) && (!Directory(paths.saved) || !HasRenpySave(paths.saved)) &&
+            !legacy.empty() && SafeBankBelow(user, legacy) && Directory(legacy) && HasRenpySave(legacy, false)) {
+            result.for_export.at("main").root = legacy;
+            result.migration_sources.emplace("main", legacy);
+        }
 #else
         AddBank(result, "main", paths.saved, RenpyBank(paths), LegacyBank::ReadWrite);
 #endif
@@ -1175,6 +1183,10 @@ SaveLocations ResolveSaveLocations(const SaveLocationRequest &request) {
         const std::vector<std::string> files{std::string(kTyranoStorage)};
         if (godot.empty()) {
             AddBank(result, "main", local, legacy, LegacyBank::MoveForward, files);
+            if (!PopulatedSaveBank(game, local) && !legacy.empty() && SafeBankBelow(user, legacy) &&
+                !CommittedTyranoStorage(legacy).empty()) {
+                result.for_export.at("main").root = legacy;
+            }
         } else if (PopulatedSaveBank(game, local)) {
             AddBank(result, "main", local, {}, LegacyBank::ReadOnly, files);
         } else {
@@ -1191,7 +1203,24 @@ SaveLocations ResolveSaveLocations(const SaveLocationRequest &request) {
             result.for_export.at("main").root = committed ? legacy : local;
         }
     } else if (runtime == "yuris") {
-        AddBank(result, "main", paths.saved, YurisLegacyBank(paths, request), LegacyBank::ReadWrite);
+        const auto legacy = YurisLegacyBank(paths, request);
+        AddBank(result, "main", paths.saved, legacy, LegacyBank::ReadWrite);
+#if defined(__APPLE__)
+        if (!godot.empty() && SafeBankBelow(game, paths.saved)) {
+            auto &exporting = result.for_export.at("main");
+            // Keep archives that contain the old marker readable. New exports omit it.
+            exporting.exclude.emplace_back(".aether-yuris-migrated");
+            // The root marker counts as authority even after the user clears every slot.
+            const bool uninitialized = !Directory(paths.saved) || YurisBankHasSaveFiles(paths.saved) == false;
+            if (uninitialized && (SafeBankBelow(paths.user, legacy) || SafeBankBelow(godot, legacy)) &&
+                YurisBankHasSaveFiles(legacy) == true) {
+                exporting.root = legacy;
+                result.for_restore.at("main").root = paths.saved;
+                result.migration_sources.emplace("main", legacy);
+                if (Within(godot, legacy)) godot_migration_bank = legacy;
+            }
+        }
+#endif
     } else if (runtime == "majiro") {
         const auto writable = MajiroSaveRoot(game, user, request.managed_library);
         if (!writable.empty()) {

@@ -20,6 +20,8 @@ final class SiglusKeyState: NSObject {
   private let emit: (Int32, Bool, Int32) -> Void
   private var held: [Source: [Int32]] = [:]
   private var counts: [Int32: Int] = [:]
+  // A deflected controller direction stays suppressed until it returns to neutral.
+  private var controllerDirections: [Source: Bool] = [:]
 
   @objc private(set) var bindings: [Int]
 
@@ -54,11 +56,22 @@ final class SiglusKeyState: NSObject {
     change(Source(device: device, control: control), keys: key == 0 ? [raw] : [key, raw], down: down)
   }
 
-  @objc func axis(device: Int, axis: Int, value: Float, negative: Int, positive: Int) {
+  @objc func controllerAxis(device: Int, axis: Int, value: Float, negative: Int, positive: Int,
+                            enabled: Bool, blocked: Bool) {
     for (index, target) in [negative, positive].enumerated() {
       let control = 32 + axis * 2 + index
-      let threshold: Float = held[Source(device: device, control: control)] == nil ? 0.55 : 0.35
-      button(device: device, control: control, button: target, down: value * (index == 0 ? -1 : 1) >= threshold)
+      let source = Source(device: device, control: control)
+      let magnitude = value * (index == 0 ? -1 : 1)
+      let pressThreshold: Float = 0.55
+      let releaseThreshold: Float = 0.35
+      if magnitude < releaseThreshold {
+        controllerDirections.removeValue(forKey: source)
+      } else if magnitude >= pressThreshold || controllerDirections[source] != nil {
+        controllerDirections[source] = blocked || controllerDirections[source] == true
+      }
+      guard enabled, !blocked, controllerDirections[source] != true else { continue }
+      let threshold = held[source] == nil ? pressThreshold : releaseThreshold
+      button(device: device, control: control, button: target, down: magnitude >= threshold)
     }
   }
 
@@ -69,7 +82,19 @@ final class SiglusKeyState: NSObject {
   @objc func releaseVirtual() { releaseDevice(Self.virtualDevice) }
 
   @objc func releaseDevice(_ device: Int) {
+    for source in controllerDirections.keys.filter({ $0.device == device }) {
+      controllerDirections.removeValue(forKey: source)
+    }
     for source in held.keys.filter({ $0.device == device }) {
+      change(source, keys: [], down: false)
+    }
+  }
+
+  @objc func releasePhysical() {
+    for source in controllerDirections.keys {
+      controllerDirections[source] = true
+    }
+    for source in held.keys.filter({ $0.device >= 0 }) {
       change(source, keys: [], down: false)
     }
   }
@@ -148,6 +173,16 @@ final class SiglusControllerMonitor: NSObject {
     for key in Array(connections.keys) { disconnect(key) }
   }
 
+  private static func deliverEvent(_ event: @escaping () -> Void) {
+    // GCController defaults to the main queue. Forward an event already there
+    // before a later Flutter modal update can reach the playback queue.
+    if Thread.isMainThread {
+      event()
+      return
+    }
+    DispatchQueue.main.async(execute: event)
+  }
+
   private func connect(_ controller: GCController) {
     let key = ObjectIdentifier(controller)
     guard connections[key] == nil else { return }
@@ -187,20 +222,20 @@ final class SiglusControllerMonitor: NSObject {
       guard let input else { continue }
       inputs.append(input)
       input.pressedChangedHandler = { [weak self] _, _, down in
-        DispatchQueue.main.async {
+        Self.deliverEvent {
           guard let self, self.connections[key]?.id == id else { return }
           self.onButton(id, button, down)
         }
       }
     }
     stick?.xAxis.valueChangedHandler = { [weak self] _, x in
-      DispatchQueue.main.async {
+      Self.deliverEvent {
         guard let self, self.connections[key]?.id == id else { return }
         self.onAxis(id, 0, x)
       }
     }
     stick?.yAxis.valueChangedHandler = { [weak self] _, y in
-      DispatchQueue.main.async {
+      Self.deliverEvent {
         guard let self, self.connections[key]?.id == id else { return }
         self.onAxis(id, 1, -y)
       }

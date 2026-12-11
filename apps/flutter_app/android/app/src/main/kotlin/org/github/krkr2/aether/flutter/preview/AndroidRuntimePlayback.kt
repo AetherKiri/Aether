@@ -352,6 +352,33 @@ internal class AndroidRuntimePlayback(
         }
     }
 
+    fun xsystemModifier(values: Map<*, *>, result: MethodChannel.Result) {
+        val rejected = mapOf("ok" to false)
+        val playing = currentTexture
+        val generation = when (val value = values["session"]) {
+            is Int -> value.toLong()
+            is Long -> value
+            else -> null
+        }
+        val operation = values["operation"] as? String
+        val payload = (values["payload"] ?: "") as? String
+        val profile = (values["profile"] ?: "") as? String
+        if (playing == null || playing.closing || generation != playing.texture.id() ||
+            operation == null || payload == null || profile == null) {
+            result.success(rejected)
+            return
+        }
+        owner.post {
+            val reply = if (session === playing && !playing.closing) {
+                NativeRuntime.xsystemModifier(playing.handle, operation.toByteArray(), payload.toByteArray(),
+                    profile.toByteArray())?.let { JSONObject(it).values() } ?: rejected
+            } else rejected
+            main.post {
+                result.success(if (currentTexture === playing && !playing.closing) reply else rejected)
+            }
+        }
+    }
+
     fun editTextInput(values: Map<*, *>, result: MethodChannel.Result) {
         fun id(key: String) = when (val value = values[key]) {
             is Int -> value.toLong()
@@ -1433,7 +1460,7 @@ internal class AndroidRuntimePlayback(
 
 private fun JSONObject.stringOrNull(key: String): String? = if (isNull(key)) null else getString(key)
 
-private fun JSONObject.values(): Map<String, Any?> = keys().asSequence().associateWith { jsonValue(get(it)) }
+internal fun JSONObject.values(): Map<String, Any?> = keys().asSequence().associateWith { jsonValue(get(it)) }
 
 private fun JSONArray.values(): List<Any?> = (0 until length()).map { jsonValue(get(it)) }
 

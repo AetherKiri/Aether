@@ -20,7 +20,7 @@ import java.util.concurrent.Executors
 internal interface AndroidMediaPlayback {
     val hasActiveSession: Boolean
     fun availability(result: MethodChannel.Result)
-    fun open(movie: File, progressKey: String, legacyPosition: Long, flashSaveBank: File?, result: MethodChannel.Result)
+    fun open(movie: File, progressKey: String, legacyPosition: Long, flashStorage: AndroidFlashStorage?, result: MethodChannel.Result)
     fun handle(method: String, id: Long?, arguments: Map<*, *>, result: MethodChannel.Result)
     fun setForeground(active: Boolean)
     fun dispose()
@@ -43,7 +43,10 @@ internal class AndroidMediaLibrary(
         val stateMethods: Set<String>,
     ) {
         FLASH("flash", "Flash", 30573, 30574, 30576, 30577, setOf("flashState", "flashForeground", "flashInput")),
-        VIDEO("video", "Video", 30583, 30584, 30586, 30587, setOf("videoState", "videoForeground", "seekVideo", "selectVideoSubtitle"));
+        VIDEO(
+            "video", "Video", 30583, 30584, 30586, 30587,
+            setOf("videoState", "videoForeground", "seekVideo", "setVideoRate", "selectVideoSubtitle"),
+        );
 
         val openMethod = "open$title"
         val closeMethod = "close$title"
@@ -62,7 +65,12 @@ internal class AndroidMediaLibrary(
         val ownedRelative: String? = null,
     )
 
-    private data class Movie(val file: File, val progressKey: String, val legacyPosition: Long, val flashSaveBank: File?)
+    private data class Movie(
+        val file: File,
+        val progressKey: String,
+        val legacyPosition: Long,
+        val flashStorage: AndroidFlashStorage?,
+    )
     private data class Import(val request: Int, val result: MethodChannel.Result)
 
     private val tag = "Aether${kind.title}Library"
@@ -124,15 +132,15 @@ internal class AndroidMediaLibrary(
                         throw IOException("The previous media source has a redirected subtitle")
                     }
                 }
-                val flashSaveBank = if (kind == Kind.FLASH && ownedRelative != null) {
-                    val bank = File(library.canonicalFile, "${source.id}/savedata/flash")
-                    if (bank.canonicalFile != bank) throw IOException("The Flash storage is redirected")
-                    bank
+                val flashStorage = if (kind == Kind.FLASH && ownedRelative != null) {
+                    val filesDir = activity.filesDir.canonicalFile
+                    ownedFlashStorage(File(filesDir, "${library.name}/${source.id}"), relative,
+                        source.fileName == null, file, filesDir)
                 } else null
                 val previous = if (source.legacyProgress && source.originalPath != null) {
                     currentLegacyCatalog().position(source.originalPath, relative) ?: 0
                 } else 0
-                Movie(file, entryKey(source, entry), previous, flashSaveBank)
+                Movie(file, entryKey(source, entry), previous, flashStorage)
             } catch (error: Exception) {
                 Log.w(tag, "Could not open the selected file", error)
                 null
@@ -142,7 +150,7 @@ internal class AndroidMediaLibrary(
                 if (movie == null || playbackBusy()) {
                     result.error(kind.playbackError, null, null)
                 } else {
-                    player.open(movie.file, movie.progressKey, movie.legacyPosition, movie.flashSaveBank, result)
+                    player.open(movie.file, movie.progressKey, movie.legacyPosition, movie.flashStorage, result)
                 }
             }
         }

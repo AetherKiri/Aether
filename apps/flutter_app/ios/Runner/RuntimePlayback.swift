@@ -99,6 +99,7 @@ final class RuntimePlayback {
   private var siglusSharePNG: Data?
   private var siglusKeys: SiglusKeyState?
   private var siglusPointers: Set<SiglusPointer> = []
+  private var siglusControllerBlocked = false
   // The presentation and Apple controller callbacks belong to the main queue.
   private var siglusControllers: SiglusControllerMonitor?
   private lazy var siglusPresentation = SiglusPresentation { [weak self] in self?.runtimePresenter?() }
@@ -415,6 +416,39 @@ final class RuntimePlayback {
     }
   }
 
+  func xsystemModifier(_ fields: [String: Any]?, result: @escaping FlutterResult) {
+    guard let fields, let session = fields["session"] as? NSNumber,
+          let operation = fields["operation"] as? String,
+          let payload = (fields["payload"] ?? "") as? String,
+          let profile = (fields["profile"] ?? "") as? String,
+          [operation, payload, profile].allSatisfy({ !$0.utf8.contains(0) }) else {
+      result(["ok": false])
+      return
+    }
+    let expectedGeneration = session.uint64Value
+    queue.async {
+      guard self.generation == expectedGeneration else {
+        self.complete(result, ["ok": false])
+        return
+      }
+      let reply: [String: Any] = self.onRuntimeThread {
+        var snapshot: UnsafePointer<CChar>?
+        let ok = aether_runtime_playback_xsystem_modifier(self.player, operation, payload, profile, &snapshot)
+        var response: [String: Any] = ["ok": ok]
+        if ok, let snapshot {
+          let bytes = Data(bytes: snapshot, count: strlen(snapshot))
+          if let state = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any] {
+            response["state"] = state
+          }
+        }
+        return response
+      }
+      DispatchQueue.main.async {
+        result(self.isCurrentPresentationSession(expectedGeneration) ? reply : ["ok": false])
+      }
+    }
+  }
+
   func editGameText(_ fields: [String: Any]?, result: @escaping FlutterResult) {
     guard let fields, let session = fields["session"] as? NSNumber,
           let revision = fields["revision"] as? NSNumber,
@@ -574,6 +608,7 @@ final class RuntimePlayback {
     if runtime == "siglus" {
       releaseSiglusInput()
       siglusKeys = nil
+      siglusControllerBlocked = false
       siglusRequest = nil
       siglusSharePNG = nil
       DispatchQueue.main.async { [weak self] in
@@ -963,14 +998,17 @@ final class RuntimePlayback {
     DispatchQueue.main.async { [weak self] in
       self?.siglusControllers = SiglusControllerMonitor(button: { [weak self] device, button, down in
         self?.queue.async { [weak self] in
-          guard let self, self.generation == session, self.acceptsSiglusInput else { return }
+          guard let self, self.generation == session, self.acceptsSiglusInput,
+                !self.siglusControllerBlocked else { return }
           self.siglusKeys?.button(device: device, control: button, button: button, down: down)
         }
       }, axis: { [weak self] device, axis, value in
         self?.queue.async { [weak self] in
-          guard let self, self.generation == session, self.acceptsSiglusInput else { return }
-          self.siglusKeys?.axis(device: device, axis: axis, value: value,
-                               negative: axis == 0 ? 13 : 11, positive: axis == 0 ? 14 : 12)
+          guard let self, self.generation == session else { return }
+          self.siglusKeys?.controllerAxis(
+            device: device, axis: axis, value: value,
+            negative: axis == 0 ? 13 : 11, positive: axis == 0 ? 14 : 12,
+            enabled: self.acceptsSiglusInput, blocked: self.siglusControllerBlocked)
         }
       }, disconnect: { [weak self] device in
         self?.queue.async { [weak self] in
@@ -978,6 +1016,15 @@ final class RuntimePlayback {
           self.siglusKeys?.releaseDevice(device)
         }
       })
+    }
+  }
+
+  func setSiglusControllerBlocked(_ session: UInt64, blocked: Bool) {
+    queue.async {
+      guard self.generation == session, self.runtime == "siglus",
+            self.siglusControllerBlocked != blocked else { return }
+      self.siglusControllerBlocked = blocked
+      if blocked { self.siglusKeys?.releasePhysical() }
     }
   }
 

@@ -33,6 +33,10 @@ void main() {
   Future<Map<String, Object?>?>? pendingInspect;
   FutureOr<bool?> Function()? exportDiagnostics;
   var androidSaveArchives = false;
+  bool? androidGameArchives;
+  int? archiveVolumeCount;
+  var failArchiveDiscard = false;
+  Completer<Map<String, Object?>>? archiveInspection;
   String? previousAndroidBackup;
   Future<Map<String, Object?>?>? minoriRecovery;
 
@@ -56,6 +60,10 @@ void main() {
     pendingInspect = null;
     exportDiagnostics = null;
     androidSaveArchives = false;
+    androidGameArchives = null;
+    archiveVolumeCount = null;
+    failArchiveDiscard = false;
+    archiveInspection = null;
     previousAndroidBackup = null;
     minoriRecovery = null;
     messenger.setMockMethodCallHandler(runtimeChannel, (call) async {
@@ -85,9 +93,30 @@ void main() {
           return {'path': path, 'bookmark': 'opaque-bookmark'};
         case 'openExternalUrl':
           return externalLinkOpens;
+        case 'gameArchivesAvailable':
+          return androidGameArchives;
         case 'chooseArchive':
+          if (androidGameArchives == true) {
+            return {
+              'path': archiveVolumeCount == null
+                  ? 'The KiriKiri Game.zip'
+                  : 'The KiriKiri Game.zip.002',
+              'archiveToken': 'selected-document',
+              if (archiveVolumeCount case final count?)
+                'volumeCount': count.toString(),
+            };
+          }
           return {'path': '/test/game.zip', 'bookmark': 'archive-bookmark'};
+        case 'discardGameArchive':
+          if (failArchiveDiscard) {
+            throw PlatformException(code: 'archive_cleanup');
+          }
+          return null;
+        case 'cancelArchive':
+          archiveInspection?.complete({'cancelled': true});
+          return null;
         case 'inspectArchive':
+          if (archiveInspection case final pending?) return pending.future;
           return {
             'status': -12,
             'format': 'zip',
@@ -95,6 +124,13 @@ void main() {
             'requiresPassword': true,
           };
         case 'extractArchive':
+          if (androidGameArchives == true) {
+            return {
+              'status': 0,
+              'gamePath': '/managed/archive-canonical',
+              'title': 'The KiriKiri Game',
+            };
+          }
           return {
             'status': 0,
             'gamePath': '/managed/Archive ONS',
@@ -102,6 +138,10 @@ void main() {
           };
         case 'inspect':
           if (pendingInspect case final pending?) return pending;
+          if ((call.arguments as Map?)?['path'] ==
+              '/managed/archive-canonical') {
+            return {'title': 'archive-canonical', 'runtime': 'kirikiri'};
+          }
           return {'title': 'ONS fixture', 'runtime': 'onscripter'};
         case 'launchFileOptions':
           return {
@@ -249,6 +289,91 @@ void main() {
       ],
     );
   });
+
+  testWidgets(
+    'repeats held hardware keys and ends their ownership at a modal',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RuntimePlayerPage(
+            game: const GameEntry(
+              path: path,
+              title: 'ONS fixture',
+              runtime: 'onscripter',
+            ),
+            onStarted: () {},
+            onFinished: (_) {},
+          ),
+        ),
+      );
+      await tester.pump();
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(
+            runtimeChannel.name,
+            runtimeChannel.codec.encodeMethodCall(
+              const MethodCall('frameSize', {'width': 640, 'height': 480}),
+            ),
+            (_) {},
+          );
+      await tester.pumpAndSettle();
+
+      const arrow = LogicalKeyboardKey.arrowDown;
+      const shift = LogicalKeyboardKey.shiftLeft;
+      Iterable<Map> arrowEvents() => calls
+          .where((call) => call.method == 'input')
+          .map((call) => call.arguments as Map)
+          .where((arguments) => arguments['key'] == 0x28);
+
+      await tester.sendKeyDownEvent(shift);
+      await tester.sendKeyDownEvent(arrow);
+      await tester.sendKeyRepeatEvent(arrow);
+      await tester.sendKeyUpEvent(shift);
+      await tester.sendKeyRepeatEvent(arrow);
+      await tester.sendKeyUpEvent(arrow);
+      expect(arrowEvents(), [
+        {'type': 5, 'key': 0x28, 'modifiers': 0x01},
+        {'type': 5, 'key': 0x28, 'modifiers': 0x81},
+        {'type': 5, 'key': 0x28, 'modifiers': 0x80},
+        {'type': 6, 'key': 0x28},
+      ]);
+
+      calls.clear();
+      await tester.tap(find.byTooltip('Show game controls'));
+      await tester.pumpAndSettle();
+      final down = await tester.startGesture(
+        tester.getCenter(find.byTooltip('Down')),
+      );
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.sendKeyDownEvent(arrow);
+      await tester.sendKeyRepeatEvent(arrow);
+      await tester.sendKeyUpEvent(arrow);
+      expect(arrowEvents(), [
+        {'type': 5, 'key': 0x28},
+        {'type': 5, 'key': 0x28, 'modifiers': 0x80},
+      ]);
+      await down.up();
+      await tester.pump();
+      expect(arrowEvents().last, {'type': 6, 'key': 0x28});
+
+      calls.clear();
+      await tester.sendKeyDownEvent(arrow);
+      await tester.tap(find.byKey(const Key('exit-game')));
+      await tester.pumpAndSettle();
+      await tester.sendKeyRepeatEvent(arrow);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.sendKeyRepeatEvent(arrow);
+      await tester.sendKeyUpEvent(arrow);
+      expect(arrowEvents(), [
+        {'type': 5, 'key': 0x28},
+        {'type': 6, 'key': 0x28},
+      ]);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
 
   testWidgets('imports a game and keeps playback in the library flow', (
     tester,
@@ -1106,6 +1231,101 @@ void main() {
           {'session': 1},
         ],
       );
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.macOS,
+    }),
+  );
+
+  testWidgets(
+    'Apple Siglus blocks physical controller input while Flutter owns a modal',
+    (tester) async {
+      pendingOpen = Future.value({
+        'textureId': 1,
+        'session': 42,
+        'siglusPad': true,
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RuntimePlayerPage(
+            game: const GameEntry(
+              path: path,
+              title: 'Siglus',
+              runtime: 'siglus',
+            ),
+            onStarted: () {},
+            onFinished: (_) {},
+          ),
+        ),
+      );
+      await tester.pump();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      Future<void> send(MethodCall call) => messenger.handlePlatformMessage(
+        runtimeChannel.name,
+        runtimeChannel.codec.encodeMethodCall(call),
+        (_) {},
+      );
+      Iterable<Object?> blocks() => calls
+          .where((call) => call.method == 'siglusControllerBlock')
+          .map((call) => call.arguments);
+      const blocked = {'session': 42, 'blocked': true};
+      const unblocked = {'session': 42, 'blocked': false};
+      const prompt = MethodCall('runtimePlatformDialog', {
+        'session': 42,
+        'argument': 'title=Game%20prompt&text_field=1&text=Original',
+      });
+
+      await send(const MethodCall('frameSize', {'width': 640, 'height': 480}));
+      await tester.pumpAndSettle();
+      expect(blocks(), isEmpty);
+      unawaited(send(prompt));
+      await tester.pumpAndSettle();
+      expect(blocks(), [blocked]);
+      await tester.tap(find.widgetWithText(TextButton, 'OK'));
+      await tester.pumpAndSettle();
+      expect(blocks(), [blocked, unblocked]);
+      calls.clear();
+
+      await tester.tap(find.byTooltip('Show game controls'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Type text'));
+      await tester.pumpAndSettle();
+      expect(blocks(), [blocked]);
+
+      unawaited(send(prompt));
+      await tester.pumpAndSettle();
+      expect(find.text('Game prompt'), findsOneWidget);
+      expect(blocks(), [blocked]);
+      await tester.tap(find.widgetWithText(TextButton, 'OK'));
+      await tester.pumpAndSettle();
+      expect(blocks(), [blocked]);
+
+      await tester.enterText(find.byType(TextField), '界');
+      await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+      await tester.pumpAndSettle();
+      expect(blocks(), [blocked, unblocked]);
+      final text = calls.indexWhere((call) => call.method == 'input');
+      final resume = calls.lastIndexWhere(
+        (call) => call.method == 'siglusControllerBlock',
+      );
+      expect(calls[text].arguments, {'type': 7, 'unicode': 0x754c});
+      expect(text, lessThan(resume));
+
+      await tester.tap(find.byKey(const Key('exit-game')));
+      await tester.pumpAndSettle();
+      expect(blocks(), [blocked, unblocked, blocked]);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(blocks(), [blocked, unblocked, blocked, unblocked]);
+
+      await tester.tap(find.byKey(const Key('exit-game')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('confirm-exit')));
+      await tester.pumpAndSettle();
+      expect(blocks(), [blocked, unblocked, blocked, unblocked, blocked]);
+      expect(calls.last.method, 'close');
     },
     variant: const TargetPlatformVariant({
       TargetPlatform.iOS,
@@ -2058,6 +2278,167 @@ void main() {
     expect(imported.runtime, 'onscripter');
     expect(calls.where((call) => call.method == 'open'), isEmpty);
   });
+
+  testWidgets(
+    'Android archive import preserves the folder choice and one card per document',
+    (tester) async {
+      androidGameArchives = true;
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+
+      Future<void> selectArchive() async {
+        await tester.tap(find.byKey(importButton));
+        await tester.pumpAndSettle();
+        expect(find.text('Game folder'), findsOneWidget);
+        await tester.tap(find.text('Compressed archive'));
+        await tester.pumpAndSettle();
+      }
+
+      await selectArchive();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect((await ShellData.load()).games, isEmpty);
+      expect(
+        calls
+            .singleWhere((call) => call.method == 'discardGameArchive')
+            .arguments,
+        'selected-document',
+      );
+
+      for (var attempt = 0; attempt < 2; attempt++) {
+        failArchiveDiscard = attempt == 1;
+        await selectArchive();
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Archive password'),
+          'test password',
+        );
+        await tester.tap(find.text('Extract and import'));
+        await tester.pumpAndSettle();
+        final imported = (await ShellData.load()).games.single;
+        expect(imported.path, '/managed/archive-canonical');
+        expect(
+          imported.title,
+          attempt == 0 ? 'The KiriKiri Game' : 'Renamed KiriKiri Game',
+        );
+        expect(imported.runtime, 'kirikiri');
+        if (attempt == 0) {
+          await tester.tap(find.byTooltip('Manage game'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Game details'));
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('Rename'));
+          await tester.tap(find.text('Rename'));
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.widgetWithText(TextField, 'Title'),
+            'Renamed KiriKiri Game',
+          );
+          await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+          await tester.pumpAndSettle();
+          await tester.tap(detailBack);
+          await tester.pumpAndSettle();
+        }
+      }
+      expect(
+        calls
+            .where((call) => call.method == 'extractArchive')
+            .map((call) => call.arguments),
+        List.filled(2, {
+          'path': 'The KiriKiri Game.zip',
+          'archiveToken': 'selected-document',
+          'password': 'test password',
+        }),
+      );
+      expect(
+        calls.where((call) => call.method == 'discardGameArchive'),
+        hasLength(3),
+      );
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
+
+  testWidgets(
+    'Android displays a split archive as one import and keeps its shared name',
+    (tester) async {
+      androidGameArchives = true;
+      archiveVolumeCount = 3;
+      archiveInspection = Completer<Map<String, Object?>>()
+        ..complete({
+          'status': 0,
+          'format': 'zip',
+          'entries': 3,
+          'archiveName': 'The KiriKiri Game',
+        });
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(importButton));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('For a split archive, select all parts together.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Compressed archive'));
+      await tester.pumpAndSettle();
+      expect(find.text('The KiriKiri Game'), findsOneWidget);
+      expect(find.text('3 archive parts'), findsOneWidget);
+      await tester.tap(find.text('Extract and import'));
+      await tester.pumpAndSettle();
+      expect((await ShellData.load()).games.single.title, 'The KiriKiri Game');
+      expect(
+        calls.singleWhere((call) => call.method == 'extractArchive').arguments,
+        containsPair('archiveToken', 'selected-document'),
+      );
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
+
+  testWidgets(
+    'Android cancels a pending archive read and releases its selection',
+    (tester) async {
+      androidGameArchives = true;
+      archiveInspection = Completer();
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(importButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Compressed archive'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Reading archive…'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Import archive'), findsNothing);
+      expect((await ShellData.load()).games, isEmpty);
+      expect(
+        calls.where((call) => call.method == 'cancelArchive'),
+        hasLength(1),
+      );
+      expect(
+        calls.where((call) => call.method == 'discardGameArchive'),
+        hasLength(1),
+      );
+      expect(calls.where((call) => call.method == 'extractArchive'), isEmpty);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
+
+  testWidgets(
+    'Android without archive support still imports from the folder picker directly',
+    (tester) async {
+      androidGameArchives = false;
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(importButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Compressed archive'), findsNothing);
+      expect(
+        calls.where((call) => call.method == 'chooseFolder'),
+        hasLength(1),
+      );
+      expect((await ShellData.load()).games.single.path, path);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
 
   testWidgets(
     'opens the official community and App Store links from settings',

@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import 'game_controls.dart';
 import 'game_play_time.dart';
+import 'majiro_game_cursor.dart';
 import 'runtime_diagnostics.dart';
 import 'runtime_overlay.dart';
 import 'runtime_settings_form.dart';
@@ -17,6 +18,7 @@ import 'runtime_text_editor.dart';
 import 'shell_model.dart';
 import 'siglus_platform_dialogs.dart';
 import 'softpal_editor.dart';
+import 'xsystem_modifier_dialog.dart';
 
 // Event values match engine_input_event_type_t in the shared engine API.
 enum _Input {
@@ -64,6 +66,8 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   static const _platform = runtimeChannel;
   // The native engines reserve this range for direct-touch contacts.
   static const _touchPointerIdBase = 100000;
+  // Match Godot's virtual mouse without sharing a direct-touch contact ID.
+  static const _virtualPointerId = _touchPointerIdBase + 65535;
   static const _secondaryTouchWindow = Duration(milliseconds: 180);
   static const _secondaryTouchSlop = 4.0;
   static final _maxRuntimeScale = _runtimeScaleLimit();
@@ -171,8 +175,16 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   final _gameSurface = GlobalKey();
   final _gameEditor = GlobalKey<RuntimeTextEditorState>();
   late final _keys = HeldGameKeys(_sendKey);
-  final _pointerContacts = <int, ({int nativeId, int button})>{};
+  final _pointerContacts =
+      <int, ({int nativeId, int button, Offset? tapOrigin})>{};
   final _secondaryTouchPointers = <int>{};
+  final _virtualTouchIds = <int>{};
+  final _virtualGesture = _VirtualPointerGesture();
+  final _virtualPointer = ValueNotifier(const Offset(.5, .5));
+  final _virtualButtons = <int>{};
+  Offset? _lastVirtualPosition;
+  Timer? _virtualWheelTimer;
+  int? _virtualWheelDirection;
   ({PointerDownEvent event, VoidCallback send})? _pendingPrimaryTouch;
   Timer? _primaryTouchTimer;
   GamePlayTime? _playTime;
@@ -181,6 +193,8 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   bool _foreground = false;
   bool _closing = false;
   bool _cursorVisible = true;
+  MajiroGameCursor? _majiroCursor;
+  bool _majiroCursorFocused = true;
 
   int? _textureId;
   int? _session;
@@ -188,6 +202,8 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   RuntimeTextInputState? _gameText;
   Timer? _reopenKeyboard;
   bool _confirmingExit = false;
+  bool _typingText = false;
+  bool _siglusControllerBlocked = false;
   final _pendingMajiroMenus = <int, String>{};
   String? _majiroMenuSource;
   final _majiroMenu = ValueNotifier<List<Map<Object?, Object?>>>(const []);
@@ -210,6 +226,8 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   bool _busy = true;
   bool _paused = false;
   bool _showControls = false;
+  bool _pointerMode = false;
+  bool _functionKeysExpanded = false;
   bool _preparingSync = false;
   bool _cancellingLaunch = false;
   bool _showDiagnostics = false;
@@ -241,8 +259,13 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     _lifecycle = AppLifecycleListener(
       onStateChange: (state) {
         _foreground = state == AppLifecycleState.resumed;
-        if (!_foreground) _discardPendingTouch();
-        if (_gameText != null) setState(() {});
+        if (!_foreground) {
+          _resetPointerGestures();
+          _keys.releaseAll();
+        }
+        if (_gameText != null || _pointerMode || _macosMajiroCursor) {
+          setState(() {});
+        }
         _updatePlayClock();
       },
     );
@@ -263,7 +286,9 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   @override
   void dispose() {
     _lifecycle.dispose();
-    _discardPendingTouch();
+    _resetPointerGestures();
+    _virtualPointer.dispose();
+    _keys.releaseAll();
     _reopenKeyboard?.cancel();
     _playCheckpoint?.cancel();
     _playTime?.pause();
@@ -294,7 +319,9 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
           (size['width'] as num).toDouble(),
           (size['height'] as num).toDouble(),
         );
-        if (frameSize != _frameSize) _discardPendingTouch();
+        if (frameSize != _frameSize) {
+          _resetPointerGestures();
+        }
         setState(() => _frameSize = frameSize);
         if (_platformRoute == null &&
             _softPalEditor == null &&
@@ -324,7 +351,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
           }
         }
       case 'ended':
-        _discardPendingTouch();
+        _resetPointerGestures();
         _dismissPlatformPrompt();
         _closing = true;
         _updatePlayClock();
@@ -482,6 +509,28 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         if (_session != null && request['session'] == _session && !_closing) {
           setState(() => _cursorVisible = request['visible'] != false);
         }
+      case 'majiroCursorImage':
+        final request = call.arguments;
+        if (_macosMajiroCursor &&
+            request is Map<Object?, Object?> &&
+            _acceptsDisplayEvent(request)) {
+          if (request['revision'] case final int revision
+              when revision > (_majiroCursor?.revision ?? 0)) {
+            setState(() {
+              _majiroCursor = MajiroGameCursor(_session!, revision);
+              _majiroCursorFocused = request['focused'] != false;
+            });
+          }
+        }
+      case 'majiroCursorFocus':
+        final request = call.arguments;
+        if (_macosMajiroCursor &&
+            request is Map<Object?, Object?> &&
+            _acceptsDisplayEvent(request) &&
+            request['focused'] is bool &&
+            request['focused'] != _majiroCursorFocused) {
+          setState(() => _majiroCursorFocused = request['focused'] as bool);
+        }
       case 'runtimeAspectMode':
         final request = call.arguments;
         if (request is Map<Object?, Object?> && _acceptsDisplayEvent(request)) {
@@ -493,7 +542,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
             _ => null,
           };
           if (mode != null && _aspectMode != mode) {
-            _discardPendingTouch();
+            _resetPointerGestures();
             setState(() => _aspectMode = mode);
           }
         }
@@ -569,11 +618,57 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       (defaultTargetPlatform == TargetPlatform.iOS ||
           defaultTargetPlatform == TargetPlatform.android);
 
+  void _syncSiglusControllerBlock() {
+    final session = _session;
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.iOS &&
+            defaultTargetPlatform != TargetPlatform.macOS) ||
+        !_siglusPad ||
+        session == null) {
+      return;
+    }
+    final blocked =
+        _platformRoute != null || _confirmingExit || _typingText || _closing;
+    if (_siglusControllerBlocked == blocked) return;
+    _siglusControllerBlocked = blocked;
+    unawaited(
+      _platform.invokeMethod<void>('siglusControllerBlock', {
+        'session': session,
+        'blocked': blocked,
+      }),
+    );
+  }
+
   bool get _desktopMajiroMenu =>
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.macOS ||
           defaultTargetPlatform == TargetPlatform.windows ||
           defaultTargetPlatform == TargetPlatform.linux);
+
+  bool get _macosMajiroCursor =>
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.macOS &&
+      (_route['runtime'] ?? widget.game.runtime) == 'majiro';
+
+  MouseCursor _gameSurfaceCursor(BuildContext context) {
+    if (_macosMajiroCursor) {
+      if (!_foreground ||
+          !_majiroCursorFocused ||
+          _paused ||
+          _busy ||
+          _closing ||
+          _confirmingExit ||
+          _platformRoute != null ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return MouseCursor.defer;
+      }
+      final cursor = _majiroCursor;
+      if (_cursorVisible && cursor != null) return cursor;
+    }
+    return _cursorVisible || _paused
+        ? MouseCursor.defer
+        : SystemMouseCursors.none;
+  }
 
   bool get _gameEditorActive =>
       _foreground &&
@@ -1027,7 +1122,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     WidgetBuilder builder, {
     bool barrierDismissible = true,
   }) async {
-    _discardPendingTouch();
+    _resetPointerGestures();
     _dismissPlatformPrompt();
     _keys.releaseAll();
     final navigator = Navigator.of(context, rootNavigator: true);
@@ -1037,12 +1132,18 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       barrierDismissible: barrierDismissible,
     );
     _platformRoute = route;
-    if (_gameText != null) setState(() {});
+    _syncSiglusControllerBlock();
+    if (_gameText != null || _pointerMode || _macosMajiroCursor) {
+      setState(() {});
+    }
     final response = await navigator.push(route);
     if (_platformRoute == route) {
       _platformRoute = null;
       if (mounted && !_closing) {
-        if (_gameText != null) setState(() {});
+        _syncSiglusControllerBlock();
+        if (_gameText != null || _pointerMode || _macosMajiroCursor) {
+          setState(() {});
+        }
         if (!_gameEditorActive) {
           (_softPalEditor == null ? _gameFocus : _softPalFocus)?.requestFocus();
         }
@@ -1359,7 +1460,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       if (result?['overlayFontPath'] case final String path) {
         unawaited(RuntimeOverlayView.loadFont(path));
       }
-      _discardPendingTouch();
+      _resetPointerGestures();
       setState(() {
         _session = result?['session'] as int?;
         _textureId = texture;
@@ -1425,9 +1526,10 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
   Future<void> _closeGame() async {
     if (_busy || _textureId == null) return;
-    _discardPendingTouch();
+    _resetPointerGestures();
     _keys.releaseAll();
     _closing = true;
+    _syncSiglusControllerBlock();
     _updatePlayClock();
     setState(() => _busy = true);
     try {
@@ -1441,6 +1543,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       if (mounted) {
         _record('close_failed', failed: true, data: {'code': error.code});
         _closing = false;
+        _syncSiglusControllerBlock();
         _updatePlayClock();
         setState(() => _busy = false);
         ScaffoldMessenger.of(
@@ -1454,7 +1557,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     if (_busy || _frameSize == null) return;
     final paused = !_paused;
     if (paused) {
-      _discardPendingTouch();
+      _resetPointerGestures();
       _keys.releaseAll();
     }
     setState(() => _busy = true);
@@ -1488,7 +1591,8 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
   Future<void> _confirmExit() async {
     if (_busy || _textureId == null) return;
-    _discardPendingTouch();
+    _resetPointerGestures();
+    _keys.releaseAll();
     final colors = _playerTheme(Theme.of(context).brightness).colorScheme;
     final exit = _text('Exit Game', '退出游戏');
     final cancel = _text('Cancel', '取消');
@@ -1497,6 +1601,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       '确定要退出当前游戏并返回媒体库吗？',
     );
     setState(() => _confirmingExit = true);
+    _syncSiglusControllerBlock();
     final confirmed = await showDialog<bool>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.44),
@@ -1561,8 +1666,11 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     setState(() => _confirmingExit = false);
     if (confirmed == true) {
       await _closeGame();
-    } else if (_textureId != null && !_paused && !_gameEditorActive) {
-      _gameFocus.requestFocus();
+    } else {
+      _syncSiglusControllerBlock();
+      if (_textureId != null && !_paused && !_gameEditorActive) {
+        _gameFocus.requestFocus();
+      }
     }
   }
 
@@ -1573,13 +1681,14 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     );
   }
 
-  void _sendKey(int code, bool pressed) {
+  void _sendKey(int code, bool pressed, {bool repeat = false}) {
     final keyboard = HardwareKeyboard.instance;
     // Providers use the same modifier bits as the existing Godot host.
     final modifiers =
         (keyboard.isShiftPressed ? 0x01 : 0) |
         (keyboard.isAltPressed ? 0x02 : 0) |
-        (keyboard.isControlPressed ? 0x04 : 0);
+        (keyboard.isControlPressed ? 0x04 : 0) |
+        (repeat ? 0x80 : 0);
     _sendInput(pressed ? _Input.keyDown : _Input.keyUp, {
       'key': code,
       if (modifiers != 0) 'modifiers': modifiers,
@@ -1612,7 +1721,9 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
   void _onPadInput(Object source, int code, bool pressed) {
     if (pressed) {
-      if (!_busy && !_paused && _frameSize != null) _keys.press(source, code);
+      if (_foreground && !_busy && !_paused && _frameSize != null) {
+        _keys.press(source, code);
+      }
     } else {
       _keys.release(source);
     }
@@ -1620,6 +1731,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
   void _toggleControls() {
     if (_showControls) {
+      _releaseVirtualPointer();
       _keys.releaseAll();
       if (_siglusPad) {
         unawaited(
@@ -1627,21 +1739,264 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         );
       }
     }
-    setState(() => _showControls = !_showControls);
+    setState(() {
+      _showControls = !_showControls;
+      if (!_showControls) _functionKeysExpanded = false;
+    });
+    _gameFocus.requestFocus();
+  }
+
+  bool get _virtualPointerActive =>
+      _touchPlatform &&
+      widget.preferences.touchControls &&
+      _showControls &&
+      _pointerMode &&
+      _canSendPendingTouch;
+
+  void _togglePointerMode() {
+    _resetPointerGestures();
+    setState(() => _pointerMode = !_pointerMode);
+    if (!_gameEditorActive) _gameFocus.requestFocus();
+  }
+
+  void _sendVirtualPointer(
+    _Input kind,
+    Offset at, {
+    int button = 0,
+    Offset? delta,
+    int? scroll,
+    bool cancelled = false,
+  }) => _sendInput(kind, {
+    'pointer': _virtualPointerId,
+    'x': at.dx,
+    'y': at.dy,
+    'button': button,
+    if (kind == _Input.down || kind == _Input.up)
+      'modifiers': 1 << (button + 3),
+    if (delta != null) ...{'deltaX': delta.dx, 'deltaY': delta.dy},
+    'scroll': ?scroll,
+    if (cancelled) 'cancelled': true,
+  });
+
+  static Offset _clampPointer(Offset at, Rect bounds) => Offset(
+    at.dx.clamp(bounds.left, bounds.right),
+    at.dy.clamp(bounds.top, bounds.bottom),
+  );
+
+  Offset _virtualPointerIn(Size draw, Rect bounds) {
+    final aim = _virtualPointer.value;
+    return _clampPointer(
+      Offset(aim.dx * draw.width, aim.dy * draw.height),
+      bounds,
+    );
+  }
+
+  Offset? _positionVirtualPointer([Offset delta = Offset.zero]) {
+    final frame = _frameSize;
+    final surface = _gameSurface.currentContext?.findRenderObject();
+    final viewport = _gameViewport.currentContext?.findRenderObject();
+    if (frame == null ||
+        frame.isEmpty ||
+        surface is! RenderBox ||
+        !surface.hasSize ||
+        surface.size.isEmpty ||
+        viewport is! RenderBox ||
+        !viewport.hasSize) {
+      return null;
+    }
+    final draw = surface.size;
+    final bounds = (Offset.zero & draw).intersect(
+      Rect.fromPoints(
+        surface.globalToLocal(viewport.localToGlobal(Offset.zero)),
+        surface.globalToLocal(
+          viewport.localToGlobal(viewport.size.bottomRight(Offset.zero)),
+        ),
+      ),
+    );
+    if (bounds.isEmpty) return null;
+    final previous = _virtualPointerIn(draw, bounds);
+    final next = _clampPointer(previous + delta, bounds);
+    Offset framePosition(Offset local) => Offset(
+      (local.dx * frame.width / draw.width).clamp(0, frame.width - 1),
+      (local.dy * frame.height / draw.height).clamp(0, frame.height - 1),
+    );
+    final at = framePosition(next);
+    _virtualPointer.value = Offset(next.dx / draw.width, next.dy / draw.height);
+    if (_lastVirtualPosition != at) {
+      _lastVirtualPosition = at;
+      _sendVirtualPointer(_Input.move, at, delta: at - framePosition(previous));
+    }
+    return at;
+  }
+
+  void _onVirtualButton(int button, bool pressed, {bool cancelled = false}) {
+    if (pressed) {
+      if (!_virtualPointerActive || _virtualButtons.contains(button)) {
+        return;
+      }
+      final at = _positionVirtualPointer();
+      if (at == null) return;
+      _virtualButtons.add(button);
+      _sendVirtualPointer(_Input.down, at, button: button);
+    } else if (_virtualButtons.remove(button)) {
+      final at = cancelled
+          ? _lastVirtualPosition
+          : _positionVirtualPointer() ?? _lastVirtualPosition;
+      if (at != null) {
+        _sendVirtualPointer(
+          _Input.up,
+          at,
+          button: button,
+          cancelled: cancelled,
+        );
+      }
+      if (!cancelled) _resumeKeyboardAfterTap();
+    }
+  }
+
+  void _onVirtualWheel(int direction, bool pressed) {
+    if (!pressed) {
+      if (_virtualWheelDirection == direction) _stopVirtualWheel();
+      return;
+    }
+    if (!_virtualPointerActive || _virtualWheelDirection != null) {
+      return;
+    }
+    _virtualWheelDirection = direction;
+    void scroll() {
+      if (!_virtualPointerActive) return;
+      final at = _positionVirtualPointer();
+      if (at != null) _sendVirtualPointer(_Input.scroll, at, scroll: direction);
+    }
+
+    scroll();
+    _virtualWheelTimer = Timer(const Duration(milliseconds: 360), () {
+      scroll();
+      _virtualWheelTimer = Timer.periodic(
+        const Duration(milliseconds: 90),
+        (_) => scroll(),
+      );
+    });
+  }
+
+  void _stopVirtualWheel() {
+    _virtualWheelTimer?.cancel();
+    _virtualWheelTimer = null;
+    _virtualWheelDirection = null;
+  }
+
+  void _releaseVirtualPointer() {
+    _stopVirtualWheel();
+    _virtualGesture.reset();
+    if (_lastVirtualPosition case final at?) {
+      for (final button in _virtualButtons) {
+        _sendVirtualPointer(_Input.up, at, button: button, cancelled: true);
+      }
+    }
+    _virtualButtons.clear();
+    _lastVirtualPosition = null;
+  }
+
+  Widget _virtualPointerCursor(Size draw, Rect? visible) =>
+      ValueListenableBuilder(
+        valueListenable: _virtualPointer,
+        child: const IgnorePointer(
+          child: Icon(
+            Icons.gps_fixed,
+            size: 24,
+            color: Colors.white,
+            shadows: [Shadow(color: Colors.black, blurRadius: 4)],
+          ),
+        ),
+        builder: (context, _, child) {
+          final surface = Offset.zero & draw;
+          final at = _virtualPointerIn(
+            draw,
+            surface.intersect(visible ?? surface),
+          );
+          return Positioned(left: at.dx - 12, top: at.dy - 12, child: child!);
+        },
+      );
+
+  Widget _virtualPointerControls() => Opacity(
+    opacity: widget.preferences.keyboardOpacity,
+    child: Material(
+      color: const Color(0xDC1A1D23),
+      borderRadius: BorderRadius.circular(12),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final (label, icon, action, cancel) in [
+            (
+              _text('Left click', '左键点击'),
+              Icons.touch_app_outlined,
+              (bool pressed) => _onVirtualButton(0, pressed),
+              () => _onVirtualButton(0, false, cancelled: true),
+            ),
+            (
+              _text('Right click', '右键点击'),
+              Icons.ads_click,
+              (bool pressed) => _onVirtualButton(1, pressed),
+              () => _onVirtualButton(1, false, cancelled: true),
+            ),
+            (
+              _text('Scroll up', '向上滚动'),
+              Icons.keyboard_double_arrow_up,
+              (bool pressed) => _onVirtualWheel(1, pressed),
+              null,
+            ),
+            (
+              _text('Scroll down', '向下滚动'),
+              Icons.keyboard_double_arrow_down,
+              (bool pressed) => _onVirtualWheel(-1, pressed),
+              null,
+            ),
+          ])
+            GameControlButton(
+              label: label,
+              glyph: Icon(icon, color: Colors.white),
+              onKey: action,
+              onCancel: cancel,
+            ),
+        ],
+      ),
+    ),
+  );
+
+  void _toggleFunctionKeys() {
+    if (_functionKeysExpanded) {
+      // A physical key or another pad button may still be held.
+      for (
+        var code = GameControlPad.firstFunctionKey;
+        code <= GameControlPad.lastFunctionKey;
+        code++
+      ) {
+        _keys.release(code);
+      }
+    }
+    setState(() => _functionKeysExpanded = !_functionKeysExpanded);
     _gameFocus.requestFocus();
   }
 
   Future<void> _typeText() async {
     final texture = _textureId;
+    _releaseVirtualPointer();
     _keys.releaseAll();
-    final text = await showGameTextInput(context);
-    if (!mounted || texture != _textureId || _paused || _busy) return;
-    if (text != null) {
-      for (final unicode in gameTextCodePoints(text)) {
-        _sendInput(_Input.text, {'unicode': unicode});
+    _typingText = true;
+    _syncSiglusControllerBlock();
+    try {
+      final text = await showGameTextInput(context);
+      if (!mounted || texture != _textureId || _paused || _busy) return;
+      if (text != null) {
+        for (final unicode in gameTextCodePoints(text)) {
+          _sendInput(_Input.text, {'unicode': unicode});
+        }
       }
+      _gameFocus.requestFocus();
+    } finally {
+      _typingText = false;
+      if (mounted) _syncSiglusControllerBlock();
     }
-    _gameFocus.requestFocus();
   }
 
   int? _virtualKey(LogicalKeyboardKey key) {
@@ -1677,6 +2032,11 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     if (key == null && !directText) return KeyEventResult.ignored;
     if (event is KeyUpEvent) {
       _keys.release(event.physicalKey);
+    } else if (event is KeyRepeatEvent) {
+      if (_keys.codeForSource(event.physicalKey) case final heldKey?
+          when !keyboard.isMetaPressed) {
+        _sendKey(heldKey, true, repeat: true);
+      }
     } else if (event is KeyDownEvent) {
       if (keyboard.isMetaPressed) {
         return KeyEventResult.ignored;
@@ -1693,7 +2053,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
   void _onFocusChanged(bool focused) {
     if (!focused) {
-      _discardPendingTouch();
+      _resetPointerGestures();
       _keys.releaseAll();
     }
   }
@@ -1716,12 +2076,14 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
   Widget _gameView() {
     final size = _frameSize!;
-    final surface = _buildGameSurface(size);
     final mode = _aspectMode;
     if (mode == null) {
       return ClipRect(
         key: _gameViewport,
-        child: AspectRatio(aspectRatio: size.aspectRatio, child: surface),
+        child: AspectRatio(
+          aspectRatio: size.aspectRatio,
+          child: _buildGameSurface(size),
+        ),
       );
     }
     return LayoutBuilder(
@@ -1762,7 +2124,15 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
           key: _gameViewport,
           child: Stack(
             clipBehavior: Clip.none,
-            children: [Positioned.fromRect(rect: rect, child: surface)],
+            children: [
+              Positioned.fromRect(
+                rect: rect,
+                child: _buildGameSurface(
+                  size,
+                  visible: -rect.topLeft & viewport,
+                ),
+              ),
+            ],
           ),
         );
       },
@@ -1788,6 +2158,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       _touchPlatform &&
       const {
         'advhd',
+        'bgi',
         'catsystem2',
         'onscripter',
         'systemc',
@@ -1815,6 +2186,11 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     if (pending != null) _pointerContacts.remove(pending.event.pointer);
   }
 
+  void _resetPointerGestures() {
+    _discardPendingTouch();
+    _releaseVirtualPointer();
+  }
+
   void _flushPendingTouch() {
     if (!_canSendPendingTouch) {
       _discardPendingTouch();
@@ -1834,8 +2210,12 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     return id;
   }
 
-  Widget _buildGameSurface(Size size) => LayoutBuilder(
+  Widget _buildGameSurface(Size size, {Rect? visible}) => LayoutBuilder(
     builder: (context, constraints) {
+      final runtime = _route['runtime'] ?? widget.game.runtime;
+      final cursorOnlyTouch = runtime == 'bgi';
+      final cancelDraggedTouch = runtime == 'catsystem2';
+
       void sendPointer(
         _Input input,
         PointerEvent event, {
@@ -1843,6 +2223,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         int button = 0,
         Offset? position,
         Offset? delta,
+        bool cancelled = false,
       }) {
         final local = position ?? event.localPosition;
         _sendInput(input, {
@@ -1859,7 +2240,8 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
             size.height - 1,
           ),
           'button': button,
-          if (event is PointerMoveEvent && _isTouch(event)) ...{
+          if (_isTouch(event) &&
+              (event is PointerMoveEvent || delta != null)) ...{
             'deltaX':
                 (delta ?? event.localDelta).dx /
                 constraints.maxWidth *
@@ -1869,27 +2251,48 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
                 constraints.maxHeight *
                 size.height,
           },
-          if (event is PointerCancelEvent) 'cancelled': true,
+          if (cancelled || event is PointerCancelEvent) 'cancelled': true,
           if (event is PointerScrollEvent) 'scroll': -event.scrollDelta.dy,
         });
       }
 
       bool releasePointer(PointerEvent event) {
         if (_secondaryTouchPointers.remove(event.pointer)) return false;
+        final contact = _pointerContacts[event.pointer];
+        if (contact == null) return false;
+        final primaryTouch = _isTouch(event) && contact.button == 0;
+        final cursorOnly = primaryTouch && cursorOnlyTouch;
+        final origin = contact.tapOrigin;
+        final delta = origin == null ? null : event.localPosition - origin;
+        final dragged =
+            primaryTouch &&
+            (cursorOnlyTouch || cancelDraggedTouch) &&
+            (delta == null || delta.distance >= _secondaryTouchSlop);
         if (_pendingPrimaryTouch?.event.pointer == event.pointer) {
           if (event is PointerCancelEvent) {
             _discardPendingTouch();
             return false;
           }
+          if (cursorOnly && dragged) {
+            if (_canSendPendingTouch) {
+              sendPointer(_Input.move, event, delta: delta);
+            }
+            _discardPendingTouch();
+            return false;
+          }
           _flushPendingTouch();
         }
-        final contact = _pointerContacts.remove(event.pointer);
-        if (contact == null) return false;
+        if (_pointerContacts.remove(event.pointer) == null ||
+            (cursorOnly && dragged)) {
+          return false;
+        }
         sendPointer(
           _Input.up,
           event,
           pointer: contact.nativeId,
           button: contact.button,
+          position: cursorOnly ? origin : null,
+          cancelled: cancelDraggedTouch && dragged,
         );
         return true;
       }
@@ -1902,7 +2305,8 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
             _secondaryTouchPointers.add(event.pointer);
             return;
           }
-          if (_pendingPrimaryTouch case final first?) {
+          if (_pendingPrimaryTouch case final first?
+              when _primaryTouchTimer?.isActive == true) {
             final midpoint =
                 (first.event.localPosition + event.localPosition) / 2;
             _discardPendingTouch();
@@ -1934,15 +2338,32 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
               (contact) => contact.nativeId >= _touchPointerIdBase,
             );
         final button = (event.buttons & kSecondaryMouseButton) != 0 ? 1 : 0;
+        final cursorOnly = cursorOnlyTouch && gestureTouch && button == 0;
+        if (cursorOnly && !firstTouch) return;
         final pointer = _nativePointerId(event);
-        _pointerContacts[event.pointer] = (nativeId: pointer, button: button);
-        void forward() =>
-            sendPointer(_Input.down, event, pointer: pointer, button: button);
+        _pointerContacts[event.pointer] = (
+          nativeId: pointer,
+          button: button,
+          tapOrigin:
+              gestureTouch &&
+                  button == 0 &&
+                  (cursorOnlyTouch || cancelDraggedTouch)
+              ? event.localPosition
+              : null,
+        );
+        void forward() {
+          if (cursorOnly) sendPointer(_Input.move, event, pointer: pointer);
+          sendPointer(_Input.down, event, pointer: pointer, button: button);
+        }
+
         if (firstTouch) {
           // Resolve a stationary pair before sending a primary press. Some
           // runtimes activate a primary contact even after a cancelled release.
           _pendingPrimaryTouch = (event: event, send: forward);
-          _primaryTouchTimer = Timer(_secondaryTouchWindow, _flushPendingTouch);
+          _primaryTouchTimer = Timer(_secondaryTouchWindow, () {
+            // BGI advances on press. A stationary hold can still become a drag.
+            if (!cursorOnly) _flushPendingTouch();
+          });
         } else {
           forward();
         }
@@ -1951,13 +2372,29 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       void movePointer(PointerMoveEvent event) {
         Offset? delta;
         if (_usesSecondaryTouch && _isTouch(event)) {
-          if (!_pointerContacts.containsKey(event.pointer)) return;
+          final contact = _pointerContacts[event.pointer];
+          if (contact == null) return;
+          final cursorOnly = cursorOnlyTouch && contact.button == 0;
+          if (cursorOnly && !_canSendPendingTouch) return;
           if (_pendingPrimaryTouch case final pending?
               when pending.event.pointer == event.pointer) {
             delta = event.localPosition - pending.event.localPosition;
             if (delta.distance < _secondaryTouchSlop) return;
-            _flushPendingTouch();
+            if (cursorOnly) {
+              _takePendingTouch();
+            } else {
+              _flushPendingTouch();
+            }
             if (!_pointerContacts.containsKey(event.pointer)) return;
+          }
+          if (contact.tapOrigin case final origin?
+              when (event.localPosition - origin).distance >=
+                  _secondaryTouchSlop) {
+            _pointerContacts[event.pointer] = (
+              nativeId: contact.nativeId,
+              button: contact.button,
+              tapOrigin: null,
+            );
           }
         }
         sendPointer(_Input.move, event, delta: delta);
@@ -1977,15 +2414,41 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
             } else if (!_touchPlatform) {
               _gameEditor.currentState?.showKeyboard();
             }
-            pressPointer(event);
+            if (_virtualPointerActive && _isTouch(event)) {
+              _virtualTouchIds.add(event.pointer);
+              _virtualGesture.press(event);
+            } else {
+              pressPointer(event);
+            }
           },
           onPointerUp: (event) {
-            if (releasePointer(event) || !_usesSecondaryTouch) {
+            if (_virtualTouchIds.remove(event.pointer)) {
+              final button = _virtualGesture.release(event);
+              if (button != null && !_virtualButtons.contains(button)) {
+                _onVirtualButton(button, true);
+                _onVirtualButton(button, false);
+              }
+            } else if (releasePointer(event) || !_usesSecondaryTouch) {
               _resumeKeyboardAfterTap();
             }
           },
-          onPointerCancel: releasePointer,
-          onPointerMove: movePointer,
+          onPointerCancel: (event) {
+            if (_virtualTouchIds.remove(event.pointer)) {
+              _virtualGesture.release(event, cancelled: true);
+            } else {
+              releasePointer(event);
+            }
+          },
+          onPointerMove: (event) {
+            if (_virtualTouchIds.contains(event.pointer)) {
+              final delta = _virtualGesture.move(event);
+              if (delta != Offset.zero && _virtualPointerActive) {
+                _positionVirtualPointer(delta);
+              }
+            } else {
+              movePointer(event);
+            }
+          },
           onPointerHover: (event) => sendPointer(_Input.move, event),
           onPointerSignal: (event) {
             if (event is PointerScrollEvent) {
@@ -1996,9 +2459,10 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
             fit: StackFit.expand,
             children: [
               MouseRegion(
-                cursor: _cursorVisible || _paused
-                    ? MouseCursor.defer
-                    : SystemMouseCursors.none,
+                cursor: _gameSurfaceCursor(context),
+                onExit: _majiroCursor == null
+                    ? null
+                    : (event) => _majiroCursor?.leave(event.device),
                 child: runtimeSurface(
                   _textureId!,
                   widget.preferences.scaling.filter,
@@ -2009,6 +2473,8 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
                   overlay: overlay,
                   fillFrame: _aspectMode != null,
                 ),
+              if (_virtualPointerActive)
+                _virtualPointerCursor(constraints.biggest, visible),
             ],
           ),
         ),
@@ -2152,6 +2618,15 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   Widget _playbackControls() {
     final exit = _text('Return to Library', '返回媒体库');
     final pause = _paused ? _text('Resume', '继续') : _text('Pause', '暂停');
+    final runtime = _route['runtime'];
+    final hasModifier =
+        !kIsWeb &&
+        (runtime == 'xsystem4' || runtime == 'xsystem35') &&
+        const {
+          TargetPlatform.macOS,
+          TargetPlatform.iOS,
+          TargetPlatform.android,
+        }.contains(defaultTargetPlatform);
     return Material(
       color: const Color(0xDC1A1D23),
       shape: RoundedRectangleBorder(
@@ -2176,6 +2651,32 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
             icon: Icon(_paused ? Icons.play_arrow : Icons.pause, size: 20),
           ),
           if (_majiroMenu.value.isNotEmpty) _majiroMenuButton(),
+          if (hasModifier)
+            IconButton(
+              key: const Key('xsystem-modifier'),
+              tooltip: _text('Modifier', '修改器'),
+              color: Colors.white,
+              icon: const Icon(Icons.tune, size: 20),
+              onPressed:
+                  _busy ||
+                      _paused ||
+                      _closing ||
+                      _frameSize == null ||
+                      _session == null
+                  ? null
+                  : () {
+                      final session = _session;
+                      if (session == null || _platformRoute != null) return;
+                      unawaited(
+                        _showPlatformPrompt<void>(
+                          (_) => XSystemModifierDialog(
+                            session: session,
+                            runtime: runtime!,
+                          ),
+                        ),
+                      );
+                    },
+            ),
           if (widget.preferences.touchControls &&
               (_siglusPad || usesTouchGameControls(context)))
             IconButton(
@@ -2189,6 +2690,21 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
               isSelected: _showControls,
               icon: const Icon(Icons.sports_esports_outlined, size: 20),
               selectedIcon: const Icon(Icons.sports_esports, size: 20),
+            ),
+          if (_showControls &&
+              widget.preferences.touchControls &&
+              _touchPlatform)
+            IconButton(
+              color: Colors.white,
+              isSelected: _pointerMode,
+              tooltip: _pointerMode
+                  ? _text('Use direct touch', '使用直接触控')
+                  : _text('Use virtual mouse', '使用虚拟鼠标'),
+              icon: const Icon(Icons.mouse_outlined, size: 20),
+              selectedIcon: const Icon(Icons.mouse, size: 20),
+              onPressed: _busy || _paused || _frameSize == null
+                  ? null
+                  : _togglePointerMode,
             ),
           if (widget.diagnostics != null)
             IconButton(
@@ -2302,6 +2818,8 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
   Widget _buildPlayer(BuildContext context) {
     final hasGame = _textureId != null;
+    final runtime = _route['runtime'] ?? widget.game.runtime;
+    final exhibitPad = runtime == 'exhibit' && usesTouchGameControls(context);
     return Scaffold(
       backgroundColor: hasGame ? Colors.black : null,
       resizeToAvoidBottomInset: false,
@@ -2343,22 +2861,88 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
               bottom: 6,
               child: SafeArea(
                 top: false,
-                child: GameControlPad(
-                  opacity: widget.preferences.keyboardOpacity,
-                  layout: widget.controlLayout,
-                  siglusLabels: _siglusPad,
-                  onKey: _onPadKey,
-                  onTextInput: _typeText,
-                  onFunctionKey:
-                      (_route['runtime'] ?? widget.game.runtime) == 'rfvp'
-                      ? (key, pressed) => _onPadInput(key, key, pressed)
-                      : null,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 4,
+                  children: [
+                    if (_virtualPointerActive) _virtualPointerControls(),
+                    GameControlPad(
+                      opacity: widget.preferences.keyboardOpacity,
+                      layout: widget.controlLayout,
+                      siglusLabels: _siglusPad,
+                      onKey: _onPadKey,
+                      onTextInput: _typeText,
+                      onFunctionKey: exhibitPad || runtime == 'rfvp'
+                          ? (key, pressed) => _onPadInput(key, key, pressed)
+                          : null,
+                      functionKeysExpanded: _functionKeysExpanded,
+                      onToggleFunctionKeys: exhibitPad
+                          ? _toggleFunctionKeys
+                          : null,
+                    ),
+                  ],
                 ),
               ),
             ),
         ],
       ),
     );
+  }
+}
+
+// A stationary touch clicks at the current aim. A stationary pair right-clicks
+// after both contacts lift. Movement never sends a game button press on its own.
+class _VirtualPointerGesture {
+  static const _pairWindow = Duration(milliseconds: 220);
+  static const _dragSlop = 10.0;
+
+  final _contacts = <int, Offset>{};
+  int? _primary;
+  Offset _lastPosition = Offset.zero;
+  Duration _firstPress = Duration.zero;
+  int _count = 0;
+  bool _click = false;
+
+  void press(PointerDownEvent event) {
+    _contacts[event.pointer] = event.localPosition;
+    _count++;
+    if (_count == 1) {
+      _primary = event.pointer;
+      _lastPosition = event.localPosition;
+      _firstPress = event.timeStamp;
+      _click = true;
+    } else if (_count > 2 || event.timeStamp - _firstPress > _pairWindow) {
+      _click = false;
+    }
+  }
+
+  Offset move(PointerMoveEvent event) {
+    final start = _contacts[event.pointer];
+    if (start == null) return Offset.zero;
+    if ((event.localPosition - start).distance >= _dragSlop) _click = false;
+    if (event.pointer != _primary || (_count > 1 && _click)) return Offset.zero;
+    final delta = event.localPosition - _lastPosition;
+    _lastPosition = event.localPosition;
+    return delta;
+  }
+
+  int? release(PointerEvent event, {bool cancelled = false}) {
+    final start = _contacts.remove(event.pointer);
+    if (start == null) return null;
+    if (cancelled || (event.localPosition - start).distance >= _dragSlop) {
+      _click = false;
+    }
+    if (_contacts.isNotEmpty) return null;
+    final button = _click ? _count - 1 : null;
+    reset();
+    return button;
+  }
+
+  void reset() {
+    _contacts.clear();
+    _primary = null;
+    _count = 0;
+    _click = false;
   }
 }
 

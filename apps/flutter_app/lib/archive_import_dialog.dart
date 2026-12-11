@@ -84,6 +84,7 @@ class _ArchiveImportDialogState extends State<ArchiveImportDialog> {
         if (archive?['gamePath'] case final String path when path.isNotEmpty) {
           Navigator.pop(context, {
             'path': path,
+            if (archive?['title'] case final String title) 'title': title,
             if (archive?['bookmark'] case final String bookmark)
               'bookmark': bookmark,
           });
@@ -161,7 +162,13 @@ class _ArchiveImportDialogState extends State<ArchiveImportDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final name = widget.selection['path']!.split('/').last;
+    final volumeCount =
+        int.tryParse(widget.selection['volumeCount'] ?? '') ?? 1;
+    final archiveName = _catalog?['archiveName'];
+    final name =
+        volumeCount > 1 && archiveName is String && archiveName.isNotEmpty
+        ? archiveName
+        : widget.selection['path']!.split('/').last;
     final format = _catalog?['format'];
     final entries = _catalog?['entries'];
     final done = _destination != null;
@@ -177,6 +184,10 @@ class _ArchiveImportDialogState extends State<ArchiveImportDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(name),
+            if (volumeCount > 1)
+              Text(
+                tr(context, '$volumeCount archive parts', '$volumeCount 个分卷'),
+              ),
             if (format is String && format.isNotEmpty && entries is int)
               Text(
                 tr(

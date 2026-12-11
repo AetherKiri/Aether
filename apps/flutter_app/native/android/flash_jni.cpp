@@ -17,6 +17,18 @@ std::string Utf8(JNIEnv *env, jbyteArray bytes) {
     return result;
 }
 
+bool OpenFlash(JNIEnv *env, jlong handle, jbyteArray path, jbyteArray storage, jbyteArray legacy,
+               jbyteArray font) {
+    try {
+        const auto legacy_bank = Utf8(env, legacy);
+        return aether_flash_session_open(Session(handle), Utf8(env, path).c_str(), Utf8(env, storage).c_str(),
+                                        legacy_bank.empty() ? nullptr : legacy_bank.c_str(),
+                                        Utf8(env, font).c_str());
+    } catch (const std::exception &) {
+        return false;
+    }
+}
+
 } // namespace
 
 #define FLASH_JNI(name) Java_org_github_krkr2_aether_flutter_preview_NativeFlash_##name
@@ -35,12 +47,12 @@ extern "C" JNIEXPORT void JNICALL FLASH_JNI(destroy)(JNIEnv *, jobject, jlong ha
 
 extern "C" JNIEXPORT jboolean JNICALL FLASH_JNI(open)(
     JNIEnv *env, jobject, jlong handle, jbyteArray path, jbyteArray storage, jbyteArray font) {
-    try {
-        return aether_flash_session_open(Session(handle), Utf8(env, path).c_str(), Utf8(env, storage).c_str(),
-                                        nullptr, Utf8(env, font).c_str());
-    } catch (const std::exception &) {
-        return false;
-    }
+    return OpenFlash(env, handle, path, storage, nullptr, font);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL FLASH_JNI(openWithLegacy)(
+    JNIEnv *env, jobject, jlong handle, jbyteArray path, jbyteArray storage, jbyteArray legacy, jbyteArray font) {
+    return OpenFlash(env, handle, path, storage, legacy, font);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL FLASH_JNI(tick)(JNIEnv *, jobject, jlong handle, jdouble elapsed) {

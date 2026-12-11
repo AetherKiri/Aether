@@ -5,9 +5,11 @@ extern "C" {
 }
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string_view>
@@ -173,6 +175,100 @@ void TestPlayback(const std::filesystem::path &root)
     InspectFrame(player, 180);
 }
 
+int64_t AdvanceWallClock(aether_video_session *player, std::chrono::milliseconds duration)
+{
+    auto previous = std::chrono::steady_clock::now();
+    const auto start = previous;
+    while (previous - start < duration) {
+        std::this_thread::sleep_for(10ms);
+        const auto now = std::chrono::steady_clock::now();
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - previous);
+        aether_video_session_tick(player, static_cast<uint32_t>(elapsed.count()));
+        previous += elapsed;
+        Check(aether_video_session_state(player).status != AETHER_VIDEO_FAILED, "rate playback must keep decoding");
+    }
+    return std::chrono::duration_cast<std::chrono::milliseconds>(previous - start).count();
+}
+
+void TestRate(const std::filesystem::path &root)
+{
+    const auto silent = (root / "silent.avi").u8string();
+    const auto voiced = root / "voiced-rate.avi";
+    WriteFixture(voiced, true, 10 * kRate);
+    std::unique_ptr<aether_video_session, decltype(&aether_video_session_destroy)>
+        session(aether_video_session_create(), aether_video_session_destroy);
+    auto *player = session.get();
+    Check(aether_video_session_rate(player) == 0.0 && !aether_video_session_set_rate(player, 2.0),
+          "idle session has no playback rate");
+    Check(aether_video_session_open(player, silent.c_str()) && aether_video_session_rate(player) == 1.0,
+          "each new video starts at the original rate");
+    Check(aether_video_session_set_rate(player, 0.75), "set the silent clock rate");
+    for (int tick = 0; tick < 53; ++tick) aether_video_session_tick(player, 1);
+    Check(aether_video_session_state(player).position_ms == 39, "keep fractional silent time between ticks");
+    InspectFrame(player, 0);
+    aether_video_session_tick(player, 1);
+    InspectFrame(player, 20);
+    Check(!aether_video_session_set_rate(player, std::nan("")) &&
+          !aether_video_session_set_rate(player, std::numeric_limits<double>::infinity()) &&
+          !aether_video_session_set_rate(player, 0.25) && !aether_video_session_set_rate(player, 3.0) &&
+          aether_video_session_rate(player) == 0.75, "invalid rates leave the current one unchanged");
+    aether_video_session_set_paused(player, true);
+    Check(aether_video_session_set_rate(player, 2.0) && aether_video_session_seek(player, 80),
+          "set speed and seek while paused");
+    aether_video_session_tick(player, 40);
+    Check(aether_video_session_state(player).position_ms == 80, "rate changes preserve pause");
+    aether_video_session_set_paused(player, false);
+    aether_video_session_tick(player, 40);
+    Check(aether_video_session_state(player).position_ms == 160, "resume at the selected rate");
+    InspectFrame(player, 80);
+
+    Check(aether_video_session_open(player, voiced.u8string().c_str()), "open audio fixture for rate changes");
+    if (aether_video_session_rate(player) == 0.0) return;
+    Check(aether_video_session_rate(player) == 1.0 &&
+          aether_video_session_set_rate(player, 2.0), "apply 2x without converting the media position");
+    AdvanceWallClock(player, 350ms);
+    const auto fast_start = aether_video_session_state(player).position_ms;
+    const auto fast_wall = AdvanceWallClock(player, 460ms);
+    const auto fast_delta = aether_video_session_state(player).position_ms - fast_start;
+    Check(fast_delta >= fast_wall * 1.65 && fast_delta <= fast_wall * 2.35,
+          "the audio-master timeline advances at approximately twice wall time");
+
+    const auto before_switch = aether_video_session_state(player).position_ms;
+    Check(aether_video_session_set_rate(player, 1.25) && aether_video_session_set_rate(player, 0.5) &&
+          aether_video_session_rate(player) == 0.5 &&
+          aether_video_session_state(player).position_ms == before_switch,
+          "the latest rate changes the tempo without resetting the media position");
+    AdvanceWallClock(player, 550ms);
+    const auto slow_start = aether_video_session_state(player).position_ms;
+    const auto slow_wall = AdvanceWallClock(player, 560ms);
+    const auto slow_delta = aether_video_session_state(player).position_ms - slow_start;
+    Check(slow_delta >= slow_wall * 0.33 && slow_delta <= slow_wall * 0.67,
+          "half speed drives the existing audio and video clock");
+
+    Check(aether_video_session_set_rate(player, 1.0), "leave half speed with queued audio");
+    AdvanceWallClock(player, 490ms);
+    const auto switched_start = aether_video_session_state(player).position_ms;
+    const auto switched_wall = AdvanceWallClock(player, 300ms);
+    const auto switched_delta = aether_video_session_state(player).position_ms - switched_start;
+    Check(switched_delta >= switched_wall * 0.8 && switched_delta <= switched_wall * 1.25,
+          "queued audio cannot hold playback at half speed after switching");
+
+    aether_video_session_set_paused(player, true);
+    Check(aether_video_session_set_rate(player, 0.5) && aether_video_session_seek(player, 8000),
+          "reseed the audio tempo after a seek");
+    AdvanceWallClock(player, 110ms);
+    Check(aether_video_session_rate(player) == 0.5 && aether_video_session_state(player).position_ms == 8000,
+          "pause and seek preserve the selected audio rate");
+    Check(aether_video_session_set_rate(player, 1.0), "go back to the original live tempo");
+    aether_video_session_set_paused(player, false);
+    AdvanceWallClock(player, 600ms);
+    const auto normal_start = aether_video_session_state(player).position_ms;
+    const auto normal_wall = AdvanceWallClock(player, 300ms);
+    const auto normal_delta = aether_video_session_state(player).position_ms - normal_start;
+    Check(normal_delta >= normal_wall * 0.75 && normal_delta <= normal_wall * 1.25,
+          "reset the audio clock to real time after changing back to 1x");
+}
+
 void ExpectCaption(aether_video_session *player, std::string_view expected)
 {
     std::string actual;
@@ -208,6 +304,15 @@ void TestSubtitles(const std::filesystem::path &root, const std::filesystem::pat
     ExpectCaption(player, "");
     Check(aether_video_session_seek(player, 4000), "seek back to the exact cue start");
     ExpectCaption(player, "Embedded English");
+    if (aether_video_session_rate(player) != 0.0) {
+        Check(aether_video_session_set_rate(player, 2.0) && aether_video_session_seek(player, 3700),
+              "seek to just before the subtitle at 2x");
+        ExpectCaption(player, "");
+        aether_video_session_set_paused(player, false);
+        AdvanceWallClock(player, 390ms);
+        Check(aether_video_session_state(player).position_ms >= 4000, "cross the cue on the source timeline");
+        ExpectCaption(player, "Embedded English");
+    }
 
     std::ofstream(root / "clip.en.SRT")
         << "1\n00:00:04,000 --> 00:00:09,000\n<b>First, line</b>\n\n"
@@ -256,6 +361,7 @@ int main(int argc, char **argv)
         }
         std::filesystem::create_directory(root);
         TestPlayback(root);
+        TestRate(root);
         if (argc == 2) TestSubtitles(root, std::filesystem::u8path(argv[1]));
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

@@ -13,9 +13,16 @@
 
 namespace aether::native_host {
 
+struct LaunchEnvironment;
+struct LaunchRequest;
 struct LaunchRoute;
 class ArtemisMetalFragments;
 class ProviderMovieSession;
+
+// Resolve an actual native open, allowing an interrupted AliceSoft MOD transaction
+// to finish restoring the selected title before the provider reads its assets.
+LaunchRoute ResolvePlaybackLaunch(const LaunchEnvironment &environment, const LaunchRequest &request,
+                                  std::string &error);
 
 // Register linked Providers once and report the IDs available to this host.
 const std::vector<std::string> &RegisterProviders();

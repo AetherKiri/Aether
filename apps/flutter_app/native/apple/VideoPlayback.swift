@@ -147,6 +147,7 @@ final class VideoPlayback {
       "textureId": textureID, "width": width, "height": height, "position": state.position_ms,
       "duration": state.duration_ms, "seekable": state.seekable,
       "paused": state.status == AETHER_VIDEO_PAUSED, "ended": state.status == AETHER_VIDEO_ENDED,
+      "rate": aether_video_session_rate(session),
       "subtitleTracks": subtitleTracks, "subtitleTrack": aether_video_session_selected_subtitle(session),
       "caption": caption
     ] as [String: Any]
@@ -168,6 +169,16 @@ final class VideoPlayback {
     foreground = active
     applyPauseState()
     if !active { saveProgress() }
+    return stateReply()
+  }
+
+  func setRate(_ rate: Double) -> Any {
+    guard let session else { return error("No video is open.") }
+    // Account for elapsed playback at the old rate before changing it.
+    tick()
+    guard aether_video_session_set_rate(session, rate) else {
+      return error("The video playback speed could not be changed.")
+    }
     return stateReply()
   }
 

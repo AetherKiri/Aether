@@ -15,6 +15,12 @@ class _Player {
   bool closed = false;
   int subtitle = 0;
   bool delaySeek = false;
+  double? rate;
+  bool delayRate = false;
+  bool rejectRate = false;
+  int polls = 0;
+  final rates = <double>[];
+  final rateReplies = <Completer<Object?>>[];
   final seeks = <int>[];
   final replies = <Completer<Object?>>[];
 
@@ -26,6 +32,7 @@ class _Player {
     'duration': duration,
     'seekable': seekable,
     'paused': paused,
+    if (rate != null) 'rate': rate,
     'ended': ended,
     'subtitleTrack': subtitle,
     'subtitleTracks': [
@@ -45,6 +52,18 @@ class _Player {
           replies.add(reply);
           return reply.future;
         }
+      case 'setVideoRate':
+        final arguments = args as Map;
+        expect(arguments['textureId'], 12);
+        final requested = arguments['rate'] as double;
+        rates.add(requested);
+        if (rejectRate) throw PlatformException(code: 'rate_unsupported');
+        rate = requested;
+        if (delayRate) {
+          final reply = Completer<Object?>();
+          rateReplies.add(reply);
+          return reply.future;
+        }
       case 'pauseVideo':
         paused = (args as Map)['paused'] as bool;
       case 'selectVideoSubtitle':
@@ -52,8 +71,9 @@ class _Player {
       case 'closeVideo':
         closed = true;
         return null;
-      case 'openVideo':
       case 'videoState':
+        polls++;
+      case 'openVideo':
       case 'videoForeground':
         break;
       default:
@@ -98,6 +118,130 @@ class _Player {
 }
 
 void main() {
+  testWidgets(
+    'speed menu uses the native capability and honors the latest selection',
+    (tester) async {
+      final player = _Player()
+        ..rate = 1.0
+        ..delayRate = true;
+      await player.open(tester);
+      final menu = find.byTooltip('Playback speed');
+      Future<void> select(double value) async {
+        final item = find.byWidgetPredicate(
+          (widget) =>
+              widget is CheckedPopupMenuItem<double> && widget.value == value,
+        );
+        await tester.tapAt(tester.getCenter(item));
+        await tester.pumpAndSettle();
+      }
+
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      final items = tester.widgetList<CheckedPopupMenuItem<double>>(
+        find.byType(CheckedPopupMenuItem<double>),
+      );
+      expect(items.map((item) => item.value), [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]);
+      expect(items.singleWhere((item) => item.checked).value, 1.0);
+      await tester.pump(const Duration(seconds: 4));
+      expect(find.byType(Slider), findsOneWidget);
+      await select(2.0);
+      expect(find.text('2×'), findsOneWidget);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await select(0.5);
+      expect(player.rates, [2.0, 0.5]);
+      expect(find.text('0.5×'), findsOneWidget);
+      player.rateReplies.last.complete(player.snapshot);
+      await tester.pump();
+      player.rateReplies.first.complete({...player.snapshot, 'rate': 2.0});
+      await tester.pump();
+      expect(find.text('0.5×'), findsOneWidget);
+      await player.exit(tester);
+
+      player.rate = 1.0;
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(find.text('1×'), findsOneWidget);
+      expect(player.rates, [2.0, 0.5]);
+      await player.exit(tester);
+    },
+  );
+
+  testWidgets(
+    'a rejected speed rolls back without interrupting playback and can be retried',
+    (tester) async {
+      final player = _Player()
+        ..rate = 0.75
+        ..rejectRate = true;
+      await player.open(tester);
+      Future<void> choose(double rate) async {
+        await tester.tap(find.byTooltip('Playback speed'));
+        await tester.pumpAndSettle();
+        final item = find.byWidgetPredicate(
+          (widget) =>
+              widget is CheckedPopupMenuItem<double> && widget.value == rate,
+        );
+        await tester.tapAt(tester.getCenter(item));
+        await tester.pumpAndSettle();
+      }
+
+      await choose(1.5);
+      expect(find.byType(Texture), findsOneWidget);
+      expect(find.text('0.75×'), findsOneWidget);
+      expect(find.text('Could not change playback speed.'), findsOneWidget);
+      final polls = player.polls;
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(player.polls, greaterThan(polls));
+      expect(player.closed, isFalse);
+      player.rejectRate = false;
+      await choose(1.5);
+      expect(find.text('1.5×'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+
+      player.delayRate = true;
+      await choose(2.0);
+      await choose(1.25);
+      player.rateReplies.last.complete(player.snapshot);
+      await tester.pump();
+      player.rateReplies.first.completeError(
+        PlatformException(code: 'rate_unsupported'),
+      );
+      await tester.pump();
+      expect(find.text('1.25×'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(player.rates, [1.5, 1.5, 2.0, 1.25]);
+      await player.exit(tester);
+    },
+  );
+
+  testWidgets(
+    'older hosts hide speed; touch seeks clamp and honor nonseekable clips',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 568);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final player = _Player();
+      await player.open(tester);
+      expect(find.byTooltip('Playback speed'), findsNothing);
+      final back = find.byTooltip('Back 10 seconds');
+      final forward = find.byTooltip('Forward 10 seconds');
+      await tester.tap(back);
+      await tester.pump();
+      await tester.tap(forward);
+      await tester.pump();
+      expect(player.seeks, [0, 10000]);
+      player.seekable = false;
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump();
+      await tester.tap(forward);
+      await tester.tap(back);
+      expect(player.seeks, [0, 10000]);
+      expect(tester.takeException(), isNull);
+      await player.exit(tester);
+    },
+  );
+
   testWidgets(
     'surface scrub previews a bounded relative seek and commits once',
     (tester) async {

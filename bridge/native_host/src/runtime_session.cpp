@@ -102,6 +102,10 @@ extern "C" void AetherInternalRegisterArtemisRuntime();
 #if defined(AETHER_NATIVE_HOST_WITH_MAJIRO) || defined(AETHER_NATIVE_HOST_WITH_ANDROID_MAJIRO)
 #include "majiro_save_path.h"
 #endif
+#if defined(AETHER_NATIVE_HOST_WITH_MAJIRO) || defined(AETHER_NATIVE_HOST_WITH_ANDROID_MAJIRO) || \
+    (defined(AETHER_NATIVE_HOST_WITH_KAGUYA) && (defined(__APPLE__) || defined(__ANDROID__)))
+#include "AetherGameTextSettings.h"
+#endif
 
 #if defined(AETHER_NATIVE_HOST_WITH_N2SYSTEM)
 #include "n2system_runtime.h"
@@ -127,6 +131,7 @@ extern "C" engine_result_t aetherkiri_minori_register_runtime_provider();
 #include <cctype>
 #include <cstdlib>
 #include <new>
+#include <stdexcept>
 #include <utility>
 
 namespace aether::native_host {
@@ -525,6 +530,36 @@ engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_v
         const engine_option_t renderer{"renderer", "DebugCpu"};
         return engine_set_option(engine, &renderer);
     }
+#if defined(AETHER_NATIVE_HOST_WITH_MAJIRO) || defined(AETHER_NATIVE_HOST_WITH_ANDROID_MAJIRO)
+    if (runtime == "majiro" && config_root && *config_root) {
+        aether::text::GameTextSettings settings;
+        try {
+            settings = aether::text::GameTextSettings::Load(std::filesystem::u8path(config_root), "majiro");
+        } catch (const std::runtime_error &) {
+            // Match Godot startup for malformed game text settings.
+            return ENGINE_RESULT_OK;
+        }
+        const engine_option_t encoding{"majiro.encoding", settings.encoding.c_str()};
+        const auto result = engine_set_option(engine, &encoding);
+        if (result != ENGINE_RESULT_OK) return result;
+        const auto font_path = settings.font.u8string();
+        const engine_option_t font{"majiro.font", font_path.c_str()};
+        return engine_set_option(engine, &font);
+    }
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_KAGUYA) && (defined(__APPLE__) || defined(__ANDROID__))
+    if (runtime == "kaguya" && config_root && *config_root) {
+        try {
+            const auto settings = aether::text::GameTextSettings::Load(std::filesystem::u8path(config_root), "kaguya");
+            if (settings.encoding.empty()) return ENGINE_RESULT_OK;
+            const engine_option_t encoding{"kaguya.encoding", settings.encoding.c_str()};
+            return engine_set_option(engine, &encoding);
+        } catch (const std::runtime_error &) {
+            // Preserve the provider's automatic decoding for malformed settings.
+            return ENGINE_RESULT_OK;
+        }
+    }
+#endif
 #if defined(__APPLE__) && defined(AETHER_NATIVE_HOST_WITH_BGI) && defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
     if (runtime == "bgi" && !app_storage.empty()) {
         const auto source = AppleBgiLegacyUserData(std::filesystem::u8path(app_storage)).u8string();

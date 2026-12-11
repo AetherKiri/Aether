@@ -87,7 +87,7 @@ internal class AndroidGameFolderImporter(
             val staging = File(cache, "game-import-${UUID.randomUUID()}")
             if (!staging.mkdir()) throw IOException("Could not create an import directory")
             try {
-                copyFiles(tree, rootId, resolver, staging)
+                copyDocumentTree(tree, resolver, staging)
                 if (!staging.renameTo(game)) throw IOException("Could not publish the imported game")
             } finally {
                 staging.deleteRecursively()
@@ -100,41 +100,6 @@ internal class AndroidGameFolderImporter(
         else result
     }
 
-    private fun copyFiles(tree: Uri, rootId: String, resolver: ContentResolver, staging: File) {
-        val directories = ArrayDeque<Pair<String, File>>()
-        directories.addLast(rootId to staging)
-        val visited = mutableSetOf(rootId)
-        val projection = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
-        while (directories.isNotEmpty()) {
-            val (id, directory) = directories.removeFirst()
-            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
-            val entries = resolver.query(children, projection, null, null, null)
-                ?: throw IOException("Could not read a selected folder")
-            entries.use { cursor ->
-                val idColumn = cursor.getColumnIndexOrThrow(Document.COLUMN_DOCUMENT_ID)
-                val nameColumn = cursor.getColumnIndexOrThrow(Document.COLUMN_DISPLAY_NAME)
-                val mimeColumn = cursor.getColumnIndexOrThrow(Document.COLUMN_MIME_TYPE)
-                while (cursor.moveToNext()) {
-                    val childId = cursor.getString(idColumn) ?: throw IOException("A game entry has no document ID")
-                    val name = cursor.getString(nameColumn) ?: throw IOException("A game entry has no name")
-                    if (!validDocumentName(name)) {
-                        throw IOException("A game entry has an invalid name")
-                    }
-                    val target = File(directory, name)
-                    if (cursor.getString(mimeColumn) == Document.MIME_TYPE_DIR) {
-                        if (!visited.add(childId) || !target.mkdir()) throw IOException("Could not copy a game subfolder")
-                        directories.addLast(childId to target)
-                    } else {
-                        if (!target.createNewFile()) throw IOException("Two game entries have the same name")
-                        val document = DocumentsContract.buildDocumentUriUsingTree(tree, childId)
-                        val input = resolver.openInputStream(document) ?: throw IOException("Could not open a game file")
-                        input.use { source -> target.outputStream().use { source.copyTo(it) } }
-                    }
-                }
-            }
-        }
-    }
-
     private companion object {
         val worker = Executors.newSingleThreadExecutor { Thread(it, "AetherGameImport") }
     }
@@ -145,3 +110,39 @@ internal fun documentIdentity(value: String): String = MessageDigest.getInstance
 
 internal fun validDocumentName(name: String): Boolean = name.isNotEmpty() && name != "." && name != ".." &&
     name.none { it == '/' || it == '\\' || it == '\u0000' }
+
+internal fun copyDocumentTree(tree: Uri, resolver: ContentResolver, staging: File) {
+    val rootId = DocumentsContract.getTreeDocumentId(tree)
+    val directories = ArrayDeque<Pair<String, File>>()
+    directories.addLast(rootId to staging)
+    val visited = mutableSetOf(rootId)
+    val projection = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
+    while (directories.isNotEmpty()) {
+        val (id, directory) = directories.removeFirst()
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
+        val entries = resolver.query(children, projection, null, null, null)
+            ?: throw IOException("Could not read a selected folder")
+        entries.use { cursor ->
+            val idColumn = cursor.getColumnIndexOrThrow(Document.COLUMN_DOCUMENT_ID)
+            val nameColumn = cursor.getColumnIndexOrThrow(Document.COLUMN_DISPLAY_NAME)
+            val mimeColumn = cursor.getColumnIndexOrThrow(Document.COLUMN_MIME_TYPE)
+            while (cursor.moveToNext()) {
+                val childId = cursor.getString(idColumn) ?: throw IOException("A game entry has no document ID")
+                val name = cursor.getString(nameColumn) ?: throw IOException("A game entry has no name")
+                if (!validDocumentName(name)) {
+                    throw IOException("A game entry has an invalid name")
+                }
+                val target = File(directory, name)
+                if (cursor.getString(mimeColumn) == Document.MIME_TYPE_DIR) {
+                    if (!visited.add(childId) || !target.mkdir()) throw IOException("Could not copy a game subfolder")
+                    directories.addLast(childId to target)
+                } else {
+                    if (!target.createNewFile()) throw IOException("Two game entries have the same name")
+                    val document = DocumentsContract.buildDocumentUriUsingTree(tree, childId)
+                    val input = resolver.openInputStream(document) ?: throw IOException("Could not open a game file")
+                    input.use { source -> target.outputStream().use { source.copyTo(it) } }
+                }
+            }
+        }
+    }
+}

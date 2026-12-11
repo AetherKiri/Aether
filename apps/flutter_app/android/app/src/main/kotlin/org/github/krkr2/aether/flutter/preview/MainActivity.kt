@@ -29,13 +29,15 @@ class MainActivity : FlutterActivity() {
     private var videoChannel: MethodChannel? = null
     private var playback: AndroidRuntimePlayback? = null
     private var saveArchives: AndroidSaveArchives? = null
+    private var gameArchives: AndroidGameArchiveImporter? = null
+    private var gameMods: AndroidXSystemMods? = null
     private var flashLibrary: AndroidMediaLibrary? = null
     private var videoLibrary: AndroidMediaLibrary? = null
     private var tyranoPlayback: AndroidTyranoPlayback? = null
     private var renpyPlayback: AndroidRenpyPlayback? = null
     private var renpyChannel: MethodChannel? = null
     private var foreground = false
-    private var runtimeDocumentResult: ((Uri?) -> Unit)? = null
+    private var runtimeDocumentResult: ((List<Uri>) -> Unit)? = null
     private val inputManager by lazy { getSystemService(InputManager::class.java) }
     private val gamepadListener = object : InputManager.InputDeviceListener {
         override fun onInputDeviceAdded(deviceId: Int) = Unit
@@ -51,7 +53,7 @@ class MainActivity : FlutterActivity() {
     private fun gamePlaybackBusy(): Boolean =
         playback?.hasActiveSession == true || renpyPlayback?.active == true ||
             tyranoPlayback?.hasActiveSession == true || tyranoPlayback?.cacheBusy == true ||
-            AndroidSaveArchives.gameBusy
+            AndroidSaveArchives.gameBusy || gameArchives?.busy == true
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -109,10 +111,18 @@ class MainActivity : FlutterActivity() {
         renpyChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AndroidRenpyPlayback.CHANNEL).also {
             it.setMethodCallHandler(renpy::handle)
         }
-        val saves = if (nativeAvailable && NativeRuntime.saveArchivesLinked()) {
+        val archivesLinked = nativeAvailable && NativeRuntime.saveArchivesLinked()
+        val archives = if (archivesLinked) AndroidGameArchiveImporter(this, gameLibrary, ::chooseRuntimeDocuments)
+        else null
+        gameArchives = archives
+        val mods = if (nativeAvailable) AndroidXSystemMods(this, gameLibrary, ::chooseRuntimeDocument) {
+            gamePlaybackBusy()
+        } else null
+        gameMods = mods
+        val saves = if (archivesLinked) {
             AndroidSaveArchives(applicationContext, gameLibrary, ::chooseRuntimeDocument) {
                 player?.hasActiveSession == true || mediaActive || renpy.active ||
-                    tyrano.hasActiveSession || tyrano.cacheBusy
+                    tyrano.hasActiveSession || tyrano.cacheBusy || archives?.busy == true || AndroidXSystemMods.gameBusy
             }
         } else null
         saveArchives = saves
@@ -130,8 +140,37 @@ class MainActivity : FlutterActivity() {
                 }
                 "openExternalUrl" -> result.success(openExternalUrl(call.arguments as? String))
                 "chooseFolder" -> if (player == null) unavailable(result) else folderImporter.choose(result)
-                "chooseArchive" -> result.error("import_unavailable", getString(R.string.archive_import_unavailable), null)
+                "gameArchivesAvailable" -> result.success(archives != null)
+                "chooseArchive" -> when {
+                    archives == null -> result.error("import_unavailable", getString(R.string.archive_import_unavailable), null)
+                    gamePlaybackBusy() || mediaActive -> result.error("import_busy", getString(R.string.import_busy), null)
+                    else -> archives.choose(result)
+                }
+                "inspectArchive", "extractArchive" -> if (archives == null) unavailable(result) else archives.inspect(
+                    call.argument<String>("archiveToken"), call.argument<String>("password"),
+                    call.method == "extractArchive", result,
+                )
+                "archiveProgress" -> result.success(archives?.progress() ?: -1)
+                "cancelArchive" -> {
+                    archives?.cancel()
+                    result.success(null)
+                }
+                "discardGameArchive" -> {
+                    archives?.discard(call.arguments as? String)
+                    result.success(null)
+                }
                 "nativeSessions" -> if (player == null) result.success(emptyList<String>()) else player.providers(result)
+                "xsystemModsAvailable" -> if (mods == null) result.success(false) else mods.available(
+                    call.argument<String>("path"), call.argument<String>("runtime"), result,
+                )
+                "xsystemMods" -> if (mods == null) unavailable(result) else mods.manage(
+                    call.argument<String>("path"), call.argument<String>("runtime"),
+                    call.argument<String>("operation"), call.argument<String>("modId"), result,
+                )
+                "installXsystemMod" -> if (mods == null) unavailable(result) else mods.choose(
+                    call.argument<String>("path"), call.argument<String>("runtime"),
+                    call.argument<Boolean>("folder") == true, result,
+                )
                 "saveArchivesAvailable" -> result.success(saves != null)
                 "chooseSaveArchive" -> if (saves == null) unavailable(result) else saves.choose(result)
                 "previousSaveBackup" -> if (saves == null) unavailable(result) else saves.previousBackup(
@@ -187,7 +226,9 @@ class MainActivity : FlutterActivity() {
                 "open" -> {
                     val path = call.argument<String>("path")
                     if (player == null) unavailable(result)
+                    else if (AndroidXSystemMods.gameBusy) result.error("mod_busy", null, null)
                     else if (AndroidSaveArchives.gameBusy) result.error("save_busy", null, null)
+                    else if (archives?.busy == true) result.error("import_busy", getString(R.string.import_busy), null)
                     else if (mediaActive) result.error("runtime_player", "A media session is already open.", null)
                     else if (renpy.active) result.error("runtime_player", "A Ren'Py session is already open.", null)
                     else if (tyrano.cacheBusy) result.error("cache_busy", null, null)
@@ -226,6 +267,11 @@ class MainActivity : FlutterActivity() {
                     val values = call.arguments as? Map<*, *>
                     if (player == null || values == null) result.success(null)
                     else player.editTextInput(values, result)
+                }
+                "xsystemModifier" -> {
+                    val values = call.arguments as? Map<*, *>
+                    if (player == null || values == null) result.success(mapOf("ok" to false))
+                    else player.xsystemModifier(values, result)
                 }
                 "siglusSavePreview" -> if (player == null) unavailable(result) else player.saveSiglusSharePreview(
                     call.argument<Number>("session"), call.argument<String>("previewId"), result,
@@ -288,7 +334,17 @@ class MainActivity : FlutterActivity() {
         if (requestCode == RUNTIME_DOCUMENT_REQUEST) {
             val complete = runtimeDocumentResult
             runtimeDocumentResult = null
-            complete?.invoke(data?.data?.takeIf { resultCode == RESULT_OK })
+            val documents = if (resultCode == RESULT_OK && data != null) {
+                buildList {
+                    data.data?.let { add(it) }
+                    data.clipData?.let { clips ->
+                        for (index in 0 until clips.itemCount) {
+                            clips.getItemAt(index).uri?.let { add(it) }
+                        }
+                    }
+                }.distinct()
+            } else emptyList()
+            complete?.invoke(documents)
             return
         }
         if (renpyPlayback?.onActivityResult(requestCode, resultCode, data) != true &&
@@ -313,6 +369,10 @@ class MainActivity : FlutterActivity() {
         videoLibrary = null
         saveArchives?.detach()
         saveArchives = null
+        gameArchives?.detach()
+        gameArchives = null
+        gameMods?.detach()
+        gameMods = null
         folderImporter.detach()
         runtimeDocumentResult = null
         inputManager.unregisterInputDeviceListener(gamepadListener)
@@ -331,10 +391,14 @@ class MainActivity : FlutterActivity() {
         result.error("host_unavailable", getString(R.string.runtime_unavailable), null)
     }
 
-    @Suppress("DEPRECATION")
     private fun chooseRuntimeDocument(intent: Intent, complete: (Uri?) -> Unit) {
+        chooseRuntimeDocuments(intent) { documents -> complete(documents.firstOrNull()) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun chooseRuntimeDocuments(intent: Intent, complete: (List<Uri>) -> Unit) {
         if (runtimeDocumentResult != null) {
-            complete(null)
+            complete(emptyList())
             return
         }
         runtimeDocumentResult = complete
@@ -342,7 +406,7 @@ class MainActivity : FlutterActivity() {
             startActivityForResult(intent, RUNTIME_DOCUMENT_REQUEST)
         } catch (_: ActivityNotFoundException) {
             runtimeDocumentResult = null
-            complete(null)
+            complete(emptyList())
         }
     }
 

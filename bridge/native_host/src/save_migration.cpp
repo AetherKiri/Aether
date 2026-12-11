@@ -270,7 +270,15 @@ bool SeedYurisBank(const fs::path &local, const fs::path &legacy) {
     return HasYurisMarker(local) || (YurisBankHasSaveFiles(local) == true && MarkYurisBank(local));
 }
 
-#if defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
+bool SeedYurisGameBank(const fs::path &game, const fs::path &legacy) {
+    const int fd = open(game.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd == -1) return false;
+    const bool ready = flock(fd, LOCK_EX) == 0 && SeedYurisBank(game / "savedata", legacy);
+    close(fd);
+    return ready;
+}
+
+#if defined(__APPLE__) || defined(__linux__)
 bool RetainRenpyMetadata(const fs::path &local, const fs::path &staged) {
     std::error_code error;
     for (fs::recursive_directory_iterator it(local, error), end; !error && it != end; it.increment(error)) {
@@ -398,7 +406,10 @@ bool BringOnsSavesForward(const AppleOnsStorage &storage) {
     return true;
 }
 
-bool PrepareAppleRenpyBank(const SaveLocations &locations) {
+#endif
+
+#if defined(__APPLE__) || defined(__ANDROID__)
+bool PrepareSelectedRenpyBank(const SaveLocations &locations) {
     const auto bank = locations.for_restore.find("main");
     if (!locations.restore_error.empty() || bank == locations.for_restore.end()) return false;
     const auto source = locations.migration_sources.find("main");
@@ -467,8 +478,17 @@ fs::path PrepareTyranoStorage(const fs::path &game_root, const fs::path &user_ro
 #if defined(__APPLE__)
 fs::path PrepareAppleRenpyStorage(const SaveLocationRequest &request) {
     const auto locations = ResolveSaveLocations(request);
-    if (!PrepareAppleRenpyBank(locations)) return {};
+    if (!PrepareSelectedRenpyBank(locations)) return {};
     return locations.for_restore.at("main").root;
+}
+#elif defined(__ANDROID__)
+fs::path PrepareAndroidRenpyStorage(const SaveLocationRequest &request) {
+    const auto locations = ResolveSaveLocations(request);
+    if (PrepareSelectedRenpyBank(locations)) return locations.for_restore.at("main").root;
+    const auto source = locations.migration_sources.find("main");
+    if (locations.restore_error.empty() && source != locations.migration_sources.end() &&
+        WritableSaveBank(source->second)) return source->second;
+    return {};
 }
 #endif
 
@@ -478,12 +498,7 @@ fs::path PrepareYurisWritableRoot(const SaveLocationRequest &request) {
     std::error_code error;
     const auto game = fs::canonical(request.game_root, error);
     if (error) return legacy;
-    const auto local = game / "savedata";
-    const int fd = open(game.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (fd == -1) return legacy;
-    const bool ready = flock(fd, LOCK_EX) == 0 && SeedYurisBank(local, legacy);
-    close(fd);
-    return ready ? local : legacy;
+    return SeedYurisGameBank(game, legacy) ? game / "savedata" : legacy;
 }
 
 #if defined(__linux__) && !defined(__ANDROID__)
@@ -582,6 +597,7 @@ SaveArchiveResult ExportGameSaveArchive(std::string_view title, const SaveLocati
             return ExportSaveArchiveWithOverlay(title, request.runtime, locations.for_export, output, overlay);
         }
     }
+#endif
     if (request.runtime == "tyranoscript") {
         const auto source = locations.migration_sources.find("main");
         const auto exporting = locations.for_export.find("main");
@@ -591,7 +607,6 @@ SaveArchiveResult ExportGameSaveArchive(std::string_view title, const SaveLocati
                                                {"main", kTyranoStorage, kTyranoStorageBackup});
         }
     }
-#endif
     return ExportSaveArchive(title, request.runtime, locations.for_export, output);
 }
 
@@ -610,6 +625,15 @@ SaveArchiveResult RestoreGameSaveArchive(std::string_view title, const SaveLocat
                 return "save_location_changed";
             }
         }
+#if defined(__APPLE__)
+        if (request.runtime == "yuris") {
+            const auto source = current.migration_sources.find("main");
+            if (source == current.migration_sources.end()) return {};
+            std::error_code error;
+            const auto game = fs::canonical(request.game_root, error);
+            return !error && SeedYurisGameBank(game, source->second) ? "" : "write_failed";
+        }
+#endif
         if (request.runtime == "majiro" || request.runtime == "rfvp") {
             return BringSelectedBankForward(current, request.runtime) ? "" : "write_failed";
         }
@@ -622,10 +646,12 @@ SaveArchiveResult RestoreGameSaveArchive(std::string_view title, const SaveLocat
         }
 #endif
         for (const auto &[id, source] : current.migration_sources) {
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
             if (request.runtime == "renpy") {
-                return PrepareAppleRenpyBank(current) ? "" : "write_failed";
+                return PrepareSelectedRenpyBank(current) ? "" : "write_failed";
             }
+#endif
+#if defined(__APPLE__)
             if (request.runtime == "kaguya") {
                 if (!BringKaGuYaBankForward(request.game_root, source, current.for_restore.at(id))) return "write_failed";
                 continue;

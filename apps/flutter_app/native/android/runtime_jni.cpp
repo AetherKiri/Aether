@@ -4,11 +4,14 @@
 #include "aether/native_host/runtime_session.h"
 #include "aether/native_host/save_locations.h"
 #include "aether/native_host/video_catalog.h"
+#include "aether/native_host/xsystem_mods.h"
 #include "surface_frame.h"
 #include "tyrano_asar.h"
 
 #if defined(AETHER_FLUTTER_ANDROID_SAVE_ARCHIVES)
+#include "aether/native_host/archive_import.h"
 #include "aether/native_host/save_exchange.h"
+#include "tyrano_save_storage.h"
 #endif
 #if defined(AETHER_FLUTTER_ANDROID_ARTEMIS)
 #include "runtime_playback_android.h"
@@ -174,17 +177,34 @@ bool EnsureDirectory(const fs::path &path) {
     return !error && fs::is_directory(status);
 }
 
-fs::path TyranoStorage(const fs::path &game) {
-    // Android's folder importer owns this private copy, including any
-    // savedata supplied through SAF. No legacy Godot app grant is required.
+fs::path TyranoStorage(const fs::path &game, [[maybe_unused]] const fs::path &app_storage) {
     const auto savedata = game / "savedata";
     const auto bank = savedata / "tyranoscript";
     if (!EnsureDirectory(savedata) || !EnsureDirectory(bank)) return {};
+    const auto save = bank / "local_storage.json";
+#if defined(AETHER_FLUTTER_ANDROID_SAVE_ARCHIVES)
+    std::error_code error;
+    const bool empty = fs::is_empty(bank, error);
+    if (error) return {};
+    if (empty) {
+        if (!app_storage.is_absolute()) return {};
+        const auto user = fs::canonical(app_storage, error);
+        if (error || !fs::is_directory(user, error)) return {};
+        // Use the Activity's own storage and the canonical game path so the
+        // exact Godot identity remains stable across Android path aliases.
+        const auto locations = routing::ResolveSaveLocations({game, user, "tyranoscript"});
+        if (!locations.restore_error.empty()) return {};
+        const auto source = locations.migration_sources.find("main");
+        if (source != locations.migration_sources.end() &&
+            !routing::CommittedTyranoStorage(source->second).empty() &&
+            routing::PrepareTyranoStorage(game, user) != save) return {};
+    }
+#endif
     for (const auto *name : {"local_storage.json", "local_storage.json.bak", "local_storage.json.new"}) {
         const auto status = fs::symlink_status(bank / name);
         if (status.type() != fs::file_type::not_found && !fs::is_regular_file(status)) return {};
     }
-    return bank / "local_storage.json";
+    return save;
 }
 
 aether_tyrano_launch_job *TyranoJob(jlong handle) {
@@ -218,12 +238,91 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(providers)(JNIEnv *env, jobject
     return WriteJson(env, providers);
 }
 
+extern "C" JNIEXPORT jlong JNICALL RUNTIME_JNI(createArchiveJob)(JNIEnv *, jobject) {
+#if defined(AETHER_FLUTTER_ANDROID_SAVE_ARCHIVES)
+    return reinterpret_cast<jlong>(aether_archive_job_create());
+#else
+    return 0;
+#endif
+}
+
+extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(destroyArchiveJob)(JNIEnv *, jobject, [[maybe_unused]] jlong handle) {
+#if defined(AETHER_FLUTTER_ANDROID_SAVE_ARCHIVES)
+    aether_archive_job_destroy(reinterpret_cast<aether_archive_job *>(handle));
+#endif
+}
+
+extern "C" JNIEXPORT jint JNICALL RUNTIME_JNI(archiveJobProgress)(JNIEnv *, jobject, [[maybe_unused]] jlong handle) {
+#if defined(AETHER_FLUTTER_ANDROID_SAVE_ARCHIVES)
+    return aether_archive_job_progress(reinterpret_cast<const aether_archive_job *>(handle));
+#else
+    return -1;
+#endif
+}
+
+extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(cancelArchiveJob)(JNIEnv *, jobject, [[maybe_unused]] jlong handle) {
+#if defined(AETHER_FLUTTER_ANDROID_SAVE_ARCHIVES)
+    aether_archive_job_cancel(reinterpret_cast<aether_archive_job *>(handle));
+#endif
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(runArchiveJob)(
+    [[maybe_unused]] JNIEnv *env, jobject, [[maybe_unused]] jlong handle,
+    [[maybe_unused]] jbyteArray archive, [[maybe_unused]] jbyteArray destination,
+    [[maybe_unused]] jbyteArray password) {
+#if defined(AETHER_FLUTTER_ANDROID_SAVE_ARCHIVES)
+    auto *job = reinterpret_cast<aether_archive_job *>(handle);
+    const auto path = ReadUtf8(env, archive);
+    const auto target = ReadUtf8(env, destination);
+    const auto secret = ReadUtf8(env, password);
+    if (!job || path.empty() || path.find('\0') != path.npos ||
+        target.find('\0') != target.npos || secret.find('\0') != secret.npos) return nullptr;
+    std::unique_ptr<char, decltype(&aether_archive_free_result)> result(
+        destination ? aether_archive_job_extract(job, path.c_str(), target.c_str(), secret.c_str())
+                    : aether_archive_job_inspect(job, path.c_str(), secret.c_str()),
+        aether_archive_free_result);
+    if (!result) return nullptr;
+    const auto json = Json::parse(result.get(), nullptr, false);
+    return json.is_discarded() ? nullptr : WriteJson(env, json);
+#else
+    return nullptr;
+#endif
+}
+
 extern "C" JNIEXPORT jboolean JNICALL RUNTIME_JNI(saveArchivesLinked)(JNIEnv *, jobject) {
 #if defined(AETHER_FLUTTER_ANDROID_SAVE_ARCHIVES)
     return true;
 #else
     return false;
 #endif
+}
+
+extern "C" JNIEXPORT jboolean JNICALL RUNTIME_JNI(xsystemModsAvailable)(
+    JNIEnv *env, jobject, jbyteArray game, jbyteArray runtime) {
+    const auto path = ReadUtf8(env, game);
+    const auto hint = ReadUtf8(env, runtime);
+    return path.find('\0') == path.npos && hint.find('\0') == hint.npos &&
+           aether_xsystem_mods_available(path.c_str(), hint.c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(runXsystemMods)(
+    JNIEnv *env, jobject, jbyteArray game, jbyteArray runtime, jbyteArray operation, jbyteArray argument) {
+    const auto path = ReadUtf8(env, game);
+    const auto hint = ReadUtf8(env, runtime);
+    const auto action = ReadUtf8(env, operation);
+    const auto value = ReadUtf8(env, argument);
+    if (path.find('\0') != path.npos || hint.find('\0') != hint.npos ||
+        action.find('\0') != action.npos || value.find('\0') != value.npos) {
+        return WriteJson(env, {{"ok", false}, {"error", "invalid_argument"}});
+    }
+    std::unique_ptr<char, decltype(&aether_xsystem_mods_free)> report(
+        aether_xsystem_mods_run(path.c_str(), hint.c_str(), action.c_str(), value.c_str()),
+        aether_xsystem_mods_free);
+    if (report) {
+        const auto result = Json::parse(report.get(), nullptr, false);
+        if (result.is_object()) return WriteJson(env, result);
+    }
+    return WriteJson(env, {{"ok", false}, {"error", "io_failed"}});
 }
 
 extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(saveExchange)(
@@ -411,16 +510,23 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(prepareRenpy)(
             entry.empty() || *entry.begin() == ".." || !fs::is_directory(game))
             return failure("invalid_project");
 
-        const auto saves = routing::ResolveSaveLocations({root, fs::u8path(writable), "renpy"});
-        if (!saves.restore_error.empty() || !saves.for_restore.count("main"))
+        const auto storage_root = fs::canonical(fs::u8path(writable));
+#if defined(AETHER_FLUTTER_ANDROID_SAVE_ARCHIVES)
+        const auto saves = routing::PrepareAndroidRenpyStorage({root, storage_root, "renpy"});
+        if (saves.empty()) return failure("storage_unavailable");
+#else
+        const auto locations = routing::ResolveSaveLocations({root, storage_root, "renpy"});
+        if (!locations.restore_error.empty() || !locations.for_restore.count("main"))
             return failure("storage_unavailable");
+        const auto &saves = locations.for_restore.at("main").root;
+#endif
         const auto cache = routing::PrepareRuntimeGameCache(writable.c_str(), source.c_str(), managed.c_str());
         if (cache.empty()) return failure("session_unavailable");
         const auto parent = fs::u8path(cache) / "renpy";
         const auto session = parent / "session";
         if (!EnsureDirectory(parent) || !EnsureDirectory(session)) return failure("session_unavailable");
         return WriteJson(env, {{"root", root.u8string()}, {"game", game.u8string()},
-            {"saves", saves.for_restore.at("main").root.u8string()}, {"session", session.u8string()}});
+            {"saves", saves.u8string()}, {"session", session.u8string()}});
     } catch (const std::exception &) {
         return failure("session_unavailable");
     }
@@ -472,7 +578,7 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(prepareTyrano)(
             if (entry.empty()) return failure("asar_preparation_failed");
         }
         if (job->cancelled.load()) return failure("cancelled");
-        const auto save = TyranoStorage(root);
+        const auto save = TyranoStorage(root, fs::u8path(ReadUtf8(env, storage)));
         if (save.empty()) return failure("storage_unavailable");
         return WriteJson(env, {{"entry", entry.u8string()}, {"storage", save.u8string()}});
     } catch (const std::exception &) {
@@ -573,6 +679,25 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(textInputChange)(JNIEnv *env, j
     auto json = WriteTextInput(env, state);
     if (json) playback.published_text_input = snapshot;
     return json;
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(xsystemModifier)(
+    JNIEnv *env, jobject, jlong handle, jbyteArray operation, jbyteArray payload, jbyteArray profile) {
+    if (!handle) return nullptr;
+    const auto action = ReadUtf8(env, operation);
+    const auto argument = ReadUtf8(env, payload);
+    const auto id = ReadUtf8(env, profile);
+    if (action.find('\0') != action.npos || argument.find('\0') != argument.npos || id.find('\0') != id.npos)
+        return nullptr;
+    const char *snapshot = nullptr;
+    const bool ok = aether_runtime_playback_xsystem_modifier(FromHandle(handle).player.get(),
+        action.c_str(), argument.c_str(), id.c_str(), &snapshot);
+    auto reply = Json{{"ok", ok}};
+    if (ok && snapshot) {
+        auto state = Json::parse(snapshot, nullptr, false);
+        if (state.is_object()) reply["state"] = std::move(state);
+    }
+    return WriteJson(env, reply);
 }
 
 extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(editText)(

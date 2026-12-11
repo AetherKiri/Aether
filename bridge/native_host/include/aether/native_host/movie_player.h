@@ -21,6 +21,8 @@ public:
     void Close();
     void SetPaused(bool paused);
     bool SetVolume(double volume);
+    bool SetRate(double rate);
+    double Rate() const;
     bool Seek(int64_t position_ms);
     State Tick(uint32_t elapsed_ms);
     State status() const;

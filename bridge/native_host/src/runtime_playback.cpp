@@ -1,9 +1,14 @@
 #include "aether/native_host/runtime_playback.h"
 
+#if defined(AETHER_NATIVE_HOST_WITH_XSYSTEM_MOD_RECOVERY)
+#include "../../xsystem_tools/mod_manager.h"
+#endif
+
 #include "aether/native_host/launch_router.h"
 #include "aether/native_host/platform_requests.h"
 #include "aether/native_host/runtime_cache.h"
 #include "aether/native_host/runtime_session.h"
+#include "aether/native_host/xsystem_modifier.h"
 
 #if defined(__ANDROID__) && defined(AETHER_NATIVE_HOST_WITH_ARTEMIS)
 #include "runtime_playback_android.h"
@@ -51,6 +56,34 @@
 #include <set>
 #include <utility>
 
+namespace aether::native_host {
+LaunchRoute ResolvePlaybackLaunch(const LaunchEnvironment &environment, const LaunchRequest &request,
+                                  std::string &error) {
+    error.clear();
+    auto route = ResolveLaunch(environment, request);
+#if defined(AETHER_NATIVE_HOST_WITH_XSYSTEM_MOD_RECOVERY)
+    const auto is_alice_mod_runtime = [](std::string_view runtime) {
+        return runtime == "xsystem4" || runtime == "xsystem35";
+    };
+    const bool detected = is_alice_mod_runtime(route.runtime) && route.host == LaunchHost::Native;
+    // A MOD may have removed the only AIN or scenario ALD before an interruption.
+    // A known card can recover that file and repeat detection before opening it.
+    const bool previous = request.source == LaunchSource::Library && is_alice_mod_runtime(request.previous_runtime) &&
+        std::find(environment.capabilities.native_sessions.begin(), environment.capabilities.native_sessions.end(),
+                  request.previous_runtime) != environment.capabilities.native_sessions.end();
+    if (detected || previous) {
+        const auto &game_root = request.source == LaunchSource::Library ? request.path : route.root;
+        const auto recovery = xsystem::recover_mods_for_launch(game_root);
+        if (!recovery.error.empty())
+            error = "Could not recover the interrupted game MOD transaction (" + recovery.error + ").";
+        else if (recovery.recovered)
+            route = ResolveLaunch(environment, request);
+    }
+#endif
+    return route;
+}
+} // namespace aether::native_host
+
 namespace routing = aether::native_host;
 using Clock = std::chrono::steady_clock;
 
@@ -67,6 +100,7 @@ struct aether_runtime_playback {
     std::vector<uint8_t> pixels;
     routing::PlatformRequest platform_request;
     routing::RuntimeTextInput text_input;
+    routing::XSystemModifier xsystem_modifier;
     std::set<int32_t> held_keys;
     std::set<std::pair<int32_t, int32_t>> held_buttons;
 #if defined(AETHER_NATIVE_HOST_RFVP_SAVE_STAGING)
@@ -151,6 +185,7 @@ struct aether_runtime_playback {
         presented_movie = false;
 #endif
         text_input.Reset();
+        xsystem_modifier.Reset(session.handle());
         if (state == AETHER_RUNTIME_PLAYING && paused) engine_resume(session.handle());
         session.Close();
 #if defined(AETHER_NATIVE_HOST_RFVP_SAVE_STAGING)
@@ -269,10 +304,12 @@ static bool OpenLibraryGame(
         const routing::LaunchCapabilities capabilities{
             routing::RegisteredLaunchProviders(), sessions, {}, true};
         const routing::LaunchEnvironment environment{disk, capabilities, {}, {}, {}};
-        const auto route = routing::ResolveLaunch(environment, request);
+        std::string recovery_error;
+        const auto route = routing::ResolvePlaybackLaunch(environment, request, recovery_error);
         player->launch_runtime = route.runtime;
         player->launch_host = routing::LaunchHostName(route.host);
         player->launch_reason = routing::LaunchReasonName(route.reason);
+        if (!recovery_error.empty()) return player->fail(recovery_error);
         if (route.host != routing::LaunchHost::Native) {
             return player->fail("Could not launch " + route.runtime + " (" +
                                 routing::LaunchReasonName(route.reason) + ").");
@@ -497,6 +534,15 @@ extern "C" bool aether_runtime_playback_edit_text(aether_runtime_playback *playe
                                                    const aether_runtime_text_edit *edit) {
     return player && player->state == AETHER_RUNTIME_PLAYING && !player->paused &&
         player->launch_runtime == "kirikiri" && player->text_input.Edit(player->session.handle(), edit);
+}
+
+extern "C" bool aether_runtime_playback_xsystem_modifier(aether_runtime_playback *player, const char *operation,
+                                                        const char *payload, const char *profile,
+                                                        const char **state_json) {
+    if (state_json) *state_json = nullptr;
+    if (!player || (player->state != AETHER_RUNTIME_OPENING && player->state != AETHER_RUNTIME_PLAYING)) return false;
+    return player->xsystem_modifier.Perform(player->session.handle(), player->launch_runtime,
+        player->state == AETHER_RUNTIME_PLAYING, operation, payload, profile, state_json);
 }
 
 #if defined(AETHER_NATIVE_HOST_WITH_MINORI_PLAYBACK)

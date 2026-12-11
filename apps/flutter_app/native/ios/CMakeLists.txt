@@ -29,9 +29,11 @@ foreach(symbol IN ITEMS aether_runtime_playback_provider_count aether_runtime_pl
         aether_runtime_playback_tick aether_runtime_playback_set_paused
         aether_runtime_playback_input aether_runtime_playback_read_frame aether_runtime_playback_error
         aether_runtime_playback_get_text_input aether_runtime_playback_edit_text
+        aether_runtime_playback_xsystem_modifier
         aether_runtime_playback_copy_metal_frame
         aether_runtime_playback_poll_platform_request aether_runtime_playback_submit_platform_response
         aether_runtime_playback_launch_info
+        aether_xsystem_mods_available aether_xsystem_mods_run aether_xsystem_mods_free
         aether_runtime_cache_measure aether_runtime_cache_clear
         aether_runtime_cache_measure_game aether_runtime_cache_clear_game)
     target_link_options(AetherFlutterNative PRIVATE "LINKER:-u,_${symbol}" "LINKER:-exported_symbol,_${symbol}")
@@ -58,6 +60,7 @@ endif()
 if(BUILD_NATIVE_HOST_MOVIES)
     foreach(symbol IN ITEMS aether_video_session_create aether_video_session_destroy
             aether_video_session_open aether_video_session_tick aether_video_session_set_paused
+            aether_video_session_set_rate aether_video_session_rate
             aether_video_session_seek aether_video_session_state aether_video_session_frame aether_video_session_error
             aether_video_session_subtitle_tracks aether_video_session_selected_subtitle
             aether_video_session_select_subtitle aether_video_session_subtitle_text)

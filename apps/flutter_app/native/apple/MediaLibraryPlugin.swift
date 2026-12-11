@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 import Metal
 import UniformTypeIdentifiers
@@ -186,6 +187,13 @@ final class MediaLibraryPlugin: NSObject {
       perform(result) {
         guard playback.matches(arguments["textureId"]) else { return nil }
         return playback.setPaused(arguments["paused"] as? Bool == true)
+      }
+    case "setVideoRate":
+      perform(result) {
+        guard playback.matches(arguments["textureId"]),
+              let rate = arguments["rate"] as? NSNumber,
+              CFGetTypeID(rate) != CFBooleanGetTypeID() else { return nil }
+        return playback.setRate(rate.doubleValue)
       }
     case "videoForeground":
       perform(result) {

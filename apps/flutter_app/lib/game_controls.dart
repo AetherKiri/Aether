@@ -35,6 +35,8 @@ class HeldGameKeys {
   final void Function(int code, bool pressed) send;
   final _sources = <Object, int>{};
 
+  int? codeForSource(Object source) => _sources[source];
+
   bool press(Object source, int code) {
     if (_sources.containsKey(source)) return false;
     final wasHeld = _sources.containsValue(code);
@@ -71,8 +73,12 @@ class GameControlPad extends StatelessWidget {
     this.layout = GameControlLayout.standard,
     this.siglusLabels = false,
     this.onFunctionKey,
+    this.functionKeysExpanded = false,
+    this.onToggleFunctionKeys,
   });
 
+  static const firstFunctionKey = 0x70;
+  static const lastFunctionKey = 0x7b;
   static const f5 = 116;
   static const f9 = 120;
 
@@ -82,6 +88,20 @@ class GameControlPad extends StatelessWidget {
   final GameControlLayout layout;
   final bool siglusLabels;
   final void Function(int code, bool pressed)? onFunctionKey;
+  final bool functionKeysExpanded;
+  final VoidCallback? onToggleFunctionKeys;
+
+  Widget _functionButton(int code, void Function(int, bool) send) {
+    final label = 'F${code - firstFunctionKey + 1}';
+    return GameControlButton(
+      label: label,
+      glyph: Text(
+        label,
+        style: const TextStyle(color: Colors.white, fontSize: 17),
+      ),
+      onKey: (pressed) => send(code, pressed),
+    );
+  }
 
   String _label(BuildContext context, GamePadKey key) {
     if (siglusLabels) {
@@ -161,21 +181,31 @@ class GameControlPad extends StatelessWidget {
               ),
             ],
           ),
-          if (onFunctionKey case final sendFunctionKey?)
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final (code, label) in const [(f5, 'F5'), (f9, 'F9')])
-                  GameControlButton(
-                    label: label,
-                    glyph: Text(
-                      label,
-                      style: const TextStyle(color: Colors.white, fontSize: 17),
-                    ),
-                    onKey: (pressed) => sendFunctionKey(code, pressed),
-                  ),
-              ],
+          if (onToggleFunctionKeys != null)
+            TextButton.icon(
+              onPressed: onToggleFunctionKeys,
+              style: TextButton.styleFrom(foregroundColor: Colors.white),
+              icon: Icon(
+                functionKeysExpanded ? Icons.expand_more : Icons.expand_less,
+              ),
+              label: Text(
+                functionKeysExpanded
+                    ? tr(context, 'Hide function keys', '隐藏功能键')
+                    : tr(context, 'Function keys', '功能键'),
+              ),
             ),
+          if (onFunctionKey case final sendFunctionKey?)
+            if (onToggleFunctionKeys == null)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _functionButton(f5, sendFunctionKey),
+                  _functionButton(f9, sendFunctionKey),
+                ],
+              )
+            else if (functionKeysExpanded)
+              for (var code = firstFunctionKey; code <= lastFunctionKey; code++)
+                _functionButton(code, sendFunctionKey),
         ],
       ),
     ),
@@ -188,11 +218,13 @@ class GameControlButton extends StatelessWidget {
     required this.label,
     required this.glyph,
     required this.onKey,
+    this.onCancel,
   });
 
   final String label;
   final Widget glyph;
   final ValueChanged<bool> onKey;
+  final VoidCallback? onCancel;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -211,7 +243,7 @@ class GameControlButton extends StatelessWidget {
         child: InkResponse(
           onTapDown: (_) => onKey(true),
           onTapUp: (_) => onKey(false),
-          onTapCancel: () => onKey(false),
+          onTapCancel: onCancel ?? () => onKey(false),
           onTap: () {},
           canRequestFocus: false,
           enableFeedback: false,

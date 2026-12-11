@@ -30,6 +30,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/xsystem_modifiers.json
     - assets/godot/icons/astryx/icon_80x80.png
     - assets/godot/icons/astryx/dark/icon_80x80.png
     - assets/godot/ui/astryx/about.svg

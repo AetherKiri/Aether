@@ -43,7 +43,14 @@ internal object NativeRuntime {
     }
 
     external fun providers(): String
+    external fun xsystemModsAvailable(game: ByteArray, runtime: ByteArray): Boolean
+    external fun runXsystemMods(game: ByteArray, runtime: ByteArray, operation: ByteArray, argument: ByteArray): String
     external fun saveArchivesLinked(): Boolean
+    external fun createArchiveJob(): Long
+    external fun destroyArchiveJob(handle: Long)
+    external fun archiveJobProgress(handle: Long): Int
+    external fun cancelArchiveJob(handle: Long)
+    external fun runArchiveJob(handle: Long, path: ByteArray, destination: ByteArray?, password: ByteArray): String?
     external fun saveExchange(
         game: ByteArray, storage: ByteArray, library: ByteArray, title: ByteArray, runtime: ByteArray,
         launch: ByteArray?, archive: ByteArray, backup: ByteArray?,
@@ -95,6 +102,7 @@ internal object NativeRuntime {
     )
 
     external fun textInputChange(handle: Long): String?
+    external fun xsystemModifier(handle: Long, operation: ByteArray, payload: ByteArray, profile: ByteArray): String?
     external fun editText(
         handle: Long, revision: Long, replaceStart: Int, replaceEnd: Int,
         replacement: ByteArray, selectionStart: Int, selectionEnd: Int,

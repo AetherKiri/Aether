@@ -8,6 +8,7 @@
 #import "../../../../bridge/native_host/include/aether/native_host/runtime_playback.h"
 #import "../../../../bridge/native_host/include/aether/native_host/runtime_playback_apple.h"
 #import "../../../../bridge/native_host/include/aether/native_host/runtime_cache.h"
+#import "../../../../bridge/native_host/include/aether/native_host/xsystem_mods.h"
 #import "../../../../bridge/native_host/include/aether/native_host/tyrano_launch.h"
 #import "../../../../bridge/tyrano_runtime/apple/tyrano_webview.h"
 #import "../../../../bridge/native_host/include/aether/native_host/renpy_launch.h"

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'astryx.dart';
 
 const videoChannel = MethodChannel('aether/video_library');
+const _rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
 class _SubtitleTrack {
   _SubtitleTrack(Map<Object?, Object?> value)
@@ -29,6 +30,10 @@ class _VideoSnapshot {
       duration = values['duration'] as int,
       seekable = values['seekable'] == true,
       paused = values['paused'] == true,
+      rate = switch (values['rate']) {
+        final num value when value.isFinite && value > 0 => value.toDouble(),
+        _ => null,
+      },
       ended = values['ended'] == true,
       subtitleTracks = (values['subtitleTracks'] as List<Object?>? ?? const [])
           .cast<Map<Object?, Object?>>()
@@ -44,6 +49,7 @@ class _VideoSnapshot {
   final int duration;
   final bool seekable;
   final bool paused;
+  final double? rate;
   final bool ended;
   final List<_SubtitleTrack> subtitleTracks;
   final int subtitleTrack;
@@ -66,19 +72,21 @@ class VideoPlayerPage extends StatefulWidget {
 
 class _VideoPlayerPageState extends State<VideoPlayerPage> {
   late final AppLifecycleListener _lifecycle;
+  final _notices = GlobalKey<ScaffoldMessengerState>();
   _VideoSnapshot? _video;
   Timer? _timer;
   String? _error;
   double? _dragPosition;
   Timer? _hideTimer;
   bool _controlsVisible = true;
-  bool _subtitleMenuOpen = false;
+  bool _menuOpen = false;
   bool _sliding = false;
   int? _pointer;
   Offset _startPoint = Offset.zero;
   int _startPosition = 0;
   ({int value, Future<void> reply})? _pendingSeek;
   ({bool value, Future<void> reply})? _pendingPause;
+  ({double value, Future<void> reply})? _pendingRate;
   int _updates = 0;
   int _request = 0;
   bool _foreground = true;
@@ -142,6 +150,16 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
       }
     } on PlatformException catch (error) {
       if (mounted && request == _request) {
+        if (method == 'setVideoRate') {
+          _notices.currentState?.showSnackBar(
+            SnackBar(
+              content: Text(
+                tr(context, 'Could not change playback speed.', '无法更改播放速度。'),
+              ),
+            ),
+          );
+          return;
+        }
         _timer?.cancel();
         _hideTimer?.cancel();
         setState(() {
@@ -183,7 +201,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     final video = _video;
     if (!visible ||
         !_foreground ||
-        _subtitleMenuOpen ||
+        _menuOpen ||
         _pointer != null ||
         _sliding ||
         video == null ||
@@ -220,6 +238,12 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     }
   }
 
+  void _seekRelative(int milliseconds) {
+    final video = _video;
+    if (video == null) return;
+    unawaited(_seek((_pendingSeek?.value ?? video.position) + milliseconds));
+  }
+
   Future<void> _togglePlayback() async {
     final video = _video;
     if (video == null || !_foreground) return;
@@ -249,7 +273,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
   KeyEventResult _key(KeyEvent event) {
     if (!mounted ||
         !_foreground ||
-        _subtitleMenuOpen ||
+        _menuOpen ||
         ModalRoute.of(context)?.isCurrent != true ||
         event is KeyUpEvent) {
       return KeyEventResult.ignored;
@@ -273,12 +297,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     } else if (key == LogicalKeyboardKey.space) {
       unawaited(_togglePlayback());
     } else {
-      final position = _pendingSeek?.value ?? _video!.position;
-      unawaited(
-        _seek(
-          position + (key == LogicalKeyboardKey.arrowRight ? 10000 : -10000),
-        ),
-      );
+      _seekRelative(key == LogicalKeyboardKey.arrowRight ? 10000 : -10000);
     }
     return KeyEventResult.handled;
   }
@@ -388,22 +407,72 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
         : '$minutes:$seconds';
   }
 
+  void _setMenuOpen(bool open) {
+    _menuOpen = open;
+    _showControls();
+  }
+
+  Future<void> _setRate(double value) async {
+    final video = _video;
+    if (video == null || video.rate == null || !_foreground) return;
+    _notices.currentState?.removeCurrentSnackBar();
+    final reply = _update('setVideoRate', {
+      'textureId': video.textureId,
+      'rate': value,
+    });
+    setState(() => _pendingRate = (value: value, reply: reply));
+    await reply;
+    if (mounted && _pendingRate?.reply == reply) {
+      setState(() => _pendingRate = null);
+    }
+  }
+
+  String _rateLabel(double rate) =>
+      '${rate == rate.roundToDouble() ? rate.toInt() : rate}×';
+
+  Widget _rateMenu(double rate) {
+    final selected = _pendingRate?.value ?? rate;
+    return PopupMenuButton<double>(
+      tooltip: tr(context, 'Playback speed', '播放速度'),
+      initialValue: selected,
+      onOpened: () => _setMenuOpen(true),
+      onCanceled: () => _setMenuOpen(false),
+      onSelected: (value) {
+        _setMenuOpen(false);
+        unawaited(_setRate(value));
+      },
+      itemBuilder: (context) => [
+        for (final value in _rates)
+          CheckedPopupMenuItem(
+            value: value,
+            checked: value == selected,
+            child: Text(_rateLabel(value)),
+          ),
+      ],
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: kMinInteractiveDimension),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Center(
+            child: Text(
+              _rateLabel(selected),
+              style: const TextStyle(color: Colors.white),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _subtitleMenu(_VideoSnapshot video) {
     return PopupMenuButton<int>(
       tooltip: tr(context, 'Subtitles', '字幕'),
       icon: const Icon(Icons.subtitles_outlined),
       initialValue: video.subtitleTrack,
-      onOpened: () {
-        _subtitleMenuOpen = true;
-        _showControls();
-      },
-      onCanceled: () {
-        _subtitleMenuOpen = false;
-        _showControls();
-      },
+      onOpened: () => _setMenuOpen(true),
+      onCanceled: () => _setMenuOpen(false),
       onSelected: (track) {
-        _subtitleMenuOpen = false;
-        _showControls();
+        _setMenuOpen(false);
         unawaited(
           _update('selectVideoSubtitle', {
             'textureId': video.textureId,
@@ -471,6 +540,13 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
       children: [
         IconButton(
           color: Colors.white,
+          disabledColor: Colors.white38,
+          tooltip: tr(context, 'Back 10 seconds', '后退 10 秒'),
+          onPressed: video.seekable ? () => _seekRelative(-10000) : null,
+          icon: const Icon(Icons.replay_10),
+        ),
+        IconButton(
+          color: Colors.white,
           tooltip: label,
           onPressed: _togglePlayback,
           icon: Icon(
@@ -480,6 +556,13 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
                 ? Icons.play_arrow
                 : Icons.pause,
           ),
+        ),
+        IconButton(
+          color: Colors.white,
+          disabledColor: Colors.white38,
+          tooltip: tr(context, 'Forward 10 seconds', '前进 10 秒'),
+          onPressed: video.seekable ? () => _seekRelative(10000) : null,
+          icon: const Icon(Icons.forward_10),
         ),
         Text(
           _timestamp(position.round()),
@@ -524,75 +607,80 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     final video = _video;
     final showBars = _controlsVisible || _error != null;
     final playable = video != null && _error == null;
-    return MouseRegion(
-      onHover: (event) {
-        if (event.kind == PointerDeviceKind.mouse &&
-            event.delta.distanceSquared > 0.25) {
-          _showControls();
-        }
-      },
-      child: Scaffold(
-        backgroundColor: Colors.black,
-        body: SafeArea(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (_error != null)
-                Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      _error!,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white),
+    return ScaffoldMessenger(
+      key: _notices,
+      child: MouseRegion(
+        onHover: (event) {
+          if (event.kind == PointerDeviceKind.mouse &&
+              event.delta.distanceSquared > 0.25) {
+            _showControls();
+          }
+        },
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          body: SafeArea(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (_error != null)
+                  Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        _error!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                    ),
+                  )
+                else if (video == null || video.width == 0 || video.height == 0)
+                  const Center(
+                    child: CircularProgressIndicator(color: Colors.white),
+                  )
+                else
+                  _surface(video),
+                if (showBars)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: kToolbarHeight,
+                    child: AppBar(
+                      primary: false,
+                      backgroundColor: Colors.black87,
+                      foregroundColor: Colors.white,
+                      title: Text(
+                        widget.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      actions: [
+                        if (playable && video.rate != null)
+                          _rateMenu(video.rate!),
+                        if (playable && video.subtitleTracks.isNotEmpty)
+                          _subtitleMenu(video),
+                      ],
                     ),
                   ),
-                )
-              else if (video == null || video.width == 0 || video.height == 0)
-                const Center(
-                  child: CircularProgressIndicator(color: Colors.white),
-                )
-              else
-                _surface(video),
-              if (showBars)
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  height: kToolbarHeight,
-                  child: AppBar(
-                    primary: false,
-                    backgroundColor: Colors.black87,
-                    foregroundColor: Colors.white,
-                    title: Text(
-                      widget.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                if (playable)
+                  Positioned(
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (video.caption.isNotEmpty) _caption(video.caption),
+                        if (showBars)
+                          ColoredBox(
+                            color: Colors.black87,
+                            child: _controls(video),
+                          ),
+                      ],
                     ),
-                    actions: [
-                      if (playable && video.subtitleTracks.isNotEmpty)
-                        _subtitleMenu(video),
-                    ],
                   ),
-                ),
-              if (playable)
-                Positioned(
-                  bottom: 0,
-                  left: 0,
-                  right: 0,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (video.caption.isNotEmpty) _caption(video.caption),
-                      if (showBars)
-                        ColoredBox(
-                          color: Colors.black87,
-                          child: _controls(video),
-                        ),
-                    ],
-                  ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

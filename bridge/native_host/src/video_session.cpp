@@ -68,6 +68,21 @@ extern "C" bool aether_video_session_seek(aether_video_session *session, int64_t
     }
 }
 
+extern "C" bool aether_video_session_set_rate(aether_video_session *session, double rate)
+{
+    if (!session || session->unexpected_error) return false;
+    try {
+        return session->movie.SetRate(rate);
+    } catch (...) {
+        return false;
+    }
+}
+
+extern "C" double aether_video_session_rate(const aether_video_session *session)
+{
+    return session && !session->unexpected_error ? session->movie.Rate() : 0.0;
+}
+
 extern "C" aether_video_state aether_video_session_state(const aether_video_session *session)
 {
     if (!session) return {};

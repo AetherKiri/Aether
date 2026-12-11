@@ -66,6 +66,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
   bool _loadFailed = false;
   bool _busy = false;
   bool _importing = false;
+  bool? _androidGameArchives;
   bool? _pendingCards;
   int _displayRevision = 0;
   bool _nativeGlassAvailable = false;
@@ -126,9 +127,14 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
   Future<void> _load() async {
     try {
       final data = await ShellData.load();
+      final androidArchives =
+          !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+          ? await _androidArchiveImportAvailable()
+          : null;
       if (mounted) {
         setState(() {
           _data = data;
+          _androidGameArchives = androidArchives;
           _preferences = data.preferences;
           _loadFailed = false;
           _loading = false;
@@ -322,9 +328,22 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
 
   bool get _folderOnlyImport =>
       kIsWeb ||
-      runtimeIsAndroid ||
+      !(_androidGameArchives ?? !runtimeIsAndroid) ||
       defaultTargetPlatform == TargetPlatform.linux ||
       defaultTargetPlatform == TargetPlatform.windows;
+
+  Future<bool?> _androidArchiveImportAvailable() async {
+    try {
+      return await runtimeChannel.invokeMethod<bool>('gameArchivesAvailable');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (error) {
+      debugPrint(
+        'Could not read Android archive import capability: ${error.code}',
+      );
+      return null;
+    }
+  }
 
   Future<void> _import(BuildContext context) async {
     if (_libraryBusy) return;
@@ -349,10 +368,29 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                     ),
                     SimpleDialogOption(
                       onPressed: () => Navigator.pop(context, true),
-                      child: Text(
-                        webArchives
-                            ? tr(context, 'KiriKiri XP3 archive', '吉里吉里 XP3 封包')
-                            : tr(context, 'Compressed archive', '压缩包'),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            webArchives
+                                ? tr(
+                                    context,
+                                    'KiriKiri XP3 archive',
+                                    '吉里吉里 XP3 封包',
+                                  )
+                                : tr(context, 'Compressed archive', '压缩包'),
+                          ),
+                          if (_androidGameArchives == true)
+                            Text(
+                              tr(
+                                context,
+                                'For a split archive, select all parts together.',
+                                '分卷压缩包请一次选中全部分卷。',
+                              ),
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                        ],
                       ),
                     ),
                   ],
@@ -362,13 +400,31 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         folder = await runtimeChannel.invokeMapMethod<String, String>(
           archive ? 'chooseArchive' : 'chooseFolder',
         );
-        if (archive && !webArchives && folder != null && context.mounted) {
+        if (archive && !webArchives && folder != null) {
           final selection = folder;
-          folder = await showDialog<Map<String, String>>(
-            context: context,
-            barrierDismissible: false,
-            builder: (context) => ArchiveImportDialog(selection: selection),
-          );
+          try {
+            if (!context.mounted) return;
+            folder = await showDialog<Map<String, String>>(
+              context: context,
+              barrierDismissible: false,
+              builder: (context) => ArchiveImportDialog(selection: selection),
+            );
+          } finally {
+            if (selection['archiveToken'] case final token?) {
+              try {
+                await runtimeChannel.invokeMethod<void>(
+                  'discardGameArchive',
+                  token,
+                );
+              } on MissingPluginException {
+                // The Android activity also releases archive selections when it detaches.
+              } on PlatformException catch (error) {
+                debugPrint(
+                  'Could not discard Android archive selection: ${error.code}',
+                );
+              }
+            }
+          }
         }
       }
       if (folder == null || !mounted || folder['path'] == null) return;

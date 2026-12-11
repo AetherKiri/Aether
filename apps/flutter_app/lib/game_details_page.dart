@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'astryx.dart';
 import 'game_controls.dart';
 import 'game_cover_image.dart';
+import 'game_mods_page.dart';
 import 'game_playback_settings.dart';
 import 'game_save_actions.dart';
 import 'game_text_settings_panel.dart';
@@ -61,6 +62,7 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
   bool _canSelectLaunchFile = false;
   bool _canPlayWebRange = false;
   bool _androidSavesAvailable = false;
+  Future<bool>? _modsAvailable;
   List<String> _suggestions = const [];
 
   bool get _isWebRangeGame =>
@@ -75,8 +77,31 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
   void initState() {
     super.initState();
     unawaited(_loadLaunchFileOptions());
+    if (!kIsWeb &&
+        const {'xsystem4', 'xsystem35'}.contains(widget.game.runtime) &&
+        const {
+          TargetPlatform.macOS,
+          TargetPlatform.iOS,
+          TargetPlatform.android,
+        }.contains(defaultTargetPlatform)) {
+      _modsAvailable = _loadModsAvailability();
+    }
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       unawaited(_loadAndroidSaveArchives());
+    }
+  }
+
+  Future<bool> _loadModsAvailability() async {
+    try {
+      return await runtimeChannel.invokeMethod<bool>('xsystemModsAvailable', {
+            ...widget.game.folder,
+            'runtime': widget.game.runtime,
+          }) ==
+          true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
     }
   }
 
@@ -655,6 +680,30 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
               _playback,
               _changePlayback,
             ),
+          ),
+        if (_modsAvailable case final availability?)
+          FutureBuilder<bool>(
+            future: availability,
+            builder: (context, snapshot) => snapshot.data == true
+                ? Column(
+                    children: [
+                      const Divider(),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          tr(context, 'MOD manager', 'MOD 管理'),
+                          style: typography.titleLarge,
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.of(context).push<void>(
+                          MaterialPageRoute<void>(
+                            builder: (context) => GameModsPage(game: selected),
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                : const SizedBox.shrink(),
           ),
         if (appleHost || _androidSavesAvailable)
           _section(

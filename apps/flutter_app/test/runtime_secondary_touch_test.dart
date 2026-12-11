@@ -103,6 +103,105 @@ void main() {
   );
 
   testWidgets(
+    'BGI direct touch holds for a tap or moves the cursor without clicking',
+    (tester) async {
+      final player = await _openPlayer(tester, 'bgi');
+      const point = Offset(200, 325);
+      final tap = await tester.startGesture(point, pointer: 51);
+      await tap.moveBy(const Offset(1, 2));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(player.inputs, isEmpty);
+      await tap.up();
+      expect(player.inputs.map((input) => input['type']), [2, 1, 3]);
+      expect(
+        player.inputs.map((input) => (input['x'], input['y'])),
+        List.filled(3, (160.0, 200.0)),
+      );
+
+      player.inputs.clear();
+      final drag = await tester.startGesture(point, pointer: 52);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(player.inputs, isEmpty);
+      await drag.moveBy(const Offset(0, -2));
+      await drag.moveBy(const Offset(0, -18));
+      await drag.moveTo(point);
+      await drag.up();
+      expect(player.inputs.map((input) => input['type']), [2, 2]);
+      expect(player.inputs.map((input) => input['pointer']), [100000, 100000]);
+      expect(player.inputs.first, containsPair('deltaY', -16.0));
+      expect(player.inputs.last, containsPair('y', 200.0));
+
+      player.inputs.clear();
+      final first = await tester.startGesture(point, pointer: 53);
+      final second = await tester.startGesture(
+        point + const Offset(30, 0),
+        pointer: 54,
+      );
+      await first.up();
+      await second.up();
+      expect(player.inputs.map((input) => input['type']), [2, 1, 3]);
+      expect(player.inputs.map((input) => input['button']), [0, 1, 1]);
+
+      player.inputs.clear();
+      final held = await tester.startGesture(point, pointer: 55);
+      await tester.pump(const Duration(milliseconds: 200));
+      final late = await tester.startGesture(
+        point + const Offset(30, 0),
+        pointer: 56,
+      );
+      await late.up();
+      expect(player.inputs, isEmpty);
+      await held.cancel();
+      expect(player.inputs, isEmpty);
+    },
+    variant: _mobile,
+  );
+
+  testWidgets(
+    'CatSystem2 cancels direct touch drag releases and preserves taps and mouse',
+    (tester) async {
+      final player = await _openPlayer(tester, 'catsystem2');
+      const point = Offset(200, 325);
+      for (final (pointer, delay) in [
+        (57, Duration.zero),
+        (58, const Duration(milliseconds: 200)),
+      ]) {
+        final drag = await tester.startGesture(point, pointer: pointer);
+        await tester.pump(delay);
+        await drag.moveBy(const Offset(25, 0));
+        await drag.moveTo(point);
+        await drag.up();
+        expect(player.inputs.map((input) => input['type']), [1, 2, 2, 3]);
+        expect(
+          player.inputs.map((input) => input['pointer']),
+          List.filled(4, 100000),
+        );
+        expect(player.inputs.last, containsPair('cancelled', true));
+        player.inputs.clear();
+      }
+
+      final tap = await tester.startGesture(point, pointer: 59);
+      await tap.moveBy(const Offset(2, 0));
+      await tap.up();
+      expect(player.inputs.map((input) => input['type']), [1, 3]);
+      expect(player.inputs.last.containsKey('cancelled'), isFalse);
+
+      player.inputs.clear();
+      final mouse = await tester.startGesture(
+        point,
+        kind: PointerDeviceKind.mouse,
+        pointer: 60,
+      );
+      await mouse.moveBy(const Offset(25, 0));
+      await mouse.up();
+      expect(player.inputs.map((input) => input['type']), [1, 2, 3]);
+      expect(player.inputs.map((input) => input['pointer']), [60, 60, 60]);
+      expect(player.inputs.last.containsKey('cancelled'), isFalse);
+    },
+    variant: _mobile,
+  );
+
+  testWidgets(
     'pending touches expire, cancel and stay out of lifecycle changes',
     (tester) async {
       final player = await _openPlayer(tester, 'catsystem2');
@@ -177,6 +276,320 @@ void main() {
   }, variant: _mobile);
 
   testWidgets(
+    'KiriKiri virtual mouse moves relatively and clicks at its aim',
+    (tester) async {
+      final player = await _openPlayer(tester, 'kirikiri');
+      await _enableVirtualMouse(tester);
+      final initialAim = tester.getCenter(find.byIcon(Icons.gps_fixed));
+      final drag = await tester.startGesture(
+        const Offset(160, 250),
+        pointer: 31,
+      );
+      expect(player.inputs, isEmpty);
+      await drag.moveBy(const Offset(50, -25));
+      await drag.up();
+      await tester.pump();
+      expect(player.inputs, [
+        {
+          'type': 2,
+          'pointer': 165535,
+          'x': 360.0,
+          'y': 160.0,
+          'button': 0,
+          'deltaX': 40.0,
+          'deltaY': -20.0,
+        },
+      ]);
+      expect(
+        tester.getCenter(find.byIcon(Icons.gps_fixed)),
+        initialAim + const Offset(50, -25),
+      );
+
+      player.inputs.clear();
+      await tester.tapAt(const Offset(250, 410));
+      expect(player.inputs.map((event) => event['type']), [1, 3]);
+      expect(player.inputs.every((event) => event['x'] == 360.0), isTrue);
+      expect(player.inputs.every((event) => event['y'] == 160.0), isTrue);
+      expect(player.inputs.map((event) => event['button']), [0, 0]);
+
+      player.inputs.clear();
+      final first = await tester.startGesture(
+        const Offset(180, 310),
+        pointer: 32,
+      );
+      final second = await tester.startGesture(
+        const Offset(220, 330),
+        pointer: 33,
+      );
+      await second.up();
+      expect(player.inputs, isEmpty);
+      await first.up();
+      expect(player.inputs.map((event) => event['type']), [1, 3]);
+      expect(player.inputs.map((event) => event['button']), [1, 1]);
+      expect(
+        player.inputs.map(
+          (event) => (event['pointer'], event['x'], event['y']),
+        ),
+        List.filled(2, (165535, 360.0, 160.0)),
+      );
+
+      player.inputs.clear();
+      final cancelled = await tester.startGesture(
+        const Offset(180, 310),
+        pointer: 34,
+      );
+      await cancelled.cancel();
+      expect(player.inputs, isEmpty);
+
+      final physical = await tester.startGesture(
+        const Offset(250, 400),
+        pointer: 35,
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await physical.up();
+      expect(player.inputs.map((event) => event['pointer']), [35, 35]);
+      expect(player.inputs.map((event) => event['button']), [1, 1]);
+      expect(player.inputs.map((event) => event['x']), [200.0, 200.0]);
+
+      await tester.tap(find.byTooltip('Use direct touch'));
+      await tester.pump();
+      expect(find.byIcon(Icons.gps_fixed), findsNothing);
+      player.inputs.clear();
+      await tester.tapAt(const Offset(250, 400));
+      expect(player.inputs.map((event) => event['pointer']), [100000, 100000]);
+    },
+    variant: _mobile,
+  );
+
+  testWidgets(
+    'virtual buttons and repeating wheel release on fold and pause',
+    (tester) async {
+      final player = await _openPlayer(tester, 'kirikiri');
+      await _enableVirtualMouse(tester);
+      final left = find.bySemanticsLabel('Left click');
+      final held = await tester.startGesture(
+        tester.getCenter(left),
+        pointer: 41,
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(player.inputs.map((event) => event['type']), [2, 1]);
+
+      final drag = await tester.startGesture(
+        const Offset(170, 250),
+        pointer: 42,
+      );
+      await drag.moveBy(const Offset(25, 0));
+      await drag.up();
+      await held.up();
+      expect(player.inputs.map((event) => event['type']), [2, 1, 2, 3]);
+      expect(player.inputs[1], containsPair('modifiers', 8));
+      expect(player.inputs[1], containsPair('x', 320.0));
+      expect(player.inputs.last, containsPair('x', 340.0));
+
+      player.inputs.clear();
+      await tester.tap(find.bySemanticsLabel('Scroll down'));
+      final up = find.bySemanticsLabel('Scroll up');
+      final wheel = await tester.startGesture(
+        tester.getCenter(up),
+        pointer: 43,
+      );
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(player.inputs.length, greaterThanOrEqualTo(3));
+      expect(player.inputs.map((event) => event['type']), everyElement(4));
+      expect(player.inputs.first, containsPair('scroll', -1));
+      expect(
+        player.inputs.skip(1).map((event) => event['scroll']),
+        everyElement(1),
+      );
+      expect(player.inputs.map((event) => event['x']), everyElement(340.0));
+      final beforeFold = player.inputs.length;
+      await tester.tap(find.byTooltip('Hide game controls'));
+      await tester.pump(const Duration(milliseconds: 500));
+      await wheel.up();
+      expect(player.inputs.length, beforeFold);
+      expect(find.byIcon(Icons.gps_fixed), findsNothing);
+
+      await tester.tap(find.byTooltip('Show game controls'));
+      await tester.pump();
+      final right = find.bySemanticsLabel('Right click');
+      final secondHold = await tester.startGesture(
+        tester.getCenter(right),
+        pointer: 44,
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(player.inputs.last, containsPair('type', 1));
+      expect(player.inputs.last, containsPair('modifiers', 16));
+      await tester.tap(find.byKey(const Key('pause-game')));
+      await tester.pump();
+      expect(player.inputs.last, containsPair('type', 3));
+      expect(player.inputs.last, containsPair('cancelled', true));
+      final pausedInputs = player.inputs.length;
+      await secondHold.up();
+      expect(player.inputs.length, pausedInputs);
+      expect(find.byIcon(Icons.gps_fixed), findsNothing);
+
+      await tester.tap(find.byKey(const Key('pause-game')));
+      await tester.pump();
+      final pending = await tester.startGesture(
+        const Offset(170, 250),
+        pointer: 45,
+      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await pending.up();
+      expect(player.inputs.length, pausedInputs);
+
+      final modalHold = await tester.startGesture(
+        tester.getCenter(right),
+        pointer: 46,
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(player.inputs.last, containsPair('type', 1));
+      final reply = player.send('runtimeMessage', {
+        'session': 9,
+        'title': 'Native modal',
+        'message': 'Modal body',
+        'buttons': 0,
+      });
+      await tester.pumpAndSettle();
+      expect(player.inputs.last, containsPair('type', 3));
+      expect(player.inputs.last, containsPair('cancelled', true));
+      final modalInputs = player.inputs.length;
+      await modalHold.up();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await reply;
+      expect(player.inputs.length, modalInputs);
+
+      final disposingHold = await tester.startGesture(
+        tester.getCenter(right),
+        pointer: 47,
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(player.inputs.last, containsPair('type', 1));
+      await tester.pumpWidget(const SizedBox());
+      expect(player.inputs.last, containsPair('type', 3));
+      expect(player.inputs.last, containsPair('cancelled', true));
+      await disposingHold.up();
+    },
+    variant: _mobile,
+  );
+
+  testWidgets('virtual mouse clamps to the visible cover viewport', (
+    tester,
+  ) async {
+    final player = await _openPlayer(tester, 'exhibit');
+    await player.send('runtimeAspectMode', {'session': 9, 'mode': 'cover'});
+    await tester.pump();
+    await _enableVirtualMouse(tester);
+    final drag = await tester.startGesture(const Offset(400, 300), pointer: 48);
+    await drag.moveBy(const Offset(-600, 0));
+    await drag.up();
+    await tester.pump();
+    expect(tester.getCenter(find.byIcon(Icons.gps_fixed)).dx, closeTo(0, .01));
+    expect(player.inputs, hasLength(1));
+    expect(player.inputs.single['x'], closeTo(80, .5));
+    final aim = player.inputs.single['x'];
+    await tester.tapAt(const Offset(500, 350));
+    expect(player.inputs.skip(1).map((event) => event['x']), [aim, aim]);
+  }, variant: _mobile);
+
+  testWidgets(
+    'ExHIBIT exposes all function keys at phone width and F4 reaches the game once',
+    (tester) async {
+      final player = await _openPlayer(tester, 'exhibit');
+      tester.view.physicalSize = const Size(640, 1136);
+      await tester.pump();
+      await tester.tap(find.byTooltip('Show game controls'));
+      await tester.pump();
+      expect(find.byTooltip('F4'), findsNothing);
+      await tester.tap(find.text('Function keys'));
+      await tester.pump();
+      final viewport = tester.getRect(find.byType(Scaffold));
+      for (var number = 1; number <= 12; number++) {
+        final key = find.byTooltip('F$number');
+        expect(key.hitTestable(), findsOneWidget);
+        final rect = tester.getRect(key);
+        expect(rect.width, greaterThanOrEqualTo(44));
+        expect(rect.height, greaterThanOrEqualTo(44));
+        expect(
+          viewport.contains(rect.topLeft) &&
+              viewport.contains(rect.bottomRight),
+          isTrue,
+        );
+      }
+      await tester.tap(find.byTooltip('F4'));
+      expect(player.inputs, [
+        {'type': 5, 'key': 0x73},
+        {'type': 6, 'key': 0x73},
+      ]);
+      final hold = await tester.startGesture(
+        tester.getCenter(find.byTooltip('F12')),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.tap(find.text('Hide function keys'));
+      await tester.pump();
+      expect(find.byTooltip('F12'), findsNothing);
+      expect(player.inputs.sublist(2), [
+        {'type': 5, 'key': 0x7b},
+        {'type': 6, 'key': 0x7b},
+      ]);
+      await hold.up();
+      expect(player.inputs.length, 4);
+    },
+    variant: _mobile,
+  );
+
+  testWidgets(
+    'ExHIBIT releases only the removed hold and clears keys when backgrounded',
+    (tester) async {
+      final player = await _openPlayer(tester, 'exhibit');
+      await tester.tap(find.byTooltip('Show game controls'));
+      await tester.pump();
+      await tester.tap(find.text('Function keys'));
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.f4);
+      final touch = await tester.startGesture(
+        tester.getCenter(find.byTooltip('F4')),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.tap(find.text('Hide function keys'));
+      await tester.pump();
+      await touch.up();
+      expect(player.inputs, [
+        {'type': 5, 'key': 0x73},
+      ]);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.f4);
+      expect(player.inputs.last, {'type': 6, 'key': 0x73});
+
+      await tester.tap(find.text('Function keys'));
+      await tester.pump();
+      final another = await tester.startGesture(
+        tester.getCenter(find.byTooltip('F1')),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(player.inputs.sublist(2), [
+        {'type': 5, 'key': 0x70},
+        {'type': 6, 'key': 0x70},
+      ]);
+      await another.up();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.tap(find.byTooltip('Hide game controls'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Show game controls'));
+      await tester.pump();
+      expect(find.byTooltip('F1'), findsNothing);
+      expect(player.inputs.length, 4);
+    },
+    variant: _mobile,
+  );
+
+  testWidgets(
     'RFVP forwards touch save and load keys and releases on hide',
     (tester) async {
       final player = await _openPlayer(tester, 'rfvp');
@@ -184,6 +597,8 @@ void main() {
       await tester.tap(find.byTooltip('Show game controls'));
       await tester.pump();
 
+      expect(find.text('Function keys'), findsNothing);
+      expect(find.byTooltip('F4'), findsNothing);
       await tester.tap(find.byTooltip('F5'));
       final load = find.byTooltip('F9');
       final hold = await tester.startGesture(tester.getCenter(load));
@@ -202,6 +617,14 @@ void main() {
     },
     variant: _mobile,
   );
+}
+
+Future<void> _enableVirtualMouse(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Show game controls'));
+  await tester.pump();
+  await tester.tap(find.byTooltip('Use virtual mouse'));
+  await tester.pump();
+  expect(find.byIcon(Icons.gps_fixed), findsOneWidget);
 }
 
 Future<

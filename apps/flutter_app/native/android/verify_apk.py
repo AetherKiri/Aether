@@ -82,7 +82,7 @@ EXHIBIT_NOTICES = {
 }
 MAJIRO_LIBRARY = "libaether_majiro_runtime.so"
 CMVS_LIBRARY = "libaether_cmvs_android_runtime.so"
-API_26_PROVIDERS = {MAJIRO_LIBRARY, CMVS_LIBRARY}
+DYNAMIC_PROVIDERS = {MAJIRO_LIBRARY, CMVS_LIBRARY}
 CMVS_NOTICE_ROOT = "assets/licenses/cmvs/"
 CMVS_RUST_NOTICE_ROOT = CMVS_NOTICE_ROOT + "rust/"
 CMVS_NOTICES = {
@@ -233,7 +233,10 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
            siglus: bool = False, softpal: bool = False, cmvs: bool = False, mages: bool = False,
            bgi: bool = False, kaguya: bool = False, systemc: bool = False, escude: bool = False,
            yuris: bool = False, catsystem2: bool = False, artemis: bool = False,
-           save_archives: bool = False, advhd: bool = False, rfvp: bool = False, qlie: bool = False) -> None:
+           save_archives: bool = False, advhd: bool = False, rfvp: bool = False, qlie: bool = False,
+           majiro_opensl: bool = False) -> None:
+    if majiro_opensl and not majiro:
+        raise ValueError("The OpenSL ES variant requires Majiro")
     if catsystem2 and abi != "arm64-v8a":
         raise ValueError("CatSystem2 requires the Android arm64-v8a SDK")
     if advhd and abi != "arm64-v8a":
@@ -244,6 +247,7 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
     platform_libs = prebuilt / "sysroot/usr/lib" / triple / "24"
     system_libraries = {path.name for path in platform_libs.glob("*.so")}
     api_26_system_libraries = {path.name for path in (platform_libs.parent / "26").glob("*.so")}
+    api_26_providers = {CMVS_LIBRARY} if majiro_opensl else DYNAMIC_PROVIDERS
     with zipfile.ZipFile(apk) as archive, tempfile.TemporaryDirectory() as folder:
         entries = [entry for entry in archive.namelist() if re.fullmatch(r"lib/[^/]+/[^/]+\.so", entry)]
         abis = {entry.split("/")[1] for entry in entries}
@@ -336,11 +340,14 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
                 raise ValueError(f"{path.name} has an unexpected RFVP dependency")
             if path.name == RFVP_LIBRARY and "libengine_api.so" not in needed:
                 raise ValueError("RFVP is missing the shared engine API dependency")
-            if gated := API_26_PROVIDERS & needed:
-                raise ValueError(f"{path.name} directly links gated Android providers: {sorted(gated)}")
-            allowed_system = api_26_system_libraries if path.name in API_26_PROVIDERS else system_libraries
-            if path.name in API_26_PROVIDERS and "libaaudio.so" not in needed:
+            if linked := DYNAMIC_PROVIDERS & needed:
+                raise ValueError(f"{path.name} directly links optional Android providers: {sorted(linked)}")
+            allowed_system = api_26_system_libraries if path.name in api_26_providers else system_libraries
+            if path.name in api_26_providers and "libaaudio.so" not in needed:
                 raise ValueError(f"Missing AAudio dependency in {path.name}")
+            if majiro_opensl and path.name == MAJIRO_LIBRARY:
+                if "libOpenSLES.so" not in needed or "libaaudio.so" in needed:
+                    raise ValueError(f"Expected OpenSL ES dependency in {path.name}, found {sorted(needed)}")
             if mages and path.name == "libaether_native_host.so" and not {"libEGL.so", "libGLESv3.so"} <= needed:
                 raise ValueError("MAGES requires the Android EGL and GLES libraries")
             if missing := needed - libraries - allowed_system:
@@ -437,7 +444,8 @@ if __name__ == "__main__":
     parser.add_argument("--n2system", action="store_true", help="require the dynamic N2System runtime libraries")
     parser.add_argument("--entisgls", action="store_true", help="require the EntisGLS runtime library")
     parser.add_argument("--exhibit", action="store_true", help="require ExHIBIT audio and third-party notices")
-    parser.add_argument("--majiro", action="store_true", help="require the API 26 Majiro runtime library")
+    parser.add_argument("--majiro", action="store_true", help="require the Majiro runtime library")
+    parser.add_argument("--majiro-opensl", action="store_true", help="verify the API 24 Majiro OpenSL ES variant")
     parser.add_argument("--cmvs", action="store_true", help="require the API 26 CMVS runtime library")
     parser.add_argument("--mages", action="store_true", help="require MAGES engine assets and notices")
     parser.add_argument("--qlie", action="store_true", help="require the QLIE provider and its third-party notices")
@@ -457,4 +465,4 @@ if __name__ == "__main__":
     verify(args.abi, args.ndk, args.apk, args.renpy, args.n2system, args.entisgls,
            args.majiro, args.exhibit, args.siglus, args.softpal, args.cmvs, args.mages, args.bgi,
            args.kaguya, args.systemc, args.escude, args.yuris, args.catsystem2, args.artemis,
-           args.save_archives, args.advhd, args.rfvp, args.qlie)
+           args.save_archives, args.advhd, args.rfvp, args.qlie, args.majiro_opensl)

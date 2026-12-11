@@ -10,7 +10,7 @@ AetherMajiroAndroidInitialize(JNIEnv *env, jobject application_context) {
     if (!application_context || env->GetJavaVM(&vm) != JNI_OK) return nullptr;
     const auto context = env->NewGlobalRef(application_context);
     if (!context) return nullptr;
-    // CPAL can use JNI from its own threads long after the activity is recreated.
+    // The audio backend can use JNI long after the activity is recreated.
     // The application, global reference and provider image live for the process.
     aether_majiro_set_android_context(vm, context);
     return AetherMajiroProvider();

@@ -14,7 +14,13 @@ std::atomic<const engine_runtime_provider_v1_t *> provider{nullptr};
 void InitializeAndroidMajiro(JNIEnv *env, jobject application_context) {
     static std::once_flag started;
     std::call_once(started, [env, application_context] {
-        const auto *descriptor = LoadAndroidApi26Provider<const engine_runtime_provider_v1_t *>(
+        using Descriptor = const engine_runtime_provider_v1_t *;
+#ifdef AETHER_MAJIRO_ANDROID_OPENSL
+        const auto load = LoadAndroidProvider<Descriptor>;
+#else
+        const auto load = LoadAndroidApi26Provider<Descriptor>;
+#endif
+        const auto *descriptor = load(
             env, application_context, "Majiro", "libaether_majiro_runtime.so", "AetherMajiroAndroidInitialize");
         provider.store(descriptor, std::memory_order_release);
     });

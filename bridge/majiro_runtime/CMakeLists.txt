@@ -53,9 +53,23 @@ elseif(APPLE AND CMAKE_OSX_DEPLOYMENT_TARGET)
 endif()
 if(majiro_flutter_android)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    option(AETHERKIRI_MAJIRO_ANDROID_OPENSL "Test the Majiro Android OpenSL ES output" OFF)
+    set(majiro_android_api 26)
+    set(majiro_android_audio aaudio)
+    set(majiro_android_build_args)
+    if(AETHERKIRI_MAJIRO_ANDROID_OPENSL)
+        set(majiro_android_api 24)
+        set(majiro_android_audio OpenSLES)
+        set(majiro_android_build_args --opensl)
+    endif()
     set(AETHERKIRI_MAJIRO_ANDROID_CARGO_TARGET_DIR "${majiro_target}" CACHE PATH "Cargo cache for Android ReMajiro")
-    set(majiro_archive "${CMAKE_CURRENT_BINARY_DIR}/libaether_majiro_android.a")
-    set(majiro_notices "${CMAKE_CURRENT_BINARY_DIR}/android-rust-notices")
+    if(AETHERKIRI_MAJIRO_ANDROID_OPENSL)
+        set(majiro_archive "${CMAKE_CURRENT_BINARY_DIR}/libaether_majiro_android_opensl.a")
+        set(majiro_notices "${CMAKE_CURRENT_BINARY_DIR}/android-opensl-rust-notices")
+    else()
+        set(majiro_archive "${CMAKE_CURRENT_BINARY_DIR}/libaether_majiro_android.a")
+        set(majiro_notices "${CMAKE_CURRENT_BINARY_DIR}/android-rust-notices")
+    endif()
     set(majiro_notice_inventory "${majiro_notices}/cargo-packages.txt")
     set(majiro_android_build "${CMAKE_CURRENT_SOURCE_DIR}/build_android.py")
     set(majiro_android_context "${CMAKE_CURRENT_SOURCE_DIR}/android_context.rs")
@@ -68,7 +82,7 @@ if(majiro_flutter_android)
         COMMAND "${Python3_EXECUTABLE}" "${majiro_android_build}"
             "${MAJIRO_CARGO}" "${MAJIRO_RUSTC}" "${majiro_root}" "${majiro_android_context}"
             "${AETHERKIRI_MAJIRO_ANDROID_CARGO_TARGET_DIR}" "${majiro_triple}" "${majiro_profile}"
-            "${majiro_ndk_tools}" "${majiro_archive}" "${majiro_notices}"
+            "${majiro_ndk_tools}" "${majiro_archive}" "${majiro_notices}" ${majiro_android_build_args}
         DEPENDS ${majiro_sources} "${majiro_root}/Cargo.toml" "${majiro_root}/Cargo.lock"
             "${majiro_android_build}" "${majiro_android_context}"
             "${CMAKE_CURRENT_SOURCE_DIR}/stage_android_notices.py" ${majiro_notice_sources}
@@ -106,13 +120,11 @@ if(majiro_flutter_android)
     target_sources(aether_majiro_runtime PRIVATE android_context.cpp)
     target_compile_definitions(aether_majiro_runtime PRIVATE AETHER_MAJIRO_ANDROID)
     set_property(TARGET aether_majiro_runtime PROPERTY AETHER_MAJIRO_RUST_NOTICES "${majiro_notices}")
-    # CPAL has an AAudio dependency from Android 8.0. Only this
-    # optional image gets an API 26 compiler and linker target.
-    target_compile_options(aether_majiro_runtime PRIVATE "--target=${majiro_triple}26")
-    target_link_options(aether_majiro_runtime PRIVATE "--target=${majiro_triple}26"
+    target_compile_options(aether_majiro_runtime PRIVATE "--target=${majiro_triple}${majiro_android_api}")
+    target_link_options(aether_majiro_runtime PRIVATE "--target=${majiro_triple}${majiro_android_api}"
         "LINKER:--version-script=${majiro_exports}")
     set_property(TARGET aether_majiro_runtime APPEND PROPERTY LINK_DEPENDS "${majiro_exports}")
-    target_link_libraries(aether_majiro_runtime PRIVATE android aaudio log m ${CMAKE_DL_LIBS})
+    target_link_libraries(aether_majiro_runtime PRIVATE android ${majiro_android_audio} log m ${CMAKE_DL_LIBS})
 elseif(majiro_flutter_ios)
     foreach(fw AudioToolbox CoreAudio CoreFoundation CoreGraphics
                CoreVideo Foundation IOSurface Metal QuartzCore Security)

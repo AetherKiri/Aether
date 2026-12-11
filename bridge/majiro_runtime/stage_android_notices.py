@@ -12,8 +12,11 @@ SYMPHONIA = re.compile(r"symphonia(-[a-z0-9_-]+)?-0\.5\.5")
 ALIASES = {
     "gpu-alloc-types-0.3.1": "gpu-alloc-0.6.2",
     "gpu-descriptor-types-0.2.0": "gpu-descriptor-0.3.2",
+    "ndk-0.8.0": "ndk-0.9.0",
     "ndk-context-0.1.1": "ndk-0.9.0",
+    "ndk-sys-0.5.0+25.2.9519653": "ndk-0.9.0",
     "ndk-sys-0.6.0+11769913": "ndk-0.9.0",
+    "oboe-sys-0.6.1": "oboe-0.6.1",
     "wgpu-core-deps-windows-linux-android-26.0.0": "naga-26.0.0",
 }
 

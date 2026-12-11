@@ -595,6 +595,11 @@ AETHERKIRI_ENABLE_MAJIRO=ON apps/flutter_app/build_android.sh --debug --no-pub
 ```
 
 Use `x86_64-linux-android` with `AETHER_ANDROID_ABI=x86_64` for an x86-64 build.
+For OpenSL ES testing, use `AETHERKIRI_MAJIRO_ANDROID_OPENSL=ON` and set
+`AETHERKIRI_MAJIRO_DIR` to a ReMajiro checkout with the `android-oboe` feature.
+This builds an alternative provider against API 24 and verifies its native
+dependencies when packaging. The default build uses AAudio at API 26.
+
 Majiro uses the shared managed save location under
 `majiro/<game-id-sha256>/savedata` in the app's files directory. This preview
 handles engine messages and supported settings forms. Desktop window controls,

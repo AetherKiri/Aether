@@ -669,6 +669,12 @@ SDL_Keycode WindowsVirtualKeyToSdl(int key_code) {
     case 0x2c: return SDLK_PRINTSCREEN;
     case 0x2d: return SDLK_INSERT;
     case 0x2e: return SDLK_DELETE;
+    case 0xa0: return SDLK_LSHIFT;
+    case 0xa1: return SDLK_RSHIFT;
+    case 0xa2: return SDLK_LCTRL;
+    case 0xa3: return SDLK_RCTRL;
+    case 0xa4: return SDLK_LALT;
+    case 0xa5: return SDLK_RALT;
     default:
         return key_code >= 0x20 && key_code <= 0x7e
             ? static_cast<SDL_Keycode>(key_code)

@@ -17,6 +17,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
 import java.io.File
 
 class MainActivity : FlutterActivity() {
@@ -46,7 +47,12 @@ class MainActivity : FlutterActivity() {
         override fun onInputDeviceRemoved(deviceId: Int) { playback?.releaseGamepad(deviceId) }
     }
     private val gameLibrary by lazy { File(filesDir, "games").apply { mkdirs() } }
-    private val folderImporter by lazy { AndroidGameFolderImporter(this, gameLibrary) }
+    private val folderImporter by lazy {
+        AndroidGameFolderImporter(this, gameLibrary, preserveSourceName = { root ->
+            NativeRuntime.inspect(root.path.toByteArray(), false, false, null)
+                ?.let { JSONObject(it).optString("runtime") } == "n2system"
+        })
+    }
     private val launchFileBrowser = AndroidLaunchFileBrowser(this)
     private val mediaActive: Boolean
         get() = flashLibrary?.hasActiveSession == true || videoLibrary?.hasActiveSession == true
@@ -149,10 +155,26 @@ class MainActivity : FlutterActivity() {
                     gamePlaybackBusy() || mediaActive -> result.error("import_busy", getString(R.string.import_busy), null)
                     else -> archives.choose(result)
                 }
-                "inspectArchive", "extractArchive" -> if (archives == null) unavailable(result) else archives.inspect(
-                    call.argument<String>("archiveToken"), call.argument<String>("password"),
-                    call.method == "extractArchive", result,
-                )
+                "inspectArchive", "extractArchive" -> if (archives == null) unavailable(result) else {
+                    val extract = call.method == "extractArchive"
+                    val arguments = call.arguments as? Map<*, *>
+                    val destination = arguments?.get("destinationPath").takeIf { extract }
+                    val layout = arguments?.get("layout")
+                    val conflict = arguments?.get("conflict")
+                    if (destination != null && (destination !is String || destination.isEmpty() ||
+                            (layout != "direct" && layout != "strip") ||
+                            conflict !in setOf("keep", "skip", "stop", "replace"))) {
+                        result.error("archive_import_failed", getString(R.string.archive_import_failed), null)
+                    } else {
+                        val placement = (destination as? String)?.let {
+                            AndroidGameArchiveImporter.SharedPlacement(it, layout as String, conflict as String)
+                        }
+                        archives.inspect(
+                            arguments?.get("archiveToken") as? String, arguments?.get("password") as? String,
+                            extract, placement, result,
+                        )
+                    }
+                }
                 "archiveProgress" -> result.success(archives?.progress() ?: -1)
                 "cancelArchive" -> {
                     archives?.cancel()
@@ -229,11 +251,13 @@ class MainActivity : FlutterActivity() {
                     player.gameRenderSettings(call.argument<String>("path"), call.method == "gameRenderScaling", result)
                 "launchFileOptions" -> if (player == null) unavailable(result) else
                     player.launchFileOptions(call.argument<String>("path"), result)
+                "readLegacyGameCards" -> if (player == null) unavailable(result) else player.readLegacyGameCards(result)
                 "validateLaunchFile" -> {
                     val suggestion = call.argument<String>("suggestion")
                     if (player == null) unavailable(result)
                     else player.validateLaunchFile(call.argument<String>("path"),
-                        suggestion ?: call.argument<String>("selectedPath"), suggestion != null, result)
+                        suggestion ?: call.argument<String>("selectedPath"), suggestion != null,
+                        call.argument<String>("portableEntry"), result)
                 }
                 "chooseLaunchFile" -> {
                     val path = call.argument<String>("path")
@@ -256,6 +280,7 @@ class MainActivity : FlutterActivity() {
                         focusRuntimeViewIfNeeded()
                         player.open(
                             path, call.argument<String>("launchFile"), call.argument<String>("runtime"),
+                            call.argument<Any>("pluginLoadMode") as? String,
                             AndroidRuntimePlayback.RenderPreferences(
                                 call.argument<String>("gameScalingOverride"), call.argument<String>("defaultGameScaling"),
                                 call.argument<String>("gameOutputResolutionOverride"),
@@ -277,6 +302,17 @@ class MainActivity : FlutterActivity() {
                 "runtimeFormPreview" -> {
                     player?.runtimeFormPreview(call.argument<Number>("session"),
                         call.argument<Number>("slot"), call.argument<Number>("requestId"))
+                    result.success(null)
+                }
+                "siglusControllerBlock" -> {
+                    val arguments = call.arguments as? Map<*, *>
+                    val session = when (val value = arguments?.get("session")) {
+                        is Int -> value.toLong()
+                        is Long -> value
+                        else -> null
+                    }
+                    val blocked = arguments?.get("blocked") as? Boolean
+                    if (session != null && blocked != null) player?.setSiglusControllerBlocked(session, blocked)
                     result.success(null)
                 }
                 "majiroWindowCommand" -> {

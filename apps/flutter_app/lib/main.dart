@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:aether_ios_tab_bar/aether_ios_tab_bar.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
@@ -9,6 +10,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'astryx.dart';
 import 'archive_import_dialog.dart';
 import 'game_details_page.dart';
+import 'legacy_game_cards_page.dart';
 import 'library_page.dart';
 import 'runtime_cache.dart';
 import 'runtime_diagnostics.dart';
@@ -26,6 +28,21 @@ void main() {
 }
 
 typedef _GamePlaybackEdit = ({GamePlaybackOverrides value, int revision});
+
+enum _GameImportKind { folder, archive, godotCards }
+
+class _LibraryNavigatorObserver extends NavigatorObserver {
+  _LibraryNavigatorObserver(this.onReturn);
+
+  final VoidCallback onReturn;
+  bool atHome = false;
+
+  @override
+  void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) {
+    atHome = topRoute.isFirst;
+    if (atHome) onReturn();
+  }
+}
 
 class AetherPlayerApp extends StatefulWidget {
   const AetherPlayerApp({super.key, this.chooseFolder});
@@ -68,23 +85,44 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
   bool _loadFailed = false;
   bool _busy = false;
   bool _importing = false;
+  bool _copyingGamesFromFiles = false;
   bool? _androidGameArchives;
   bool? _pendingCards;
   int _displayRevision = 0;
   bool _nativeGlassAvailable = false;
   bool _frontCameraOnRight = false;
   late final AppLifecycleListener _lifecycle;
+  late final _libraryNavigator = _LibraryNavigatorObserver(_requestGameImports);
+  bool _gameImportsRequested = false;
+  bool _drainingGameImports = false;
+  final _pendingGameImports = Queue<Map<String, String>>();
+  final _extractedGameImports = <String, Map<String, String>>{};
+  final _gameImportsToAcknowledge = <String>{};
   StreamSubscription<bool>? _cameraPosition;
   List<Uint8List>? _tabImages;
 
   bool get _libraryBusy => _busy || _loading || _loadFailed;
+  bool get _acceptsGameImports =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+  bool get _canDrainGameImports =>
+      mounted &&
+      !_libraryBusy &&
+      _runtimeCache.running == null &&
+      _playing == null &&
+      _libraryNavigator.atHome &&
+      _libraryNavigator.navigator?.mounted == true &&
+      (WidgetsBinding.instance.lifecycleState == null ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
   bool get _settingsDetailActive =>
       _page == ShellPage.settings && _settingsDetailsOpen;
 
   @override
   void initState() {
     super.initState();
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+    if (_acceptsGameImports) {
+      gameImportChannel.setMethodCallHandler((call) async {
+        if (call.method == 'gameImportAvailable') _requestGameImports();
+      });
       saveSyncChannel.setMethodCallHandler((call) async {
         if (call.method != 'warning') return;
         if (call.arguments case final String message) {
@@ -98,6 +136,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
           unawaited(_loadNativeSessions());
         }
+        _requestGameImports();
       },
       onInactive: () {
         _flushPendingSettings();
@@ -121,7 +160,8 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     _flushPendingSettings();
     if (_gamePlaybackTimer != null) _flushGamePlayback();
     _lifecycle.dispose();
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+    if (_acceptsGameImports) {
+      gameImportChannel.setMethodCallHandler(null);
       saveSyncChannel.setMethodCallHandler(null);
     }
     unawaited(_cameraPosition?.cancel());
@@ -144,6 +184,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
           _loadFailed = false;
           _loading = false;
         });
+        _requestGameImports();
       }
     } catch (error) {
       debugPrint('Could not load the game library and settings: $error');
@@ -318,6 +359,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       );
     }
     setState(() => _runtimeCache = status);
+    _requestGameImports();
   }
 
   Future<bool> _confirm(
@@ -355,6 +397,14 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       defaultTargetPlatform == TargetPlatform.linux ||
       defaultTargetPlatform == TargetPlatform.windows;
 
+  bool get _supportsGodotCardImport =>
+      !kIsWeb &&
+      const {
+        TargetPlatform.macOS,
+        TargetPlatform.iOS,
+        TargetPlatform.android,
+      }.contains(defaultTargetPlatform);
+
   Future<bool?> _androidArchiveImportAvailable() async {
     try {
       return await runtimeChannel.invokeMethod<bool>('gameArchivesAvailable');
@@ -378,48 +428,65 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         folder = path == null ? null : {'path': path};
       } else {
         final webArchives = kIsWeb && _nativeSessions.contains('kirikiri');
-        final archive = _folderOnlyImport && !webArchives
-            ? false
-            : await showDialog<bool>(
+        final archives = !_folderOnlyImport || webArchives;
+        final kind = !archives && !_supportsGodotCardImport
+            ? _GameImportKind.folder
+            : await showDialog<_GameImportKind>(
                 context: context,
                 builder: (context) => SimpleDialog(
                   title: Text(tr(context, 'Import game', '导入游戏')),
                   children: [
                     SimpleDialogOption(
-                      onPressed: () => Navigator.pop(context, false),
+                      onPressed: () =>
+                          Navigator.pop(context, _GameImportKind.folder),
                       child: Text(tr(context, 'Game folder', '游戏目录')),
                     ),
-                    SimpleDialogOption(
-                      onPressed: () => Navigator.pop(context, true),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            webArchives
-                                ? tr(
-                                    context,
-                                    'KiriKiri XP3 archive',
-                                    '吉里吉里 XP3 封包',
-                                  )
-                                : tr(context, 'Compressed archive', '压缩包'),
-                          ),
-                          if (_androidGameArchives == true)
+                    if (archives)
+                      SimpleDialogOption(
+                        onPressed: () =>
+                            Navigator.pop(context, _GameImportKind.archive),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
                             Text(
-                              tr(
-                                context,
-                                'For a split archive, select all parts together.',
-                                '分卷压缩包请一次选中全部分卷。',
-                              ),
-                              style: Theme.of(context).textTheme.bodySmall,
+                              webArchives
+                                  ? tr(
+                                      context,
+                                      'KiriKiri XP3 archive',
+                                      '吉里吉里 XP3 封包',
+                                    )
+                                  : tr(context, 'Compressed archive', '压缩包'),
                             ),
-                        ],
+                            if (_androidGameArchives == true)
+                              Text(
+                                tr(
+                                  context,
+                                  'For a split archive, select all parts together.',
+                                  '分卷压缩包请一次选中全部分卷。',
+                                ),
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                          ],
+                        ),
                       ),
-                    ),
+                    if (_supportsGodotCardImport)
+                      SimpleDialogOption(
+                        onPressed: () =>
+                            Navigator.pop(context, _GameImportKind.godotCards),
+                        child: Text(
+                          tr(context, 'Godot game cards', 'Godot 游戏卡片'),
+                        ),
+                      ),
                   ],
                 ),
               );
-        if (archive == null || !mounted) return;
+        if (kind == null || !context.mounted) return;
+        if (kind == _GameImportKind.godotCards) {
+          await _importLegacyGameCards(context);
+          return;
+        }
+        final archive = kind == _GameImportKind.archive;
         folder = await runtimeChannel.invokeMapMethod<String, String>(
           archive ? 'chooseArchive' : 'chooseFolder',
         );
@@ -427,11 +494,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
           final selection = folder;
           try {
             if (!context.mounted) return;
-            folder = await showDialog<Map<String, String>>(
-              context: context,
-              barrierDismissible: false,
-              builder: (context) => ArchiveImportDialog(selection: selection),
-            );
+            folder = await _showArchiveImport(context, selection);
           } finally {
             if (selection['archiveToken'] case final token?) {
               try {
@@ -450,88 +513,8 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
           }
         }
       }
-      if (folder == null || !mounted || folder['path'] == null) return;
-      setState(() => _importing = true);
-      _diagnostics.record('library', 'import_started');
-      final path = folder['path']!;
-      final previousRuntime = _data.games
-          .where((game) => game.path == path)
-          .firstOrNull
-          ?.runtime;
-      final details = await runtimeChannel
-          .invokeMapMethod<String, Object?>('inspect', {
-            ...folder,
-            if (previousRuntime != null &&
-                !kIsWeb &&
-                (defaultTargetPlatform == TargetPlatform.android ||
-                    defaultTargetPlatform == TargetPlatform.iOS))
-              'previousRuntime': previousRuntime,
-          });
-      if (!mounted) return;
-      final old = _data.games.where((game) => game.path == path).firstOrNull;
-      final game = GameEntry.fromJson({
-        ...?details,
-        ...folder,
-        'lastPlayed': old?.lastPlayed ?? 0,
-        'playDurationSeconds': old?.playDurationSeconds ?? 0,
-        'title': ?old?.title,
-        'launchFile': ?old?.launchFile,
-        'lastSaveBackup': ?old?.lastSaveBackup,
-        if ((_pendingGamePlayback[path]?.value ?? old?.playback)
-            case final playback?)
-          'playback': playback.toJson(),
-      });
-      if (details == null || game == null) {
-        _diagnostics.record(
-          'library',
-          'import_failed',
-          failed: true,
-          data: {'code': 'no_game_metadata'},
-        );
-        if (context.mounted) {
-          _notify(
-            tr(context, 'Could not read the game information.', '无法读取游戏信息。'),
-          );
-        }
-        return;
-      }
-      final saved = await _save(
-        (current) => current.copyWith(
-          games: [
-            for (final entry in current.games)
-              if (entry.path != path) entry,
-            game.copyWith(
-              playDurationSeconds: current.games
-                  .where((entry) => entry.path == path)
-                  .firstOrNull
-                  ?.playDurationSeconds,
-            ),
-          ],
-        ),
-      );
-      if (!mounted) return;
-      if (saved) {
-        _diagnostics.record(
-          'library',
-          'import_completed',
-          data: {
-            'runtime': game.runtime,
-            'reason': details['routeReason'],
-            'canPlay': details['canPlay'],
-            'reimported': old != null,
-          },
-        );
-        if (old != null) _coverChanged(path);
-      }
-      if (saved && details['canPlay'] == false && context.mounted) {
-        _notify(
-          tr(
-            context,
-            'Added to the library. The player for this game is unavailable in this build.',
-            '已加入游戏库。当前构建暂未提供此游戏的播放器。',
-          ),
-        );
-      }
+      if (folder == null || !context.mounted) return;
+      await _registerImportedGame(context, folder);
     } on PlatformException catch (error) {
       if (mounted) {
         _diagnostics.record(
@@ -540,16 +523,415 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
           failed: true,
           data: {'code': error.code},
         );
-        _notify(error.message ?? error.code);
+        _notify(
+          error.code == 'game_cards_invalid' && context.mounted
+              ? tr(
+                  context,
+                  'Could not read the Godot game cards.',
+                  '无法读取 Godot 游戏卡片。',
+                )
+              : error.message ?? error.code,
+        );
       }
     } finally {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _importing = false;
-        });
+      _finishLibraryOperation();
+      _requestGameImports();
+    }
+  }
+
+  Future<Map<String, String>?> _showArchiveImport(
+    BuildContext context,
+    Map<String, String> selection,
+  ) => showDialog<Map<String, String>>(
+    context: context,
+    barrierDismissible: false,
+    builder: (context) =>
+        ArchiveImportDialog(selection: selection, games: _data.games),
+  );
+
+  void _finishLibraryOperation() {
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _importing = false;
+    });
+  }
+
+  void _requestGameImports() {
+    if (!_acceptsGameImports) return;
+    _gameImportsRequested = true;
+    if (_drainingGameImports || !_canDrainGameImports) return;
+    _drainingGameImports = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_drainGameImports());
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _drainGameImports() async {
+    final attempted = <String>{};
+    try {
+      while (_canDrainGameImports) {
+        if (_pendingGameImports.isEmpty) {
+          if (!_gameImportsRequested) break;
+          _gameImportsRequested = false;
+          final events = await gameImportChannel
+              .invokeListMethod<Map<Object?, Object?>>('takeGameImportEvents');
+          if (!mounted) return;
+          _pendingGameImports.addAll(
+            events?.map((event) => event.cast<String, String>()) ?? const [],
+          );
+          // A picker or player may have opened while the native reply was in flight.
+          if (_pendingGameImports.isEmpty || !_canDrainGameImports) continue;
+        }
+        final event = _pendingGameImports.removeFirst();
+        if (event case {
+          'status': 'complete',
+          'path': final String path,
+        } when !attempted.add(path)) {
+          continue;
+        }
+        await _handleGameImport(event);
+      }
+    } on MissingPluginException {
+      // Older iOS hosts do not expose copied-item imports.
+    } on PlatformException catch (error) {
+      if (mounted) _recordGameImportFailure(error.code);
+    } finally {
+      _drainingGameImports = false;
+      if (mounted &&
+          (_gameImportsRequested || _pendingGameImports.isNotEmpty)) {
+        _requestGameImports();
       }
     }
+  }
+
+  Future<void> _handleGameImport(Map<String, String> event) async {
+    final context = _libraryNavigator.navigator?.context;
+    if (context == null || !context.mounted) return;
+    final status = event['status'];
+    if (status == 'progress') {
+      final copying = event['active'] == 'true';
+      if (_copyingGamesFromFiles != copying) {
+        setState(() => _copyingGamesFromFiles = copying);
+      }
+      return;
+    }
+    if (status == 'error') {
+      _reportGameImportFailure(context, 'ios_import_failed');
+    }
+    if (status != 'complete') return;
+    final path = event['path'];
+    final directFile = event['directFile'];
+    final archive = event['archive'] == 'true';
+    if (path == null || path.isEmpty) {
+      _reportGameImportFailure(context, 'invalid_game_import');
+      return;
+    }
+    if (!_gameImportsToAcknowledge.contains(path)) {
+      if (path.length < 2 ||
+          !path.startsWith('/') ||
+          path.contains('\u0000') ||
+          (directFile != null &&
+              (archive ||
+                  directFile.isEmpty ||
+                  directFile.contains('\\') ||
+                  directFile != path.substring(path.lastIndexOf('/') + 1)))) {
+        _reportGameImportFailure(context, 'invalid_game_import');
+      } else if (!await _registerGameImport(
+        context,
+        path,
+        directFile,
+        archive,
+      )) {
+        return;
+      }
+      _gameImportsToAcknowledge.add(path);
+    }
+    if (!mounted) return;
+    try {
+      await gameImportChannel.invokeMethod<void>('ackGameImportEvent', path);
+      _gameImportsToAcknowledge.remove(path);
+      _extractedGameImports.remove(path);
+    } on PlatformException catch (error) {
+      if (context.mounted) {
+        _reportGameImportFailure(context, error.code, retry: true);
+      }
+    }
+  }
+
+  Future<bool> _registerGameImport(
+    BuildContext context,
+    String path,
+    String? directFile,
+    bool archive,
+  ) async {
+    if (_data.games.any((game) => game.path == path)) return true;
+    try {
+      setState(() => _busy = true);
+      Map<String, String>? location = {'path': path, 'directFile': ?directFile};
+      if (archive) {
+        location =
+            _extractedGameImports[path] ??
+            await _showArchiveImport(context, location);
+        if (location != null) _extractedGameImports[path] = location;
+      }
+      if (!mounted || !context.mounted) return false;
+      if (location != null) {
+        await _registerImportedGame(context, location, requireSave: true);
+      }
+      // A dismissed or terminal archive dialog leaves its copied archive intact.
+      return mounted;
+    } on PlatformException catch (error) {
+      final permanent = error.code == 'game_import_failed';
+      if (context.mounted) {
+        _reportGameImportFailure(context, error.code, retry: !permanent);
+      }
+      return permanent;
+    } finally {
+      _finishLibraryOperation();
+    }
+  }
+
+  void _recordGameImportFailure(String code) => _diagnostics.record(
+    'library',
+    'import_failed',
+    failed: true,
+    data: {'code': code},
+  );
+
+  void _reportGameImportFailure(
+    BuildContext context,
+    String code, {
+    bool retry = false,
+  }) {
+    if (!mounted || !context.mounted) return;
+    _recordGameImportFailure(code);
+    _notify(
+      retry
+          ? tr(context, 'Could not finish the Files import.', '无法完成文件导入。')
+          : tr(context, 'Could not import the game from Files.', '无法从文件导入游戏。'),
+      action: retry
+          ? SnackBarAction(
+              label: tr(context, 'Retry', '重试'),
+              onPressed: _requestGameImports,
+            )
+          : null,
+    );
+  }
+
+  Future<void> _importLegacyGameCards(BuildContext context) async {
+    final values = await runtimeChannel.invokeListMethod<Object?>(
+      'readLegacyGameCards',
+    );
+    if (values == null || !context.mounted) return;
+    final cards = values.map(LegacyGameCard.fromNative).nonNulls.toList();
+    if (cards.isEmpty) {
+      _notify(tr(context, 'This file contains no game cards.', '文件中没有游戏卡片。'));
+      return;
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (context) => LegacyGameCardsPage(
+          cards: cards,
+          linkCard: (context, card) async {
+            final folder = await runtimeChannel.invokeMapMethod<String, String>(
+              'chooseFolder',
+            );
+            if (folder == null || !context.mounted) {
+              return LegacyCardLink.cancelled;
+            }
+            try {
+              return await _registerImportedGame(
+                context,
+                folder,
+                legacyCard: card,
+              );
+            } finally {
+              if (mounted) setState(() => _importing = false);
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<LegacyCardLink> _registerImportedGame(
+    BuildContext context,
+    Map<String, String> folder, {
+    LegacyGameCard? legacyCard,
+    bool requireSave = false,
+  }) async {
+    final root = folder['path'];
+    if (root == null || !mounted) return LegacyCardLink.cancelled;
+    if (legacyCard?.invalidLaunchFile == true) {
+      throw PlatformException(code: 'entry_outside_game');
+    }
+    final legacyEntry = legacyCard?.directFile;
+    final directFile = legacyEntry ?? folder['directFile'];
+    final Map<String, String> location;
+    final String path;
+    if (legacyEntry != null) {
+      final file = await _validatePortableGameEntry(folder, legacyEntry);
+      if (file != legacyEntry) {
+        throw PlatformException(code: 'entry_outside_game');
+      }
+      if (!mounted) return LegacyCardLink.cancelled;
+      path = root.endsWith('/') ? '$root$file' : '$root/$file';
+      location = {...folder, 'path': path, 'directFile': file};
+    } else {
+      path = root;
+      location = folder;
+    }
+    final existing = _data.games.where((game) => game.path == path).firstOrNull;
+    if (legacyCard != null && existing != null) {
+      final bookmark = location['bookmark'];
+      if ((bookmark != null && bookmark != existing.bookmark) ||
+          (directFile != null && directFile != existing.directFile)) {
+        final saved = await _save(
+          (current) => current.copyWith(
+            games: [
+              for (final game in current.games)
+                if (game.path == path)
+                  game.copyWith(bookmark: bookmark, directFile: directFile)
+                else
+                  game,
+            ],
+          ),
+          notifyOnFailure: false,
+        );
+        if (!saved) throw PlatformException(code: 'game_cards_save_failed');
+      }
+      return LegacyCardLink.alreadyPresent;
+    }
+    setState(() => _importing = true);
+    _diagnostics.record('library', 'import_started');
+    String? launchFile = directFile == null ? legacyCard?.launchFile : null;
+    if (launchFile != null && launchFile.isNotEmpty) {
+      launchFile = await _validatePortableGameEntry(folder, launchFile);
+    }
+    final previousRuntime = existing?.runtime;
+    final details = await runtimeChannel
+        .invokeMapMethod<String, Object?>('inspect', {
+          ...location,
+          if (previousRuntime != null &&
+              !kIsWeb &&
+              (defaultTargetPlatform == TargetPlatform.android ||
+                  defaultTargetPlatform == TargetPlatform.iOS ||
+                  defaultTargetPlatform == TargetPlatform.macOS ||
+                  defaultTargetPlatform == TargetPlatform.linux))
+            'previousRuntime': previousRuntime,
+        });
+    if (!mounted) return LegacyCardLink.cancelled;
+    final old = _data.games.where((game) => game.path == path).firstOrNull;
+    final game = GameEntry.fromJson({
+      ...?details,
+      ...location,
+      'lastPlayed': old?.lastPlayed ?? legacyCard?.lastPlayed ?? 0,
+      'playDurationSeconds':
+          old?.playDurationSeconds ?? legacyCard?.playDurationSeconds ?? 0,
+      'title': ?(old?.title ?? legacyCard?.title),
+      if (directFile == null)
+        'launchFile': ?(old?.launchFile ?? launchFile)
+      else
+        'launchFile': null,
+      'lastSaveBackup': ?old?.lastSaveBackup,
+      if ((_pendingGamePlayback[path]?.value ?? old?.playback)
+          case final playback?)
+        'playback': playback.toJson(),
+    });
+    if (details == null || game == null) {
+      _diagnostics.record(
+        'library',
+        'import_failed',
+        failed: true,
+        data: {'code': 'no_game_metadata'},
+      );
+      if (legacyCard != null) {
+        throw PlatformException(code: 'no_game_metadata');
+      }
+      if (context.mounted) {
+        _notify(
+          tr(context, 'Could not read the game information.', '无法读取游戏信息。'),
+        );
+      }
+      return LegacyCardLink.cancelled;
+    }
+    var alreadyPresent = false;
+    final saved = await _save((current) {
+      if (legacyCard != null &&
+          current.games.any((entry) => entry.path == path)) {
+        alreadyPresent = true;
+        return current;
+      }
+      return current.copyWith(
+        games: [
+          for (final entry in current.games)
+            if (entry.path != path) entry,
+          game.copyWith(
+            playDurationSeconds: current.games
+                .where((entry) => entry.path == path)
+                .firstOrNull
+                ?.playDurationSeconds,
+          ),
+        ],
+      );
+    }, notifyOnFailure: legacyCard == null && !requireSave);
+    if (!mounted) return LegacyCardLink.cancelled;
+    if (alreadyPresent) return LegacyCardLink.alreadyPresent;
+    final canPlay =
+        directFile != null && dedicatedPlayers.containsKey(game.runtime)
+        ? _availableDedicatedPlayers.contains(game.runtime)
+        : details['canPlay'];
+    if (saved) {
+      _diagnostics.record(
+        'library',
+        'import_completed',
+        data: {
+          'runtime': game.runtime,
+          'reason': details['routeReason'],
+          'canPlay': canPlay,
+          'reimported': old != null,
+        },
+      );
+      if (old != null) _coverChanged(path);
+    }
+    if (saved && canPlay == false && context.mounted) {
+      _notify(
+        tr(
+          context,
+          'Added to the library. The player for this game is unavailable in this build.',
+          '已加入游戏库。当前构建暂未提供此游戏的播放器。',
+        ),
+      );
+    }
+    if (!saved && legacyCard != null) {
+      throw PlatformException(code: 'game_cards_save_failed');
+    }
+    if (!saved && requireSave) {
+      throw PlatformException(code: 'queued_import_save_failed');
+    }
+    return saved ? LegacyCardLink.added : LegacyCardLink.cancelled;
+  }
+
+  Future<String> _validatePortableGameEntry(
+    Map<String, String> folder,
+    String entry,
+  ) async {
+    final selection = await runtimeChannel.invokeMapMethod<String, String>(
+      'validateLaunchFile',
+      {...folder, 'portableEntry': entry},
+    );
+    if (selection case {
+      'reason': '',
+      'launchFile': final String file,
+    } when file.isNotEmpty) {
+      return file;
+    }
+    final reason = selection?['reason'];
+    throw PlatformException(
+      code: reason == null || reason.isEmpty ? 'entry_missing' : reason,
+    );
   }
 
   Future<bool> _save(
@@ -648,7 +1030,8 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         games: current.games.where((entry) => entry.path != game.path).toList(),
       ),
     );
-    if (mounted) setState(() => _busy = false);
+    _finishLibraryOperation();
+    _requestGameImports();
     if (saved) _pendingGamePlayback.remove(game.path);
     return saved;
   }
@@ -683,6 +1066,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
   void _finishGame(String? message) {
     setState(() => _playing = null);
     if (message != null) _notify(message);
+    _requestGameImports();
   }
 
   void _showGameDetails(BuildContext context, GameEntry game) {
@@ -751,7 +1135,8 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         ),
       );
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _finishLibraryOperation();
+      _requestGameImports();
     }
   }
 
@@ -854,8 +1239,10 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     FrameEnhancementSettings? frameEnhancement,
     bool? touchControls,
     double? keyboardOpacity,
+    KiriKiriPluginLoadMode? pluginLoadMode,
   }) {
-    final (appearance: appearance, playback: playback) = _preferences;
+    final (:appearance, :playback, pluginLoadMode: currentPluginLoadMode) =
+        _preferences;
     final next = (
       appearance: (
         dark: dark ?? appearance.dark,
@@ -869,6 +1256,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         touchControls: touchControls ?? playback.touchControls,
         keyboardOpacity: keyboardOpacity ?? playback.keyboardOpacity,
       ),
+      pluginLoadMode: pluginLoadMode ?? currentPluginLoadMode,
     );
     if (next == _preferences) return;
     setState(() => _preferences = next);
@@ -916,11 +1304,12 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
 
   @override
   Widget build(BuildContext context) {
-    final (appearance: appearance, playback: playback) = _preferences;
+    final (:appearance, :playback, :pluginLoadMode) = _preferences;
     return MaterialApp(
       title: 'Aether Flutter Preview',
       debugShowCheckedModeBanner: false,
       scaffoldMessengerKey: _messenger,
+      navigatorObservers: _acceptsGameImports ? [_libraryNavigator] : const [],
       supportedLocales: const [Locale('en'), Locale('zh')],
       locale: appearance.language.isEmpty ? null : Locale(appearance.language),
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -970,6 +1359,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                   outputResolutionOverride: gamePlayback?.outputResolution,
                   frameEnhancementOverride: gamePlayback?.frameEnhancement,
                   appFrameEnhancement: playback.frameEnhancement,
+                  pluginLoadMode: pluginLoadMode,
                   controlLayout:
                       gamePlayback?.controlLayout ?? GameControlLayout.standard,
                   onStarted: () => unawaited(_recordPlay(game)),
@@ -997,6 +1387,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       value: appearance,
       changed: _loading || _loadFailed ? null : _changeSettings,
       playback: _preferences.playback,
+      pluginLoadMode: _preferences.pluginLoadMode,
       frameEnhancementCapabilities: _frameEnhancementCapabilities,
       loading: _loading,
       retryLoad: _loadFailed ? _retryLoad : null,
@@ -1028,6 +1419,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       busy: _libraryBusy,
       loading: _loading,
       importing: _importing,
+      copyingFromFiles: _copyingGamesFromFiles,
       folderOnlyImport: _folderOnlyImport,
       retryLoad: _loadFailed ? _retryLoad : null,
       importGame: () => unawaited(_import(context)),

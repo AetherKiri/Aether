@@ -7,6 +7,8 @@ internal class SiglusGamepad(private val send: (key: Int, down: Boolean) -> Unit
         private const val KEYBOARD_DEVICE = -3
         private const val RAW_FIRST = 0x200
         private const val AXIS_FIRST = 512
+        private const val AXIS_PRESS = 0.55f
+        private const val AXIS_RELEASE = 0.35f
 
         val defaults = List(BUTTON_COUNT) { button ->
             when (button) {
@@ -29,6 +31,7 @@ internal class SiglusGamepad(private val send: (key: Int, down: Boolean) -> Unit
     private data class Source(val device: Int, val control: Int)
     private val held = mutableMapOf<Source, List<Int>>()
     private val counts = mutableMapOf<Int, Int>()
+    private val axesWaitingForNeutral = mutableSetOf<Source>()
     var bindings = defaults
 
     fun keyboard(code: Int, down: Boolean) {
@@ -43,20 +46,36 @@ internal class SiglusGamepad(private val send: (key: Int, down: Boolean) -> Unit
         change(Source(device, control), if (vk == 0) listOf(raw) else listOf(vk, raw), down)
     }
 
-    fun axis(device: Int, axis: Int, value: Float, negative: Int, positive: Int) {
+    fun axis(device: Int, axis: Int, value: Float, negative: Int, positive: Int, blocked: Boolean = false) {
         for ((index, target) in listOf(negative, positive).withIndex()) {
             val control = AXIS_FIRST + axis * 2 + index
-            val threshold = if (Source(device, control) in held) 0.35f else 0.55f
-            val direction = if (index == 0) -1 else 1
-            button(device, control, target, value * direction >= threshold)
+            val source = Source(device, control)
+            val magnitude = if (index == 0) -value else value
+            if (magnitude < AXIS_RELEASE) axesWaitingForNeutral.remove(source)
+            if (blocked) {
+                if (magnitude >= AXIS_PRESS) axesWaitingForNeutral.add(source)
+            } else if (source !in axesWaitingForNeutral) {
+                val threshold = if (source in held) AXIS_RELEASE else AXIS_PRESS
+                button(device, control, target, magnitude >= threshold)
+            }
         }
     }
 
     fun releaseDevice(device: Int) {
+        axesWaitingForNeutral.removeAll { it.device == device }
         for (source in held.keys.filter { it.device == device }) change(source, emptyList(), false)
     }
 
+    fun releasePhysical() {
+        for (source in held.keys.filter { it.device != KEYBOARD_DEVICE && it.device != VIRTUAL_DEVICE }) {
+            if (source.control >= AXIS_FIRST) axesWaitingForNeutral.add(source)
+            change(source, emptyList(), false)
+        }
+    }
+
     fun releaseAll() {
+        // A pause or native modal can release keys without the controller returning to neutral.
+        axesWaitingForNeutral.addAll(held.keys.filter { it.control >= AXIS_FIRST })
         for (key in counts.keys) send(key, false)
         held.clear()
         counts.clear()

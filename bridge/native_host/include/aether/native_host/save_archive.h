@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -15,9 +16,23 @@ struct SaveBank {
     // This lets a game directory hold an allowlist of saves beside assets.
     std::vector<std::string> files;
     std::vector<std::string> exclude{"cache", "font-faces"};
+    // Some engines move their save bank outside the game directory but keep
+    // the same directory layout inside a portable archive.
+    std::string archive_directory = {};
+    bool fold_excludes = false;
+
+    bool excludes(std::string_view name) const {
+        const auto fold = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; };
+        return std::any_of(exclude.begin(), exclude.end(), [&](const auto &reserved) {
+            if (!fold_excludes) return name == reserved;
+            return std::equal(name.begin(), name.end(), reserved.begin(), reserved.end(),
+                              [&](char a, char b) { return fold(a) == fold(b); });
+        });
+    }
 };
 
 using SaveBanks = std::map<std::string, SaveBank>;
+using SaveArchiveFiles = std::map<std::string, std::filesystem::path>;
 
 struct SaveArchiveResult {
     std::string error;

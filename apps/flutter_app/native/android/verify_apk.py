@@ -335,6 +335,8 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
                 raise ValueError(f"{path.name} has unstaged dependencies: {sorted(missing)}")
         required_assets = {
             "assets/aetherkiri-runtime-cjk.otf",
+            "assets/font-fallbacks/aetherkiri-runtime-symbols.ttf",
+            "assets/font-fallbacks/NotoSansSymbols2-OFL.txt",
             "assets/licenses/Figtree.txt",
             "assets/licenses/NotoSansCJK.txt",
             "assets/aether_tyrano_host.js",

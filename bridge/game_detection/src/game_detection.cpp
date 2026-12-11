@@ -392,19 +392,20 @@ bool IsN2Directory(const Files &files, const std::string &root) {
            (Has(names, "game.ini") || Has(names, "game_cn.ini")));
 }
 
-bool IsCmvs(const Files &files, const std::string &root) {
+const char *CmvsMarker(const Files &files, const std::string &root) {
     const auto pack = Join(root, "data/pack");
     auto archive = files.Open(Join(pack, "script.cpz"));
     if (!archive || archive->Read(0, 3) != "CPZ") {
-        return false;
+        return nullptr;
     }
     for (auto name : {"start.ps3", "start.ps2"}) {
         auto script = files.Open(Join(pack, name));
         if (script && script->Read(0, 4) == "PS2A") {
-            return true;
+            return "cmvs-ps2a-cpz";
         }
     }
-    return false;
+    auto script = files.Open(Join(pack, "start.pss"));
+    return script && script->Read(0, 4) == "PSS0" ? "cmvs-pss0-cpz" : nullptr;
 }
 
 bool IsCompiledYuris(const Files &files, const std::string &root, const Names &names) {
@@ -671,8 +672,8 @@ Result Inspect(const Files &files, const std::string &path) {
                 Has(names, "agame.dat") || Has(names, "adisk.pat")) &&
                (Has(names, "acg.dat") || Has(names, "gcg.dat"))) {
         Match(result, "system3", "system3-dat");
-    } else if (IsCmvs(files, root)) {
-        Match(result, "cmvs", "cmvs-ps2a-cpz");
+    } else if (const auto *marker = CmvsMarker(files, root)) {
+        Match(result, "cmvs", marker);
     } else if (Has(names, "exhibit.ini") &&
                (HasExtension(names, "rld") || HasExtension(FileNames(files, Join(root, "rld")), "rld"))) {
         Match(result, "exhibit", "exhibit-ini-rld");

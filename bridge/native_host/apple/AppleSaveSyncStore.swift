@@ -4,46 +4,6 @@ import Foundation
 /// iCloud account. All work directories are visible and bounded to one game.
 enum AetherSaveSyncStore {
     static let fm = FileManager.default
-
-    struct Bank {
-        let local: URL
-        private let game: String
-
-        init(path: String, game: String, gamesDirectory: URL?) throws {
-            guard path.hasPrefix("/"), !game.isEmpty, !game.hasPrefix("."),
-                  !game.contains("/"), !game.contains("\\"), !game.contains("\0") else {
-                throw failure("Invalid game save path.")
-            }
-            let requested = URL(fileURLWithPath: path, isDirectory: true)
-            let name = requested.lastPathComponent
-            guard ["savedata", "savedata_rs", "savedata_zh", "save_chs", "SaveData"].contains(name) else {
-                throw failure("Invalid game save directory.")
-            }
-            let parent = requested.deletingLastPathComponent().resolvingSymlinksInPath()
-            if let gamesDirectory {
-                let gamesPath = gamesDirectory.resolvingSymlinksInPath().path
-                guard parent.path.hasPrefix(gamesPath + "/") else {
-                    throw failure("Each game must have its own folder inside Games before enabling save sync.")
-                }
-            }
-            let local = parent.appendingPathComponent(name, isDirectory: true)
-            let isLink = (try? local.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
-            var isDirectory: ObjCBool = false
-            let exists = fm.fileExists(atPath: local.path, isDirectory: &isDirectory)
-            guard !isLink, !exists || isDirectory.boolValue else {
-                throw failure("Invalid game save directory.")
-            }
-            self.local = local
-            self.game = game
-        }
-
-        func remote(in container: URL) -> URL {
-            container.appendingPathComponent("Documents/Games", isDirectory: true)
-                .appendingPathComponent(game, isDirectory: true)
-                .appendingPathComponent(local.lastPathComponent == "SaveData" ? "savedata" : local.lastPathComponent, isDirectory: true)
-        }
-    }
-
     struct Stamp: Equatable {
         let size: Int
         let modified: Date
@@ -115,19 +75,8 @@ enum AetherSaveSyncStore {
         try fm.setAttributes([.modificationDate: date], ofItemAtPath: target.path)
     }
 
-    // Keep the original work names so interrupted savedata downloads can
-    // still recover, and keep other save banks' recovery files separate.
-    private static func workName(_ name: String, for local: URL) -> String {
-        local.lastPathComponent == "savedata" ? name : "\(name)-\(local.lastPathComponent)"
-    }
-
-    private static func previousDirectory(for local: URL) -> URL {
-        local.deletingLastPathComponent().appendingPathComponent(workName("Save Sync Previous", for: local), isDirectory: true)
-    }
-
-    private static func stage(_ source: URL, for local: URL, files: Snapshot, expected: Snapshot? = nil) throws -> URL {
-        let parent = local.deletingLastPathComponent()
-        let prefix = workName("Save Sync Incoming", for: local) + "-"
+    static func stage(_ source: URL, in parent: URL, files: Snapshot, expected: Snapshot? = nil,
+                      prefix: String = "Save Sync Incoming-") throws -> URL {
         try fm.createDirectory(at: parent, withIntermediateDirectories: true)
         try cleanWork(in: parent, prefix: prefix)
         let staging = parent.appendingPathComponent(prefix + UUID().uuidString, isDirectory: true)
@@ -141,12 +90,13 @@ enum AetherSaveSyncStore {
 
     /// Complete the download before replacing the local bank. A visible backup
     /// only lives across the final rename and is removed immediately on success.
-    static func replaceLocal(from remote: URL, to local: URL, commit: (() throws -> Void)? = nil) throws {
-        try recoverLocal(local)
+    static func replaceLocal(from remote: URL, to local: URL, previousName: String = "Save Sync Previous",
+                             stagingPrefix: String = "Save Sync Incoming-", commit: (() throws -> Void)? = nil) throws {
+        try recoverLocal(local, previousName: previousName)
         let files = try snapshot(remote)
-        let stage = try stage(remote, for: local, files: files)
+        let stage = try stage(remote, in: local.deletingLastPathComponent(), files: files, prefix: stagingPrefix)
         defer { try? fm.removeItem(at: stage) }
-        let previous = previousDirectory(for: local)
+        let previous = local.deletingLastPathComponent().appendingPathComponent(previousName)
         let existed = fm.fileExists(atPath: local.path)
         if existed {
             _ = try snapshot(local)
@@ -166,8 +116,8 @@ enum AetherSaveSyncStore {
         if existed { try? fm.removeItem(at: previous) } // Recover and prune a leftover on the next sync.
     }
 
-    static func recoverLocal(_ local: URL) throws {
-        let previous = previousDirectory(for: local)
+    static func recoverLocal(_ local: URL, previousName: String = "Save Sync Previous") throws {
+        let previous = local.deletingLastPathComponent().appendingPathComponent(previousName)
         if fm.fileExists(atPath: previous.path) {
             _ = try snapshot(previous) // never restore a link
             if !fm.fileExists(atPath: local.path) { try fm.moveItem(at: previous, to: local) }
@@ -192,14 +142,16 @@ enum AetherSaveSyncStore {
 
     /// Only changed files are handed to iCloud. Unchanged saves are neither
     /// rewritten nor reuploaded; removed local files are removed remotely.
-    static func upload(from local: URL, to remote: URL, previous: Snapshot?) throws -> Snapshot {
+    static func upload(from local: URL, to remote: URL, previous: Snapshot?,
+                       stagingPrefix: String = "Save Sync Incoming-") throws -> Snapshot {
         let remoteExists = try cloudBankExists(remote)
         guard remoteExists || previous == nil else {
             throw failure("The cloud save directory disappeared. Try again after reconnecting.")
         }
         let files = try snapshot(local)
         let changed = files.filter { previous?[$0.key] != $0.value }
-        let staging = try stage(local, for: local, files: changed, expected: files)
+        let staging = try stage(local, in: local.deletingLastPathComponent(), files: changed,
+                                expected: files, prefix: stagingPrefix)
         defer { try? fm.removeItem(at: staging) }
         if !remoteExists {
             try fm.createDirectory(at: remote.deletingLastPathComponent(), withIntermediateDirectories: true)

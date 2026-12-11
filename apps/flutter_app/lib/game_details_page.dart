@@ -86,7 +86,7 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
   @override
   void initState() {
     super.initState();
-    unawaited(_loadLaunchFileOptions());
+    if (widget.game.directFile == null) unawaited(_loadLaunchFileOptions());
     if (_showsGraphicsSettings && supportsNativeGameOutputResolution) {
       unawaited(_loadGameRenderSettings());
     }
@@ -869,9 +869,10 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
         _field(tr(context, 'Runtime', '游戏引擎'), widget.game.engineLabel),
         _field(
           tr(context, 'Launch file', '启动文件'),
-          _launchFile.isEmpty
-              ? tr(context, 'Detect automatically', '目录自动检测')
-              : _launchFile,
+          widget.game.directFile ??
+              (_launchFile.isEmpty
+                  ? tr(context, 'Detect automatically', '目录自动检测')
+                  : _launchFile),
           action: _canSelectLaunchFile
               ? AstryxButton(
                   onPressed: _saving

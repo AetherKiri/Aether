@@ -2415,6 +2415,13 @@ func _detail_cache_actions(section: Control, game: Dictionary, runtime: String) 
 func _storage_settings() -> void:
     var fields := _section(_t("cache.title"), _t("cache.description"))
     _cache_actions(fields, host._all_cache_paths(), host._clear_all_cache, true)
+    if OS.get_name() in ["macOS", "iOS", "Android"]:
+        var transfer = host._game_save_transfer()
+        var library := _section(transfer.library_export_heading(), transfer.library_export_description())
+        var action := _button(transfer.library_export_label(), host._export_game_library_cards, "secondary", "AstryxExportGameLibraryCards")
+        action.disabled = transfer.busy
+        transfer.busy_changed.connect(action.set_disabled)
+        library.add_child(action)
     if OS.get_name() == "Android":
         var media := _section(_text("媒体记录", "Media records", "メディアの記録", "媒體記錄", "Registros multimedia"),
             _text("将视频和 Flash 来源、隐藏记录及视频进度保存为 JSON 文件。", "Save video and Flash sources, hidden entries and video progress to a JSON file.", "動画と Flash の登録先、非表示項目、動画の再生位置を JSON ファイルに保存します。", "將影片和 Flash 來源、隱藏記錄及影片進度儲存為 JSON 檔案。", "Guarda las fuentes de vídeo y Flash, los elementos ocultos y el progreso de vídeo en un archivo JSON."))

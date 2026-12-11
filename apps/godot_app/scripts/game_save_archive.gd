@@ -7,6 +7,9 @@ const MAX_TOTAL := 1024 * 1024 * 1024
 const MAX_FILES := 10000
 const CHUNK := 1024 * 1024
 const IGNORED := [".DS_Store", "Thumbs.db", "desktop.ini", "krkr.console.log", ".aether-local-bank-v1"]
+const TYRANO_STORAGE := "local_storage.json"
+const TYRANO_COMMITTED_BACKUP := "local_storage.json.bak"
+const TYRANO_SIDECARS := ["local_storage.json.new", TYRANO_COMMITTED_BACKUP]
 
 static func identity(name: String) -> String:
     return name.strip_edges()
@@ -49,14 +52,30 @@ static func safe_target(root: String, relative: String) -> bool:
         current = current.path_join(component)
     return true
 
+static func _excluded(location: Dictionary, first: String) -> bool:
+    for name: String in location.get("exclude", []):
+        if first == name or (location.get("fold_excludes", false) and first.to_lower() == name.to_lower()):
+            return true
+    return false
+
 static func allowed(location: Dictionary, relative: String) -> bool:
     if not safe_relative(relative):
         return false
     var first := relative.get_slice("/", 0)
-    if first in location.get("exclude", []) or relative.get_file() in IGNORED:
+    if _excluded(location, first) or relative.get_file() in IGNORED:
+        return false
+    if not String(location.get("archive_directory", "")).is_empty() and not bool(
+            ClassDB.class_call_static("AetherRuntimePlayer", "is_n2system_save_file", relative)):
         return false
     var files: Array = location.get("files", [])
     return files.is_empty() or relative in files
+
+static func _nexas_slot_lock(location: Dictionary, relative: String) -> bool:
+    const PREFIX := "retail-protected/save"
+    if not location.get("nexas_slot_locks", false) or not relative.begins_with(PREFIX):
+        return false
+    var slot := relative.trim_prefix(PREFIX)
+    return slot.length() >= 3 and slot.is_valid_int() and slot.left(1) != "+" and slot.left(1) != "-"
 
 static func _collect(location: Dictionary, relative: String, files: Array) -> String:
     var root := String(location.path)
@@ -79,6 +98,11 @@ static func _collect(location: Dictionary, relative: String, files: Array) -> St
     if directory == null:
         return "read_failed"
     directory.include_hidden = true
+    if _nexas_slot_lock(location, relative):
+        if not directory.get_directories().is_empty() or not directory.get_files().is_empty():
+            return "unsafe_path"
+        files.append(relative)
+        return "too_large" if files.size() > MAX_FILES else ""
     for name in directory.get_files():
         var entry := name if relative.is_empty() else relative.path_join(name)
         if not allowed(location, entry):
@@ -90,7 +114,7 @@ static func _collect(location: Dictionary, relative: String, files: Array) -> St
             return "too_large"
     for name in directory.get_directories():
         var entry := name if relative.is_empty() else relative.path_join(name)
-        if entry.get_slice("/", 0) in location.get("exclude", []):
+        if _excluded(location, entry.get_slice("/", 0)):
             continue
         if directory.is_link(name):
             return "unsafe_path"
@@ -99,6 +123,66 @@ static func _collect(location: Dictionary, relative: String, files: Array) -> St
             return failure
     return ""
 
+static func _collect_alternate_sources(location: Dictionary, paths: Array, alternates: Dictionary, n2system: bool) -> String:
+    var sources := {}
+    var flat_sources: Dictionary = location.get("sources", {})
+    for relative: String in flat_sources:
+        if relative.contains("/"):
+            return "unsafe_path"
+        sources[relative] = {"root": String(flat_sources[relative]), "relative": relative}
+    # Native N2System planning supplies paths relative to the selected app bank.
+    # Only the ZIP member adds the portable profile directory.
+    var migration: Dictionary = location.get("n2system_migration", {}) if n2system else {}
+    if not migration.is_empty():
+        var profile := String(location.get("n2system_profile", ""))
+        if not safe_relative(profile) or profile.get_base_dir() != "AetherN2System" \
+                or not String(location.get("archive_directory", "")).is_empty():
+            return "unsafe_path"
+        var source_root := String(migration.root)
+        for relative: String in migration.files:
+            if not safe_relative(relative) or not bool(
+                    ClassDB.class_call_static("AetherRuntimePlayer", "is_n2system_save_file", relative)):
+                return "unsafe_path"
+            sources[profile.path_join(relative)] = {"root": source_root, "relative": relative}
+    if sources.is_empty():
+        return ""
+    var occupied := {}
+    for relative: String in paths:
+        occupied[relative.to_lower()] = true
+    var root := String(location.path)
+    for relative: String in sources:
+        if not allowed(location, relative):
+            return "unsafe_path"
+        var folded := relative.to_lower()
+        if occupied.has(folded):
+            continue
+        if not safe_target(root, relative):
+            return "unsafe_path"
+        var primary := root.path_join(relative)
+        if DirAccess.dir_exists_absolute(primary):
+            continue
+        if not FileAccess.file_exists(primary):
+            var alternate: Dictionary = sources[relative]
+            if not safe_target(alternate.root, alternate.relative):
+                return "unsafe_path"
+            alternates[relative] = alternate
+        paths.append(relative)
+        occupied[folded] = true
+        if paths.size() > MAX_FILES:
+            return "too_large"
+    return ""
+
+static func _tyrano_committed_export(location: Dictionary) -> Dictionary:
+    var root := String(location.path)
+    # Android AtomicFile reads the older committed .bak before the base file.
+    if not safe_target(root, TYRANO_COMMITTED_BACKUP) \
+            or not FileAccess.file_exists(root.path_join(TYRANO_COMMITTED_BACKUP)):
+        return location
+    var selected := location.duplicate()
+    selected["files"] = [TYRANO_COMMITTED_BACKUP]
+    selected["export_names"] = {TYRANO_COMMITTED_BACKUP: TYRANO_STORAGE}
+    return selected
+
 static func export_zip(name: String, engine: String, locations: Dictionary, destination: String) -> Dictionary:
     if identity(name).is_empty():
         return _error("missing_name")
@@ -106,22 +190,53 @@ static func export_zip(name: String, engine: String, locations: Dictionary, dest
     var total := 0
     for key: String in locations:
         var location: Dictionary = locations[key]
+        var failure := String(location.get("error", ""))
+        if not failure.is_empty():
+            return _error(failure)
+        var archive_directory := String(location.get("archive_directory", ""))
+        if not archive_directory.is_empty() and not safe_relative(archive_directory):
+            return _error("unsafe_path")
+        if engine == "tyranoscript" and key == "main" and location.get("files", []) == [TYRANO_STORAGE]:
+            location = _tyrano_committed_export(location)
         var paths: Array = []
-        var failure := _collect(location, "", paths)
+        failure = _collect(location, "", paths)
+        if not failure.is_empty():
+            return _error(failure)
+        var alternates := {}
+        failure = _collect_alternate_sources(location, paths, alternates, engine == "n2system" and key == "main")
         if not failure.is_empty():
             return _error(failure)
         paths.sort()
+        var export_names: Dictionary = location.get("export_names", {})
+        var exported := {}
         for relative: String in paths:
-            var source := String(location.path).path_join(relative)
-            var file := FileAccess.open(source, FileAccess.READ)
-            if file == null:
-                return _error("read_failed")
-            var length := file.get_length()
-            file.close()
+            var export_name := String(export_names.get(relative, relative))
+            if not export_names.is_empty():
+                var key_name := export_name.to_lower()
+                if not safe_relative(export_name) or exported.has(key_name):
+                    return _error("unsafe_path")
+                exported[key_name] = true
+            if not archive_directory.is_empty():
+                export_name = archive_directory.path_join(export_name)
+            var alternate: Dictionary = alternates.get(relative, {"root": location.path, "relative": relative})
+            var source := String(alternate.root).path_join(alternate.relative)
+            var directory := _nexas_slot_lock(location, relative) and DirAccess.dir_exists_absolute(source)
+            var length := 0
+            if not directory:
+                var file := FileAccess.open(source, FileAccess.READ)
+                if file == null:
+                    return _error("read_failed")
+                length = file.get_length()
+                file.close()
+                if _nexas_slot_lock(location, relative) and length != 0:
+                    return _error("unsafe_path")
             total += length
             if length > MAX_FILE or total > MAX_TOTAL or entries.size() >= MAX_FILES:
                 return _error("too_large")
-            entries.append({"path": key.path_join(relative), "size": length, "source": source})
+            var entry := {"path": key.path_join(export_name), "size": length, "source": source, "directory": directory}
+            if alternates.has(relative):
+                entry["alternate"] = alternate
+            entries.append(entry)
     if entries.is_empty():
         return _error("no_saves")
     if DirAccess.make_dir_recursive_absolute(destination.get_base_dir()) != OK:
@@ -133,8 +248,16 @@ static func export_zip(name: String, engine: String, locations: Dictionary, dest
     var manifest_files: Array = []
     var failure := ""
     for entry: Dictionary in entries:
-        var input := FileAccess.open(entry.source, FileAccess.READ)
-        if input == null or input.get_length() != entry.size or zip.start_file(entry.path) != OK:
+        if entry.has("alternate") and not safe_target(entry.alternate.root, entry.alternate.relative):
+            failure = "unsafe_path"
+            break
+        var input: FileAccess
+        if not entry.directory:
+            input = FileAccess.open(entry.source, FileAccess.READ)
+            if input == null or input.get_length() != entry.size:
+                failure = "read_failed"
+                break
+        if zip.start_file(entry.path) != OK:
             failure = "read_failed"
             break
         var digest := HashingContext.new()
@@ -147,7 +270,8 @@ static func export_zip(name: String, engine: String, locations: Dictionary, dest
                 break
             digest.update(bytes)
             remaining -= bytes.size()
-        input.close()
+        if input != null:
+            input.close()
         if zip.close_file() != OK:
             failure = "write_failed"
         if not failure.is_empty():
@@ -214,7 +338,35 @@ static func _bounded_zip(path: String) -> bool:
             return false
     return file.get_position() == offset + tail.decode_u32(eocd + 12) and names.has(MANIFEST)
 
-static func import_zip(name: String, engine: String, locations: Dictionary, archive: String, backup: String) -> Dictionary:
+static func _tyrano_regular_or_missing(root: String, relative: String) -> bool:
+    if not safe_target(root, relative):
+        return false
+    var directory := DirAccess.open(root)
+    # DirAccess.file_exists also reports special filesystem entries on POSIX.
+    return directory == null or not directory.dir_exists(relative) and (not directory.file_exists(relative) \
+        or FileAccess.file_exists(root.path_join(relative)))
+
+static func _retire_tyrano_sidecars(root: String, changed: Array) -> String:
+    var directory := DirAccess.open(root)
+    if directory == null:
+        return "write_failed"
+    # The committed backup goes last, once the new base is in place and the
+    # unfinished update can no longer be promoted by Android AtomicFile.
+    for relative: String in TYRANO_SIDECARS:
+        if not _tyrano_regular_or_missing(root, relative):
+            return "unsafe_path"
+        var target := root.path_join(relative)
+        if not FileAccess.file_exists(target):
+            continue
+        var previous := relative + ".aether-restore-old"
+        if directory.is_link(previous) or directory.file_exists(previous) or directory.dir_exists(previous) \
+                or directory.rename(relative, previous) != OK:
+            return "write_failed"
+        changed.append({"target": target, "previous": root.path_join(previous), "existed": true})
+    return ""
+
+static func import_zip(name: String, engine: String, locations: Dictionary, archive: String, backup: String,
+        refresh_locations: Callable = Callable()) -> Dictionary:
     if not _bounded_zip(archive):
         return _error("invalid_archive")
     var zip := ZIPReader.new()
@@ -247,12 +399,32 @@ static func import_zip(name: String, engine: String, locations: Dictionary, arch
             return _error("invalid_archive")
         seen[path.to_lower()] = true
         var location: Dictionary = locations[key]
+        if location.has("error"):
+            return _error(String(location.error))
+        var archive_directory := String(location.get("archive_directory", ""))
+        if not archive_directory.is_empty():
+            var prefix := archive_directory + "/"
+            if not safe_relative(archive_directory) or not relative.begins_with(prefix):
+                return _error("unsafe_path")
+            relative = relative.trim_prefix(prefix)
+        if relative.get_slice_count("/") > 2 and _nexas_slot_lock(location, relative.get_slice("/", 0) + "/" + relative.get_slice("/", 1)):
+            return _error("unsafe_path")
         if not allowed(location, relative) or not safe_target(location.path, relative):
             return _error("unsafe_path")
+        var tyrano_storage: bool = engine == "tyranoscript" and key == "main" and locations.size() == 1 \
+            and relative == TYRANO_STORAGE and location.get("files", []) == [TYRANO_STORAGE]
+        if tyrano_storage:
+            for filename: String in [TYRANO_STORAGE] + TYRANO_SIDECARS:
+                if not _tyrano_regular_or_missing(location.path, filename):
+                    return _error("unsafe_path")
         var bytes := zip.read_file(path)
+        var directory := _nexas_slot_lock(location, relative)
+        if directory and not bytes.is_empty():
+            return _error("invalid_archive")
         var hash := HashingContext.new()
         hash.start(HashingContext.HASH_SHA256)
-        hash.update(bytes)
+        if not bytes.is_empty():
+            hash.update(bytes)
         if bytes.size() != entry.get("size", -1) or hash.finish().hex_encode() != entry.get("sha256", ""):
             return _error("invalid_archive")
         var staged := stage.get_current_dir().path_join(str(writes.size()))
@@ -264,9 +436,14 @@ static func import_zip(name: String, engine: String, locations: Dictionary, arch
         if output.get_error() != OK:
             return _error("write_failed")
         output.close()
-        writes.append({"source": staged, "target": String(location.path).path_join(relative), "root": location.path, "relative": relative})
+        writes.append({"source": staged, "target": String(location.path).path_join(relative), "root": location.path,
+            "relative": relative, "tyrano_storage": tyrano_storage, "directory": directory})
     zip.close()
     # Validate everything before touching local saves. Retain a portable backup.
+    if refresh_locations.is_valid():
+        locations = refresh_locations.call()
+        if locations.is_empty():
+            return _error("save_location_changed")
     var saved := export_zip(name, engine, locations, backup)
     if not saved.ok and saved.error != "no_saves":
         return saved
@@ -277,13 +454,25 @@ static func import_zip(name: String, engine: String, locations: Dictionary, arch
         if not safe_target(entry.root, entry.relative) or DirAccess.make_dir_recursive_absolute(target.get_base_dir()) != OK:
             failure = "write_failed"
             break
+        if entry.directory and DirAccess.dir_exists_absolute(target):
+            var current := DirAccess.open(target)
+            if current == null:
+                failure = "write_failed"
+                break
+            current.include_hidden = true
+            if not current.get_files().is_empty() or not current.get_directories().is_empty():
+                failure = "unsafe_path"
+                break
+            continue
         var previous := target + ".aether-restore-old"
         var next := target + ".aether-restore-new"
-        if FileAccess.file_exists(previous) or FileAccess.file_exists(next) or DirAccess.dir_exists_absolute(target):
+        if FileAccess.file_exists(previous) or FileAccess.file_exists(next) or DirAccess.dir_exists_absolute(previous) or \
+                DirAccess.dir_exists_absolute(next) or DirAccess.dir_exists_absolute(target):
             failure = "write_failed"
             break
         var existed := FileAccess.file_exists(target)
-        if DirAccess.copy_absolute(entry.source, next) != OK:
+        var staged := DirAccess.make_dir_absolute(next) if entry.directory else DirAccess.copy_absolute(entry.source, next)
+        if staged != OK:
             DirAccess.remove_absolute(next)
             failure = "write_failed"
             break
@@ -296,11 +485,15 @@ static func import_zip(name: String, engine: String, locations: Dictionary, arch
             DirAccess.remove_absolute(next)
             failure = "write_failed"
             break
+        if entry.tyrano_storage:
+            failure = _retire_tyrano_sidecars(entry.root, changed)
+            if not failure.is_empty():
+                break
     if not failure.is_empty():
         changed.reverse()
         var rollback_failed := false
         for entry: Dictionary in changed:
-            if FileAccess.file_exists(entry.target):
+            if FileAccess.file_exists(entry.target) or DirAccess.dir_exists_absolute(entry.target):
                 rollback_failed = DirAccess.remove_absolute(entry.target) != OK or rollback_failed
             if entry.existed and DirAccess.rename_absolute(entry.previous, entry.target) != OK:
                 rollback_failed = true

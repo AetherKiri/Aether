@@ -102,7 +102,7 @@ internal class AndroidSaveArchives(
             }
             val backedUp = restore && report.optBoolean("backedUp")
             val failure = report.optString("error", "save_file_access")
-            if (backedUp && !previous.edit().putString(game.name, id).commit()) {
+            if (backedUp && !previous.edit().putString(backupKey(game), id).commit()) {
                 Log.w("AetherSaveExchange", "Could not persist the latest backup ID")
             }
             if ((restore && !backedUp) || (!restore && failure.isNotEmpty())) {
@@ -142,6 +142,7 @@ internal class AndroidSaveArchives(
             }
             run(result, useGame = true, ioError = "write_failed") {
                 val game = resolveGame(path)
+                if (!game.isDirectory) throw Failure("game_directory_missing")
                 try {
                     AndroidMinoriLegacy.withSource(resolver, tree, cache, { detached }) { source ->
                         val report = JSONObject(NativeRuntime.recoverLegacyMinoriSaves(
@@ -161,7 +162,7 @@ internal class AndroidSaveArchives(
     fun previousBackup(path: String?, result: MethodChannel.Result) {
         run(result) {
             val game = resolveGame(path)
-            val id = previous.getString(game.name, null)
+            val id = previous.getString(backupKey(game), null)
             id?.takeIf { archiveFile(backups, it)?.isFile == true }
         }
     }
@@ -192,10 +193,15 @@ internal class AndroidSaveArchives(
         ))
 
     private fun resolveGame(path: String?): File {
-        val game = File(path ?: throw Failure("save_location_unavailable")).canonicalFile
-        if (game.parentFile != library.canonicalFile || !game.isDirectory) throw Failure("game_directory_missing")
-        return game
+        if (path == null) throw Failure("save_location_unavailable")
+        return try {
+            AndroidGameText.managedGame(library, path)
+        } catch (_: IOException) {
+            throw Failure("game_directory_missing")
+        }
     }
+
+    private fun backupKey(game: File) = game.relativeTo(library.canonicalFile).invariantSeparatorsPath
 
     private fun archiveFile(root: File, id: String?): File? {
         if (id == null) return null

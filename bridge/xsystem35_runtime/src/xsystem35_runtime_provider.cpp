@@ -688,11 +688,20 @@ namespace aetherkiri::xsystem35 {
                 case 13:
                     return SDL_SCANCODE_RETURN;
                 case 16:
+                case 0xA0:
                     return SDL_SCANCODE_LSHIFT;
+                case 0xA1:
+                    return SDL_SCANCODE_RSHIFT;
                 case 17:
+                case 0xA2:
                     return SDL_SCANCODE_LCTRL;
+                case 0xA3:
+                    return SDL_SCANCODE_RCTRL;
                 case 18:
+                case 0xA4:
                     return SDL_SCANCODE_LALT;
+                case 0xA5:
+                    return SDL_SCANCODE_RALT;
                 case 27:
                     return SDL_SCANCODE_ESCAPE;
                 case 32:

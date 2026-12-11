@@ -72,7 +72,8 @@ for (mode in listOf("debug", "profile", "release")) {
             val stage = aetherStage.dir(mode)
             val libraries = listOf("libaether_flutter_android.so", "libaether_native_host.so", "libengine_api.so", "libc++_shared.so")
             val missing = libraries.filterNot { stage.file("jni/$aetherAbi/$it").asFile.isFile }
-            val assets = listOf("aetherkiri-runtime-cjk.otf", "aether_tyrano_host.js")
+            val assets = listOf("aetherkiri-runtime-cjk.otf", "font-fallbacks/aetherkiri-runtime-symbols.ttf",
+                "font-fallbacks/NotoSansSymbols2-OFL.txt", "aether_tyrano_host.js")
             check(missing.isEmpty() && assets.all { stage.file("assets/$it").asFile.isFile }) {
                 "Stage the Aether native host and assets for $mode/$aetherAbi with build_android.sh --$mode --native-only."
             }

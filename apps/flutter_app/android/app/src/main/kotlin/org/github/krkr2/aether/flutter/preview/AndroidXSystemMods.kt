@@ -112,9 +112,12 @@ internal class AndroidXSystemMods(
     }
 
     private fun resolveGame(path: String?): File {
-        val game = File(path ?: throw ModFailure("invalid_game")).canonicalFile
-        if (game.parentFile != library.canonicalFile || !game.isDirectory) throw ModFailure("invalid_game")
-        return game
+        val entry = try {
+            AndroidGameText.managedGame(library, path)
+        } catch (_: IOException) {
+            throw ModFailure("invalid_game")
+        }
+        return if (entry.isDirectory) entry else entry.parentFile ?: throw ModFailure("invalid_game")
     }
 
     private fun stageSource(uri: Uri, folder: Boolean, staging: File): File {

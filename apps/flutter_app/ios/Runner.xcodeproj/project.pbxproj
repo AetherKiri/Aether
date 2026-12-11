@@ -25,6 +25,8 @@
 		A37E12010000000000000051 /* AppleSaveSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000050 /* AppleSaveSync.swift */; };
 		A37E12010000000000000053 /* AppleSaveSyncStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000052 /* AppleSaveSyncStore.swift */; };
 		A37E12010000000000000055 /* AppleSaveSyncGame.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000054 /* AppleSaveSyncGame.swift */; };
+		A37E120100000000000000D5 /* GameImportHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E120100000000000000D4 /* GameImportHost.swift */; };
+		A37E120100000000000000D7 /* GameImportStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E120100000000000000D6 /* GameImportStore.swift */; };
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
@@ -81,6 +83,8 @@
 		A37E12010000000000000050 /* AppleSaveSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/native_host/apple/AppleSaveSync.swift; sourceTree = SOURCE_ROOT; };
 		A37E12010000000000000052 /* AppleSaveSyncStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/native_host/apple/AppleSaveSyncStore.swift; sourceTree = SOURCE_ROOT; };
 		A37E12010000000000000054 /* AppleSaveSyncGame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/native_host/apple/AppleSaveSyncGame.swift; sourceTree = SOURCE_ROOT; };
+		A37E120100000000000000D4 /* GameImportHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/ios_game_import/GameImportHost.swift; sourceTree = SOURCE_ROOT; };
+		A37E120100000000000000D6 /* GameImportStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/ios_game_import/GameImportStore.swift; sourceTree = SOURCE_ROOT; };
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
@@ -190,6 +194,8 @@
 				A37E12010000000000000050 /* AppleSaveSync.swift */,
 				A37E12010000000000000052 /* AppleSaveSyncStore.swift */,
 				A37E12010000000000000054 /* AppleSaveSyncGame.swift */,
+				A37E120100000000000000D4 /* GameImportHost.swift */,
+				A37E120100000000000000D6 /* GameImportStore.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -324,6 +330,9 @@
 			);
 			inputPaths = (
 				"$(SRCROOT)/embed_native.sh",
+				"$(SRCROOT)/../native/stage_fallback_fonts.sh",
+				"$(SRCROOT)/../../godot_app/assets/fonts/aetherkiri-runtime-symbols.ttf",
+				"$(SRCROOT)/../../godot_app/assets/fonts/NotoSansSymbols2-OFL.txt",
 				"$(AETHER_FLUTTER_NATIVE_DIR)/AetherFlutterNative.framework/AetherFlutterNative",
 				"$(AETHER_FLUTTER_NATIVE_DIR)/renpy-runtime-publish.txt",
 				"$(SRCROOT)/../../godot_app/renpy_runtime/embedded.py",
@@ -334,6 +343,8 @@
 			name = "Embed Aether Native Framework";
 			outputPaths = (
 				"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/AetherFlutterNative.framework/AetherFlutterNative",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/font-fallbacks/aetherkiri-runtime-symbols.ttf",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/font-fallbacks/NotoSansSymbols2-OFL.txt",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
@@ -460,6 +471,8 @@
 				A37E12010000000000000051 /* AppleSaveSync.swift in Sources */,
 				A37E12010000000000000053 /* AppleSaveSyncStore.swift in Sources */,
 				A37E12010000000000000055 /* AppleSaveSyncGame.swift in Sources */,
+				A37E120100000000000000D5 /* GameImportHost.swift in Sources */,
+				A37E120100000000000000D7 /* GameImportStore.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);

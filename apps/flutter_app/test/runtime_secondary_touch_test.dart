@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:aether_player/runtime_player.dart';
 import 'package:aether_player/shell_model.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +14,83 @@ const _mobile = TargetPlatformVariant({
 });
 
 void main() {
+  testWidgets(
+    'AppKit pan samples target the visible game once and respect modal hit tests',
+    (tester) async {
+      final player = await _openPlayer(tester, 'kirikiri');
+      final game = tester.getRect(find.byType(Texture));
+      final position =
+          game.topLeft + Offset(game.width * .25, game.height * .75);
+      Future<Object?> target(Offset point, {int session = 9}) => player.send(
+        'runtimePanPosition',
+        {'x': point.dx, 'y': point.dy, 'session': session},
+      );
+      expect(await target(position), {'x': 160.0, 'y': 270.0});
+      expect(await target(position, session: 8), isNull);
+      expect(await target(const Offset(1, 1)), isNull);
+
+      final pan = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+      await pan.panZoomStart(position);
+      await pan.panZoomUpdate(position, pan: const Offset(9, -4), scale: 1.2);
+      await pan.panZoomEnd();
+      expect(player.inputs.where((event) => event['type'] == 4), isEmpty);
+
+      final context = tester.element(find.byType(Texture));
+      unawaited(
+        showDialog<void>(context: context, builder: (_) => const AlertDialog()),
+      );
+      await tester.pumpAndSettle();
+      expect(await target(position), isNull);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.macOS}),
+  );
+
+  testWidgets(
+    'hardware wheel keeps fractional deltas and identifies platform units',
+    (tester) async {
+      final player = await _openPlayer(tester, 'onscripter');
+      final position = const Offset(160, 300);
+      for (final dy in [-40.0, 7.5]) {
+        await tester.sendEventToBinding(
+          PointerScrollEvent(
+            position: position,
+            scrollDelta: Offset(0, dy),
+            timeStamp: const Duration(microseconds: 123456),
+          ),
+        );
+      }
+      final events = player.inputs;
+      expect(events.map((event) => event['type']), [4, 4]);
+      switch (defaultTargetPlatform) {
+        case TargetPlatform.macOS:
+          expect(events.map((event) => event['wheelTimeMicros']), [
+            123456,
+            123456,
+          ]);
+          expect(events.map((event) => event['scroll']), [40.0, -7.5]);
+        case TargetPlatform.android:
+          expect(events.map((event) => event['wheelPixels']), [
+            40.0 * tester.view.devicePixelRatio,
+            -7.5 * tester.view.devicePixelRatio,
+          ]);
+        default:
+          expect(events.map((event) => event['scroll']), [40.0, -7.5]);
+          expect(
+            events.every(
+              (event) =>
+                  !event.containsKey('wheelTimeMicros') &&
+                  !event.containsKey('wheelPixels'),
+            ),
+            isTrue,
+          );
+      }
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
   testWidgets('a stationary pair emits only the midpoint secondary action', (
     tester,
   ) async {
@@ -64,6 +142,38 @@ void main() {
     expect(player.inputs.map((input) => input['pointer']), [11, 11]);
     expect(player.inputs.map((input) => input['button']), [1, 1]);
   }, variant: _mobile);
+
+  testWidgets(
+    'YU-RIS recognizes hardware middle clicks and held movement',
+    (tester) async {
+      final player = await _openPlayer(tester, 'yuris');
+      final mouse = await tester.startGesture(
+        const Offset(160, 300),
+        pointer: 61,
+        kind: PointerDeviceKind.mouse,
+        buttons: kMiddleMouseButton,
+      );
+      await mouse.moveBy(const Offset(20, 0));
+      await mouse.up();
+
+      expect(
+        player.inputs.map(
+          (event) => (
+            event['type'],
+            event['pointer'],
+            event['button'],
+            event['modifiers'],
+          ),
+        ),
+        [(1, 61, 2, null), (2, 61, 0, 0x20), (3, 61, 2, null)],
+      );
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+    }),
+  );
 
   testWidgets(
     'ONS drag forwards the full initial movement and original contact',

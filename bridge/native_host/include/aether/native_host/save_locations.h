@@ -26,6 +26,9 @@ struct SaveLocations {
     std::string restore_error;
     // Banks that may need to be brought forward before restoring saves.
     std::map<std::string, std::filesystem::path> migration_sources;
+    // Files startup would copy from the active N2System app bank.
+    SaveArchiveFiles export_overlay;
+    std::string n2system_profile;
 };
 
 // Computes the paths and allowed files for the selected game without creating
@@ -57,6 +60,10 @@ std::filesystem::path PrepareRenpyStorage(const std::filesystem::path &game_root
                                          const std::filesystem::path &user_root,
                                          const std::filesystem::path &godot_user_root);
 #endif
+
+// Opens the pinned NeXAS provider against its application root after bringing
+// forward an identified Godot bank. ZIP inspection never calls this helper.
+std::filesystem::path PrepareNexasWritableRoot(const SaveLocationRequest &request);
 
 // Prepares the current MAGES profile bank and returns the engine's writable root.
 std::filesystem::path PrepareMagesWritableRoot(const std::filesystem::path &game_root,

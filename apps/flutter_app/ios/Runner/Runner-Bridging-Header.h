@@ -10,6 +10,7 @@
 #import "../../../../bridge/native_host/include/aether/native_host/frame_output_apple.h"
 #import "../../../../bridge/native_host/include/aether/native_host/runtime_cache.h"
 #import "../../../../bridge/native_host/include/aether/native_host/game_render_settings.h"
+#import "../../../../bridge/native_host/include/aether/native_host/game_cards.h"
 #import "../../../../bridge/native_host/include/aether/native_host/xsystem_mods.h"
 #import "../../../../bridge/native_host/include/aether/native_host/tyrano_launch.h"
 #import "../../../../bridge/tyrano_runtime/apple/tyrano_webview.h"

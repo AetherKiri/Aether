@@ -69,6 +69,9 @@ namespace godot { void RegisterAetherUnityPlayer(); }
 #include "siglus_runtime.h"
 #include "visualarts_runtime.h"
 #endif
+#if defined(AETHERKIRI_WITH_VISUALARTS)
+#include "visualarts_runtime.h"
+#endif
 #if defined(AETHERKIRI_WITH_MAGES)
 #include "mages_runtime.h"
 #endif
@@ -197,6 +200,7 @@ int32_t aether_save_transfer_begin(const char *action, const char *path,
                                  const char *folder, const char *title);
 char *aether_save_transfer_take_result();
 int32_t aether_cloud_save_sync_begin(const char *action, const char *path, const char *game);
+int32_t aether_cloud_save_sync_begin_routed(const char *action, const char *path, const char *game, const char *bank);
 char *aether_cloud_save_sync_take_result();
 int32_t aether_storekit_start(const char *product_id);
 uint64_t aether_storekit_refresh_entitlement(const char *product_id);
@@ -12957,6 +12961,16 @@ void main() {
 #endif
     }
 
+    bool native_cloud_save_sync_begin_routed(const String &action, const String &path, const String &game,
+                                            const String &bank) const {
+#if defined(__APPLE__)
+        return aether_cloud_save_sync_begin_routed(action.utf8().get_data(), path.utf8().get_data(),
+            game.utf8().get_data(), bank.utf8().get_data()) != 0;
+#else
+        return false;
+#endif
+    }
+
     String native_cloud_save_sync_take_result() const {
 #if defined(__APPLE__)
         char *json = aether_cloud_save_sync_take_result();
@@ -13137,6 +13151,70 @@ void main() {
 
     String inspect_special_game(const String &path, const String &runtime) const {
         return aether::godot_host::InspectSpecialGame(path, runtime);
+    }
+
+    static Dictionary resolve_softpal_legacy_save_bank(const String &game_root, const String &user_root) {
+        return aether::godot_host::ResolveSoftPalLegacySaveBank(game_root, user_root);
+    }
+
+    static Dictionary resolve_artemis_export_save_bank(const String &game_root, const String &user_root) {
+        return aether::godot_host::ResolveArtemisExportSaveBank(game_root, user_root);
+    }
+
+    static Dictionary resolve_advhd_export_save_bank(const String &game_root, const String &user_root) {
+        return aether::godot_host::ResolveAdvhdExportSaveBank(game_root, user_root);
+    }
+
+    static Dictionary resolve_bgi_export_save_bank(const String &game_root, const String &user_root) {
+        return aether::godot_host::ResolveBgiExportSaveBank(game_root, user_root);
+    }
+
+    static Dictionary resolve_catsystem2_export_save_bank(const String &game_root, const String &user_root) {
+        return aether::godot_host::ResolveCatSystem2ExportSaveBank(game_root, user_root);
+    }
+
+    static Dictionary resolve_cmvs_export_save_bank(const String &game_root, const String &user_root) {
+        return aether::godot_host::ResolveCmvsExportSaveBank(game_root, user_root);
+    }
+
+    static Dictionary resolve_nexas_save_bank(const String &game_root, const String &user_root) {
+        return aether::godot_host::ResolveNexasSaveBank(game_root, user_root);
+    }
+
+    static Dictionary resolve_n2system_save_bank(const String &game_root, const String &user_root) {
+        return aether::godot_host::ResolveN2SystemSaveBank(game_root, user_root);
+    }
+
+    static bool is_n2system_save_file(const String &relative) {
+        return aether::godot_host::IsN2SystemSaveFile(relative);
+    }
+
+    static Dictionary resolve_onscripter_export_save_bank(const String &game_root, const String &user_root) {
+        return aether::godot_host::ResolveOnsExportSaveBank(game_root, user_root);
+    }
+
+#if defined(AETHERINTERNAL_HAS_SYSTEMC)
+    static Dictionary resolve_systemc_export_save_bank(const String &game_root, const String &user_root,
+                                                       const String &encoding) {
+        return aether::godot_host::ResolveSystemCExportSaveBank(game_root, user_root, encoding);
+    }
+#endif
+
+    static Dictionary resolve_yuris_export_save_bank(const String &game_root, const String &user_root) {
+        return aether::godot_host::ResolveYurisExportSaveBank(game_root, user_root);
+    }
+
+    static Dictionary resolve_renpy_export_save_bank(const String &game_root, const String &user_root) {
+        return aether::godot_host::ResolveRenpyExportSaveBank(game_root, user_root);
+    }
+
+    static String resolve_save_runtime(const String &library_runtime, const String &launch_entry) {
+        return aether::godot_host::ResolveSaveRuntime(library_runtime, launch_entry);
+    }
+
+    Dictionary resolve_automatic_save_sync_route(const String &game_root, const String &runtime,
+                                                 const String &launch_entry, const String &engine_option) const {
+        return aether::godot_host::ResolveAutomaticSaveSyncRoute(game_root, runtime, launch_entry, engine_option);
     }
 
     Dictionary resolve_game_launch(const Dictionary &request, const Callable &legacy_inspect,
@@ -13328,6 +13406,8 @@ protected:
         ClassDB::bind_method(D_METHOD("verify_unlock_secret", "candidate"),
                              &AetherRuntimePlayer::verify_unlock_secret);
         ClassDB::bind_method(D_METHOD("native_cloud_save_sync_begin", "action", "path", "game"), &AetherRuntimePlayer::native_cloud_save_sync_begin);
+        ClassDB::bind_method(D_METHOD("native_cloud_save_sync_begin_routed", "action", "path", "game", "bank"),
+                             &AetherRuntimePlayer::native_cloud_save_sync_begin_routed);
         ClassDB::bind_method(D_METHOD("native_cloud_save_sync_take_result"), &AetherRuntimePlayer::native_cloud_save_sync_take_result);
         ClassDB::bind_method(D_METHOD("native_save_transfer_begin", "action", "path", "folder", "title"),
                              &AetherRuntimePlayer::native_save_transfer_begin);
@@ -13362,6 +13442,52 @@ protected:
                              &AetherRuntimePlayer::inspect_game, DEFVAL(String()));
         ClassDB::bind_method(D_METHOD("inspect_special_game", "path", "runtime"),
                              &AetherRuntimePlayer::inspect_special_game);
+        ClassDB::bind_static_method("AetherRuntimePlayer",
+                                    D_METHOD("resolve_softpal_legacy_save_bank", "game_root", "user_root"),
+                                    &AetherRuntimePlayer::resolve_softpal_legacy_save_bank);
+        ClassDB::bind_static_method("AetherRuntimePlayer",
+                                    D_METHOD("resolve_artemis_export_save_bank", "game_root", "user_root"),
+                                    &AetherRuntimePlayer::resolve_artemis_export_save_bank);
+        ClassDB::bind_static_method("AetherRuntimePlayer",
+                                    D_METHOD("resolve_advhd_export_save_bank", "game_root", "user_root"),
+                                    &AetherRuntimePlayer::resolve_advhd_export_save_bank);
+        ClassDB::bind_static_method("AetherRuntimePlayer",
+                                    D_METHOD("resolve_bgi_export_save_bank", "game_root", "user_root"),
+                                    &AetherRuntimePlayer::resolve_bgi_export_save_bank);
+        ClassDB::bind_static_method("AetherRuntimePlayer",
+                                    D_METHOD("resolve_catsystem2_export_save_bank", "game_root", "user_root"),
+                                    &AetherRuntimePlayer::resolve_catsystem2_export_save_bank);
+        ClassDB::bind_static_method("AetherRuntimePlayer",
+                                    D_METHOD("resolve_cmvs_export_save_bank", "game_root", "user_root"),
+                                    &AetherRuntimePlayer::resolve_cmvs_export_save_bank);
+        ClassDB::bind_static_method("AetherRuntimePlayer",
+                                    D_METHOD("resolve_nexas_save_bank", "game_root", "user_root"),
+                                    &AetherRuntimePlayer::resolve_nexas_save_bank);
+        ClassDB::bind_static_method("AetherRuntimePlayer",
+                                    D_METHOD("resolve_n2system_save_bank", "game_root", "user_root"),
+                                    &AetherRuntimePlayer::resolve_n2system_save_bank);
+        ClassDB::bind_static_method("AetherRuntimePlayer",
+                                    D_METHOD("is_n2system_save_file", "relative"),
+                                    &AetherRuntimePlayer::is_n2system_save_file);
+        ClassDB::bind_static_method("AetherRuntimePlayer",
+                                    D_METHOD("resolve_onscripter_export_save_bank", "game_root", "user_root"),
+                                    &AetherRuntimePlayer::resolve_onscripter_export_save_bank);
+#if defined(AETHERINTERNAL_HAS_SYSTEMC)
+        ClassDB::bind_static_method("AetherRuntimePlayer",
+                                    D_METHOD("resolve_systemc_export_save_bank", "game_root", "user_root", "encoding"),
+                                    &AetherRuntimePlayer::resolve_systemc_export_save_bank);
+#endif
+        ClassDB::bind_static_method("AetherRuntimePlayer",
+                                    D_METHOD("resolve_yuris_export_save_bank", "game_root", "user_root"),
+                                    &AetherRuntimePlayer::resolve_yuris_export_save_bank);
+        ClassDB::bind_static_method("AetherRuntimePlayer",
+                                    D_METHOD("resolve_renpy_export_save_bank", "game_root", "user_root"),
+                                    &AetherRuntimePlayer::resolve_renpy_export_save_bank);
+        ClassDB::bind_static_method("AetherRuntimePlayer",
+                                    D_METHOD("resolve_save_runtime", "library_runtime", "launch_entry"),
+                                    &AetherRuntimePlayer::resolve_save_runtime);
+        ClassDB::bind_method(D_METHOD("resolve_automatic_save_sync_route", "game_root", "runtime", "launch_entry", "engine_option"),
+                             &AetherRuntimePlayer::resolve_automatic_save_sync_route);
         ClassDB::bind_method(D_METHOD("resolve_game_launch", "request", "legacy_inspect", "legacy_special_entry"),
                              &AetherRuntimePlayer::resolve_game_launch, DEFVAL(Callable()), DEFVAL(Callable()));
         ClassDB::bind_method(D_METHOD("probe_runtime", "runtime_id", "game_root_path"),
@@ -14683,6 +14809,9 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
 #endif
 #if defined(AETHERKIRI_WITH_SIGLUS)
     aetherkiri::siglus::RegisterRuntimeProvider();
+    aetherkiri::visualarts::RegisterRuntimeProviders();
+#endif
+#if defined(AETHERKIRI_WITH_VISUALARTS)
     aetherkiri::visualarts::RegisterRuntimeProviders();
 #endif
 #if defined(AETHERKIRI_WITH_MAGES)

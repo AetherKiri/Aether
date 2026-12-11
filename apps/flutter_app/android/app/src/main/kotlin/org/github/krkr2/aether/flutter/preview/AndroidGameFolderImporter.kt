@@ -22,14 +22,22 @@ import java.util.concurrent.Executors
 internal const val LEGACY_TEXT_ENCODING_ARGUMENT = "legacyTextEncoding"
 private const val GAME_TEXT_CONFIG_NAME = "aether_config.json"
 private const val MAX_GAME_TEXT_CONFIG_BYTES = 1024 * 1024
+private const val GAME_FOLDER_REQUEST = 30572
 private val portableEncodings = setOf("CP932", "GBK", "GB18030", "BIG5", "CP949", "UTF-8")
 
-internal class AndroidGameFolderImporter(
+internal class AndroidGameFolderImporter private constructor(
     private val activity: Activity,
     private val library: File,
-    private val requestFolder: Int = 30572,
-    private val includeTreeUri: Boolean = false,
+    private val requestFolder: Int,
+    private val includeTreeUri: Boolean,
+    private val preserveSourceName: ((File) -> Boolean)?,
 ) {
+    constructor(activity: Activity, library: File, requestFolder: Int = GAME_FOLDER_REQUEST, includeTreeUri: Boolean = false) :
+        this(activity, library, requestFolder, includeTreeUri, null)
+
+    constructor(activity: Activity, library: File, preserveSourceName: (File) -> Boolean) :
+        this(activity, library, GAME_FOLDER_REQUEST, false, preserveSourceName)
+
     private var pending: MethodChannel.Result? = null
 
     @Suppress("DEPRECATION")
@@ -90,17 +98,8 @@ internal class AndroidGameFolderImporter(
             if (it.moveToFirst()) it.getString(0) else null
         } ?: throw IOException("Could not read the game folder name")
         val identity = documentIdentity("${tree.authority}\u0000$rootId")
-        val game = File(library, identity)
-        val alreadyCopied = game.isDirectory
-        if (!alreadyCopied) {
-            val staging = File(cache, "game-import-${UUID.randomUUID()}")
-            if (!staging.mkdir()) throw IOException("Could not create an import directory")
-            try {
-                copyDocumentTree(tree, resolver, staging)
-                if (!staging.renameTo(game)) throw IOException("Could not publish the imported game")
-            } finally {
-                staging.deleteRecursively()
-            }
+        val (game, alreadyCopied) = importDocumentFolder(library, cache, identity, title, preserveSourceName) { staging ->
+            copyDocumentTree(tree, resolver, staging)
         }
         // The game owns this private copy. No URI grant is required to reopen
         // or save; reselecting the source keeps the existing local saves.
@@ -197,6 +196,43 @@ internal fun documentIdentity(value: String): String = MessageDigest.getInstance
 
 internal fun validDocumentName(name: String): Boolean = name.isNotEmpty() && name != "." && name != ".." &&
     name.none { it == '/' || it == '\\' || it == '\u0000' }
+
+internal fun namedImportedGame(library: File, owner: File): File {
+    val directory = AndroidGameText.managedGame(library, owner.path)
+    val leaf = directory.list()?.singleOrNull() ?: throw IOException("Expected one imported game directory")
+    val game = File(owner, leaf)
+    if (!AndroidGameText.managedGame(library, game.path).isDirectory) throw IOException("Invalid imported game directory")
+    return game
+}
+
+internal fun importDocumentFolder(
+    library: File, cache: File, identity: String, title: String, preserveSourceName: ((File) -> Boolean)?,
+    copy: (File) -> Unit,
+): Pair<File, Boolean> {
+    val flat = File(library, identity)
+    if (flat.isDirectory) return flat to true
+    val owner = File(library, "folder-$identity")
+    if (preserveSourceName != null && owner.exists()) return namedImportedGame(library, owner) to true
+    val staging = File(cache, "game-import-${UUID.randomUUID()}")
+    if (!staging.mkdir()) throw IOException("Could not create an import directory")
+    try {
+        val contents = File(staging, "contents")
+        if (!contents.mkdir()) throw IOException("Could not create a game directory")
+        copy(contents)
+        if (preserveSourceName?.invoke(contents) == true) {
+            // N2System uses the root basename as its fallback product and checkpoint identity.
+            if (!validDocumentName(title)) throw IOException("Invalid game folder name")
+            val named = File(staging, title)
+            if (contents != named && !contents.renameTo(named)) throw IOException("Could not name the imported game")
+            if (!staging.renameTo(owner)) throw IOException("Could not publish the imported game")
+            return File(owner, title) to false
+        }
+        if (!contents.renameTo(flat)) throw IOException("Could not publish the imported game")
+        return flat to false
+    } finally {
+        staging.deleteRecursively()
+    }
+}
 
 internal fun copyDocumentTree(tree: Uri, resolver: ContentResolver, staging: File) {
     val rootId = DocumentsContract.getTreeDocumentId(tree)

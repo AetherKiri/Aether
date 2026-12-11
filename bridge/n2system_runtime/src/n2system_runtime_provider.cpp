@@ -3,6 +3,7 @@
 #include "aether_n2system.h"
 #include "engine_runtime_provider.h"
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -63,6 +64,9 @@ bool SupportsAndroidVulkan() {
 // The NativeAOT image lives in an isolated directory beside the extension.
 // Keeping its FFmpeg/OpenAL dependencies there avoids changing other engines.
 struct HostApi {
+    using SaveIdentity = int (*)(const char*, char*, size_t);
+    using MigrationFile = int (*)(void*, const char*);
+    using VisitPendingSaves = int (*)(const char*, const char*, const char*, MigrationFile, void*);
     decltype(&aether_n2system_abi_version) abi_version = nullptr;
     decltype(&aether_n2system_create) create = nullptr;
     decltype(&aether_n2system_tick) tick = nullptr;
@@ -72,6 +76,8 @@ struct HostApi {
     decltype(&aether_n2system_status) status = nullptr;
     decltype(&aether_n2system_last_error) last_error = nullptr;
     decltype(&aether_n2system_destroy) destroy = nullptr;
+    SaveIdentity save_identity = nullptr;
+    VisitPendingSaves visit_pending_saves = nullptr;
     std::string error;
     void* image = nullptr;
     bool ready = false;
@@ -94,6 +100,12 @@ bool HostApi::Load() {
     status = &aether_n2system_status;
     last_error = &aether_n2system_last_error;
     destroy = &aether_n2system_destroy;
+#ifdef AETHER_N2SYSTEM_HAS_SAVE_IDENTITY
+    save_identity = &aether_n2system_save_identity;
+#endif
+#ifdef AETHER_N2SYSTEM_HAS_SAVE_MIGRATION_FILES
+    visit_pending_saves = &aether_n2system_visit_pending_saves;
+#endif
     ready = true;
     return true;
 #else
@@ -147,6 +159,8 @@ bool HostApi::Load() {
     N2_BIND(abi_version) N2_BIND(create) N2_BIND(tick) N2_BIND(event)
     N2_BIND(pause) N2_BIND(frame) N2_BIND(status) N2_BIND(last_error) N2_BIND(destroy)
 #undef N2_BIND
+    save_identity = reinterpret_cast<SaveIdentity>(symbol("aether_n2system_save_identity"));
+    visit_pending_saves = reinterpret_cast<VisitPendingSaves>(symbol("aether_n2system_visit_pending_saves"));
     ready = true;
     return true;
 #endif
@@ -394,6 +408,33 @@ engine_runtime_provider_v1_t Provider() {
     return provider;
 }
 }
+std::string SaveIdentity(const std::string &game_root) {
+    if (!api.Load() || api.abi_version() != 1 || !api.save_identity) return {};
+    std::array<char, 25> identity{};
+    if (api.save_identity(game_root.c_str(), identity.data(), identity.size()) != 0 || identity.back() != '\0' ||
+        !std::all_of(identity.begin(), identity.end() - 1, [](char digit) {
+            return (digit >= '0' && digit <= '9') || (digit >= 'A' && digit <= 'F');
+        })) return {};
+    return {identity.data(), identity.size() - 1};
+}
+
+bool PendingMigrationFiles(const std::string &game_root, const std::string &writable_root,
+                           const std::string &identity, std::vector<std::string> &files) {
+    files.clear();
+    if (!api.Load() || api.abi_version() != 1) return false;
+    if (!api.visit_pending_saves) return true;
+    const auto append = [](void *context, const char *relative_path) noexcept {
+        try {
+            if (!relative_path) return -1;
+            static_cast<std::vector<std::string> *>(context)->emplace_back(relative_path);
+            return 0;
+        } catch (...) {
+            return -1;
+        }
+    };
+    return api.visit_pending_saves(game_root.c_str(), writable_root.c_str(), identity.c_str(), append, &files) == 0;
+}
+
 void RegisterRuntimeProvider() {
     static const auto provider = Provider();
     static std::once_flag once;

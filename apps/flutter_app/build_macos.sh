@@ -4,8 +4,10 @@ set -euo pipefail
 app_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$app_dir/../.." && pwd)"
 flutter_bin="${FLUTTER_BIN:-flutter}"
+advhd="${AETHERKIRI_ENABLE_ADVHD:-OFF}"
 catsystem2="${AETHERKIRI_ENABLE_CATSYSTEM2:-OFF}"
 artemis="${AETHERKIRI_ENABLE_ARTEMIS_RUNTIME:-OFF}"
+internal_dir="${AETHERKIRI_INTERNAL_DIR:-$root/packages/AetherInternal}"
 build_mode=debug
 flutter_args=()
 for argument in "$@"; do
@@ -24,8 +26,19 @@ build_dir="$root/out/flutter-native/macos/$build_mode"
 
 export VCPKG_ROOT="${VCPKG_ROOT:-$root/.devtools/vcpkg}"
 cmake_args=()
+frame_effects_shader_dependencies=OFF
 if [[ -n "${VCPKG_INSTALLED_DIR:-}" ]]; then
     cmake_args+=("-DVCPKG_INSTALLED_DIR=$VCPKG_INSTALLED_DIR" -DVCPKG_MANIFEST_INSTALL=OFF)
+elif [[ "$advhd" != ON && "$artemis" != ON &&
+        ( "$catsystem2" == ON || "${AETHERKIRI_ENABLE_BGI:-OFF}" == ON ||
+          "${AETHERKIRI_ENABLE_ESCUDE:-OFF}" == ON || "${AETHERKIRI_ENABLE_KAGUYA:-OFF}" == ON ||
+          "${AETHERKIRI_ENABLE_SYSTEMC:-OFF}" == ON || "${AETHERKIRI_ENABLE_YURIS:-OFF}" == ON ) ]]; then
+    # ADVHD and Artemis already select the shader dependency feature in the root CMake project.
+    frame_effects="$(cmake --log-level=ERROR "-DAetherInternal_DIR=$internal_dir/cmake" \
+        -P "$app_dir/native/apple/probe_private_frame_effects.cmake")"
+    if [[ "$frame_effects" == ON ]]; then
+        frame_effects_shader_dependencies=ON
+    fi
 fi
 
 cmake -S "$root" -B "$build_dir" -G Ninja \
@@ -33,17 +46,20 @@ cmake -S "$root" -B "$build_dir" -G Ninja \
     -DVCPKG_TARGET_TRIPLET=arm64-osx -DENABLE_TESTS=OFF -DBUILD_TOOLS=OFF \
     -DAETHERKIRI_RUNTIMES_DEFAULT=OFF -DAETHERKIRI_ENABLE_ONSCRIPTER=ON -DAETHERKIRI_ENABLE_SYSTEM3=ON \
     -DAETHERKIRI_ENABLE_XSYSTEM35=ON -DAETHERKIRI_ENABLE_N2SYSTEM=ON -DAETHERKIRI_ENABLE_SYSTEMNNN=ON \
+    "-DAETHERKIRI_N2SYSTEM_DIR=${AETHERKIRI_N2SYSTEM_DIR:-$root/packages/AetherN2System}" \
     "-DAETHERKIRI_ENABLE_BGI=${AETHERKIRI_ENABLE_BGI:-OFF}" \
     "-DAETHERKIRI_ENABLE_ESCUDE=${AETHERKIRI_ENABLE_ESCUDE:-OFF}" \
     "-DAETHERKIRI_ENABLE_YURIS=${AETHERKIRI_ENABLE_YURIS:-OFF}" \
     "-DAETHERKIRI_ENABLE_KAGUYA=${AETHERKIRI_ENABLE_KAGUYA:-OFF}" \
     "-DAETHERKIRI_ENABLE_SYSTEMC=${AETHERKIRI_ENABLE_SYSTEMC:-OFF}" \
-    "-DBUILD_NATIVE_HOST_ADVHD=${AETHERKIRI_ENABLE_ADVHD:-OFF}" \
+    "-DBUILD_NATIVE_HOST_ADVHD=$advhd" \
     "-DAETHERKIRI_ENABLE_MAGES=${AETHERKIRI_ENABLE_MAGES:-OFF}" \
     "-DAETHERKIRI_ENABLE_SIGLUS=${AETHERKIRI_ENABLE_SIGLUS:-OFF}" \
     "-DAETHERKIRI_ENABLE_ENTISGLS=${AETHERKIRI_ENABLE_ENTISGLS:-OFF}" \
     "-DAETHERKIRI_ENABLE_EXHIBIT=${AETHERKIRI_ENABLE_EXHIBIT:-OFF}" \
     "-DAETHERKIRI_EXHIBIT_DIR=${AETHERKIRI_EXHIBIT_DIR:-$root/packages/AetherExHIBIT}" \
+    "-DAETHERKIRI_ENABLE_NEXAS=${AETHERKIRI_ENABLE_NEXAS:-OFF}" \
+    "-DAETHERKIRI_NEXAS_DIR=${AETHERKIRI_NEXAS_DIR:-$root/packages/AetherNeXAS}" \
     "-DAETHERKIRI_ENABLE_CMVS=${AETHERKIRI_ENABLE_CMVS:-OFF}" \
     "-DAETHERKIRI_ENABLE_SOFTPAL_RUNTIME=${AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:-OFF}" \
     "-DAETHERKIRI_ENABLE_XSYSTEM4=${AETHERKIRI_ENABLE_XSYSTEM4:-OFF}" \
@@ -51,7 +67,8 @@ cmake -S "$root" -B "$build_dir" -G Ninja \
     "-DAETHERKIRI_ENABLE_KRKR2=${AETHERKIRI_ENABLE_KRKR2:-$catsystem2}" \
     "-DAETHERKIRI_ENABLE_CATSYSTEM2=$catsystem2" \
     "-DAETHERKIRI_ENABLE_ARTEMIS_RUNTIME=$artemis" \
-    "-DAETHERKIRI_INTERNAL_DIR=${AETHERKIRI_INTERNAL_DIR:-$root/packages/AetherInternal}" \
+    "-DAETHERKIRI_INTERNAL_DIR=$internal_dir" \
+    "-DAETHERKIRI_NATIVE_FRAME_EFFECTS_SHADER_DEPENDENCIES=$frame_effects_shader_dependencies" \
     "-DBUILD_NATIVE_HOST_KIRIKIRI_METAL=${BUILD_NATIVE_HOST_KIRIKIRI_METAL:-OFF}" \
     "-DAETHERKIRI_ENABLE_MINORI=${AETHERKIRI_ENABLE_MINORI:-OFF}" \
     "-DAETHERKIRI_ENABLE_WA2=${AETHERKIRI_ENABLE_WA2:-OFF}" \

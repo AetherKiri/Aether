@@ -7057,6 +7057,15 @@ func _rebuild_settings_view() -> void:
 
     var storage_rows := _settings_section(flow, _t("cache.storage"), animate_page, 0.15, ICON_SETTINGS)
     _add_settings_row(storage_rows, _settings_cache_row())
+    if OS.get_name() in ["macOS", "iOS", "Android"]:
+        var transfer := _game_save_transfer()
+        var action := _secondary_dialog_button(transfer.library_export_label())
+        action.name = "ExportGameLibraryCards"
+        action.accessibility_name = transfer.library_export_label()
+        action.disabled = transfer.busy
+        action.pressed.connect(_export_game_library_cards)
+        transfer.busy_changed.connect(action.set_disabled)
+        _add_settings_row(storage_rows, _settings_row(transfer.library_export_heading(), transfer.library_export_description(), action, stack_settings_controls))
 
     var advanced_rows := _settings_section(flow, _t("settings.section.advanced"), animate_page, 0.16, ICON_SETTINGS)
     var advanced_disclosure = AetherDisclosure.new()
@@ -11162,6 +11171,11 @@ func _game_save_transfer() -> GameSaveTransfer:
         add_child(transfer)
     return transfer
 
+func _export_game_library_cards() -> void:
+    var games: Array = GameSaveTransfer.GameLibraryCards.read_catalog(GAME_LIST_FILE) \
+        if FileAccess.file_exists(GAME_LIST_FILE) else _load_game_list()
+    _game_save_transfer().export_library_cards(games)
+
 func _media_records_backup() -> MediaRecordsBackup:
     var backup := get_node_or_null("MediaRecordsBackup") as MediaRecordsBackup
     if backup == null:
@@ -14418,9 +14432,11 @@ func _start_selected_game_after_entitlements(verified_runtime: String = "") -> v
     var game := selected_game.duplicate(true)
     if verified_runtime == RUNTIME_QLIE:
         game["engine"] = verified_runtime
-    _game_save_sync().prepare_start(game, func():
-        if String(selected_game.get("path", "")) == String(game.get("path", "")):
-            _start_selected_game_after_save_sync()
+    _game_save_sync().prepare_start(game, func(route: Dictionary):
+        var same_launch := ["path", GameLaunchEntry.FIELD, "archiveFileEntry", "startupScript"].all(
+            func(field): return selected_game.get(field) == game.get(field))
+        if same_launch:
+            _start_selected_game_after_save_sync(route)
         else:
             _game_save_sync().stop()
     )
@@ -14498,7 +14514,7 @@ func _check_launch_route(route: Dictionary) -> bool:
     _show_system_alert(message, _t("alert.warning_title"))
     return false
 
-func _start_selected_game_after_save_sync() -> void:
+func _start_selected_game_after_save_sync(planned: Dictionary = {}) -> void:
     var library_path := String(selected_game.get("path", ""))
     if library_path.is_empty() or game_running:
         return
@@ -14506,7 +14522,7 @@ func _start_selected_game_after_save_sync() -> void:
         return
     if not _mount_web_game(selected_game):
         return
-    var route := _resolve_launch(selected_game)
+    var route := _resolve_launch(selected_game) if planned.is_empty() else planned
     if not _check_launch_route(route):
         _game_save_sync().stop()
         return

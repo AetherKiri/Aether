@@ -11,10 +11,8 @@
 #else
 #include "aether/native_host/metal_provider_gpu.h"
 #endif
-#include "advhd/lua_vm.h"
 #include "advhd/model_driver.h"
 #include "advhd/provider.h"
-#include "advhd/resources.h"
 #if !defined(AETHER_NATIVE_HOST_ADVHD_MOTIONPLAYER)
 #include "emote/EmoteSdkBridge.h"
 #endif
@@ -161,36 +159,5 @@ void RegisterStandaloneAdvhdRuntime() {
     engine_register_runtime_provider(&provider);
 }
 
-#if defined(__APPLE__) || defined(__ANDROID__)
-std::string AdvhdGameId(const std::filesystem::path &game_root) {
-    namespace advhd = aetherkiri::advhd;
-    try {
-        const advhd::Resources resources(game_root);
-        const char *archive = "Script.arc";
-        auto game = std::vector<uint8_t>{};
-        try {
-            game = resources.read("GameInfo.lua", archive);
-        } catch (const advhd::ResourceNotFound &) {
-            archive = "Script2.arc";
-            game = resources.read("GameInfo.lua", archive);
-        }
-        const auto variables = resources.read("VariableSize.lua", archive);
-        const auto &abi = !game.empty() && game.front() == 0x1b ? game : variables;
-        const bool modern = abi.size() > 13 && abi[0] == 0x1b && abi[4] == 0x53;
-        advhd::LuaVm lua;
-        if (modern) lua.reset(advhd::LuaVersion::Modern53);
-        lua.load(game, "GameInfo.lua");
-        lua.load(variables, "VariableSize.lua");
-        lua.load(resources.read("VersionInfo.lua", archive), "VersionInfo.lua");
-        const auto info = lua.call("getAppInfo");
-        if (info.size() < 6) return {};
-        const auto *id = std::get_if<std::string>(&info[3]);
-        return id ? advhd::DecodeText(*id, modern) : std::string{};
-    } catch (const std::exception &) {
-        // An unidentified game must leave the pending legacy migration untouched.
-        return {};
-    }
-}
-#endif
 
 } // namespace aether::native_host

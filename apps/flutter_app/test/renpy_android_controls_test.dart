@@ -30,9 +30,11 @@ void main() {
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           home: DedicatedPlayerPage(
             game: const GameEntry(
-              path: '/fixture',
+              path: '/fixture/Launch.exe',
               title: 'RenPy fixture',
               runtime: 'renpy',
+              directFile: 'Launch.exe',
+              bookmark: 'authorized-parent',
             ),
             onStarted: () {},
             onFinished: (_) {},
@@ -53,6 +55,7 @@ void main() {
       expect(launches, [
         {
           'path': '/fixture',
+          'bookmark': 'authorized-parent',
           'touchControls': false,
           'controlLayout': 'actions',
           'keyboardOpacity': .55,

@@ -32,7 +32,8 @@ public final class FlutterRenpyActivity extends PythonSDLActivity {
     private File stateFile;
     private long firstFrameMillis = -1;
     private long launchedAt;
-    private long foregroundSince;
+    private long foregroundSince = -1;
+    private long startupForegroundMillis;
     private long playedMillis;
     private boolean foreground;
 
@@ -97,8 +98,9 @@ public final class FlutterRenpyActivity extends PythonSDLActivity {
                 switch (state.optString("phase")) {
                     case "ready":
                         if (firstFrameMillis < 0) {
-                            firstFrameMillis = SystemClock.elapsedRealtime() - launchedAt;
-                            if (foreground) foregroundSince = SystemClock.elapsedRealtime();
+                            long now = SystemClock.elapsedRealtime();
+                            firstFrameMillis = now - launchedAt;
+                            if (foreground) foregroundSince = now;
                             attachControls();
                         }
                         break;
@@ -114,7 +116,7 @@ public final class FlutterRenpyActivity extends PythonSDLActivity {
         } catch (Exception failure) {
             Log.w("AetherRenpy", "Could not read the session state", failure);
         }
-        if (firstFrameMillis < 0 && foreground && SystemClock.elapsedRealtime() - launchedAt > 45000) {
+        if (firstFrameMillis < 0 && foreground && startupForegroundMillis + foregroundElapsed() > 45_000) {
             finishSession("startup_timeout");
         } else {
             main.postDelayed(this::poll, 100);
@@ -124,7 +126,7 @@ public final class FlutterRenpyActivity extends PythonSDLActivity {
     @Override public void onResume() {
         super.onResume();
         foreground = true;
-        if (firstFrameMillis >= 0) foregroundSince = SystemClock.elapsedRealtime();
+        foregroundSince = SystemClock.elapsedRealtime();
     }
 
     @Override public void onPause() {
@@ -154,11 +156,15 @@ public final class FlutterRenpyActivity extends PythonSDLActivity {
         }
     }
 
+    private long foregroundElapsed() {
+        return foregroundSince < 0 ? 0 : SystemClock.elapsedRealtime() - foregroundSince;
+    }
+
     private void checkpoint() {
-        if (foregroundSince != 0) {
-            playedMillis += SystemClock.elapsedRealtime() - foregroundSince;
-            foregroundSince = 0;
-        }
+        long elapsed = foregroundElapsed();
+        if (firstFrameMillis < 0) startupForegroundMillis += elapsed;
+        else playedMillis += elapsed;
+        foregroundSince = -1;
     }
 
     @Override public void onBackPressed() {

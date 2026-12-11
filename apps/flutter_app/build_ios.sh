@@ -32,10 +32,6 @@ advhd="${AETHERKIRI_ENABLE_ADVHD:-OFF}"
 artemis="${AETHERKIRI_ENABLE_ARTEMIS_RUNTIME:-OFF}"
 metal_provider_fragments="${BUILD_NATIVE_HOST_METAL_PROVIDER_FRAGMENTS:-OFF}"
 if [[ "$advhd" == ON || "$artemis" == ON ]]; then metal_provider_fragments=ON; fi
-metal_provider_dependencies=()
-if [[ "$metal_provider_fragments" == ON ]]; then
-    metal_provider_dependencies=(glslang spirv-cross)
-fi
 catsystem2="${AETHERKIRI_ENABLE_CATSYSTEM2:-OFF}"
 kirikiri_default="$catsystem2"
 if [[ "$artemis" == ON ]]; then kirikiri_default=ON; fi
@@ -170,8 +166,12 @@ if [[ "$yuris" == ON ]]; then
     fi
     yuris_dependencies=(boost-locale freetype openssl)
 fi
+nexas_dependencies=()
+if [[ "${AETHERKIRI_ENABLE_NEXAS:-OFF}" == ON ]]; then
+    nexas_dependencies=(boost-locale freetype libvorbis stb)
+fi
 provider_media=OFF
-if [[ "$wa2" == ON || "$minori" == ON || "$bgi" == ON || "$escude" == ON || "$kaguya" == ON || "$systemc" == ON || "$yuris" == ON || "$advhd" == ON ]]; then
+if [[ "${AETHERKIRI_ENABLE_NEXAS:-OFF}" == ON || "$wa2" == ON || "$minori" == ON || "$bgi" == ON || "$escude" == ON || "$kaguya" == ON || "$systemc" == ON || "$yuris" == ON || "$advhd" == ON ]]; then
     provider_media=ON
 fi
 for arch in "${architectures[@]}"; do
@@ -190,6 +190,18 @@ for arch in "${architectures[@]}"; do
     fi
     if [[ "$catsystem2_slice" == ON ]]; then
         catsystem2_dependencies=(freetype libvorbis openssl)
+    fi
+    metal_provider_dependencies=()
+    if [[ "$metal_provider_fragments" == ON ]]; then
+        metal_provider_dependencies=(glslang spirv-cross)
+    elif [[ "$catsystem2_slice" == ON || "$bgi" == ON || "$escude" == ON ||
+            "$kaguya" == ON || "$systemc" == ON || "$yuris" == ON ]]; then
+        # These slices load AetherInternal even with BUILD_NATIVE_HOST_METAL_PROVIDER_FRAGMENTS=OFF.
+        frame_effects="$(cmake --log-level=ERROR "-DAetherInternal_DIR=$internal_dir/cmake" \
+            -P "$app_dir/native/apple/probe_private_frame_effects.cmake")"
+        if [[ "$frame_effects" == ON ]]; then
+            metal_provider_dependencies=(glslang spirv-cross)
+        fi
     fi
     minori_arguments=()
     if [[ "$minori" == ON ]]; then
@@ -233,6 +245,7 @@ for arch in "${architectures[@]}"; do
         ${escude_dependencies[@]+"${escude_dependencies[@]}"} \
         ${kaguya_dependencies[@]+"${kaguya_dependencies[@]}"} \
         ${systemc_dependencies[@]+"${systemc_dependencies[@]}"} \
+        ${nexas_dependencies[@]+"${nexas_dependencies[@]}"} \
         ${yuris_dependencies[@]+"${yuris_dependencies[@]}"} \
         ${mages_dependencies[@]+"${mages_dependencies[@]}"}
     "${cmake_environment[@]+"${cmake_environment[@]}"}" cmake -S "$root" -B "$build_dir" -G Ninja \
@@ -246,11 +259,14 @@ for arch in "${architectures[@]}"; do
         -DAETHERKIRI_ENABLE_SYSTEM3=ON -DAETHERKIRI_ENABLE_XSYSTEM35=ON -DAETHERKIRI_ENABLE_SYSTEMNNN=ON \
         "-DAETHERKIRI_ENABLE_ENTISGLS=${AETHERKIRI_ENABLE_ENTISGLS:-OFF}" \
         "-DAETHERKIRI_ENABLE_N2SYSTEM=${AETHERKIRI_ENABLE_N2SYSTEM:-OFF}" \
+        "-DAETHERKIRI_N2SYSTEM_DIR=${AETHERKIRI_N2SYSTEM_DIR:-$root/packages/AetherN2System}" \
         "-DAETHERKIRI_ENABLE_XSYSTEM4=${AETHERKIRI_ENABLE_XSYSTEM4:-OFF}" \
         "-DAETHERKIRI_ENABLE_RFVP=${AETHERKIRI_ENABLE_RFVP:-OFF}" \
         "-DAETHERKIRI_ENABLE_SIGLUS=${AETHERKIRI_ENABLE_SIGLUS:-OFF}" \
         "-DAETHERKIRI_ENABLE_EXHIBIT=${AETHERKIRI_ENABLE_EXHIBIT:-OFF}" \
         "-DAETHERKIRI_EXHIBIT_DIR=${AETHERKIRI_EXHIBIT_DIR:-$root/packages/AetherExHIBIT}" \
+        "-DAETHERKIRI_ENABLE_NEXAS=${AETHERKIRI_ENABLE_NEXAS:-OFF}" \
+        "-DAETHERKIRI_NEXAS_DIR=${AETHERKIRI_NEXAS_DIR:-$root/packages/AetherNeXAS}" \
         "-DAETHERKIRI_ENABLE_SOFTPAL_RUNTIME=${AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:-OFF}" \
         "-DAETHERKIRI_ENABLE_CMVS=${AETHERKIRI_ENABLE_CMVS:-OFF}" \
         "-DAETHERKIRI_ENABLE_MAGES=$mages" \

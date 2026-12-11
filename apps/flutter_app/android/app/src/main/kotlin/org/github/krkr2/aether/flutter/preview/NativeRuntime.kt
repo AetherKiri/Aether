@@ -57,6 +57,9 @@ internal object NativeRuntime {
     external fun archiveJobProgress(handle: Long): Int
     external fun cancelArchiveJob(handle: Long)
     external fun runArchiveJob(handle: Long, path: ByteArray, destination: ByteArray?, password: ByteArray): String?
+    external fun runArchiveJobTo(
+        handle: Long, path: ByteArray, destination: ByteArray, password: ByteArray, layout: ByteArray, conflict: ByteArray,
+    ): String?
     external fun saveExchange(
         game: ByteArray, storage: ByteArray, library: ByteArray, title: ByteArray, runtime: ByteArray,
         launch: ByteArray?, archive: ByteArray, backup: ByteArray?,
@@ -67,6 +70,8 @@ internal object NativeRuntime {
     external fun inspect(path: ByteArray, tyranoAvailable: Boolean, renpyAvailable: Boolean,
                          previousRuntime: ByteArray?): String?
     external fun launchFileOptions(path: ByteArray?, library: ByteArray): String
+    external fun parseLegacyGameCards(data: ByteArray): String?
+    external fun validatePortableLaunchFile(path: ByteArray?, library: ByteArray, relative: ByteArray): String
     external fun validateLaunchFile(path: ByteArray?, library: ByteArray, selected: ByteArray?,
                                     suggestion: Boolean): String
     external fun launchFileEntries(path: ByteArray, library: ByteArray, directory: ByteArray?): String?
@@ -89,6 +94,18 @@ internal object NativeRuntime {
         font: ByteArray,
         library: ByteArray,
         previousRuntime: ByteArray?,
+        frameEnhancement: ByteArray?,
+        appFrameEnhancement: ByteArray?,
+    ): String
+    external fun openWithPluginLoadMode(
+        handle: Long,
+        path: ByteArray,
+        selected: ByteArray?,
+        storage: ByteArray,
+        font: ByteArray,
+        library: ByteArray,
+        previousRuntime: ByteArray?,
+        pluginLoadMode: ByteArray?,
         frameEnhancement: ByteArray?,
         appFrameEnhancement: ByteArray?,
     ): String

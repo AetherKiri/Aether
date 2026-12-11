@@ -36,8 +36,8 @@ enum class Menu { None, System, Save, Load, Settings = 5, Backlog, Extras, Notic
 
 class Runtime {
 public:
-    Runtime(const engine_runtime_host_v1_t &host, const engine_create_desc_t *desc,
-            const engine_runtime_media_host_v1_t *standalone_media)
+    Runtime(const engine_runtime_host_v1_t &host, const engine_runtime_media_host_v1_t *standalone_media,
+            const engine_create_desc_t *desc)
         : host_(host), media_(standalone_media ? standalone_media :
                     static_cast<const engine_runtime_media_host_v1_t *>(host.reserved_ptr[1])) {
         if (desc && desc->cache_path_utf8) cache_ = fs::u8path(desc->cache_path_utf8);
@@ -961,9 +961,9 @@ private:
     }
 
     engine_runtime_host_v1_t host_;
+    const engine_runtime_media_host_v1_t *media_;
     fs::path cache_;
     std::unique_ptr<SadisticBloodPatch> patch_;
-    const engine_runtime_media_host_v1_t *media_;
     fs::path root_;
     std::string ticket_;
     std::unique_ptr<SaveBank> saves_;
@@ -1030,8 +1030,9 @@ engine_runtime_provider_v1_t Provider(engine_runtime_media_host_v1_t *standalone
     v.provider_user_data = standalone_media;
     v.create = [](void *data, const engine_runtime_host_v1_t *host, const engine_create_desc_t *desc, void **out) {
         if (!host || !out) return ENGINE_RESULT_INVALID_ARGUMENT;
+        *out = nullptr;
         try {
-            *out = new Runtime(*host, desc, static_cast<const engine_runtime_media_host_v1_t *>(data));
+            *out = new Runtime(*host, static_cast<const engine_runtime_media_host_v1_t *>(data), desc);
             return ENGINE_RESULT_OK;
         } catch (...) {
             return ENGINE_RESULT_INTERNAL_ERROR;

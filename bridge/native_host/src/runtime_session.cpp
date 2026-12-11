@@ -7,8 +7,11 @@
 #include "bgi_save_storage.h"
 #include "cmvs_save_storage.h"
 #include "engine_options.h"
+#include "engine_runtime_auto.h"
 #include "ons_save_migration.h"
 #include "rfvp_save_migration.h"
+#include "standalone_runtime_options.h"
+#include "wa2_audio_settings.h"
 
 #if defined(AETHER_NATIVE_HOST_WITH_ARTEMIS) && defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_GPU)
 #include "aether/native_host/metal_provider_gpu.h"
@@ -19,7 +22,8 @@
 #include "metal_provider_fragment.h"
 #endif
 
-#if defined(AETHER_NATIVE_HOST_WITH_ANDROID_SDL2)
+#if defined(AETHER_NATIVE_HOST_WITH_ANDROID_SDL2) || \
+    (defined(AETHER_NATIVE_HOST_FLUTTER_IOS) && defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MEDIA))
 #include <SDL.h>
 #endif
 
@@ -41,6 +45,9 @@
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_EXHIBIT)
 #include "exhibit_runtime_provider.h"
+#endif
+#if defined(AETHERKIRI_WITH_NEXAS)
+extern "C" void AetherNeXASRegisterRuntime(void);
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_CMVS)
 #include "cmvs_runtime_provider.h"
@@ -68,6 +75,7 @@ extern "C" void AetherSoftPalRegisterRuntime();
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEMC)
 #include "systemc/provider.h"
+#include "aether/native_host/systemc_save_bank.h"
 #endif
 
 #if defined(AETHER_NATIVE_HOST_WITH_MAGES)
@@ -79,6 +87,9 @@ extern "C" void AetherSoftPalRegisterRuntime();
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SIGLUS)
 #include "siglus_runtime.h"
+#endif
+#if defined(AETHERKIRI_WITH_VISUALARTS)
+#include "visualarts_runtime.h"
 #endif
 
 #if defined(AETHER_NATIVE_HOST_WITH_ENTISGLS)
@@ -133,6 +144,7 @@ extern "C" engine_result_t aetherkiri_minori_register_runtime_provider();
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <cctype>
 #include <cstdlib>
 #include <new>
@@ -168,13 +180,43 @@ std::string PortableLegacyEncoding(const char *root, const char *runtime, [[mayb
 
 #if (defined(AETHER_NATIVE_HOST_WITH_SYSTEMC) || defined(AETHER_NATIVE_HOST_WITH_YURIS)) && \
     (defined(__APPLE__) || defined(__ANDROID__))
-engine_result_t ConfigureScriptEncoding(engine_handle_t engine, const char *runtime, const char *root,
-                                         const char *variable, const char *key, std::string_view storage) {
+std::string ResolveScriptEncoding(const char *runtime, const char *root, const char *variable,
+                                  std::string_view storage) {
     const auto *value = std::getenv(variable);
     auto encoding = aether::text::GameTextSettings::ScriptEncodingOverride(runtime, value ? value : "");
-    if (encoding.empty()) encoding = PortableLegacyEncoding(root, runtime, storage);
+    return encoding.empty() ? PortableLegacyEncoding(root, runtime, storage) : encoding;
+}
+
+engine_result_t ApplyScriptEncoding(engine_handle_t engine, const char *key, const std::string &encoding) {
     if (encoding.empty()) return ENGINE_RESULT_OK;
     const engine_option_t option{key, encoding.c_str()};
+    return engine_set_option(engine, &option);
+}
+#endif
+
+#if defined(AETHER_NATIVE_HOST_WITH_YURIS) && (defined(__APPLE__) || defined(__ANDROID__))
+engine_result_t ApplyYurisWorkerStepBudget(engine_handle_t engine) {
+    const char *environment = std::getenv("AETHERKIRI_YURIS_WORKER_STEP_BUDGET");
+    std::string_view value = environment ? environment : "";
+    while (!value.empty() && static_cast<unsigned char>(value.front()) <= ' ') value.remove_prefix(1);
+    while (!value.empty() && static_cast<unsigned char>(value.back()) <= ' ') value.remove_suffix(1);
+    if (value.empty()) return ENGINE_RESULT_OK;
+    if (value.front() == '+') {
+        value.remove_prefix(1);
+        if (value.empty() || value.front() < '0' || value.front() > '9') return ENGINE_RESULT_OK;
+    }
+
+    constexpr int min_budget = 256;
+    constexpr int max_budget = 65536;
+    int budget = 0;
+    const char *end = value.data() + value.size();
+    const auto parsed = std::from_chars(value.data(), end, budget);
+    if (parsed.ptr != end || parsed.ec == std::errc::invalid_argument) return ENGINE_RESULT_OK;
+    if (parsed.ec == std::errc::result_out_of_range) {
+        budget = value.front() == '-' ? min_budget : max_budget;
+    }
+    const std::string encoded_budget = std::to_string(std::clamp(budget, min_budget, max_budget));
+    const engine_option_t option{"YURIS_WORKER_STEP_BUDGET", encoded_budget.c_str()};
     return engine_set_option(engine, &option);
 }
 #endif
@@ -204,6 +246,12 @@ void RegisterProviderWithMovieHost() {
 #endif
 
 } // namespace
+
+#if defined(AETHER_NATIVE_HOST_WITH_SYSTEMC) && (defined(__APPLE__) || defined(__ANDROID__))
+std::string StandaloneSystemCScriptEncoding(const char *root, std::string_view app_storage) {
+    return ResolveScriptEncoding("systemc", root, "AETHERKIRI_SYSTEMC_ENCODING", app_storage);
+}
+#endif
 
 const std::vector<std::string> &RegisterProviders() {
     static const auto ids = [] {
@@ -258,6 +306,9 @@ const std::vector<std::string> &RegisterProviders() {
 #if defined(AETHER_NATIVE_HOST_WITH_EXHIBIT)
         add("exhibit", aetherkiri::exhibit::RegisterRuntimeProvider);
 #endif
+#if defined(AETHERKIRI_WITH_NEXAS)
+        add("nexas", AetherNeXASRegisterRuntime);
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_CMVS)
         add("cmvs", aetherkiri::cmvs::RegisterRuntimeProvider);
 #elif defined(AETHER_NATIVE_HOST_WITH_ANDROID_CMVS)
@@ -286,6 +337,10 @@ const std::vector<std::string> &RegisterProviders() {
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SIGLUS)
         add("siglus", aetherkiri::siglus::RegisterRuntimeProvider);
+#endif
+#if defined(AETHERKIRI_WITH_VISUALARTS)
+        aetherkiri::visualarts::RegisterRuntimeProviders();
+        ids.insert(ids.end(), {"avg32", "reallive", "uk2"});
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SOFTPAL)
         add("softpal", AetherSoftPalRegisterRuntime);
@@ -480,6 +535,14 @@ std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_s
     }
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
+#if defined(AETHERKIRI_WITH_NEXAS)
+    if (route.runtime == "nexas") {
+        return PrepareNexasWritableRoot({std::filesystem::u8path(route.root),
+            std::filesystem::u8path(app_storage), route.runtime, {}, {}, {}, {},
+            managed_library ? std::filesystem::u8path(managed_library) : std::filesystem::path{},
+            prior_game_root ? std::filesystem::u8path(prior_game_root) : std::filesystem::path{}}).u8string();
+    }
+#endif
     if (IsAliceSaveRuntime(route.runtime)) {
         return PrepareAliceWritableRoot({std::filesystem::u8path(route.root),
                                          std::filesystem::u8path(app_storage), route.runtime}).u8string();
@@ -531,6 +594,62 @@ engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_v
     return ConfigureStandaloneRuntime(engine, runtime, config_root, app_storage, nullptr, nullptr);
 }
 
+engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, const LaunchRoute &route,
+                                          const char *config_root, std::string_view app_storage,
+                                          std::string_view kirikiri_plugin_load_mode,
+                                          const char *managed_library, const char *prior_game_root) {
+    return ConfigureStandaloneRuntime(engine, route, config_root, app_storage, kirikiri_plugin_load_mode,
+                                      managed_library, prior_game_root, nullptr);
+}
+
+engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, const LaunchRoute &route,
+                                          const char *config_root, std::string_view app_storage,
+                                          std::string_view kirikiri_plugin_load_mode,
+                                          const char *managed_library, const char *prior_game_root,
+                                          const char *bundled_font) {
+    bool kirikiri = false;
+    return ConfigureStandaloneRuntime(engine, route, config_root, app_storage, kirikiri_plugin_load_mode,
+                                      managed_library, prior_game_root, bundled_font, kirikiri);
+}
+
+engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, const LaunchRoute &route,
+                                          const char *config_root, std::string_view app_storage,
+                                          std::string_view kirikiri_plugin_load_mode,
+                                          const char *managed_library, const char *prior_game_root,
+                                          [[maybe_unused]] const char *bundled_font, bool &kirikiri) {
+    const auto result = ConfigureStandaloneRuntime(engine, route.runtime, config_root, app_storage,
+                                                   managed_library, prior_game_root);
+    if (result != ENGINE_RESULT_OK) return result;
+
+    // The legacy engine applies this option immediately. Resolve auto dispatch
+    // first so a mixed archive launch never sends it to a different provider.
+    kirikiri = route.engine_option == "kirikiri" ||
+        (route.engine_option == "auto" && aetherkiri_auto_runtime_matches(route.entry.c_str(), "kirikiri"));
+    if (!kirikiri) return ENGINE_RESULT_OK;
+
+#if defined(__APPLE__) || defined(__ANDROID__)
+    if (bundled_font && *bundled_font) {
+        const auto directory = std::filesystem::u8path(bundled_font).parent_path() / "font-fallbacks";
+        std::error_code error;
+        const bool installed = std::filesystem::is_regular_file(directory / "aetherkiri-runtime-symbols.ttf", error);
+        const auto path = installed ? directory.u8string() : std::string{};
+        const engine_option_t fonts{"font_dir", path.c_str()};
+        const auto configured = engine_set_option(engine, &fonts);
+        if (configured != ENGINE_RESULT_OK) return configured;
+    }
+#endif
+
+    if (const char *value = std::getenv("AETHERKIRI_PLUGIN_LOAD_MODE"); value && *value) {
+        kirikiri_plugin_load_mode = value;
+    }
+    // Always send Core explicitly so reopening cannot inherit Full from the
+    // process-wide compatibility setting left by the preceding title.
+    const engine_option_t option{ENGINE_OPTION_PLUGIN_LOAD_MODE,
+        kirikiri_plugin_load_mode == ENGINE_PLUGIN_LOAD_MODE_AETHER_ALL
+            ? ENGINE_PLUGIN_LOAD_MODE_AETHER_ALL : ENGINE_PLUGIN_LOAD_MODE_KRKRSDL3};
+    return engine_set_option(engine, &option);
+}
+
 engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_view runtime,
                                           const char *config_root, [[maybe_unused]] std::string_view app_storage,
                                           [[maybe_unused]] const char *managed_library,
@@ -542,7 +661,20 @@ engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_v
         while (!path.empty() && static_cast<unsigned char>(path.back()) <= ' ') path.remove_suffix(1);
         const std::string patch_dir(path);
         const engine_option_t patch{"wa2.patch_dir", patch_dir.c_str()};
-        return engine_set_option(engine, &patch);
+        const auto result = engine_set_option(engine, &patch);
+        if (result != ENGINE_RESULT_OK) return result;
+        const engine_option_t silent{"wa2.audio.silent", Wa2AudioSilent() ? "1" : "0"};
+        return engine_set_option(engine, &silent);
+    }
+    if (runtime == "onscripter") {
+        const char *value = std::getenv("AETHERKIRI_ONS_ENCODING");
+        std::string_view encoding = value ? value : "";
+        while (!encoding.empty() && static_cast<unsigned char>(encoding.front()) <= ' ') encoding.remove_prefix(1);
+        while (!encoding.empty() && static_cast<unsigned char>(encoding.back()) <= ' ') encoding.remove_suffix(1);
+        if (encoding.empty()) return ENGINE_RESULT_OK;
+        const std::string fallback(encoding);
+        const engine_option_t option{"onscripter_encoding", fallback.c_str()};
+        return engine_set_option(engine, &option);
     }
 #if defined(AETHER_NATIVE_HOST_WITH_ARTEMIS)
     if (runtime == "artemis" || runtime == "kirikiri") {
@@ -606,12 +738,15 @@ engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_v
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEMC) && (defined(__APPLE__) || defined(__ANDROID__))
     if (runtime == "systemc") {
-        return ConfigureScriptEncoding(engine, "systemc", config_root, "AETHERKIRI_SYSTEMC_ENCODING", "SYSTEMC_SCRIPT_ENCODING", app_storage);
+        return ApplyScriptEncoding(engine, "SYSTEMC_SCRIPT_ENCODING", StandaloneSystemCScriptEncoding(config_root, app_storage));
     }
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_YURIS) && (defined(__APPLE__) || defined(__ANDROID__))
     if (runtime == "yuris") {
-        return ConfigureScriptEncoding(engine, "yuris", config_root, "AETHERKIRI_YURIS_ENCODING", "YURIS_SCRIPT_ENCODING", app_storage);
+        const auto result = ApplyScriptEncoding(engine, "YURIS_SCRIPT_ENCODING",
+            ResolveScriptEncoding("yuris", config_root, "AETHERKIRI_YURIS_ENCODING", app_storage));
+        if (result != ENGINE_RESULT_OK) return result;
+        return ApplyYurisWorkerStepBudget(engine);
     }
 #endif
 #if defined(__APPLE__) && defined(AETHER_NATIVE_HOST_WITH_BGI) && defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
@@ -684,10 +819,13 @@ engine_result_t RuntimeSession::Create(const engine_create_desc_t &description) 
         return ENGINE_RESULT_INVALID_STATE;
     }
 
-#if defined(AETHER_NATIVE_HOST_WITH_ANDROID_SDL2)
-    // Flutter owns the Android activity, so SDL has no SDLActivity entry point
-    // or Java audio bridge. Providers can use a native audio device.
+#if defined(AETHER_NATIVE_HOST_WITH_ANDROID_SDL2) || \
+    (defined(AETHER_NATIVE_HOST_FLUTTER_IOS) && defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MEDIA))
+    // Flutter starts the app outside SDL's platform entry point.
     SDL_SetMainReady();
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_ANDROID_SDL2)
+    // Use native audio because Flutter has no SDLActivity Java audio bridge.
     SDL_SetHintWithPriority(SDL_HINT_AUDIODRIVER, "openslES", SDL_HINT_OVERRIDE);
 #endif
     RegisterProviders();
@@ -715,6 +853,13 @@ engine_result_t RuntimeSession::Create(const engine_create_desc_t &description) 
 }
 
 engine_result_t RuntimeSession::Create(const engine_create_desc_t &description, std::string_view runtime) {
+#if defined(AETHERKIRI_WITH_NEXAS)
+    if (runtime == "nexas") {
+        auto scoped = description;
+        scoped.reserved_u64[0] |= ENGINE_CREATE_FEATURE_MOVIE_OPTIONS_V1;
+        return Create(scoped);
+    }
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MEDIA_TABLE)
     auto with_media = description;
     with_media.reserved_u64[0] = aetherkiri::runtime::kFlutterProviderMediaCookie;
@@ -736,14 +881,28 @@ engine_result_t RuntimeSession::Create(const engine_create_desc_t &description, 
 #else
     (void)runtime;
 #endif
+    return Create(description);
+}
+
+bool RuntimeSession::PrepareArtemisMetal(std::string_view engine_option, const char *entry) {
+#if defined(__APPLE__) && defined(AETHER_NATIVE_HOST_WITH_ARTEMIS)
+    const bool artemis = engine_option == "artemis" ||
+        (engine_option == "auto" && aetherkiri_auto_runtime_matches(entry, "artemis"));
 #if defined(AETHER_NATIVE_HOST_ARTEMIS_METAL)
-    if (runtime == "artemis") {
-        const auto result = Create(description);
-        if (result == ENGINE_RESULT_OK) artemis_metal_ = BeginArtemisMetalGpu();
-        return result;
+    if (artemis && handle_ && !artemis_metal_ && BeginArtemisMetalGpu()) {
+        const engine_option_t output{ENGINE_OPTION_FRAME_OUTPUT, ENGINE_FRAME_OUTPUT_RAW_SOURCE};
+        // The texture callback reports the source serial even in surface mode.
+        // Match the raw CPU fallback and keep input coordinates in that basis.
+        artemis_metal_ = engine_set_option(handle_, &output) == ENGINE_RESULT_OK;
+        if (!artemis_metal_) EndArtemisMetalGpu();
     }
 #endif
-    return Create(description);
+    return artemis;
+#else
+    (void)engine_option;
+    (void)entry;
+    return false;
+#endif
 }
 
 void RuntimeSession::SetProviderMoviesPaused(bool paused) {

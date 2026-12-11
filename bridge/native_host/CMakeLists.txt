@@ -1,7 +1,38 @@
-add_library(aether_launch_router STATIC src/launch_router.cpp)
+add_library(aether_launch_router STATIC
+    src/launch_router.cpp
+    src/bgi_save_bank.cpp
+    src/catsystem2_save_bank.cpp
+    src/cmvs_save_bank.cpp
+    src/nexas_save_bank.cpp
+    src/n2system_save_bank.cpp
+    src/ons_save_bank.cpp
+    src/renpy_save_bank.cpp
+    src/yuris_save_bank.cpp)
 target_compile_features(aether_launch_router PUBLIC cxx_std_17)
+
+function(aether_link_advhd_save_storage target)
+    if(NOT TARGET aether_advhd_save_storage)
+        add_library(aether_advhd_save_storage STATIC "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/src/advhd_save_storage.cpp")
+        target_include_directories(aether_advhd_save_storage PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/include")
+        target_link_libraries(aether_advhd_save_storage PRIVATE aether_advhd_core)
+        target_compile_features(aether_advhd_save_storage PRIVATE cxx_std_17)
+    endif()
+    target_link_libraries("${target}" PRIVATE aether_advhd_save_storage)
+endfunction()
+function(aether_link_systemc_save_storage target)
+    if(NOT TARGET aether_systemc_save_storage)
+        add_library(aether_systemc_save_storage STATIC "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/src/systemc_save_bank.cpp")
+        target_include_directories(aether_systemc_save_storage PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/include")
+        target_link_libraries(aether_systemc_save_storage PRIVATE aether_systemc_core)
+        target_compile_features(aether_systemc_save_storage PRIVATE cxx_std_17)
+        set_target_properties(aether_systemc_save_storage PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    endif()
+    target_link_libraries("${target}" PRIVATE aether_systemc_save_storage)
+endfunction()
 target_include_directories(aether_launch_router PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_include_directories(aether_launch_router PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../game_detection/src")
+target_include_directories(aether_launch_router PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../game_detection/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../abi/src")
 target_link_libraries(aether_launch_router PUBLIC aether_game_detection PRIVATE engine_api)
 
 if(BUILD_NATIVE_HOST OR ENABLE_TESTS)
@@ -84,7 +115,12 @@ else()
 endif()
 target_compile_features(aether_native_host PUBLIC cxx_std_17)
 target_include_directories(aether_native_host PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(aether_native_host PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../abi/src")
 target_link_libraries(aether_native_host PUBLIC engine_api aether_launch_router)
+if(AETHERKIRI_ENABLE_NEXAS AND BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION)
+    # Package API v2 attaches the same host-neutral provider source and libraries.
+    aethernexas_extend_godot_extension(aether_native_host)
+endif()
 if(BUILD_FLUTTER_IOS_HOST)
     target_compile_definitions(aether_native_host PRIVATE AETHER_NATIVE_HOST_FLUTTER_IOS)
 endif()
@@ -92,7 +128,7 @@ if(BUILD_NATIVE_HOST)
     target_sources(aether_native_host PRIVATE
         src/runtime_playback.cpp src/runtime_cache.cpp src/runtime_text_input.cpp src/minori_presentation.cpp
         src/xsystem_mods.cpp src/xsystem_modifier.cpp src/game_render_settings.cpp
-        src/game_frame_enhancement_settings.cpp src/frame_output.cpp)
+        src/game_frame_enhancement_settings.cpp src/frame_output.cpp src/game_cards.cpp)
     target_link_libraries(aether_native_host PRIVATE aether_game_cover aether_video_catalog nlohmann_json::nlohmann_json)
     if(ENABLE_TESTS AND NOT (IOS OR ANDROID OR WEB OR EMSCRIPTEN))
         add_executable(aether-game-render-settings-contract
@@ -108,6 +144,11 @@ if(BUILD_NATIVE_HOST)
         target_link_libraries(aether-game-frame-enhancement-settings-contract PRIVATE
             aether_native_host nlohmann_json::nlohmann_json)
         add_test(NAME game-frame-enhancement-settings-contract COMMAND aether-game-frame-enhancement-settings-contract)
+        if(NOT WIN32)
+            add_executable(aether-game-cards-contract "${CMAKE_SOURCE_DIR}/tests/native_game_cards/contract.cpp")
+            target_link_libraries(aether-game-cards-contract PRIVATE aether_native_host nlohmann_json::nlohmann_json)
+            add_test(NAME game-cards-contract COMMAND aether-game-cards-contract)
+        endif()
     endif()
     if(NOT (IOS OR ANDROID OR WEB OR EMSCRIPTEN))
         if(NOT ENABLE_TESTS)
@@ -241,7 +282,6 @@ if(BUILD_NATIVE_HOST)
             if(AETHERKIRI_STANDALONE_ARTEMIS AND (BUILD_FLUTTER_MACOS_HOST OR (IOS AND BUILD_FLUTTER_IOS_HOST)))
                 target_compile_definitions(engine_api PRIVATE ENGINE_API_FLUTTER_ARTEMIS_FRAGMENTS)
                 target_compile_definitions(aether_native_host PRIVATE AETHER_NATIVE_HOST_WITH_METAL_ARTEMIS_FRAGMENTS)
-                target_include_directories(aether_native_host PRIVATE "${CMAKE_SOURCE_DIR}/abi/src")
                 target_compile_definitions(aether-metal-provider-gpu-contract PRIVATE AETHER_TEST_METAL_ARTEMIS_FRAGMENTS)
             endif()
             target_compile_definitions(aether_native_host PRIVATE AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_FRAGMENTS)
@@ -303,6 +343,10 @@ if(BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
             if(NOT ENABLE_TESTS)
                 set(_save_archive_exclude EXCLUDE_FROM_ALL)
             endif()
+            add_executable(aether-native-game-archive-contract ${_save_archive_exclude}
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/native_game_archive/contract.cpp")
+            target_link_libraries(aether-native-game-archive-contract PRIVATE
+                aether_native_host aether_archive_import archive_static nlohmann_json::nlohmann_json)
             add_executable(aether-native-save-archive-contract ${_save_archive_exclude}
                 "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/native_save_archive/contract.cpp")
             target_link_libraries(aether-native-save-archive-contract PRIVATE aether_native_host)
@@ -313,6 +357,7 @@ if(BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
                 target_compile_definitions(aether-native-save-location-contract PRIVATE AETHER_TEST_CMVS_SAVE_LOCATOR)
             endif()
             if(ENABLE_TESTS)
+                add_test(NAME native-game-archive-contract COMMAND aether-native-game-archive-contract)
                 add_test(NAME native-save-archive-contract COMMAND aether-native-save-archive-contract)
                 add_test(NAME native-save-location-contract COMMAND aether-native-save-location-contract)
             endif()
@@ -503,6 +548,12 @@ function(aether_native_host_use_provider target id)
     if(TARGET ${target})
         target_compile_definitions(aether_native_host PRIVATE "AETHER_NATIVE_HOST_WITH_${id}")
         target_link_libraries(aether_native_host PRIVATE ${target})
+        if(id STREQUAL "SYSTEMC" AND native_host_save_archives)
+            aether_link_systemc_save_storage(aether_native_host)
+            if(TARGET aether-native-save-location-contract)
+                target_compile_definitions(aether-native-save-location-contract PRIVATE AETHER_TEST_SYSTEMC_EXPORT)
+            endif()
+        endif()
     endif()
 endfunction()
 
@@ -528,6 +579,11 @@ if(BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION)
         target_compile_definitions(aether_native_host PRIVATE AETHER_NATIVE_HOST_WITH_KIRIKIRI_TEXT_INPUT)
         target_include_directories(aether_native_host PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../krkr2_runtime/src")
         if(BUILD_FLUTTER_MACOS_HOST AND ENABLE_TESTS)
+            add_executable(aether-kirikiri-android-alerts-contract
+                "${CMAKE_SOURCE_DIR}/tests/native_runtime_playback/kirikiri_android_alerts.cpp")
+            target_include_directories(aether-kirikiri-android-alerts-contract PRIVATE
+                "${CMAKE_CURRENT_SOURCE_DIR}/../krkr2_runtime/src")
+            add_test(NAME kirikiri-android-alerts-contract COMMAND aether-kirikiri-android-alerts-contract)
             add_executable(aether-kirikiri-text-input-contract
                 "${CMAKE_SOURCE_DIR}/tests/native_runtime_playback/kirikiri_text_input.cpp")
             target_link_libraries(aether-kirikiri-text-input-contract PRIVATE aether_native_host)
@@ -543,6 +599,20 @@ if(BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION)
                 "${CMAKE_SOURCE_DIR}/tests/native_runtime_playback/kirikiri_pointer.tjs"
                 "${CMAKE_SOURCE_DIR}/apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf")
             set_tests_properties(kirikiri-pointer-contract PROPERTIES TIMEOUT 60)
+            add_executable(aether-kirikiri-plugin-mode-contract
+                "${CMAKE_SOURCE_DIR}/tests/native_runtime_playback/kirikiri_plugin_mode.cpp")
+            target_link_libraries(aether-kirikiri-plugin-mode-contract PRIVATE aether_native_host)
+            add_test(NAME kirikiri-plugin-mode-contract COMMAND aether-kirikiri-plugin-mode-contract
+                "${CMAKE_SOURCE_DIR}/apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf")
+            set_tests_properties(kirikiri-plugin-mode-contract PROPERTIES TIMEOUT 60)
+            add_executable(aether-kirikiri-symbol-font-contract
+                "${CMAKE_SOURCE_DIR}/tests/native_runtime_playback/kirikiri_symbol_font.cpp")
+            target_link_libraries(aether-kirikiri-symbol-font-contract PRIVATE aether_native_host)
+            set(runtime_fonts "${CMAKE_SOURCE_DIR}/apps/godot_app/assets/fonts")
+            add_test(NAME kirikiri-symbol-font-contract COMMAND aether-kirikiri-symbol-font-contract
+                "${runtime_fonts}/aetherkiri-runtime-cjk.otf" "${runtime_fonts}/aetherkiri-runtime-symbols.ttf")
+            add_test(NAME kirikiri-missing-symbol-font-contract COMMAND aether-kirikiri-symbol-font-contract
+                "${runtime_fonts}/aetherkiri-runtime-cjk.otf")
         endif()
     endif()
     aether_native_host_use_provider(aether_xsystem4_runtime XSYSTEM4)
@@ -574,8 +644,10 @@ if(BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION)
             target_sources(aether_native_host PRIVATE src/android_siglus.cpp)
             # Keep the Rust symbols and unused standalone GameActivity code
             # out of the shared host's export surface and API 24 link.
+            get_target_property(siglus_rust_archive siglus_scene_vm_rs IMPORTED_LOCATION)
+            cmake_path(GET siglus_rust_archive FILENAME siglus_rust_archive_name)
             target_link_options(aether_native_host PRIVATE
-                "LINKER:--exclude-libs,libsiglus_scene_vm.a" "LINKER:--gc-sections")
+                "LINKER:--exclude-libs,${siglus_rust_archive_name}" "LINKER:--gc-sections")
             target_link_libraries(aether_native_host PRIVATE log android ${CMAKE_DL_LIBS})
         endif()
     endif()
@@ -836,8 +908,10 @@ if(BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION)
             endif()
             if(advhd_emote_target)
                 aether_native_host_use_provider(aether_advhd_runtime ADVHD)
+                aether_link_advhd_save_storage(aether_native_host)
                 if(APPLE AND NOT BUILD_NATIVE_HOST_SHARED AND TARGET aether-native-save-location-contract)
                     target_compile_definitions(aether-native-save-location-contract PRIVATE AETHER_TEST_ADVHD_SAVE_LOCATOR)
+                    target_link_libraries(aether-native-save-location-contract PRIVATE aether_advhd_core)
                 endif()
                 target_sources(aether_native_host PRIVATE src/advhd_standalone.cpp)
                 target_include_directories(aether_native_host PRIVATE "${AETHERINTERNAL_EMOTE_INCLUDE_ROOT}/..")
@@ -1005,7 +1079,6 @@ if(BUILD_NATIVE_HOST_MOVIES AND BUILD_NATIVE_HOST AND
     target_compile_definitions(aether_native_host PRIVATE AETHER_NATIVE_HOST_WITH_PROVIDER_MOVIE)
     if(_exhibit_movie_host OR _softpal_movie_host)
         target_compile_definitions(aether_native_host PRIVATE AETHER_NATIVE_HOST_WITH_PROVIDER_MEDIA_TABLE)
-        target_include_directories(aether_native_host PRIVATE "${CMAKE_SOURCE_DIR}/abi/src")
     endif()
     if(_softpal_movie_host)
         target_compile_definitions(aether_native_host PRIVATE AETHER_NATIVE_HOST_WITH_SOFTPAL_MOVIES)

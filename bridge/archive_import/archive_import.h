@@ -30,7 +30,7 @@ struct Job {
     Result inspect(const std::string &path, const std::string &password = {});
     Result extract(const std::string &path, const std::string &destination, const std::string &password,
                    const std::string &layout = "smart", const std::string &policy = "keep",
-                   const std::string &library = {});
+                   const std::string &library = {}, bool create_destination = true);
 };
 void clean_interrupted(const std::string &games);
 }

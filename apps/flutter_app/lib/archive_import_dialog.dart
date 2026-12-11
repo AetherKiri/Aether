@@ -1,16 +1,31 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'astryx.dart';
 import 'shell_model.dart';
 
-/// Resolves an archive selection to the managed game's path and access grant.
+typedef _ArchiveDestination = ({
+  String path,
+  String? bookmark,
+  String title,
+  bool fromLibrary,
+});
+
+enum _ArchiveConflict { keep, skip, stop, replace }
+
+/// Resolves an archive selection to a game path and its access grant.
 class ArchiveImportDialog extends StatefulWidget {
-  const ArchiveImportDialog({super.key, required this.selection});
+  const ArchiveImportDialog({
+    super.key,
+    required this.selection,
+    this.games = const [],
+  });
 
   final Map<String, String> selection;
+  final List<GameEntry> games;
 
   @override
   State<ArchiveImportDialog> createState() => _ArchiveImportDialogState();
@@ -21,12 +36,26 @@ class _ArchiveImportDialogState extends State<ArchiveImportDialog> {
   Map<String, Object?>? _catalog;
   String? _error;
   String? _destination;
+  _ArchiveDestination? _target;
+  _ArchiveConflict _conflict = _ArchiveConflict.keep;
+  bool _strip = false;
   Timer? _poll;
   double? _progress;
   bool _working = true;
   bool _extracting = false;
   bool _cancelling = false;
   bool _needsPassword = false;
+  bool _choosingFolder = false;
+
+  bool get _canChooseFolder =>
+      defaultTargetPlatform == TargetPlatform.iOS ||
+      defaultTargetPlatform == TargetPlatform.macOS;
+
+  bool get _supportsExistingFolder =>
+      _canChooseFolder || defaultTargetPlatform == TargetPlatform.android;
+
+  bool get _canStrip =>
+      _catalog?['canStrip'] == true || _catalog?['requiresPassword'] == true;
 
   @override
   void initState() {
@@ -61,7 +90,42 @@ class _ArchiveImportDialogState extends State<ArchiveImportDialog> {
   }
 
   Future<void> _extract() async {
-    if (_working) return;
+    if (_working || _choosingFolder) return;
+    final target = _target;
+    if (target != null && _conflict == _ArchiveConflict.replace) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(tr(context, 'Replace existing files?', '替换已有文件？')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 8,
+            children: [
+              Text(target.path),
+              Text(
+                tr(
+                  context,
+                  'Files with the same name will be replaced. This can overwrite game files or saves.',
+                  '同名文件会被替换，包括压缩包内含有的游戏文件或存档。',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(tr(context, 'Cancel', '取消')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(tr(context, 'Replace files', '替换文件')),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+    }
     setState(() {
       _working = true;
       _extracting = true;
@@ -75,7 +139,19 @@ class _ArchiveImportDialogState extends State<ArchiveImportDialog> {
     try {
       final archive = await runtimeChannel.invokeMapMethod<String, Object?>(
         'extractArchive',
-        {...widget.selection, 'password': _password.text},
+        {
+          ...widget.selection,
+          'password': _password.text,
+          if (target != null) ...{
+            'destinationPath': target.path,
+            'destinationBookmark': ?target.bookmark,
+            if (defaultTargetPlatform == TargetPlatform.iOS &&
+                target.fromLibrary)
+              'destinationFromLibrary': 'true',
+            'layout': _strip ? 'strip' : 'direct',
+            'conflict': _conflict.name,
+          },
+        },
       );
       if (!mounted) return;
       if (archive?['cancelled'] == true) {
@@ -87,6 +163,8 @@ class _ArchiveImportDialogState extends State<ArchiveImportDialog> {
             if (archive?['title'] case final String title) 'title': title,
             if (archive?['bookmark'] case final String bookmark)
               'bookmark': bookmark,
+            if (archive?['directFile'] case final String file)
+              'directFile': file,
           });
         } else {
           setState(() {
@@ -105,6 +183,103 @@ class _ArchiveImportDialogState extends State<ArchiveImportDialog> {
       _poll?.cancel();
     }
   }
+
+  Future<void> _chooseDestination() async {
+    final games = <String, _ArchiveDestination>{};
+    for (final game in widget.games) {
+      final separator = game.path.lastIndexOf('/');
+      final path = game.directFile == null
+          ? game.path
+          : separator > 0
+          ? game.path.substring(0, separator)
+          : '/';
+      if (path.isNotEmpty) {
+        games.putIfAbsent(
+          path,
+          () => (
+            path: path,
+            bookmark: game.bookmark,
+            title: game.title,
+            fromLibrary: true,
+          ),
+        );
+      }
+    }
+    // The empty string selects the normal library destination.
+    const chooseFolder = 'choose-folder';
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text(tr(context, 'Import location', '导入位置')),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, ''),
+            child: Text(tr(context, 'New game folder', '新建游戏目录')),
+          ),
+          for (final game in games.values)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, game.path),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(game.title),
+                  Text(
+                    game.path,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          if (_canChooseFolder)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, chooseFolder),
+              child: Text(tr(context, 'Choose a folder…', '选择目录…')),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || choice == null) return;
+    var target = games[choice];
+    if (choice == chooseFolder) {
+      setState(() => _choosingFolder = true);
+      try {
+        final folder = await runtimeChannel.invokeMapMethod<String, String>(
+          'chooseFolder',
+        );
+        if (!mounted || folder?['path'] == null) return;
+        final path = folder!['path']!;
+        target = (
+          path: path,
+          bookmark: folder['bookmark'],
+          fromLibrary: false,
+          title:
+              path.split('/').where((part) => part.isNotEmpty).lastOrNull ??
+              path,
+        );
+      } on PlatformException catch (error) {
+        _finishWithError(error.message ?? error.code);
+        return;
+      } finally {
+        if (mounted) setState(() => _choosingFolder = false);
+      }
+    }
+    if (target == _target) return;
+    setState(() {
+      _target = target;
+      _strip = _canStrip;
+      _conflict = _ArchiveConflict.keep;
+      _error = null;
+    });
+  }
+
+  String _conflictLabel(_ArchiveConflict conflict) => switch (conflict) {
+    _ArchiveConflict.keep => tr(context, 'Keep both', '保留两份'),
+    _ArchiveConflict.skip => tr(context, 'Skip existing files', '跳过同名文件'),
+    _ArchiveConflict.stop => tr(context, 'Stop on conflict', '有冲突时停止'),
+    _ArchiveConflict.replace => tr(context, 'Replace existing files', '替换同名文件'),
+  };
 
   Future<void> _updateProgress() async {
     try {
@@ -213,6 +388,52 @@ class _ArchiveImportDialogState extends State<ArchiveImportDialog> {
                   labelText: tr(context, 'Archive password', '压缩包密码'),
                 ),
               ),
+            if (canExtract &&
+                !_working &&
+                _supportsExistingFolder &&
+                (_canChooseFolder || widget.games.isNotEmpty)) ...[
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(tr(context, 'Import location', '导入位置')),
+                subtitle: Text(
+                  _target?.title ?? tr(context, 'New game folder', '新建游戏目录'),
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _choosingFolder ? null : _chooseDestination,
+              ),
+              if (_target != null) ...[
+                if (_canStrip)
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      tr(
+                        context,
+                        'Remove the archive’s outer folder',
+                        '去掉压缩包最外层目录',
+                      ),
+                    ),
+                    value: _strip,
+                    onChanged: (value) => setState(() => _strip = value),
+                  ),
+                DropdownButtonFormField<_ArchiveConflict>(
+                  key: ValueKey(_target!.path),
+                  initialValue: _conflict,
+                  decoration: InputDecoration(
+                    labelText: tr(context, 'On file conflict', '文件重名时'),
+                  ),
+                  items: [
+                    for (final conflict in _ArchiveConflict.values)
+                      DropdownMenuItem(
+                        value: conflict,
+                        child: Text(_conflictLabel(conflict)),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setState(() => _conflict = value);
+                  },
+                ),
+              ],
+            ],
             if (done)
               Text(
                 tr(
@@ -233,7 +454,7 @@ class _ArchiveImportDialogState extends State<ArchiveImportDialog> {
           ),
           if (canExtract)
             FilledButton(
-              onPressed: _working ? null : _extract,
+              onPressed: _working || _choosingFolder ? null : _extract,
               child: Text(tr(context, 'Extract and import', '解压并导入')),
             ),
         ],

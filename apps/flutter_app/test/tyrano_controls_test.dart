@@ -6,6 +6,85 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final (runtime, channelName, playerKey) in [
+    ('tyranoscript', 'aether/tyrano_player', 'tyrano'),
+    ('renpy', 'aether/renpy_player', 'renpy'),
+  ]) {
+    testWidgets(
+      '$runtime shows automatic sync and can exit while waiting',
+      (tester) async {
+        final messenger = tester.binding.defaultBinaryMessenger;
+        final finished = <String?>[];
+        MethodChannel? viewChannel;
+        var phase = 'preparing';
+        var opened = false;
+        var closeRequests = 0;
+        messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
+          call,
+        ) async {
+          if (call.method == 'create') {
+            final id = (call.arguments as Map)['id'];
+            viewChannel = MethodChannel('$channelName/$id');
+            messenger.setMockMethodCallHandler(viewChannel!, (call) async {
+              if (call.method == 'state') return {'phase': phase};
+              if (call.method == 'close') closeRequests++;
+              return null;
+            });
+          }
+          return null;
+        });
+        addTearDown(() {
+          messenger.setMockMethodCallHandler(
+            SystemChannels.platform_views,
+            null,
+          );
+          if (viewChannel != null) {
+            messenger.setMockMethodCallHandler(viewChannel!, null);
+          }
+        });
+
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            home: DedicatedPlayerPage(
+              game: GameEntry(
+                path: '/fixture',
+                title: runtime,
+                runtime: runtime,
+              ),
+              onStarted: () => opened = true,
+              onFinished: finished.add,
+              savePlayTime: (_) async => true,
+              onPlayTimeSaveFailure: (_) {},
+            ),
+          ),
+        );
+        await tester.pump();
+        final syncMessage = find.text('Syncing iCloud saves…');
+        expect(syncMessage, findsNothing);
+        phase = 'syncing';
+        await tester.pump(const Duration(milliseconds: 150));
+        await tester.pump();
+        expect(syncMessage, findsOneWidget);
+        await tester.pump(const Duration(seconds: 46));
+        expect(finished, isEmpty);
+        expect(opened, isFalse);
+
+        await tester.tap(find.byKey(Key('exit-$playerKey-game')));
+        await tester.pump();
+        expect(finished, [null]);
+        expect(closeRequests, 1);
+        phase = 'ready';
+        await tester.pump(const Duration(milliseconds: 150));
+        expect(opened, isFalse);
+        await tester.pumpWidget(const SizedBox());
+      },
+      variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+    );
+  }
+
   testWidgets(
     'Tyrano applies the game pad layout and releases input on backgrounding',
     (tester) async {

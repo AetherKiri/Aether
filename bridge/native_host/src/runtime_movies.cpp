@@ -5,6 +5,8 @@
 
 #include <array>
 #include <charconv>
+#include <cmath>
+#include <cstdint>
 #if defined(AETHER_NATIVE_HOST_WITH_YURIS)
 #include "yuris_ymv.h"
 
@@ -27,7 +29,37 @@ struct MovieRequest {
     std::string token;
     bool skippable = false;
     double volume = 1;
+    int64_t start_ms = 0;
 };
+
+bool DecodeNexasMovieRequest(std::string_view request, MovieRequest &decoded) {
+    std::array<std::string_view, 4> fields;
+    size_t count = 0;
+    while (count < fields.size()) {
+        const auto split = request.find('\t');
+        fields[count++] = request.substr(0, split);
+        if (split == std::string_view::npos) break;
+        if (count == fields.size()) return false;
+        request.remove_prefix(split + 1);
+    }
+    if (count < 3 || fields[0].empty() || (fields[2] != "0" && fields[2] != "1")) return false;
+    int64_t level = 0;
+    const auto parsed = std::from_chars(fields[1].data(), fields[1].data() + fields[1].size(), level);
+    if (parsed.ec != std::errc{} || parsed.ptr != fields[1].data() + fields[1].size()) return false;
+    if (count == 4) {
+        uint64_t start = 0;
+        if (level < -10000 || level > 0 || !ParseMovieNumber(fields[3], start) || start > INT32_MAX)
+            return false;
+        decoded.volume = level == -10000 ? 0 : std::pow(10.0, level / 2000.0);
+        decoded.start_ms = static_cast<int64_t>(start);
+    } else {
+        if (level < 0 || level > 100) return false;
+        decoded.volume = level / 100.0;
+    }
+    decoded.path = fields[0];
+    decoded.skippable = fields[2] == "1";
+    return true;
+}
 
 bool DecodeMovieRequest(std::string_view request, bool systemc, MovieRequest &decoded) {
     std::array<std::string_view, 8> fields;
@@ -55,8 +87,8 @@ bool DecodeMovieRequest(std::string_view request, bool systemc, MovieRequest &de
 
 struct RuntimeMovies::Playback {
     Playback(engine_handle_t handle, std::string_view runtime)
-        : engine(handle), wa2(runtime == "wa2"), generic_requests(runtime == "bgi" || runtime == "advhd"),
-          yuris(runtime == "yuris"), systemc(runtime == "systemc") {}
+        : engine(handle), wa2(runtime == "wa2"), generic_requests(runtime == "bgi" || runtime == "advhd" || runtime == "nexas"),
+          yuris(runtime == "yuris"), systemc(runtime == "systemc"), nexas(runtime == "nexas") {}
 
     const char *Operation() const {
         if (yuris) return "yuris.video";
@@ -93,14 +125,19 @@ struct RuntimeMovies::Playback {
         MovieRequest decoded;
         movie_token.clear();
         provider_paused = false;
-        if (!DecodeMovieRequest(request, systemc, decoded)) {
+        if (!(nexas ? DecodeNexasMovieRequest(request, decoded) : DecodeMovieRequest(request, systemc, decoded))) {
             Notify("result=error&message=media_playback_failed");
             return;
         }
         movie_token = std::move(decoded.token);
         skippable = decoded.skippable;
-        if (!movie.Open(decoded.path.c_str())) Notify("result=error&message=media_playback_failed");
-        else if (systemc) movie.SetVolume(decoded.volume);
+        if (!movie.Open(decoded.path.c_str()) ||
+            (nexas && (!movie.SetVolume(decoded.volume) ||
+                       (decoded.start_ms > 0 && !movie.Seek(decoded.start_ms))))) {
+            Notify("result=error&message=media_playback_failed");
+        } else if (systemc) {
+            movie.SetVolume(decoded.volume);
+        }
     }
 
 #if defined(AETHER_NATIVE_HOST_WITH_YURIS)
@@ -195,6 +232,7 @@ struct RuntimeMovies::Playback {
     uint64_t ymv_serial = 0;
 #endif
     bool systemc;
+    bool nexas;
     bool paused = false;
     bool provider_paused = false;
     bool skippable = false;
@@ -207,7 +245,8 @@ struct RuntimeMovies::Playback {
 };
 
 std::unique_ptr<RuntimeMovies> RuntimeMovies::Create(engine_handle_t engine, std::string_view runtime) {
-    bool supported = runtime == "minori" || runtime == "wa2" || runtime == "bgi" || runtime == "systemc" || runtime == "advhd";
+    bool supported = runtime == "minori" || runtime == "wa2" || runtime == "bgi" ||
+        runtime == "systemc" || runtime == "advhd" || runtime == "nexas";
 #if defined(AETHER_NATIVE_HOST_WITH_YURIS)
     supported = supported || runtime == "yuris";
 #endif

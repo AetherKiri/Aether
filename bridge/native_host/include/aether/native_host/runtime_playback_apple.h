@@ -26,6 +26,18 @@ CVPixelBufferRef aether_runtime_playback_copy_metal_frame(aether_runtime_playbac
                                                          const uint64_t *previous_serial,
                                                          engine_frame_desc_t *frame) CF_RETURNS_RETAINED;
 
+typedef enum aether_siglus_metal_frame_status {
+    AETHER_SIGLUS_METAL_UNAVAILABLE = 0,
+    AETHER_SIGLUS_METAL_WAITING = 1,
+    AETHER_SIGLUS_METAL_READY = 2
+} aether_siglus_metal_frame_status;
+
+// WAITING means keep the previous output while the producer or buffer pool
+// catches up. UNAVAILABLE permits the usual raw-frame fallback.
+CVPixelBufferRef aether_runtime_playback_copy_siglus_metal_frame(
+    aether_runtime_playback *player, const uint64_t *previous_serial, engine_frame_desc_t *frame,
+    aether_frame_output_apple_renderer *renderer, aether_siglus_metal_frame_status *status) CF_RETURNS_RETAINED;
+
 #ifdef __cplusplus
 }
 #endif

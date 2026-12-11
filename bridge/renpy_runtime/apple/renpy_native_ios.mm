@@ -172,7 +172,13 @@ extern "C" void aether_renpy_native_close(void *handle) {
     });
 }
 extern "C" void aether_renpy_native_pause(void *handle, bool paused) {
-    OnUI(^{ if (handle && active) python_run(paused ? "__import__('embedded').pause(True)" : "__import__('embedded').pause(False)"); });
+    OnUI(^{
+        if (!handle || !active) return;
+        NSString *script = paused
+            ? [NSString stringWithFormat:@"__import__('embedded').pause(True, %lu)", (unsigned long)active.input.count]
+            : @"__import__('embedded').pause(False)";
+        python_run(script.UTF8String);
+    });
 }
 extern "C" bool aether_renpy_native_is_embedded(void *handle) {
     __block bool result = false;

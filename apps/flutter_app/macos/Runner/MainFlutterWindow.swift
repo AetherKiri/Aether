@@ -6,6 +6,15 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
   private var nativePlayer: AetherNativePlayer?
   private var renpyPlayback: RenpyPlayback?
 
+  override func sendEvent(_ event: NSEvent) {
+    switch event.type {
+    case .scrollWheel: nativePlayer?.recordWheelEvent(event)
+    case .keyDown, .flagsChanged: nativePlayer?.interruptScrollMomentum()
+    default: break
+    }
+    super.sendEvent(event)
+  }
+
   func finishPlayback(_ completed: @escaping () -> Void) -> Bool {
     renpyPlayback?.finish()
     let finishFlash = { [flashLibrary] in

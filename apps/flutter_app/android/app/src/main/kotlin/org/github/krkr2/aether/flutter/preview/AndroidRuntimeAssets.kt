@@ -2,14 +2,14 @@ package org.github.krkr2.aether.flutter.preview
 
 import android.content.Context
 import android.util.AtomicFile
+import android.util.Log
 import java.io.File
 import java.io.IOException
 import java.util.zip.ZipInputStream
 
 private val fontLock = Any()
 
-internal fun runtimeFont(application: Context): ByteArray = synchronized(fontLock) {
-    val name = "aetherkiri-runtime-cjk.otf"
+private fun stageFont(application: Context, name: String): File {
     val path = File(application.filesDir, "runtime-fonts/$name")
     if (!path.isFile) {
         val fontFile = AtomicFile(path)
@@ -22,7 +22,19 @@ internal fun runtimeFont(application: Context): ByteArray = synchronized(fontLoc
             throw error
         }
     }
-    path.absolutePath.toByteArray()
+    return path
+}
+
+internal fun runtimeFont(application: Context, withFallbacks: Boolean = false): ByteArray = synchronized(fontLock) {
+    val primary = stageFont(application, "aetherkiri-runtime-cjk.otf")
+    if (withFallbacks) {
+        try {
+            stageFont(application, "font-fallbacks/aetherkiri-runtime-symbols.ttf")
+        } catch (error: IOException) {
+            Log.w("AetherRuntime", "Could not stage the symbol fallback font", error)
+        }
+    }
+    primary.absolutePath.toByteArray()
 }
 
 internal fun runtimeMagesData(application: Context): File {

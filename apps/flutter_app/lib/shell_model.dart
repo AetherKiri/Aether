@@ -11,6 +11,7 @@ export 'frame_enhancement_settings.dart';
 
 const runtimeChannel = MethodChannel('aether/runtime_player');
 const saveSyncChannel = MethodChannel('aether/save_sync');
+const gameImportChannel = MethodChannel('aether/game_import');
 
 typedef Appearance = ({bool dark, bool backgroundEffects, String language});
 
@@ -148,14 +149,38 @@ GamePlaybackOverrides _readGamePlayback(Object? data) {
   );
 }
 
+enum KiriKiriPluginLoadMode {
+  core('krkrsdl3'),
+  full('aether_all');
+
+  const KiriKiriPluginLoadMode(this.id);
+
+  final String id;
+
+  static KiriKiriPluginLoadMode fromId(Object? id) =>
+      values.where((mode) => mode.id == id).firstOrNull ?? core;
+}
+
+bool get supportsKiriKiriPluginLoadMode =>
+    !kIsWeb &&
+    const {
+      TargetPlatform.macOS,
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+      TargetPlatform.linux,
+    }.contains(defaultTargetPlatform);
+
 typedef ShellPreferences = ({
   Appearance appearance,
   PlaybackPreferences playback,
+  KiriKiriPluginLoadMode pluginLoadMode,
 });
 
 String runtimeDisplayName(String runtime) => switch (runtime) {
   'artemis' => 'Artemis',
+  'avg32' => 'AVG32',
   'catsystem2' => 'CatSystem2',
+  'nexas' => 'NeXAS',
   'escude' => 'Escu:de / ACPX',
   'onscripter' => 'ONScripterYuri',
   'system3' => 'AliceSoft System 1–3',
@@ -165,6 +190,8 @@ String runtimeDisplayName(String runtime) => switch (runtime) {
   'tyranoscript' => 'TyranoScript',
   'majiro' => 'Majiro',
   'renpy' => 'Ren’Py',
+  'reallive' => 'RealLive',
+  'uk2' => 'UK2',
   _ => runtime,
 };
 
@@ -175,6 +202,7 @@ class GameEntry {
     required this.runtime,
     this.bookmark,
     this.launchFile,
+    this.directFile,
     this.lastSaveBackup,
     this.metadataSignals = const [],
     this.lastPlayed = 0,
@@ -187,6 +215,8 @@ class GameEntry {
   final String runtime;
   final String? bookmark;
   final String? launchFile;
+  // A direct card stores the file path with the containing folder's grant.
+  final String? directFile;
   final String? lastSaveBackup;
   final List<String> metadataSignals;
   final int lastPlayed;
@@ -195,10 +225,14 @@ class GameEntry {
 
   String get engineLabel => runtimeDisplayName(runtime);
 
-  Map<String, String> get folder => {'path': path, 'bookmark': ?bookmark};
+  Map<String, String> get folder => {
+    'path': path,
+    'bookmark': ?bookmark,
+    'directFile': ?directFile,
+  };
   Map<String, String> get launchArguments => {
     ...folder,
-    'launchFile': ?launchFile,
+    if (directFile == null) 'launchFile': ?launchFile,
   };
 
   Map<String, Object> toJson() => {
@@ -217,17 +251,20 @@ class GameEntry {
 
   GameEntry copyWith({
     String? title,
+    String? bookmark,
     int? lastPlayed,
     int? playDurationSeconds,
     String? launchFile,
+    String? directFile,
     String? lastSaveBackup,
     GamePlaybackOverrides? playback,
   }) => GameEntry(
     path: path,
     title: title ?? this.title,
     runtime: runtime,
-    bookmark: bookmark,
+    bookmark: bookmark ?? this.bookmark,
     launchFile: launchFile ?? this.launchFile,
+    directFile: directFile ?? this.directFile,
     lastSaveBackup: lastSaveBackup ?? this.lastSaveBackup,
     metadataSignals: metadataSignals,
     lastPlayed: lastPlayed ?? this.lastPlayed,
@@ -251,6 +288,10 @@ class GameEntry {
         },
         launchFile: switch (value['launchFile']) {
           final String path => path,
+          _ => null,
+        },
+        directFile: switch (value['directFile']) {
+          final String file when file.isNotEmpty => file,
           _ => null,
         },
         lastSaveBackup: switch (value['lastSaveBackup']) {
@@ -280,16 +321,21 @@ class ShellData {
   const ShellData({
     this.appearance = defaultAppearance,
     this.playback = defaultPlaybackPreferences,
+    this.pluginLoadMode = KiriKiriPluginLoadMode.core,
     this.cards = true,
     this.games = const [],
   });
 
   final Appearance appearance;
   final PlaybackPreferences playback;
+  final KiriKiriPluginLoadMode pluginLoadMode;
   final bool cards;
   final List<GameEntry> games;
-  ShellPreferences get preferences =>
-      (appearance: appearance, playback: playback);
+  ShellPreferences get preferences => (
+    appearance: appearance,
+    playback: playback,
+    pluginLoadMode: pluginLoadMode,
+  );
 
   ShellData copyWith({
     ShellPreferences? preferences,
@@ -298,6 +344,7 @@ class ShellData {
   }) => ShellData(
     appearance: preferences?.appearance ?? appearance,
     playback: preferences?.playback ?? playback,
+    pluginLoadMode: preferences?.pluginLoadMode ?? pluginLoadMode,
     cards: cards ?? this.cards,
     games: games ?? this.games,
   );
@@ -339,6 +386,7 @@ class ShellData {
           _ => defaultPlaybackPreferences.keyboardOpacity,
         },
       ),
+      pluginLoadMode: KiriKiriPluginLoadMode.fromId(data['pluginLoadMode']),
       cards: data['cards'] != false,
       games: games is List
           ? games.map(GameEntry.fromJson).nonNulls.toList()
@@ -358,6 +406,7 @@ class ShellData {
         'gameFrameEnhancement': playback.frameEnhancement.toJson(),
       'touchControls': playback.touchControls,
       'keyboardOpacity': playback.keyboardOpacity,
+      'pluginLoadMode': pluginLoadMode.id,
       'cards': cards,
       'games': games.map((game) => game.toJson()).toList(),
     }),

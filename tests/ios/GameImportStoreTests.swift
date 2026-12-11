@@ -87,6 +87,53 @@ import Foundation
         try GameImportStore.revealLegacyWork(in: games)
         try check(Data(contentsOf: games.appendingPathComponent("Recovered Import-" + orphanID + "/data")) == Data([7]))
         try check(!fm.contentsOfDirectory(atPath: games.path).contains { $0.hasPrefix(".") || $0.hasPrefix(GameImportStore.workPrefix) })
+        try check(GameImportStore.pendingRegistrations(in: games).isEmpty)
+        let pendingGame = try GameImportStore.importDirect(
+            source, into: games, preparePayload: GameImportStore.markPendingRegistration
+        )
+        let pendingFile = try GameImportStore.importDirect(
+            xp3, into: games, preparePayload: GameImportStore.markPendingRegistration
+        )
+        try check(Set(GameImportStore.pendingRegistrations(in: games).map(\.path)) == [pendingGame.path, pendingFile.path])
+        for (path, bytes) in files {
+            try check(Data(contentsOf: pendingGame.appendingPathComponent(path)) == bytes)
+        }
+        do {
+            try GameImportStore.acknowledgeRegistration(xp3, in: games)
+            preconditionFailure("Acknowledged an external path")
+        } catch { check((error as NSError).code == NSFileWriteNoPermissionError) }
+        let enumeratedGame = try fm.contentsOfDirectory(at: games, includingPropertiesForKeys: nil)
+            .first { $0.lastPathComponent == pendingGame.lastPathComponent }!
+        try GameImportStore.acknowledgeRegistration(enumeratedGame, in: games)
+        try GameImportStore.acknowledgeRegistration(pendingGame, in: games)
+        try check(GameImportStore.pendingRegistrations(in: games).map(\.path) == [pendingFile.path])
+        try check(Data(contentsOf: pendingFile) == Data(contentsOf: xp3))
+        try GameImportStore.acknowledgeRegistration(pendingFile, in: games)
+        try check(GameImportStore.pendingRegistrations(in: games).isEmpty)
+        // The opt-in Flutter host consumes both provider handoff modes and
+        // publishes with the same durable marker used by direct Files imports.
+        let sharedFolder = try GameImportStore.receive(source, suggestedName: "Shared game", into: incoming)
+        let sharedFolderMetadata = try Data(contentsOf: sharedFolder.appendingPathComponent(GameImportStore.metadataName))
+        let sharedArchive = try GameImportStore.receiveTemporaryFile(
+            media, suggestedName: "Shared archive.zip", into: incoming, cancelled: { false }, progress: { _ in })
+        let importedFolder = try GameImportStore.promoteForRegistration(sharedFolder, into: games)
+        let importedArchive = try GameImportStore.promoteForRegistration(sharedArchive, into: games)
+        try check(Set(GameImportStore.pendingRegistrations(in: games).map(\.path)) == [importedFolder.path, importedArchive.path])
+        try check(Data(contentsOf: importedFolder.appendingPathComponent(".patch")) == files[".patch"])
+        try check(importedArchive.lastPathComponent == "Shared archive.zip" && Data(contentsOf: importedArchive) == bytes)
+        try check(GameImportStore.pending(in: incoming).isEmpty)
+        try GameImportStore.acknowledgeRegistration(importedFolder, in: games)
+        try GameImportStore.acknowledgeRegistration(importedArchive, in: games)
+
+        // Simulate recovery if the original process stopped after publishing
+        // and before removing the job, even if the library already acknowledged it.
+        try fm.createDirectory(at: sharedFolder, withIntermediateDirectories: true)
+        try sharedFolderMetadata.write(to: sharedFolder.appendingPathComponent(GameImportStore.metadataName))
+        let recovered = try GameImportStore.promoteForRegistration(sharedFolder, into: games)
+        check(recovered.resolvingSymlinksInPath() == importedFolder.resolvingSymlinksInPath())
+        try check(GameImportStore.pending(in: incoming).isEmpty)
+        try check(GameImportStore.pendingRegistrations(in: games).isEmpty)
+        check(!fm.fileExists(atPath: games.appendingPathComponent("Shared game (2)").path))
         if CommandLine.arguments.contains("--large") {
             let large = root.appendingPathComponent("large.xp3")
             check(fm.createFile(atPath: large.path, contents: nil))
@@ -97,6 +144,6 @@ import Foundation
             let size = try imported.resourceValues(forKeys: [.fileSizeKey]).fileSize
             check(size == 1_073_741_824)
         }
-        print("GAME_IMPORT_STORE_OK: direct copy, bookmark queue, savedata, collisions, cancellation, links, recovery, XP3")
+        print("GAME_IMPORT_STORE_OK: direct copy, bookmark queue, savedata, collisions, cancellation, links, recovery, XP3 and Action registration")
     }
 }

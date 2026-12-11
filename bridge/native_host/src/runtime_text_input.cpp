@@ -2,15 +2,14 @@
 
 #if defined(AETHER_NATIVE_HOST_WITH_KIRIKIRI_TEXT_INPUT)
 #include "flutter_text_editor.h"
+#endif
 
 #include <algorithm>
 #include <limits>
 #include <string_view>
-#endif
 
 namespace aether::native_host {
 
-#if defined(AETHER_NATIVE_HOST_WITH_KIRIKIRI_TEXT_INPUT)
 namespace {
 
 bool DecodeUtf8(std::string_view input, std::u16string &output) {
@@ -61,6 +60,7 @@ bool IsLowSurrogate(char16_t unit) {
     return unit >= 0xdc00 && unit <= 0xdfff;
 }
 
+#if defined(AETHER_NATIVE_HOST_WITH_KIRIKIRI_TEXT_INPUT)
 int32_t ScalarOffsetToUtf16(std::u16string_view text, int32_t scalar_offset) {
     size_t offset = 0;
     for (int32_t index = 0; index < scalar_offset && offset < text.size(); ++index) {
@@ -74,6 +74,7 @@ int32_t ClampToScalarBoundary(std::u16string_view text, int32_t offset) {
         IsHighSurrogate(text[offset - 1]) && IsLowSurrogate(text[offset])) --offset;
     return offset;
 }
+#endif
 
 bool SendDirectText(engine_handle_t engine, std::u16string_view replacement) {
     // The legacy input queue can hold 512 events. The caller already checked
@@ -97,6 +98,47 @@ bool SendDirectText(engine_handle_t engine, std::u16string_view replacement) {
 
 } // namespace
 
+bool RuntimeTextInput::ReadDirect(engine_handle_t engine, aether_runtime_text_input_state *state) {
+    if (!engine || !state) return false;
+    engine_text_input_state_t source{};
+    source.struct_size = sizeof(source);
+    if (engine_get_text_input_state(engine, &source) != ENGINE_RESULT_OK) {
+        Reset();
+        return false;
+    }
+    aether_runtime_text_input_state next{};
+    next.ime_active = source.ime_active != 0;
+    next.ime_mode = source.ime_mode;
+    next.attention_point_valid = source.attention_point_valid != 0;
+    next.attention_x = source.attention_x;
+    next.attention_y = source.attention_y;
+    next.revision = state_.revision;
+    if (!next.revision || next.ime_active != state_.ime_active || next.ime_mode != state_.ime_mode ||
+        next.attention_point_valid != state_.attention_point_valid) ++next.revision;
+    *state = state_ = next;
+    return true;
+}
+
+bool RuntimeTextInput::EditDirect(engine_handle_t engine, const aether_runtime_text_edit *edit) {
+    if (!edit || !edit->replacement_utf8 || edit->replacement_utf8_bytes == 0 ||
+        edit->replace_start != -1 || edit->replace_end != -1 ||
+        edit->selection_start != -1 || edit->selection_end != -1) return false;
+    aether_runtime_text_input_state current{};
+    if (!ReadDirect(engine, &current) || !current.ime_active || edit->revision != current.revision) return false;
+    try {
+        std::u16string replacement;
+        if (!DecodeUtf8({edit->replacement_utf8, edit->replacement_utf8_bytes}, replacement) ||
+            std::any_of(replacement.begin(), replacement.end(),
+                        [](char16_t unit) { return unit < 0x20 || unit == 0x7f; }) ||
+            !SendDirectText(engine, replacement)) return false;
+        ++state_.revision;
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+#if defined(AETHER_NATIVE_HOST_WITH_KIRIKIRI_TEXT_INPUT)
 bool RuntimeTextInput::Read(engine_handle_t engine, aether_runtime_text_input_state *state) {
     if (!engine || !state) return false;
     engine_text_input_state_t source{};

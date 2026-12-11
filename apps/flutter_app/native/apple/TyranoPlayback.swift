@@ -15,10 +15,27 @@ final class TyranoPlayback: NSObject, FlutterPlatformViewFactory {
   private let resolveLocation: ([String: String]) throws -> URL?
   private let preparations = DispatchQueue(label: "org.github.krkr2.flutter.tyrano", qos: .userInitiated)
 
+  #if os(iOS)
+  private let makeSaveSession: () -> RuntimePlayback.DedicatedSaveSession
+
+  init(messenger: FlutterBinaryMessenger, resolveLocation: @escaping ([String: String]) throws -> URL?,
+       makeSaveSession: @escaping () -> RuntimePlayback.DedicatedSaveSession) {
+    self.messenger = messenger
+    self.resolveLocation = resolveLocation
+    self.makeSaveSession = makeSaveSession
+    super.init()
+    registerAvailability()
+  }
+  #else
   init(messenger: FlutterBinaryMessenger, resolveLocation: @escaping ([String: String]) throws -> URL?) {
     self.messenger = messenger
     self.resolveLocation = resolveLocation
     super.init()
+    registerAvailability()
+  }
+  #endif
+
+  private func registerAvailability() {
     FlutterMethodChannel(name: Self.channelName, binaryMessenger: messenger).setMethodCallHandler { call, result in
       if call.method == "available" { result(true) }
       else { result(FlutterMethodNotImplemented) }
@@ -45,12 +62,21 @@ final class TyranoPlayback: NSObject, FlutterPlatformViewFactory {
   #endif
 
   private func makeView(_ frame: CGRect, id: Int64, args: Any?) -> TyranoPlatformView {
-    TyranoPlatformView(frame: frame, channel: FlutterMethodChannel(
-      name: "\(Self.channelName)/\(id)", binaryMessenger: messenger
-    ), preparations: preparations, resolveLocation: { [resolveLocation] in
-      guard let game = args as? [String: String] else { return nil }
-      return try resolveLocation(game)
-    })
+    let view = TyranoPlatformView(frame: frame, channel: FlutterMethodChannel(
+      name: "\(Self.channelName)/\(id)", binaryMessenger: messenger))
+    let arguments = args as? [String: String]
+    let prepare: () -> Void = { [weak view, preparations, resolveLocation] in
+      view?.prepare(on: preparations) {
+        guard let arguments else { return nil }
+        return try resolveLocation(arguments)
+      }
+    }
+    #if os(iOS)
+    view.reserve(makeSaveSession(), allowAutomaticSync: arguments?["directPlayback"] != "true", then: prepare)
+    #else
+    prepare()
+    #endif
+    return view
   }
 }
 
@@ -109,8 +135,23 @@ private final class TyranoPlatformView: TyranoView {
   private weak var previousResponder: NSResponder?
   #endif
 
-  init(frame: CGRect, channel: FlutterMethodChannel, preparations: DispatchQueue,
-       resolveLocation: @escaping () throws -> URL?) {
+  #if os(iOS)
+  private var saveSession: RuntimePlayback.DedicatedSaveSession?
+  private var preparingOn: DispatchQueue?
+  private var allowAutomaticSync = true
+
+  fileprivate func reserve(_ session: RuntimePlayback.DedicatedSaveSession, allowAutomaticSync: Bool,
+                           then prepare: @escaping () -> Void) {
+    self.saveSession = session
+    self.allowAutomaticSync = allowAutomaticSync
+    session.reserve { [weak self] error in
+      guard let self, self.phase == "loading" else { return }
+      if let error { self.fail(error) } else { prepare() }
+    }
+  }
+  #endif
+
+  init(frame: CGRect, channel: FlutterMethodChannel) {
     self.channel = channel
     super.init(frame: frame)
     channel.setMethodCallHandler { [weak self] call, result in
@@ -146,14 +187,38 @@ private final class TyranoPlatformView: TyranoView {
         result(FlutterMethodNotImplemented)
       }
     }
+  }
 
+  fileprivate func prepare(on preparations: DispatchQueue, resolveLocation: @escaping () throws -> URL?) {
+    #if os(iOS)
+    preparingOn = preparations
+    #endif
     preparations.async { [weak self, preparation] in
       guard self != nil else { return }
       do {
         guard let url = try resolveLocation() else { throw Failure(code: "invalid_project") }
         let game = AppleGameGrant(url)
         let launch = try Self.prepare(game.url, preparation: preparation)
-        DispatchQueue.main.async { self?.open(game, entry: launch.entry, storage: launch.storage) }
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.phase == "loading" else { return }
+          self.game = game
+          #if os(iOS)
+          self.preparingOn = nil
+          let storage = URL(fileURLWithPath: launch.storage)
+          let bank = storage.deletingLastPathComponent().deletingLastPathComponent()
+          self.saveSession?.prepare(runtime: "tyranoscript", grant: game, savedata: bank,
+                                    allowAutomaticSync: self.allowAutomaticSync, onSyncing: { [weak self] in
+            if self?.phase == "loading" { self?.phase = "syncing" }
+          }) { [weak self] error in
+            guard let self, self.phase == "syncing" || self.phase == "loading" else { return }
+            if let error { self.fail(error); return }
+            self.phase = "loading"
+            self.open(entry: launch.entry, storage: launch.storage)
+          }
+          #else
+          self.open(entry: launch.entry, storage: launch.storage)
+          #endif
+        }
       } catch {
         DispatchQueue.main.async {
           self?.fail((error as? Failure)?.code ?? "invalid_project")
@@ -165,9 +230,8 @@ private final class TyranoPlatformView: TyranoView {
   required init?(coder: NSCoder) { fatalError("Tyrano must be created by the platform view factory") }
 
   deinit {
-    preparation.cancel()
     channel.setMethodCallHandler(nil)
-    if let handle { aether_tyrano_close(handle) }
+    releaseSession()
   }
 
   private static func prepare(_ game: URL, preparation: TyranoPreparation) throws -> (entry: String, storage: String) {
@@ -198,9 +262,7 @@ private final class TyranoPlatformView: TyranoView {
     return (entry, storage)
   }
 
-  private func open(_ game: AppleGameGrant, entry: String, storage: String) {
-    guard phase == "loading" else { return }
-    self.game = game
+  private func open(entry: String, storage: String) {
     var error: UnsafeMutablePointer<CChar>?
     let parent = UInt64(UInt(bitPattern: Unmanaged.passUnretained(self).toOpaque()))
     handle = aether_tyrano_open_in_view(parent, entry, storage, &error)
@@ -267,17 +329,31 @@ private final class TyranoPlatformView: TyranoView {
   }
 
   private func close() {
-    preparation.cancel()
+    guard phase != "closed" else { return }
+    phase = "closed"
     #if os(macOS)
     let restoreFocus = (window?.firstResponder as? NSView)?.isDescendant(of: self) == true
     #endif
-    if let handle { aether_tyrano_close(handle) }
-    handle = nil
-    game = nil
-    phase = "closed"
+    releaseSession()
     #if os(macOS)
     if restoreFocus { window?.makeFirstResponder(previousResponder) }
     #endif
+  }
+
+  private func releaseSession() {
+    preparation.cancel()
+    if let handle {
+      self.handle = nil
+      aether_tyrano_close(handle)
+    }
+    #if os(iOS)
+    if let session = saveSession {
+      // Keep the reservation while a cancelled preparation can still write the shared game cache.
+      if let preparingOn { preparingOn.async { session.close() } } else { session.close() }
+      saveSession = nil
+    }
+    #endif
+    game = nil
   }
 }
 

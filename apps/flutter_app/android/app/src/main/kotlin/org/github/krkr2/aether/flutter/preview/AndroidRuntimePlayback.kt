@@ -7,13 +7,16 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.util.Log
+import android.util.TypedValue
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.widget.Toast
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
@@ -21,6 +24,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
@@ -28,7 +32,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
 internal class AndroidRuntimePlayback(
-    context: Context,
+    private val context: Context,
     private val channel: MethodChannel,
     private val textures: TextureRegistry,
     private val library: File,
@@ -57,6 +61,7 @@ internal class AndroidRuntimePlayback(
         val documents by lazy { Executors.newCachedThreadPool() }
         // An immediate load must wait for an earlier save to finish publishing.
         val majiroDocumentTransfers by lazy { Executors.newSingleThreadExecutor() }
+        const val GAME_CARDS_MAX_BYTES = 1024 * 1024
         const val EXHIBIT_PROFILE_MAX_BYTES = 1024 * 1024
         val exhibitAspectModes = setOf("contain", "native", "cover", "stretch")
         const val SIGLUS_CAPTURE_MAX_BYTES = 128L * 1024 * 1024
@@ -66,6 +71,7 @@ internal class AndroidRuntimePlayback(
     }
 
     private class SiglusSharePreview(val id: String, val png: ByteArray)
+    private class SiglusControllerFocus(val blocked: Boolean)
 
     private class MajiroForm {
         var previewSlot: Long? = null
@@ -80,20 +86,25 @@ internal class AndroidRuntimePlayback(
         var fullscreen = false
         var hasRuntimeCaption = false
         var siglusSharePreview: SiglusSharePreview? = null
+        @Volatile var siglusFlutterFocus = SiglusControllerFocus(false)
 
         // Native playback and frames belong to the owner thread.
         var handle = 0L
         @Volatile var nativeClosed = false
         @Volatile var paused = false
-        var platformReady = true
-        var isKirikiri = false
+        @Volatile var platformReady = true
+        var kirikiriAlertVisible = false
+        var pendingKirikiriEnd: (() -> Unit)? = null
+        var supportsGameTextInput = false
         var isEntisGls = false
         var isMajiro = false
+        var isNexas = false
         var exhibitGame: String? = null
         var screenshotPending = false
         var isEscude = false
         var isYuris = false
         var isCatSystem2 = false
+        var isKirikiri = false
         var isArtemis = false
         @Volatile var isSiglus = false
         var majiroGame: File? = null
@@ -101,7 +112,7 @@ internal class AndroidRuntimePlayback(
         var majiroForm: MajiroForm? = null
         var softPalFiles: AndroidSoftPalDocuments? = null
         var softPalHttp: Future<*>? = null
-        @Volatile var siglusModal = false
+        @Volatile var siglusNativeFocus = SiglusControllerFocus(false)
         @Volatile var siglusExporting = false
         val siglusGamepad = SiglusGamepad { code, pressed ->
             NativeRuntime.siglusKey(handle, code, pressed)
@@ -115,6 +126,7 @@ internal class AndroidRuntimePlayback(
     }
 
     private val application = context.applicationContext
+    private var legacyWheelFactor = 0
     private val main = Handler(Looper.getMainLooper())
     private var currentTexture: Session? = null
     val hasActiveSession: Boolean get() = currentTexture != null
@@ -122,7 +134,7 @@ internal class AndroidRuntimePlayback(
     private var session: Session? = null
     @Volatile private var foreground = initialForeground
 
-    private val fontPath by lazy { runtimeFont(application) }
+    private val fontPath by lazy { runtimeFont(application, withFallbacks = true) }
     private val exhibitAspects by lazy {
         application.getSharedPreferences("exhibit_aspect", Context.MODE_PRIVATE)
     }
@@ -185,11 +197,41 @@ internal class AndroidRuntimePlayback(
         }
     }
 
-    fun validateLaunchFile(path: String?, selected: String?, suggestion: Boolean, result: MethodChannel.Result) {
+    fun readLegacyGameCards(result: MethodChannel.Result) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).apply {
+            type = "application/json"
+        }
+        chooseRuntimeDocument(intent) { uri ->
+            if (uri == null) {
+                result.success(null)
+                return@chooseRuntimeDocument
+            }
+            documents.execute {
+                val cards = runCatching {
+                    require(uri.scheme == ContentResolver.SCHEME_CONTENT)
+                    val data = application.contentResolver.openInputStream(uri)?.use {
+                        it.readBoundedDocument(GAME_CARDS_MAX_BYTES)
+                    } ?: throw IOException()
+                    NativeRuntime.parseLegacyGameCards(data)?.let { JSONArray(it).values() }
+                }.getOrNull()
+                main.post {
+                    if (cards == null) result.error("game_cards_invalid", null, null)
+                    else result.success(cards)
+                }
+            }
+        }
+    }
+
+    fun validateLaunchFile(path: String?, selected: String?, suggestion: Boolean, portableEntry: String?,
+                           result: MethodChannel.Result) {
         owner.post {
-            val selection = NativeRuntime.validateLaunchFile(
-                path?.toByteArray(), library.absolutePath.toByteArray(), selected?.toByteArray(), suggestion,
-            )
+            val root = path?.toByteArray()
+            val managed = library.absolutePath.toByteArray()
+            val selection = if (portableEntry != null) {
+                NativeRuntime.validatePortableLaunchFile(root, managed, portableEntry.toByteArray())
+            } else {
+                NativeRuntime.validateLaunchFile(root, managed, selected?.toByteArray(), suggestion)
+            }
             main.post { result.success(JSONObject(selection).values()) }
         }
     }
@@ -204,7 +246,7 @@ internal class AndroidRuntimePlayback(
     }
 
     fun open(path: String, selected: String?, previousRuntime: String?,
-             rendering: RenderPreferences, result: MethodChannel.Result) {
+             pluginLoadMode: String?, rendering: RenderPreferences, result: MethodChannel.Result) {
         if (currentTexture != null) {
             result.error("runtime_player", "A game is already open.", null)
             return
@@ -236,10 +278,16 @@ internal class AndroidRuntimePlayback(
                 return@post
             }
             val reply = try {
-                JSONObject(NativeRuntime.openWithEnhancement(
+                val font = fontPath
+                if (next.closing) {
+                    openFailed(next, result, "The game session was closed.")
+                    return@post
+                }
+                JSONObject(NativeRuntime.openWithPluginLoadMode(
                     next.handle, path.toByteArray(), selected?.toByteArray(),
-                    application.filesDir.absolutePath.toByteArray(), fontPath,
+                    application.filesDir.absolutePath.toByteArray(), font,
                     library.absolutePath.toByteArray(), previousRuntime?.toByteArray(),
+                    pluginLoadMode?.toByteArray(),
                     rendering.frameEnhancement?.let { JSONObject(it).toString().toByteArray() },
                     rendering.appFrameEnhancement?.let { JSONObject(it).toString().toByteArray() },
                 ))
@@ -260,16 +308,18 @@ internal class AndroidRuntimePlayback(
                 openFailed(next, result, error(next), route)
                 return@post
             }
-            val runtime = route?.get("runtime")
-            next.isKirikiri = runtime == "kirikiri"
+            val runtime = route?.get("runtime") as? String
+            next.supportsGameTextInput = usesGameTextInput(runtime)
             next.isEntisGls = runtime == "entisgls"
             next.isMajiro = runtime == "majiro"
+            next.isNexas = runtime == "nexas"
             if (runtime == "exhibit") next.exhibitGame = File(path).absolutePath
             next.isEscude = runtime == "escude"
             next.isYuris = runtime == "yuris"
             next.isCatSystem2 = runtime == "catsystem2"
             next.isArtemis = runtime == "artemis" || reply.optBoolean("usesArtemis")
-            next.isSiglus = runtime == "siglus"
+            next.isKirikiri = runtime == "kirikiri" && !next.isArtemis
+            val isSiglus = runtime == "siglus"
             if (next.isMajiro) {
                 val game = File(path).absoluteFile
                 next.majiroGame = if (game.isDirectory) game else game.parentFile
@@ -287,13 +337,15 @@ internal class AndroidRuntimePlayback(
                     showRuntimeFileError(next, R.string.softpal_file_failed)
                 }
             }
-            if (next.isSiglus) next.siglusGamepad.bindings = SiglusGamepad.defaults.mapIndexed { button, default ->
+            if (isSiglus) next.siglusGamepad.bindings = SiglusGamepad.defaults.mapIndexed { button, default ->
                 siglusBindings.getInt(button.toString(), default).takeIf { it in 0..255 } ?: default
             }
             val requiresPlatformReady = runtime == "minori" || runtime == "xsystem4" || runtime == "softpal" || runtime == "kaguya" ||
                 runtime == "systemc" || runtime == "advhd" || next.isEntisGls || next.isMajiro || next.exhibitGame != null ||
-                next.isEscude || next.isYuris || next.isCatSystem2 || next.isArtemis || next.isSiglus
+                next.isEscude || next.isYuris || next.isCatSystem2 || next.isArtemis || isSiglus || runtime == "uk2" ||
+                next.supportsGameTextInput
             next.platformReady = !requiresPlatformReady
+            next.isSiglus = isSiglus
             val gameFileScaling = reply.stringOrNull("gameFileScaling")
             main.post {
                 result.success(buildMap {
@@ -313,6 +365,11 @@ internal class AndroidRuntimePlayback(
         val playing = currentTexture ?: return
         if (sessionId?.toLong() != playing.texture.id() || playing.closing) return
         owner.post {
+            playing.pendingKirikiriEnd?.let { deliver ->
+                playing.pendingKirikiriEnd = null
+                deliver()
+                return@post
+            }
             if (session !== playing || playing.platformReady) return@post
             playing.platformReady = true
             playing.exhibitGame?.let { game ->
@@ -400,7 +457,28 @@ internal class AndroidRuntimePlayback(
         }
     }
 
+    // Flutter's AndroidTouchProcessor converts MotionEvent.AXIS_VSCROLL to
+    // physical pixels. Use the same themed FlutterActivity configuration to
+    // recover the original (possibly fractional) wheel axis value.
+    private fun wheelUnits(pixels: Double): Double {
+        val factor = if (Build.VERSION.SDK_INT >= 26) {
+            ViewConfiguration.get(context).scaledVerticalScrollFactor.toDouble()
+        } else {
+            // AndroidTouchProcessor caches successful pre-26 theme lookups for this view.
+            if (legacyWheelFactor == 0) {
+                val height = TypedValue()
+                if (!context.theme.resolveAttribute(android.R.attr.listPreferredItemHeight, height, true)) {
+                    return pixels / 48.0 // The embedder's fallback in physical pixels.
+                }
+                legacyWheelFactor = height.getDimension(context.resources.displayMetrics).toInt()
+            }
+            legacyWheelFactor.toDouble()
+        }
+        return if (factor > 0.0) pixels / factor else 0.0
+    }
+
     fun input(values: Map<*, *>) {
+        val wheel = (values["wheelPixels"] as? Number)?.let { wheelUnits(it.toDouble()) }
         owner.post {
             val playing = session ?: return@post
             fun number(key: String) = values[key] as? Number ?: 0
@@ -413,7 +491,7 @@ internal class AndroidRuntimePlayback(
             NativeRuntime.input(
                 playing.handle, type, key,
                 number("unicode").toInt(), number("x").toDouble(), number("y").toDouble(),
-                number("deltaX").toDouble(), (values["deltaY"] as? Number ?: number("scroll")).toDouble(),
+                number("deltaX").toDouble(), wheel ?: (values["deltaY"] as? Number ?: number("scroll")).toDouble(),
                 number("button").toInt(), number("pointer").toInt(),
                 number("modifiers").toInt(), values["cancelled"] == true,
             )
@@ -468,7 +546,7 @@ internal class AndroidRuntimePlayback(
             return
         }
         owner.post {
-            val reply = if (session === playing && playing.isKirikiri && foreground &&
+            val reply = if (session === playing && playing.platformReady && playing.supportsGameTextInput && foreground &&
                 !playing.paused && !playing.closing) {
                 NativeRuntime.editText(
                     playing.handle, revision, replaceStart, replaceEnd, replacement.toByteArray(),
@@ -481,14 +559,33 @@ internal class AndroidRuntimePlayback(
         }
     }
 
+    fun setSiglusControllerBlocked(sessionId: Long, blocked: Boolean) {
+        val playing = currentTexture ?: return
+        if (!playing.isSiglus || playing.closing || playing.texture.id() != sessionId ||
+            playing.siglusFlutterFocus.blocked == blocked) return
+        // MainActivity must pass events to Flutter as soon as the modal takes focus.
+        playing.siglusFlutterFocus = SiglusControllerFocus(blocked)
+        if (blocked) owner.post {
+            if (session === playing && !playing.closing) playing.siglusGamepad.releasePhysical()
+        }
+    }
+
     fun gamepadKey(event: KeyEvent): Boolean {
         val playing = activeSiglusControllerSession() ?: return false
+        val flutterFocus = playing.siglusFlutterFocus
+        val nativeFocus = playing.siglusNativeFocus
+        if (flutterFocus.blocked || nativeFocus.blocked) return false
         val button = siglusGamepadButton(event) ?: return false
         val device = event.deviceId
         val code = event.keyCode
         val down = event.action == KeyEvent.ACTION_DOWN
+        // A button held through a modal must not become a fresh gameplay press.
+        if (down && event.repeatCount > 0) return true
         owner.post {
-            if (acceptsSiglusInput(playing)) playing.siglusGamepad.button(device, code, button, down)
+            if (session === playing && siglusControllerReady(playing) &&
+                playing.siglusFlutterFocus === flutterFocus && playing.siglusNativeFocus === nativeFocus) {
+                playing.siglusGamepad.button(device, code, button, down)
+            }
         }
         return true
     }
@@ -503,15 +600,21 @@ internal class AndroidRuntimePlayback(
         val y = event.getAxisValue(MotionEvent.AXIS_Y)
         val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
         val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+        val flutterFocus = playing.siglusFlutterFocus
+        val nativeFocus = playing.siglusNativeFocus
+        val blocked = flutterFocus.blocked || nativeFocus.blocked
         owner.post {
-            if (acceptsSiglusInput(playing)) {
-                playing.siglusGamepad.axis(device, MotionEvent.AXIS_X, x, 13, 14)
-                playing.siglusGamepad.axis(device, MotionEvent.AXIS_Y, y, 11, 12)
-                playing.siglusGamepad.axis(device, MotionEvent.AXIS_HAT_X, hatX, 13, 14)
-                playing.siglusGamepad.axis(device, MotionEvent.AXIS_HAT_Y, hatY, 11, 12)
+            if (session === playing && siglusControllerReady(playing)) {
+                // Observe neutral while a modal owns the controller, without sending gameplay input.
+                val suppress = blocked || playing.siglusFlutterFocus !== flutterFocus ||
+                    playing.siglusNativeFocus !== nativeFocus
+                playing.siglusGamepad.axis(device, MotionEvent.AXIS_X, x, 13, 14, suppress)
+                playing.siglusGamepad.axis(device, MotionEvent.AXIS_Y, y, 11, 12, suppress)
+                playing.siglusGamepad.axis(device, MotionEvent.AXIS_HAT_X, hatX, 13, 14, suppress)
+                playing.siglusGamepad.axis(device, MotionEvent.AXIS_HAT_Y, hatY, 11, 12, suppress)
             }
         }
-        return true
+        return !blocked
     }
 
     fun virtualSiglusButton(sessionId: Number?, button: Int?, down: Boolean) {
@@ -538,14 +641,17 @@ internal class AndroidRuntimePlayback(
     // Leave controller navigation with Flutter while its player controls or
     // a platform dialog own focus. The owner rechecks after queuing gameplay input.
     private fun activeSiglusControllerSession() = currentTexture?.takeIf {
-        it.isSiglus && !it.closing && siglusGameplayInputEnabled(it)
+        it.isSiglus && siglusControllerReady(it)
     }
+
+    private fun siglusControllerReady(playing: Session) =
+        playing.platformReady && !playing.closing && foreground && !playing.paused && !playing.siglusExporting
 
     private fun acceptsSiglusInput(playing: Session) =
         session === playing && siglusGameplayInputEnabled(playing)
 
     private fun siglusGameplayInputEnabled(playing: Session) =
-        foreground && !playing.paused && !playing.siglusModal && !playing.siglusExporting
+        foreground && !playing.paused && !playing.siglusNativeFocus.blocked && !playing.siglusExporting
 
     fun close(result: MethodChannel.Result) {
         val next = currentTexture
@@ -582,7 +688,7 @@ internal class AndroidRuntimePlayback(
             NativeRuntime.FAILED -> finish(playing, error(playing))
             NativeRuntime.FINISHED -> finish(playing, null)
             NativeRuntime.PLAYING -> {
-                if (playing.isKirikiri && foreground && !playing.paused && !playing.closing) {
+                if (playing.platformReady && playing.supportsGameTextInput && foreground && !playing.paused && !playing.closing) {
                     NativeRuntime.textInputChange(playing.handle)?.let {
                         sendPlatformEvent(playing, "gameTextInputState", JSONObject(it).values())
                     }
@@ -655,22 +761,28 @@ internal class AndroidRuntimePlayback(
     }
 
     private fun pollRequests(playing: Session) {
-        if (session !== playing) return
+        if (session !== playing || playing.kirikiriAlertVisible) return
         repeat(16) {
             val request = NativeRuntime.pollRequest(playing.handle)?.let(::JSONObject) ?: return
             val operation = request.getString("operation")
             val argument = request.getString("argument")
-            if (playing.isEntisGls) {
-                when (operation) {
-                    "runtime_cursor_visible" -> {
-                        showCursor(playing, argument != "visible=0")
-                        return@repeat
-                    }
-                    // EntisGLS already moved its logical cursor. Android has
-                    // no system warp API, so leave subsequent input absolute.
-                    "runtime_cursor_warp" -> return@repeat
+            if (playing.isKirikiri && operation == "kirikiri_alert") {
+                val alert = parseKirikiriAlert(argument) ?: return@repeat
+                playing.kirikiriAlertVisible = true
+                invokePrompt(playing, "runtimeMessage", mapOf(
+                    "title" to alert.first, "message" to alert.second, "buttons" to 0,
+                )) {
+                    // System.inform already returned to the game. Dismissal only
+                    // lets the host present the next queued notice.
+                    owner.post { playing.kirikiriAlertVisible = false }
                 }
+                return
             }
+            // EntisGLS already moved its logical cursor. Android has no
+            // system warp API, so leave subsequent input absolute.
+            if (playing.isEntisGls && operation == "runtime_cursor_warp") return@repeat
+            // NeXAS publishes desktop window preferences while Android stays embedded.
+            if (playing.isNexas && operation == "window_mode") return@repeat
             if (playing.isMajiro && handleMajiroRequest(playing, operation, argument)) return@repeat
             if (playing.exhibitGame != null && handleExhibitRequest(playing, operation, argument)) return@repeat
             if (playing.isSiglus && handleSiglusRequest(playing, operation, argument)) return@repeat
@@ -724,6 +836,7 @@ internal class AndroidRuntimePlayback(
                     }
                 }
                 "runtime_aspect_mode" -> sendPlatformEvent(playing, "runtimeAspectMode", mapOf("mode" to argument))
+                "runtime_cursor_visible" -> showCursor(playing, argument != "visible=0")
                 "runtime_form" -> requestRuntimeForm(playing, argument)
                 "text_input" -> {
                     val fields = argument.split('\t', limit = 3)
@@ -1021,6 +1134,12 @@ internal class AndroidRuntimePlayback(
     private fun handleSiglusRequest(playing: Session, operation: String, argument: String): Boolean {
         val fields = Uri.parse("?$argument")
         when (operation) {
+            // The VM has already updated its logical pointer. Android owns the system pointer.
+            "siglus_mouse_warp" -> Unit
+            "siglus_open_target" -> {
+                val url = siglusWebTarget(fields.getQueryParameter("target")) ?: return true
+                main.post { if (canOpenRuntimeTarget(playing)) openRuntimeUrl(url) }
+            }
             "siglus_window_state" -> {
                 val fullscreen = fields.getQueryParameter("mode")?.toIntOrNull() == 1
                 val width = fields.getQueryParameter("width")?.toIntOrNull()
@@ -1041,10 +1160,10 @@ internal class AndroidRuntimePlayback(
             )
             "siglus_capture_file", "siglus_tweet", "siglus_joypad_config" -> {
                 val id = fields.getQueryParameter("id")?.toULongOrNull() ?: return true
+                playing.siglusNativeFocus = SiglusControllerFocus(true)
                 playing.siglusGamepad.releaseAll()
-                playing.siglusModal = true
                 val complete = { path: String? ->
-                    playing.siglusModal = false
+                    playing.siglusNativeFocus = SiglusControllerFocus(false)
                     submitResponse(playing, operation, "id=$id" +
                         if (path == null) "" else "&path=${Uri.encode(path)}")
                 }
@@ -1290,16 +1409,8 @@ internal class AndroidRuntimePlayback(
         }
         val ready = if (export) profile.delete() else runCatching {
             resolver.openInputStream(uri)?.use { input ->
-                // The provider also rejects profiles larger than one MiB.
-                val buffer = ByteArray(EXHIBIT_PROFILE_MAX_BYTES + 1)
-                var length = 0
-                while (length < buffer.size) {
-                    val count = input.read(buffer, length, buffer.size - length)
-                    if (count < 0) break
-                    length += count
-                }
-                if (length > EXHIBIT_PROFILE_MAX_BYTES) throw IOException()
-                profile.outputStream().use { it.write(buffer, 0, length) }
+                val bytes = input.readBoundedDocument(EXHIBIT_PROFILE_MAX_BYTES)
+                profile.writeBytes(bytes)
             } ?: throw IOException()
         }.isSuccess
         owner.post {
@@ -1355,7 +1466,6 @@ internal class AndroidRuntimePlayback(
                 }
             }
             "runtime_form" -> requestMajiroForm(playing, argument)
-            "runtime_cursor_visible" -> showCursor(playing, argument != "visible=0")
             "majiro_save_preview" -> publishMajiroPreview(playing, argument)
             "majiro_window_menu" -> sendPlatformEvent(playing, "majiroWindowMenu", mapOf("argument" to argument))
             "majiro_capture_picture" -> requestGameScreenshot(playing, "capture.png")
@@ -1504,24 +1614,47 @@ internal class AndroidRuntimePlayback(
         session === playing &&
             NativeRuntime.submitResponse(playing.handle, operation.toByteArray(), response.toByteArray())
 
-    private fun openFailed(next: Session, result: MethodChannel.Result, message: String, route: Any? = null) {
+    private fun drainKirikiriAlerts(playing: Session): List<Map<String, String>> = buildList {
+        while (playing.handle != 0L) {
+            val request = NativeRuntime.pollRequest(playing.handle)?.let(::JSONObject) ?: break
+            if (request.getString("operation") != "kirikiri_alert") break
+            val (title, message) = parseKirikiriAlert(request.getString("argument")) ?: continue
+            add(mapOf("title" to title, "message" to message))
+        }
+    }
+
+    private fun openFailed(
+        next: Session, result: MethodChannel.Result, message: String, route: Map<String, Any?>? = null,
+    ) {
+        val alerts = if (route?.get("runtime") == "kirikiri" && !next.closing) {
+            drainKirikiriAlerts(next)
+        } else emptyList()
         closeNative(next)
         main.post {
             releaseTexture(next)
-            result.error("runtime_player", message, route)
+            result.error("runtime_player", message, kirikiriLaunchErrorDetails(route, alerts))
         }
     }
 
     private fun finish(playing: Session, message: String?) {
+        if (session !== playing) return
+        val alerts = if (playing.isKirikiri && !playing.closing) drainKirikiriAlerts(playing) else emptyList()
+        val arguments = kirikiriEndedArguments(playing.texture.id(), message, alerts, playing.kirikiriAlertVisible)
         closeNative(playing)
-        main.post {
-            if (currentTexture !== playing) return@post
-            releaseTexture(playing)
-            if (!disposed && !playing.closing) channel.invokeMethod("ended", message)
+        fun deliver() {
+            main.post {
+                if (currentTexture !== playing) return@post
+                releaseTexture(playing)
+                if (!disposed && !playing.closing) channel.invokeMethod("ended", arguments)
+            }
         }
+        // The first owner-thread tick may end the VM before Flutter has received
+        // its session ID. Only the delivery waits for ready, the handle is gone.
+        if (playing.isKirikiri && !playing.platformReady) playing.pendingKirikiriEnd = ::deliver else deliver()
     }
 
     private fun closeNative(playing: Session) {
+        playing.pendingKirikiriEnd = null
         if (session !== playing) return
         playing.nativeClosed = true
         if (playing.isSiglus && playing.handle != 0L) playing.siglusGamepad.releaseAll()
@@ -1548,6 +1681,36 @@ internal class AndroidRuntimePlayback(
 
 private fun JSONObject.stringOrNull(key: String): String? = if (isNull(key)) null else getString(key)
 
+internal fun kirikiriLaunchErrorDetails(
+    route: Map<String, Any?>?, alerts: List<Map<String, String>>,
+): Map<String, Any?>? = if (alerts.isEmpty()) route else route.orEmpty() + ("kirikiriAlerts" to alerts)
+
+internal fun kirikiriEndedArguments(
+    session: Long, message: String?, alerts: List<Map<String, String>>, keepAlert: Boolean,
+): Any? {
+    if (alerts.isEmpty() && !keepAlert) return message
+    return buildMap {
+        put("session", session)
+        put("message", message)
+        put("kirikiriAlerts", alerts)
+        if (keepAlert) put("keepKirikiriAlert", true)
+    }
+}
+
+internal fun parseKirikiriAlert(argument: String): Pair<String, String>? {
+    val content = argument.trim { it <= ' ' }
+    val separator = content.indexOf(" | ")
+    if (separator < 0) return null
+    val message = content.substring(separator + 3).trim { it <= ' ' }
+    if (message.isEmpty()) return null
+    return content.substring(0, separator).trim { it <= ' ' } to message
+}
+
+internal fun usesGameTextInput(runtime: String?): Boolean = when (runtime) {
+    "kirikiri", "avg32", "reallive", "nexas" -> true
+    else -> false
+}
+
 internal fun JSONObject.values(): Map<String, Any?> = keys().asSequence().associateWith { jsonValue(get(it)) }
 
 private fun JSONArray.values(): List<Any?> = (0 until length()).map { jsonValue(get(it)) }
@@ -1557,4 +1720,16 @@ private fun jsonValue(value: Any): Any? = when (value) {
     is JSONObject -> value.values()
     is JSONArray -> value.values()
     else -> value
+}
+
+internal fun InputStream.readBoundedDocument(limit: Int): ByteArray {
+    val buffer = ByteArray(limit + 1)
+    var length = 0
+    while (length < buffer.size) {
+        val count = read(buffer, length, buffer.size - length)
+        if (count < 0) return buffer.copyOf(length)
+        if (count == 0) throw IOException("No data from document provider")
+        length += count
+    }
+    throw IOException("Document exceeds its size limit")
 }

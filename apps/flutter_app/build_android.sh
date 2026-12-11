@@ -96,6 +96,7 @@ if [[ "$AETHERKIRI_ENABLE_N2SYSTEM" == ON ]]; then
         exit 2
     fi
     apk_checks+=(--n2system)
+    runtime_options+=("-DAETHERKIRI_N2SYSTEM_DIR=${AETHERKIRI_N2SYSTEM_DIR:-$root/packages/AetherN2System}")
 fi
 movies="${BUILD_NATIVE_HOST_MOVIES:-ON}"
 case "$movies" in
@@ -164,6 +165,17 @@ fi
 if [[ -n "$internal_dir" ]]; then
     runtime_options+=("-DAETHERKIRI_INTERNAL_DIR=$internal_dir")
 fi
+case "${AETHERKIRI_ENABLE_NEXAS:-OFF}" in
+    ON)
+        features="${features:+$features;}nexas"
+        movies=ON
+        provider_media=ON
+        ;;
+    OFF) ;;
+    *) printf '%s\n' 'AETHERKIRI_ENABLE_NEXAS must be ON or OFF.' >&2; exit 2 ;;
+esac
+runtime_options+=("-DAETHERKIRI_ENABLE_NEXAS=${AETHERKIRI_ENABLE_NEXAS:-OFF}"
+    "-DAETHERKIRI_NEXAS_DIR=${AETHERKIRI_NEXAS_DIR:-$root/packages/AetherNeXAS}")
 if [[ "$AETHERKIRI_ENABLE_EXHIBIT" == ON ]]; then
     movies=ON
     apk_checks+=(--exhibit)
@@ -261,6 +273,7 @@ mkdir -p "$stage_dir/jni"
 rm -rf "$stage_dir/jni/$abi"
 mv "$jni_stage/$abi" "$stage_dir/jni/"
 cp "$root/apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf" "$stage_dir/assets/"
+"$app_dir/native/stage_fallback_fonts.sh" "$stage_dir/assets"
 mkdir -p "$stage_dir/assets/licenses"
 cp "$root/apps/godot_app/assets/fonts/OFL.txt" "$stage_dir/assets/licenses/NotoSansCJK.txt"
 cp "$root/apps/godot_app/assets/fonts/Figtree-OFL.txt" "$stage_dir/assets/licenses/Figtree.txt"

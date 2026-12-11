@@ -1,6 +1,8 @@
 extends SceneTree
 
 const Launch := preload("res://scripts/game_launch_entry.gd")
+const Cards := preload("res://scripts/game_library_cards.gd")
+const Metadata := preload("res://scripts/game_metadata.gd")
 
 var errors := 0
 
@@ -29,6 +31,33 @@ func zip_entries(path: String, members: Array) -> void:
         pack.write_file(String(pair[1]).to_utf8_buffer())
         pack.close_file()
     pack.close()
+
+func check_archive_game_file_entries(reader: RefCounted, root: String) -> void:
+    for example: Dictionary in [
+        {"entry": "Game.AIN", "engine": "xsystem4", "assets": [["Wrapper/System40.ini", "CodeName = Game.AIN"]]},
+        {"entry": "Archived.a", "engine": "system3", "assets": [["Wrapper/ADISK.DAT", "Scenario"], ["Wrapper/ACG.DAT", "Graphics"]]},
+    ]:
+        var filename: String = example.entry
+        var archive := root.path_join(filename + ".zip")
+        var members: Array = [["Wrapper/" + filename, "Archive game identity"]]
+        members.append_array(example.assets)
+        zip_entries(archive, members)
+        var destination := root.path_join(filename.get_basename())
+        check(DirAccess.make_dir_absolute(destination) == OK, "Create shared archive destination")
+        write(destination.path_join("unrelated.dat"), "Preserve this sibling".to_utf8_buffer())
+        var result: Dictionary = reader.extract_to(archive, destination, "", "strip", "keep")
+        var expected_path := destination.path_join(filename)
+        check(result.status == OK and result.game_root == expected_path and FileAccess.file_exists(expected_path),
+            "Shared archive extraction registers the exact file: " + filename)
+        var game := {"path": result.game_root, "title": filename, "archiveFileEntry": FileAccess.file_exists(result.game_root),
+            "launchFile": "Ignored.exe"}
+        var runtime: String = Metadata.inspect(result.game_root).engine
+        check(runtime == example.engine and Launch.resolve_for_runtime(game, runtime) == destination,
+            "The legacy directory provider opens the containing folder: " + filename)
+        check(not Launch.is_supported_file(filename), "Archive identity stays outside the manual launch chooser: " + filename)
+        var card: Dictionary = Cards.document([game]).games[0]
+        check(card.get("directFile") == filename and not card.has("path") and not card.has("launchFile"),
+            "Export preserves only the archived file basename: " + filename)
 
 func check_plan(reader: RefCounted, root: String) -> void:
     var encrypted := ProjectSettings.globalize_path("res://../../packages/AetherUnzip/tests/fixtures/7z-aes-picker.7z").simplify_path()
@@ -147,6 +176,7 @@ func _initialize() -> void:
     write(carrier, "ftypisomMovie".to_utf8_buffer() + data.slice(0, eocd) + record + data.slice(eocd) + trailer)
     var reader: RefCounted = ClassDB.instantiate("AetherArchiveReader")
     check_plan(reader, root)
+    check_archive_game_file_entries(reader, root)
     var catalog: Dictionary = reader.inspect(carrier)
     check(catalog.status == OK and catalog.format == "ZIP" and catalog.entries == 1, "inspect wrapped ZIP64")
     var first: Dictionary = reader.extract_to(carrier, games, "")

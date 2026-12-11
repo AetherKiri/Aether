@@ -1,6 +1,9 @@
 #include "frame_output_apple_internal.h"
 #include "aether/native_host/kirikiri_metal.h"
+#include "aether/native_host/metal_provider_gpu.h"
+#include "aether/native_host/siglus_metal.h"
 
+#include <limits>
 #include <memory>
 #include <new>
 
@@ -261,8 +264,91 @@ struct aether_frame_output_apple_renderer {
         cpu{aether_frame_output_renderer_create(), aether_frame_output_renderer_destroy};
     aether::native_host::AppleFramePresenter gpu;
     bool checked_gpu = false;
+    bool checked_metal_source = false;
     bool enhancement_active = false;
+#if defined(AETHER_NATIVE_HOST_FLUTTER_IOS)
+    CVPixelBufferPoolRef metal_pool = nullptr;
+    aether_frame_output_size metal_pool_size{};
+    ~aether_frame_output_apple_renderer() {
+        if (metal_pool) CVPixelBufferPoolRelease(metal_pool);
+    }
+#endif
 };
+
+aether_siglus_metal_frame_status aether::native_host::GetSiglusMetalFrame(
+    engine_handle_t engine, const uint64_t *previous_serial, engine_frame_desc_t *frame, uint64_t *texture) {
+    if (!engine || !frame || !texture) return AETHER_SIGLUS_METAL_UNAVAILABLE;
+    *texture = 0;
+    uint64_t serial = 0;
+    uint32_t width = 0, height = 0;
+    const auto queried = engine_get_godot_native_frame_texture(engine, texture, &width, &height, &serial);
+    if (queried != ENGINE_RESULT_OK) return AETHER_SIGLUS_METAL_UNAVAILABLE;
+    if (!*texture || (previous_serial && *previous_serial == serial)) return AETHER_SIGLUS_METAL_WAITING;
+    if (!width || !height || width > std::numeric_limits<uint32_t>::max() / 4) {
+        return AETHER_SIGLUS_METAL_UNAVAILABLE;
+    }
+    *frame = {};
+    frame->struct_size = sizeof(*frame);
+    frame->width = width;
+    frame->height = height;
+    frame->stride_bytes = width * 4;
+    frame->pixel_format = ENGINE_PIXEL_FORMAT_RGBA8888;
+    frame->frame_serial = serial;
+    return AETHER_SIGLUS_METAL_READY;
+}
+
+bool aether::native_host::PresentSiglusMetalFrame(uint64_t texture, aether_frame_output_apple_renderer *renderer,
+                                                 CVPixelBufferRef destination, aether_frame_output_plan plan) {
+    if (!texture || !renderer) return false;
+    renderer->enhancement_active = false;
+    auto source = (__bridge id<MTLTexture>)reinterpret_cast<void *>(static_cast<uintptr_t>(texture));
+    if (!renderer->gpu.Device() && !renderer->checked_metal_source) {
+        renderer->checked_metal_source = true;
+        renderer->checked_gpu = true;
+        renderer->gpu.Initialize([source.device newCommandQueue]);
+    }
+    if (renderer->gpu.Device() != source.device || !renderer->gpu.Present(source, destination, plan)) return false;
+    renderer->enhancement_active = renderer->gpu.EnhancementActive();
+    return true;
+}
+
+#if defined(AETHER_NATIVE_HOST_FLUTTER_IOS)
+CVPixelBufferRef aether::native_host::CopySiglusMetalFrame(
+    uint64_t texture, aether_frame_output_apple_renderer *renderer, aether_frame_output_plan plan,
+    aether_siglus_metal_frame_status &status) {
+    status = AETHER_SIGLUS_METAL_UNAVAILABLE;
+    if (!renderer || !plan.output.width || !plan.output.height) return nullptr;
+    const auto [width, height] = plan.output;
+    const auto [old_width, old_height] = renderer->metal_pool_size;
+    if (!renderer->metal_pool || old_width != width || old_height != height) {
+        NSDictionary *attributes = @{
+            (__bridge NSString *)kCVPixelBufferWidthKey: @(width),
+            (__bridge NSString *)kCVPixelBufferHeightKey: @(height),
+            (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+            (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{},
+            (__bridge NSString *)kCVPixelBufferMetalCompatibilityKey: @YES,
+        };
+        CVPixelBufferPoolRef pool = nullptr;
+        if (CVPixelBufferPoolCreate(nullptr, nullptr, (__bridge CFDictionaryRef)attributes, &pool) !=
+            kCVReturnSuccess) return nullptr;
+        if (renderer->metal_pool) CVPixelBufferPoolRelease(renderer->metal_pool);
+        renderer->metal_pool = pool;
+        renderer->metal_pool_size = plan.output;
+    }
+    NSDictionary *limit = @{(__bridge NSString *)kCVPixelBufferPoolAllocationThresholdKey: @3};
+    CVPixelBufferRef buffer = nullptr;
+    const auto allocated = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(
+        nullptr, renderer->metal_pool, (__bridge CFDictionaryRef)limit, &buffer);
+    if (allocated == kCVReturnWouldExceedAllocationThreshold) status = AETHER_SIGLUS_METAL_WAITING;
+    if (allocated != kCVReturnSuccess) return nullptr;
+    if (!PresentSiglusMetalFrame(texture, renderer, buffer, plan)) {
+        CVPixelBufferRelease(buffer);
+        return nullptr;
+    }
+    status = AETHER_SIGLUS_METAL_READY;
+    return buffer;
+}
+#endif
 
 void aether::native_host::ConfigureAppleFrameEnhancement(aether_frame_output_apple_renderer *renderer,
                                                          const GameFrameEnhancementSettings &settings) {
@@ -274,6 +360,12 @@ void aether::native_host::ConfigureAppleFrameEnhancement(aether_frame_output_app
 bool aether::native_host::ConfigureAppleFrameEnhancement(aether_frame_output_apple_renderer *renderer,
                                                          bool kirikiri_metal, const char *config_root,
                                                          const char *game_json, const char *app_json) {
+    return ConfigureAppleFrameEnhancement(renderer, kirikiri_metal, false, config_root, game_json, app_json);
+}
+
+bool aether::native_host::ConfigureAppleFrameEnhancement(aether_frame_output_apple_renderer *renderer,
+                                                         bool kirikiri_metal, bool artemis_metal, const char *config_root,
+                                                         const char *game_json, const char *app_json) {
     try {
         const auto settings = ResolveGameFrameEnhancementSettings(config_root, game_json, app_json);
         ConfigureAppleFrameEnhancement(renderer, settings);
@@ -281,6 +373,11 @@ bool aether::native_host::ConfigureAppleFrameEnhancement(aether_frame_output_app
         if (kirikiri_metal) SetKirikiriMetalFrameEnhancement(settings);
 #else
         (void)kirikiri_metal;
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_ARTEMIS) && defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_GPU)
+        if (artemis_metal) SetArtemisMetalFrameEnhancement(settings);
+#else
+        (void)artemis_metal;
 #endif
         return settings.Requested();
     } catch (...) {

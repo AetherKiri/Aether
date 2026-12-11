@@ -29,6 +29,7 @@ class LibraryPage extends StatefulWidget {
     required this.busy,
     required this.loading,
     required this.importing,
+    this.copyingFromFiles = false,
     required this.folderOnlyImport,
     required this.retryLoad,
     required this.importGame,
@@ -45,6 +46,7 @@ class LibraryPage extends StatefulWidget {
   final bool busy;
   final bool loading;
   final bool importing;
+  final bool copyingFromFiles;
   final bool folderOnlyImport;
   final VoidCallback? retryLoad;
   final VoidCallback importGame;
@@ -275,7 +277,7 @@ class _LibraryPageState extends State<LibraryPage> {
                 padding: EdgeInsets.fromLTRB(gutter, verticalGutter, gutter, 0),
                 child: _searchBox(),
               ),
-            if (widget.importing)
+            if (widget.importing || widget.copyingFromFiles)
               Padding(
                 padding: EdgeInsets.fromLTRB(gutter, verticalGutter, gutter, 0),
                 child: Column(
@@ -285,11 +287,13 @@ class _LibraryPageState extends State<LibraryPage> {
                     Semantics(
                       liveRegion: true,
                       child: Text(
-                        tr(
-                          context,
-                          'Identifying and adding game…',
-                          '正在识别并添加游戏…',
-                        ),
+                        widget.importing
+                            ? tr(
+                                context,
+                                'Identifying and adding game…',
+                                '正在识别并添加游戏…',
+                              )
+                            : tr(context, 'Copying from Files…', '正在从文件复制…'),
                         style: typography.bodySmall,
                       ),
                     ),
@@ -341,7 +345,9 @@ class _LibraryPageState extends State<LibraryPage> {
                               children: [
                                 _filters(games.length),
                                 SizedBox(height: shortLandscape ? 8 : 14),
-                                if (games.isEmpty && !widget.importing)
+                                if (games.isEmpty &&
+                                    !widget.importing &&
+                                    !widget.copyingFromFiles)
                                   _emptyResults(query),
                               ],
                             ),

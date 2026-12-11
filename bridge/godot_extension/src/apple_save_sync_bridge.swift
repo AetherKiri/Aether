@@ -7,10 +7,10 @@ private final class GodotSaveSyncBridge: @unchecked Sendable {
     private let lock = NSLock()
     private var result: String?
 
-    func begin(_ action: AetherCloudSaveSync.Action, path: String, game: String) -> Bool {
+    func begin(_ action: AetherCloudSaveSync.Action, path: String, game: String, bank: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        let started = AetherCloudSaveSync.shared.begin(action, path: path, game: game) { [self] event in
+        let started = AetherCloudSaveSync.shared.begin(action, path: path, game: game, bank: bank) { [self] event in
             record(event)
         }
         if started && action.preparesBank { result = nil }
@@ -40,9 +40,21 @@ private final class GodotSaveSyncBridge: @unchecked Sendable {
 @_cdecl("aether_cloud_save_sync_begin")
 public func aetherCloudSaveSyncBegin(_ action: UnsafePointer<CChar>?, _ path: UnsafePointer<CChar>?,
                                     _ game: UnsafePointer<CChar>?) -> Int32 {
+    beginGodotSaveSync(action, path, game, bank: "savedata")
+}
+
+@_cdecl("aether_cloud_save_sync_begin_routed")
+public func aetherCloudSaveSyncBeginRouted(_ action: UnsafePointer<CChar>?, _ path: UnsafePointer<CChar>?,
+                                          _ game: UnsafePointer<CChar>?, _ bank: UnsafePointer<CChar>?) -> Int32 {
+    guard let bank else { return 0 }
+    return beginGodotSaveSync(action, path, game, bank: String(cString: bank))
+}
+
+private func beginGodotSaveSync(_ action: UnsafePointer<CChar>?, _ path: UnsafePointer<CChar>?,
+                                _ game: UnsafePointer<CChar>?, bank: String) -> Int32 {
     guard let action, let path, let game,
           let command = AetherCloudSaveSync.Action(rawValue: String(cString: action)) else { return 0 }
-    return GodotSaveSyncBridge.shared.begin(command, path: String(cString: path), game: String(cString: game)) ? 1 : 0
+    return GodotSaveSyncBridge.shared.begin(command, path: String(cString: path), game: String(cString: game), bank: bank) ? 1 : 0
 }
 
 @_cdecl("aether_cloud_save_sync_take_result")

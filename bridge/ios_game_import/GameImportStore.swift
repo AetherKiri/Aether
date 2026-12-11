@@ -18,9 +18,14 @@ enum GameImportStore {
                 userInfo: [NSLocalizedDescriptionKey: message])
     }
 
-    static func sharedRoot() throws -> URL {
+    static var sharedGroup: String? {
         guard let group = Bundle.main.object(forInfoDictionaryKey: "AetherImportAppGroup") as? String,
-              !group.isEmpty,
+              !group.isEmpty else { return nil }
+        return group
+    }
+
+    static func sharedRoot() throws -> URL {
+        guard let group = sharedGroup,
               let root = fileManager.containerURL(forSecurityApplicationGroupIdentifier: group) else {
             throw failure(NSLocalizedString("import.group_unavailable", value: "The shared import folder is unavailable. Install an Aether build with the game-import capability enabled.", comment: ""))
         }
@@ -144,9 +149,12 @@ enum GameImportStore {
 
     static let workPrefix = "Importing-"
     static let workMarker = "aether-import-in-progress.json"
+    private static let pendingRegistration = "org.aether.flutter.pending-game-import"
 
     static func importDirect(_ source: URL, suggestedName: String? = nil, into games: URL,
-                             cancelled: () -> Bool = { false }, progress: Progress = { _ in }) throws -> URL {
+                             cancelled: () -> Bool = { false },
+                             preparePayload: ((URL) throws -> Void)? = nil,
+                             progress: Progress = { _ in }) throws -> URL {
         guard !isInside(games, source) else { throw failure("A folder cannot be imported into itself.") }
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
@@ -164,13 +172,15 @@ enum GameImportStore {
             }
             if let error = copyError ?? coordinationError { throw error }
             guard !cancelled() else { throw CocoaError(.userCancelled) }
+            let payload = work.appendingPathComponent("payload")
+            try preparePayload?(payload)
             var number = 1
             while true {
                 let destination = games.appendingPathComponent(uniqueName(name, in: games, number: number, isFile: try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true))
                 if fileManager.fileExists(atPath: destination.path) { number += 1; continue }
                 do {
                     // Same parent filesystem: publish by rename, without copying.
-                    try fileManager.moveItem(at: work.appendingPathComponent("payload"), to: destination)
+                    try fileManager.moveItem(at: payload, to: destination)
                     try fileManager.removeItem(at: work)
                     return destination
                 } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError {
@@ -178,6 +188,53 @@ enum GameImportStore {
                 }
             }
         } catch { try? fileManager.removeItem(at: work); throw error }
+    }
+
+    static func markPendingRegistration(_ payload: URL) throws {
+        // The marker moves with the payload when publishing by rename.
+        var marker: UInt8 = 1
+        try payload.withUnsafeFileSystemRepresentation { path in
+            guard let path else { throw CocoaError(.fileWriteInvalidFileName) }
+            if setxattr(path, pendingRegistration, &marker, 1, 0, XATTR_NOFOLLOW) != 0 {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+        }
+    }
+
+    static func pendingRegistrations(in games: URL) throws -> [URL] {
+        guard fileManager.fileExists(atPath: games.path) else { return [] }
+        guard try games.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        return try fileManager.contentsOfDirectory(atPath: games.path)
+            .map { games.appendingPathComponent($0) }
+            .filter { item in
+                item.withUnsafeFileSystemRepresentation { path in
+                    guard let path else { return false }
+                    var marker: UInt8 = 0
+                    return getxattr(path, pendingRegistration, &marker, 1, 0, XATTR_NOFOLLOW) == 1 && marker == 1
+                }
+            }
+            .sorted { first, second in
+                let firstDate = (try? first.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
+                let secondDate = (try? second.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
+                return firstDate == secondDate ? first.path < second.path : firstDate < secondDate
+            }
+    }
+
+    static func acknowledgeRegistration(_ item: URL, in games: URL) throws {
+        guard item.isFileURL, validName(item.lastPathComponent),
+              (try? games.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true,
+              item.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path ==
+                games.resolvingSymlinksInPath().standardizedFileURL.path else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        try item.withUnsafeFileSystemRepresentation { path in
+            guard let path else { throw CocoaError(.fileWriteInvalidFileName) }
+            if removexattr(path, pendingRegistration, XATTR_NOFOLLOW) != 0 && errno != ENOATTR && errno != ENOENT {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+        }
     }
 
     /// Called once before accepting imports. Only remove our interrupted work;
@@ -237,9 +294,44 @@ enum GameImportStore {
         return "\(name) (\(number))"
     }
 
+    /// Keep the shared job ID after Dart acknowledges the registration. A
+    /// process can stop after publishing the item and before removing its job.
+    private static let sharedJobOrigin = "org.aether.flutter.shared-game-import"
+
+    static func promoteForRegistration(_ job: URL, into games: URL, cancelled: () -> Bool = { false }) throws -> URL {
+        guard let id = UUID(uuidString: job.lastPathComponent) else { throw failure("Invalid import job.") }
+        let origin = Array(id.uuidString.utf8)
+        if fileManager.fileExists(atPath: games.path),
+           let published = try fileManager.contentsOfDirectory(at: games, includingPropertiesForKeys: nil).first(where: { item in
+               item.withUnsafeFileSystemRepresentation { path in
+                   guard let path else { return false }
+                   var marker = [UInt8](repeating: 0, count: origin.count)
+                   let count = marker.withUnsafeMutableBytes {
+                       getxattr(path, sharedJobOrigin, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW)
+                   }
+                   return count == origin.count && marker == origin
+               }
+           }) {
+            try fileManager.removeItem(at: job)
+            return published
+        }
+        return try promote(job, into: games, cancelled: cancelled, preparePayload: { payload in
+            try markPendingRegistration(payload)
+            try payload.withUnsafeFileSystemRepresentation { path in
+                guard let path else { throw CocoaError(.fileWriteInvalidFileName) }
+                let result = origin.withUnsafeBytes {
+                    setxattr(path, sharedJobOrigin, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW)
+                }
+                if result != 0 { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+            }
+        })
+    }
+
     /// Also consumes jobs left by older versions. Never create hidden staging
     /// directories or retain completed payloads in the shared container.
-    static func promote(_ jobURL: URL, into games: URL, cancelled: () -> Bool = { false }, progress: Progress = { _ in }) throws -> URL {
+    static func promote(_ jobURL: URL, into games: URL, cancelled: () -> Bool = { false },
+                        preparePayload: ((URL) throws -> Void)? = nil,
+                        progress: Progress = { _ in }) throws -> URL {
         guard UUID(uuidString: jobURL.lastPathComponent) != nil else { throw failure("Invalid import job.") }
         let metadata = jobURL.appendingPathComponent(metadataName)
         var job = try JSONDecoder().decode(Job.self, from: Data(contentsOf: metadata))
@@ -247,7 +339,8 @@ enum GameImportStore {
         if let bookmark = job.sourceBookmark {
             var stale = false
             let source = try URL(resolvingBookmarkData: bookmark, options: .withoutUI, relativeTo: nil, bookmarkDataIsStale: &stale)
-            let destination = try importDirect(source, suggestedName: job.name, into: games, cancelled: cancelled, progress: progress)
+            let destination = try importDirect(source, suggestedName: job.name, into: games, cancelled: cancelled,
+                                               preparePayload: preparePayload, progress: progress)
             try fileManager.removeItem(at: jobURL)
             return destination
         }
@@ -255,6 +348,7 @@ enum GameImportStore {
         if job.temporaryFile == true, fileManager.fileExists(atPath: payload.path) {
             guard !cancelled() else { throw CocoaError(.userCancelled) }
             try fileManager.createDirectory(at: games, withIntermediateDirectories: true)
+            try preparePayload?(payload)
             var number = 1
             while true {
                 let name = uniqueName(job.name, in: games, number: number, isFile: true)
@@ -274,11 +368,13 @@ enum GameImportStore {
         let oldWork = games.appendingPathComponent(".aether-import-" + jobURL.lastPathComponent)
         if fileManager.fileExists(atPath: payload.path) {
             if fileManager.fileExists(atPath: oldWork.path) { try fileManager.removeItem(at: oldWork) }
-            let destination = try importDirect(payload, suggestedName: job.name, into: games, cancelled: cancelled, progress: progress)
+            let destination = try importDirect(payload, suggestedName: job.name, into: games, cancelled: cancelled,
+                                               preparePayload: preparePayload, progress: progress)
             try fileManager.removeItem(at: jobURL)
             return destination
         }
         if fileManager.fileExists(atPath: oldWork.path) {
+            try preparePayload?(oldWork)
             var number = 1
             while fileManager.fileExists(atPath: games.appendingPathComponent(uniqueName(job.name, in: games, number: number)).path) { number += 1 }
             let destination = games.appendingPathComponent(uniqueName(job.name, in: games, number: number))

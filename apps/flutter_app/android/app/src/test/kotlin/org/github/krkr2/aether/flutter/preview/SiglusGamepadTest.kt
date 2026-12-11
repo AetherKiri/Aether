@@ -33,4 +33,52 @@ class SiglusGamepadTest {
         pad.releaseAll()
         assertEquals(listOf(37 to true, 0x20d to true, 0x20d to false, 37 to false), events)
     }
+
+    @Test
+    fun modalControllerHandoffReleasesPhysicalKeysWithoutReleasingOtherHolders() {
+        val events = mutableListOf<Pair<Int, Boolean>>()
+        val pad = SiglusGamepad { key, down -> events.add(key to down) }
+        pad.keyboard(13, true)
+        pad.button(SiglusGamepad.VIRTUAL_DEVICE, 0, 0, true)
+        pad.button(5, 96, 0, true)
+        pad.button(5, 97, 1, true)
+
+        pad.releasePhysical()
+        pad.button(5, 96, 0, false)
+        pad.button(5, 97, 1, false)
+        assertEquals(
+            listOf(13 to true, 0x200 to true, 27 to true, 0x201 to true, 27 to false, 0x201 to false),
+            events,
+        )
+
+        pad.keyboard(13, false)
+        pad.releaseDevice(SiglusGamepad.VIRTUAL_DEVICE)
+        assertEquals(listOf(13 to false, 0x200 to false), events.takeLast(2))
+    }
+
+    @Test
+    fun heldAxisDirectionsWaitForNeutralAfterFlutterClosesItsModal() {
+        val events = mutableListOf<Pair<Int, Boolean>>()
+        val pad = SiglusGamepad { key, down -> events.add(key to down) }
+        pad.axis(5, 0, -0.8f, 13, 14)
+        pad.releasePhysical()
+        pad.axis(5, 0, -0.7f, 13, 14)
+        pad.axis(6, 1, 0.8f, 11, 12, blocked = true)
+        pad.axis(6, 1, 0.8f, 11, 12)
+        assertEquals(listOf(37 to true, 0x20d to true, 37 to false, 0x20d to false), events)
+
+        pad.axis(5, 0, 0.0f, 13, 14, blocked = true)
+        pad.axis(5, 0, -0.8f, 13, 14)
+        pad.releaseDevice(6)
+        pad.axis(6, 1, 0.8f, 11, 12)
+        assertEquals(listOf(37 to true, 0x20d to true, 40 to true, 0x20c to true), events.takeLast(4))
+
+        pad.releaseAll()
+        pad.axis(5, 0, -0.8f, 13, 14)
+        pad.axis(6, 1, 0.8f, 11, 12)
+        assertEquals(listOf(37 to false, 0x20d to false, 40 to false, 0x20c to false), events.takeLast(4))
+        pad.axis(5, 0, 0.0f, 13, 14)
+        pad.axis(5, 0, -0.8f, 13, 14)
+        assertEquals(listOf(37 to true, 0x20d to true), events.takeLast(2))
+    }
 }

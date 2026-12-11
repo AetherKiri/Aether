@@ -5,6 +5,17 @@
 #include "aether/native_host/game_text.h"
 #endif
 #include "alice_save_storage.h"
+#include "../../xsystem4_runtime/src/ain_save_identity.h"
+#include "aether/native_host/advhd_save_storage.h"
+#include "aether/native_host/bgi_save_bank.h"
+#include "aether/native_host/catsystem2_save_bank.h"
+#include "aether/native_host/cmvs_save_bank.h"
+#include "aether/native_host/ons_save_bank.h"
+#include "aether/native_host/nexas_save_bank.h"
+#if defined(AETHER_NATIVE_HOST_WITH_SYSTEMC) && defined(AETHER_NATIVE_HOST_WITH_SAVE_ARCHIVES)
+#include "aether/native_host/systemc_save_bank.h"
+#endif
+#include "aether/native_host/yuris_save_bank.h"
 #include "aether/game_detection.h"
 #include "apple_legacy_save_root.h"
 #include "artemis_save_storage.h"
@@ -15,28 +26,32 @@
 #include "path_utils.h"
 #include "renpy_save_storage.h"
 #include "rfvp_save_migration.h"
+#include "save_bank_files.h"
 #include "save_hash.h"
+#include "save_path_key.h"
 #include "tyrano_save_storage.h"
+#include "visualarts_save_storage.h"
+#if defined(AETHER_NATIVE_HOST_WITH_N2SYSTEM) && defined(AETHER_NATIVE_HOST_WITH_SAVE_ARCHIVES)
+#include "aether/native_host/n2system_save_bank.h"
+#include "n2system_runtime.h"
+#endif
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(AETHER_NATIVE_HOST_WITH_SAVE_ARCHIVES)
 #include <unistd.h>
 #endif
 
-#if defined(AETHER_NATIVE_HOST_WITH_ADVHD) && (defined(__APPLE__) || defined(__ANDROID__))
-#include "advhd_standalone.h"
+#if defined(AETHER_NATIVE_HOST_WITH_SAVE_ARCHIVES)
+#include <cerrno>
 #endif
 
 #if defined(AETHER_NATIVE_HOST_WITH_ARTEMIS)
-#include "runtime/ArtemisConfig.h"
-#include "storage/ArtemisVfs.h"
-#include "storage/Sha1.h"
+#include "aether/native_host/artemis_save_bank.h"
 #endif
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <array>
-#include <charconv>
+#include <set>
 
 namespace aether::native_host {
 namespace {
@@ -47,56 +62,9 @@ using detection::paths::Join;
 using detection::paths::Trim;
 using Json = nlohmann::json;
 
-constexpr uint64_t kFnvOffset = 14695981039346656037ull;
-constexpr uint64_t kLegacyFnvOffset = 1469598103934665603ull;
-
-uint64_t Fnv(std::string_view text, uint64_t value = kFnvOffset) {
-    for (const unsigned char byte : text) {
-        value = (value ^ byte) * 1099511628211ull;
-    }
-    return value;
-}
-
-std::string Hex64(uint64_t value, bool padded = true) {
-    std::array<char, 16> buffer;
-    const auto converted = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value, 16);
-    std::string result(buffer.data(), converted.ptr);
-    if (padded) result.insert(0, buffer.size() - result.size(), '0');
-    return result;
-}
-
-std::string GodotHex(uint64_t value, size_t width = 0) {
-    const bool negative = (value >> 63) != 0;
-    auto digits = Hex64(negative ? 0 - value : value, false);
-    const auto size = digits.size() + (negative ? 1 : 0);
-    if (width > size) digits.insert(0, width - size, '0');
-    if (negative) digits.insert(digits.begin(), '-');
-    return digits;
-}
-
-
-bool Within(const fs::path &parent, const fs::path &child) {
-    const auto relative = child.lexically_relative(parent);
-    return !relative.empty() && !relative.is_absolute() && *relative.begin() != "..";
-}
-
 bool Directory(const fs::path &path) {
     std::error_code error;
     return !path.empty() && fs::is_directory(path, error);
-}
-
-bool SafeBankBelow(const fs::path &anchor, const fs::path &bank) {
-    if (anchor == bank) return true;
-    if (!Within(anchor, bank)) return false;
-    auto directory = anchor;
-    for (const auto &component : bank.lexically_relative(anchor)) {
-        directory /= component;
-        std::error_code error;
-        const auto status = fs::symlink_status(directory, error);
-        if (error == std::errc::no_such_file_or_directory) return true;
-        if (error || !fs::is_directory(status)) return false;
-    }
-    return true;
 }
 
 fs::path Normalize(const fs::path &path) {
@@ -150,7 +118,7 @@ std::string PriorIosManagedPath(const fs::path &prior, std::string_view identity
 }
 #endif
 
-std::string AliceIdentity(const Paths &paths, std::string_view runtime) {
+aetherkiri::xsystem4::AinSaveIdentity AliceIdentity(const Paths &paths, std::string_view runtime) {
     const auto is_script = [&](const std::string &name) {
         if (runtime == "xsystem4") return Extension(name) == "ain";
         if (runtime == "system3") {
@@ -168,16 +136,30 @@ std::string AliceIdentity(const Paths &paths, std::string_view runtime) {
     }
     if (scripts.empty()) return {};
     std::stable_sort(scripts.begin(), scripts.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
-    uint64_t hash = kFnvOffset;
-    for (const auto &[lower, name] : scripts) {
-        auto file = paths.files.Open(Join(root, name));
+    const auto equal_ain = [&](const std::string &base, const std::string &alias) {
+        auto left = paths.files.Open(Join(root, base));
+        auto right = paths.files.Open(Join(root, alias));
+        if (!left || !right || left->Size() != right->Size()) return false;
+        return aetherkiri::xsystem4::EqualAinBytes(left->Size(),
+            [&](uint64_t offset, size_t count) { return left->Read(offset, count); },
+            [&](uint64_t offset, size_t count) { return right->Read(offset, count); });
+    };
+    const bool is_system4 = runtime == "xsystem4";
+    uint64_t canonical = kFnvOffset;
+    uint64_t previous = kFnvOffset;
+    for (const auto &entry : scripts) {
+        auto file = paths.files.Open(Join(root, entry.second));
         if (!file) return {};
         const auto count = std::min<uint64_t>(65536, file->Size());
         const auto data = file->Read(0, count);
         if (data.size() != count) return {};
-        hash = Fnv(data, Fnv(std::to_string(file->Size()), Fnv(lower, hash)));
+        const auto size = std::to_string(file->Size());
+        const auto hash = [&](uint64_t value) { return Fnv(data, Fnv(size, Fnv(entry.first, value))); };
+        if (is_system4) previous = hash(previous);
+        if (!is_system4 || !aetherkiri::xsystem4::IsIdenticalAinAlias(scripts, entry, equal_ain))
+            canonical = hash(canonical);
     }
-    return Hex64(hash, false);
+    return {Hex64(canonical, false), is_system4 && previous != canonical ? Hex64(previous, false) : std::string{}};
 }
 
 std::string MagesProfile(const Paths &paths) {
@@ -225,24 +207,6 @@ std::string MagesProfile(const Paths &paths) {
         }
     }
     return {};
-}
-
-std::string OnsPrefix(const Paths &paths) {
-    auto safe = paths.game.filename().u8string();
-    for (char &c : safe) {
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-              c == '-' || c == '_')) c = '_';
-    }
-    return safe + "-";
-}
-
-fs::path ExistingLegacyKey(const Paths &paths, const std::string &prefix, uint64_t hash, size_t width) {
-    auto legacy = paths.Legacy(prefix + GodotHex(hash, width));
-    if (!Directory(legacy)) {
-        auto native = paths.Legacy(prefix + Hex64(hash, width != 0));
-        if (Directory(native)) legacy = std::move(native);
-    }
-    return legacy;
 }
 
 std::string PortableProjectHash(const fs::path &game, const fs::path &user) {
@@ -337,17 +301,17 @@ uint64_t RfvpSaveKey(const fs::path &root, const fs::path &script, std::string_v
     return Fnv(encoding, Fnv(separator, Fnv(script.generic_u8string(), Fnv(separator, Fnv(root.generic_u8string())))));
 }
 
-RfvpBank RfvpLocation(const Paths &paths, const SaveLocationRequest &request, bool direct_open = false) {
+RfvpBank RfvpLocation(const Paths &paths, const SaveLocationRequest &request) {
     std::string launch(Trim(request.startup_script));
     if (launch.empty()) launch = request.launch_file;
     if (paths.files.Lower(Extension(launch)) != "hcb") {
-        if (direct_open && !request.startup_script.empty()) return {};
+        if (!request.startup_script.empty()) return {};
         auto scan = paths.game;
-        if (direct_open && paths.files.Lower(Extension(launch)) == "exe") {
+        if (paths.files.Lower(Extension(launch)) == "exe") {
             const auto entry = (paths.game / fs::u8path(launch)).lexically_normal();
             if (!Within(paths.game, entry) || !paths.files.FileExists(entry.generic_u8string())) return {};
             scan = entry.parent_path();
-            const auto files = paths.files.List(scan.generic_u8string(), false);
+            const auto files = paths.files.List(scan.generic_u8string(), true);
             const auto count = std::count_if(files.begin(), files.end(), [&](const auto &file) {
                 return !file.directory && paths.files.Lower(Extension(file.name)) == "hcb";
             });
@@ -369,14 +333,15 @@ RfvpBank RfvpLocation(const Paths &paths, const SaveLocationRequest &request, bo
     const auto encoding = RfvpEncoding(paths, request);
     if (encoding.empty()) return {};
     auto save_root = root;
-    if (direct_open && request.startup_script.empty()) {
+    // Direct file launches use the HCB's parent. An explicit startup script
+    // passed with a directory keeps that directory as the runtime root.
+    if (request.startup_script.empty()) {
         save_root = fs::canonical(chosen.parent_path(), error);
         if (error || !Within(root, save_root) || !Within(save_root, script)) return {};
     }
-    const auto saved = direct_open ? save_root / "savedata" : paths.saved;
     const auto portable = RfvpSaveKey({}, script.lexically_relative(save_root), encoding);
     const auto legacy = RfvpSaveKey(save_root, script, encoding);
-    return {saved / "rfvp" / Hex64(portable), paths.Legacy("rfvp/" + Hex64(legacy)),
+    return {save_root / "savedata" / "rfvp" / Hex64(portable), paths.Legacy("rfvp/" + Hex64(legacy)),
             root, save_root, script, encoding};
 }
 
@@ -396,35 +361,6 @@ fs::path Wa2LegacyFlagsBank(const Paths &paths, const fs::path &godot) {
         return original;
     }
     return preview;
-}
-
-struct CatSystem2Storage {
-    fs::path writable_root;
-    fs::path fallback;
-    fs::path older;
-};
-
-CatSystem2Storage CatSystem2SaveStorage(const Paths &paths) {
-    if (paths.user.empty()) return {};
-    constexpr std::string_view bank_prefix = "catsystem2/savedata/";
-    std::error_code error;
-    const auto canonical = fs::weakly_canonical(paths.game, error);
-    const auto identity = (error ? paths.game : canonical).u8string();
-    const auto relative = std::string(bank_prefix) + Hex64(Fnv(identity, kLegacyFnvOffset));
-    const auto godot = AppleGodotUserRoot(paths.user);
-    for (const auto &root : {paths.user, godot}) {
-        if (root.empty()) continue;
-        auto bank = root / relative;
-        if (SafeBankBelow(root, bank) && Directory(bank)) {
-            return {root, std::move(bank), {}};
-        }
-    }
-
-    // Older backup metadata used Godot's signed formatting and unexpanded path.
-    const auto older = ExistingLegacyKey(paths, std::string(bank_prefix),
-        Fnv(paths.game.generic_u8string(), kLegacyFnvOffset), 16);
-    return {paths.user, paths.Legacy(relative),
-            SafeBankBelow(paths.user, older) && Directory(older) ? older : fs::path{}};
 }
 
 fs::path YurisLegacyBank(const Paths &paths, [[maybe_unused]] const SaveLocationRequest &request) {
@@ -490,56 +426,16 @@ bool PopulatedSaveBank(const fs::path &base, const fs::path &bank) {
     return !error && !empty;
 }
 
-bool LegacyBankHasSaveFiles(const fs::path &base, const SaveBank &bank) {
-    if (base.empty() || !SafeBankBelow(base, bank.root)) return false;
-    std::error_code error;
-    for (fs::recursive_directory_iterator it(bank.root, error), end; !error && it != end; it.increment(error)) {
-        const auto name = it->path().filename().u8string();
-        if (name.compare(0, kStagePrefix.size(), kStagePrefix) == 0 ||
-            (it.depth() == 0 && std::find(bank.exclude.begin(), bank.exclude.end(), name) != bank.exclude.end())) {
-            it.disable_recursion_pending();
-        } else if (!IsSaveMetadata(name) && name.compare(0, kWriteProbePrefix.size(), kWriteProbePrefix) != 0 &&
-                   fs::is_regular_file(it->symlink_status(error))) {
-            return true;
-        }
-        if (error) break;
-    }
-    return false;
-}
-
-#if defined(AETHER_NATIVE_HOST_WITH_ADVHD) && defined(__APPLE__) && !defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
-bool AdvhdSlotNumber(std::string_view text, unsigned first, unsigned last) {
-    if (text.empty() || (text.size() > 1 && text.front() == '0')) return false;
-    unsigned number = 0;
-    const auto end = text.data() + text.size();
-    const auto parsed = std::from_chars(text.data(), end, number);
-    return parsed.ec == std::errc{} && parsed.ptr == end && number >= first && number <= last;
-}
-
-bool AdvhdLegacyHasFiles(const fs::path &root, const fs::path &bank) {
-    std::error_code error;
-    if (!fs::is_directory(fs::symlink_status(root, error)) || error || !SafeBankBelow(root, bank)) return false;
-    for (fs::directory_iterator it(bank, error), end; !error && it != end; it.increment(error)) {
-        const auto &path = it->path();
-        if (!fs::is_regular_file(it->symlink_status(error))) continue;
-        if (path.filename() == "system.advstate" || path.filename() == "Save000") return true;
-        if (path.extension() != ".advsave") continue;
-        const auto stem = path.stem().u8string();
-        const auto dash = stem.find('-');
-        if (dash == std::string::npos) continue;
-        const std::string_view name(stem);
-        if (AdvhdSlotNumber(name.substr(0, dash), 0, 4) &&
-            AdvhdSlotNumber(name.substr(dash + 1), 1, 10000)) return true;
-    }
-    const auto auxiliary = bank / "auxiliary";
-    if (error || !SafeBankBelow(bank, auxiliary)) return false;
-    for (fs::directory_iterator it(auxiliary, error), end; !error && it != end; it.increment(error)) {
-        const auto extension = detection::DiskFiles().Lower(it->path().extension().u8string());
-        if ((extension == ".txt" || extension == ".dat") && fs::is_regular_file(it->symlink_status(error))) {
-            return true;
-        }
-    }
-    return false;
+#if defined(AETHER_NATIVE_HOST_WITH_ADVHD) && (defined(__APPLE__) || defined(__ANDROID__))
+SaveBank FindAdvhdHostLegacyBank(const fs::path &game, const fs::path &user, bool first_only = false) {
+#if defined(__ANDROID__)
+    // An in-place Android upgrade can access the old Godot files directory.
+    return FindAdvhdLegacyBank(game, {user}, first_only);
+#elif defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
+    return FindAdvhdLegacyBank(game, {AppleGodotUserRoot(user)}, first_only);
+#else
+    return FindAdvhdLegacyBank(game, {user, AppleGodotUserRoot(user)}, first_only);
+#endif
 }
 #endif
 
@@ -600,6 +496,57 @@ void AddBank(SaveLocations &result, const std::string &name, const fs::path &loc
     if (mode == LegacyBank::MoveForward && !legacy.empty()) result.migration_sources.emplace(name, legacy);
 }
 
+#if defined(AETHER_NATIVE_HOST_WITH_SAVE_ARCHIVES)
+std::error_code CmvsPathAccess(const fs::path &path, int mode) {
+    return access(path.c_str(), mode) == 0 ? std::error_code{} : std::error_code(errno, std::generic_category());
+}
+
+std::error_code CmvsLocalBankAccess(const fs::path &game, const fs::path &local) {
+    std::error_code error;
+    const auto status = fs::symlink_status(local, error);
+    if (error == std::errc::no_such_file_or_directory) return CmvsPathAccess(game, W_OK | X_OK);
+    if (error) return error;
+    if (!fs::is_directory(status)) return std::make_error_code(std::errc::operation_not_permitted);
+
+    // The provider checks the existing lock before testing directory writes.
+    const auto lock = local / ".cmvs-system.lock";
+    const auto lock_status = fs::symlink_status(lock, error);
+    if (error == std::errc::no_such_file_or_directory) return CmvsPathAccess(local, W_OK | X_OK);
+    if (error) return error;
+    if (!fs::is_regular_file(lock_status)) return std::make_error_code(std::errc::operation_not_permitted);
+    const auto lock_size = fs::file_size(lock, error);
+    if (error) return error;
+    if (lock_size != 0) return std::make_error_code(std::errc::invalid_argument);
+    if (const auto access_error = CmvsPathAccess(lock, R_OK | W_OK); access_error) return access_error;
+    return CmvsPathAccess(local, W_OK | X_OK);
+}
+
+SaveLocations ResolveCmvsArchiveLocations(const Paths &paths) {
+    std::error_code error;
+    const auto game = fs::canonical(paths.game, error);
+    if (error) return {{}, {}, "save_location_unavailable", "save_location_unavailable"};
+    const auto local = game / "savedata";
+    const auto capability = CmvsLocalBankAccess(game, local);
+    if (!capability) {
+        SaveLocations result;
+        AddBank(result, "main", local);
+        return result;
+    }
+    if (capability != std::errc::permission_denied && capability != std::errc::read_only_file_system) {
+        const auto failure = capability == std::errc::operation_not_permitted ? "unsafe_path" : "save_location_unavailable";
+        return {{}, {}, failure, failure};
+    }
+    if (paths.user.empty()) return {{}, {}, "save_location_unavailable", "save_location_unavailable"};
+    const auto user = fs::weakly_canonical(paths.user, error);
+    if (error) return {{}, {}, "save_location_unavailable", "save_location_unavailable"};
+    const auto bank = CmvsSaveBankPath(user, game.generic_u8string());
+    if (Within(game, bank) || !SafeBankBelow(user, bank)) return {{}, {}, "unsafe_path", "unsafe_path"};
+    SaveLocations result;
+    AddBank(result, "main", bank);
+    return result;
+}
+#endif
+
 #if defined(__APPLE__)
 void AddAppleMajiroBank(SaveLocations &result, const Paths &paths, const fs::path &godot,
                         const fs::path &writable, [[maybe_unused]] const SaveLocationRequest &request,
@@ -653,28 +600,13 @@ void AddAppleMajiroBank(SaveLocations &result, const Paths &paths, const fs::pat
     }
 }
 
-bool CanWriteSaveBank(const fs::path &base, const fs::path &bank) {
-    if (!SafeBankBelow(base, bank)) return false;
-    auto directory = bank;
-    while (directory != base && !Directory(directory)) directory = directory.parent_path();
-    return access(directory.c_str(), W_OK | X_OK) == 0;
-}
-
-void AppendBgiSaveKeys(std::vector<fs::path> &keys, std::string_view game) {
-    const auto hash = Fnv(game);
-    const auto native = fs::path("bgi") / Hex64(hash, false);
-    const auto godot = fs::path("bgi") / GodotHex(hash);
-    keys.push_back(native);
-    if (godot != native) keys.push_back(godot);
-}
-
 SaveLocations AppleBgiSaveLocations(const Paths &paths, const fs::path &godot,
                                    [[maybe_unused]] const SaveLocationRequest &request) {
     std::error_code error;
     if (fs::is_symlink(fs::symlink_status(paths.saved, error))) return {{}, {}, "unsafe_path", "unsafe_path"};
 
     std::vector<fs::path> keys;
-    AppendBgiSaveKeys(keys, paths.game.generic_u8string());
+    AppendBgiSaveBankKeys(keys, paths.game.generic_u8string());
 #if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
     const auto canonical = fs::weakly_canonical(paths.game, error);
     if (!error) {
@@ -682,11 +614,11 @@ SaveLocations AppleBgiSaveLocations(const Paths &paths, const fs::path &godot,
         if (!identity.empty()) {
             auto prior = PriorIosManagedPath(request.prior_game_root, identity);
             if (!prior.empty()) {
-                AppendBgiSaveKeys(keys, prior);
+                AppendBgiSaveBankKeys(keys, prior);
                 // BGI hashes the lexical spelling used to open the old game.
                 if (prior.compare(0, 5, "/var/") == 0) prior.insert(0, "/private");
                 else prior.erase(0, 8);
-                AppendBgiSaveKeys(keys, prior);
+                AppendBgiSaveBankKeys(keys, prior);
             }
         }
     }
@@ -698,17 +630,17 @@ SaveLocations AppleBgiSaveLocations(const Paths &paths, const fs::path &godot,
     SaveLocations result;
     AddBank(result, "main", target);
     if (PopulatedSaveBank(target == paths.saved ? paths.game : paths.user, target)) return result;
-    for (const auto &root : {paths.user, godot}) {
-        for (const auto &key : keys) {
-            const auto candidate = root / key;
-            // An existing standalone bank may contain only a migration marker.
-            const bool has_saves = root == paths.user ? PopulatedSaveBank(root, candidate)
-                : LegacyBankHasSaveFiles(root, {candidate});
-            if (!has_saves) continue;
-            result.for_export.at("main").root = candidate;
-            result.migration_sources.emplace("main", candidate);
-            return result;
-        }
+    for (const auto &key : keys) {
+        const auto candidate = paths.user / key;
+        // An existing standalone bank may contain only a migration marker.
+        if (!PopulatedSaveBank(paths.user, candidate)) continue;
+        result.for_export.at("main").root = candidate;
+        result.migration_sources.emplace("main", candidate);
+        return result;
+    }
+    if (const auto source = FindBgiLegacySaveBank(godot, keys); !source.empty()) {
+        result.for_export.at("main").root = source;
+        result.migration_sources.emplace("main", source);
     }
     return result;
 }
@@ -743,53 +675,6 @@ void AddAppleRenpyBank(SaveLocations &result, const Paths &paths, const fs::path
 #endif
 
 #if defined(AETHER_NATIVE_HOST_WITH_ARTEMIS)
-namespace artemis = aetherinternal::artemis;
-
-struct ArtemisSaveLayout {
-    fs::path game;
-    fs::path relative;
-    bool keyed = false;
-    bool unsafe = false;
-};
-
-ArtemisSaveLayout ReadArtemisSaveLayout(const Paths &paths) {
-    artemis::storage::ArtemisVfs vfs;
-    std::vector<uint8_t> bytes;
-    artemis::runtime::ArtemisConfig config;
-    if (!vfs.Mount(paths.game) || !vfs.ReadAll("system.ini", &bytes) ||
-        !artemis::runtime::ArtemisConfig::Parse(std::string(bytes.begin(), bytes.end()), "WINDOWS", &config)) {
-        return {};
-    }
-
-    auto &name = config.save_path;
-    std::replace(name.begin(), name.end(), '\\', '/');
-    const auto configured = fs::u8path(name);
-    if (name.find('\0') != name.npos || configured.has_root_path() ||
-        std::any_of(configured.begin(), configured.end(), [](const auto &part) { return part == ".."; })) {
-        return {{}, {}, false, true};
-    }
-    // The provider puts conventional folders and the omitted path under a
-    // per-game application key. Other explicit paths share its writable root.
-    std::string_view preference = name;
-    while (preference.substr(0, 2) == "./") preference.remove_prefix(2);
-    while (!preference.empty() && preference.back() == '/') preference.remove_suffix(1);
-    const auto folded = paths.files.Lower(preference);
-    const bool keyed = name.empty() || folded == "save" || folded == "savedata";
-    return {vfs.root(), Normalize(configured), keyed};
-}
-
-fs::path ArtemisApplicationBank(std::string_view identity, const fs::path &relative) {
-    const auto digest = artemis::storage::ComputeSha1(identity.data(), identity.size());
-    constexpr std::string_view hex = "0123456789abcdef";
-    std::string key;
-    key.reserve(20);
-    for (size_t i = 0; i < 10; ++i) {
-        key.push_back(hex[digest[i] >> 4]);
-        key.push_back(hex[digest[i] & 0x0f]);
-    }
-    return fs::path(".artemis-games") / key / relative;
-}
-
 #if defined(__APPLE__)
 fs::path FindAppleArtemisSource(const Paths &paths, const ArtemisSaveLayout &layout,
                                const SaveLocationRequest &request, const fs::path &godot,
@@ -825,7 +710,7 @@ void AddArtemisBank(SaveLocations &result, const Paths &paths,
                     [[maybe_unused]] const SaveLocationRequest &request,
                     [[maybe_unused]] const fs::path &godot,
                     [[maybe_unused]] fs::path &godot_migration_bank) {
-    const auto layout = ReadArtemisSaveLayout(paths);
+    const auto layout = ReadArtemisSaveLayout(paths.game);
     if (layout.unsafe) {
         result.export_error = result.restore_error = "unsafe_path";
         return;
@@ -862,6 +747,7 @@ void AddArtemisBank(SaveLocations &result, const Paths &paths,
         ? ArtemisApplicationBank(layout.game.generic_u8string(), layout.relative) : layout.relative);
     if (legacy != local && SafeBankBelow(paths.user, legacy) && Directory(legacy)) {
         AddBank(result, "main", local, legacy, LegacyBank::MoveForward);
+        if (layout.keyed) result.for_export.at("main").root = ArtemisExportBank(paths.game, local, paths.user, legacy);
     } else {
         AddBank(result, "main", local);
     }
@@ -898,7 +784,7 @@ fs::path CatSystem2WritableRoot(const fs::path &game_root, const fs::path &user_
     std::error_code error;
     const auto status = fs::symlink_status(local, error);
     if ((error && error != std::errc::no_such_file_or_directory) || fs::is_symlink(status)) return {};
-    const auto storage = CatSystem2SaveStorage({game, user, local});
+    const auto storage = ResolveCatSystem2SaveStorage(game, user, AppleGodotUserRoot(user));
     if (!fs::is_directory(status) && !SafeBankBelow(storage.writable_root, storage.fallback)) return {};
     return storage.writable_root;
 }
@@ -909,30 +795,9 @@ std::optional<fs::path> AdvhdLegacySaveRoot(const fs::path &game_root, const fs:
     const auto game = fs::canonical(game_root, error);
     if (error || !SafeBankBelow(game, game / "savedata")) return std::nullopt;
 
-    const auto user = Normalize(user_root);
-#if defined(__ANDROID__)
-    // An in-place Android upgrade can access the old Godot files directory.
-    const auto &godot = user;
-#else
-    const auto godot = AppleGodotUserRoot(user);
-#endif
-#if defined(__APPLE__) && !defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
-    if (!user.is_absolute() || (!Directory(user) && !Directory(godot))) return fs::path{};
-#else
-    if (!godot.is_absolute() || !Directory(godot)) return fs::path{};
-#endif
-    const auto id = AdvhdGameId(game);
-    if (id.empty()) return fs::path{};
-    const auto key = "advhd-" + std::to_string(Fnv(id));
     // A nonempty input makes the provider commit its one-time migration.
-#if defined(__APPLE__) && !defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
-    if (AdvhdLegacyHasFiles(user, user / key)) return user;
-    if (!godot.empty() && AdvhdLegacyHasFiles(godot, godot / key)) return godot;
-    return fs::path{};
-#else
-    const auto bank = godot / key;
-    return SafeBankBelow(godot, bank) && Directory(bank) ? godot : fs::path{};
-#endif
+    const auto legacy = FindAdvhdHostLegacyBank(game, Normalize(user_root), true);
+    return legacy.root.parent_path();
 }
 #endif
 
@@ -945,26 +810,6 @@ fs::path YurisLegacySaveRoot(const SaveLocationRequest &request) {
     return (SafeBankBelow(user, bank) || (!godot.empty() && SafeBankBelow(godot, bank))) ? bank : fs::path{};
 }
 
-std::optional<bool> YurisBankHasSaveFiles(const fs::path &directory) {
-    constexpr std::string_view stage_prefix = ".aether-save-stage-";
-    constexpr std::string_view probe_prefix = ".aether-save-write-";
-    std::error_code error;
-    for (fs::recursive_directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
-        const auto name = it->path().filename().u8string();
-        const auto status = it->symlink_status(error);
-        if (error) break;
-        if (name.compare(0, stage_prefix.size(), stage_prefix) == 0 ||
-            (it.depth() == 0 && name == "cache" && fs::is_directory(status))) {
-            it.disable_recursion_pending();
-        } else if (fs::is_regular_file(status) &&
-                   name.compare(0, probe_prefix.size(), probe_prefix) != 0 &&
-                   name != ".DS_Store" && name != "Thumbs.db" && name != "desktop.ini" && name != "krkr.console.log") {
-            if (name != ".aether-yuris-migrated" || it.depth() == 0) return true;
-        }
-    }
-    return error ? std::nullopt : std::optional(false);
-}
-
 fs::path SystemCLegacyWritableRoot(const fs::path &game_root, const fs::path &user_root) {
     return SystemCLegacyWritableRoot({game_root, user_root, "systemc"});
 }
@@ -974,6 +819,18 @@ fs::path SystemCLegacyWritableRoot(const SaveLocationRequest &request) {
     const auto user = Normalize(request.user_root);
     return SystemCWritableRoot({game, user, game / "savedata"}, AppleGodotUserRoot(user), request);
 }
+
+#if defined(AETHER_NATIVE_HOST_WITH_SYSTEMC) && defined(AETHER_NATIVE_HOST_WITH_SAVE_ARCHIVES)
+SystemCExportBank ResolveNativeSystemCExport(const SaveLocationRequest &request, const std::string &encoding) {
+    const auto game = Normalize(request.game_root);
+    const auto user = Normalize(request.user_root);
+    if (!user.empty() && !user.is_absolute()) return {{}, {}, "save_location_unavailable"};
+    const auto godot = AppleGodotUserRoot(user);
+    const auto writable = SystemCWritableRoot({game, user, game / "savedata"}, godot, request);
+    const auto legacy = writable.empty() ? fs::path{} : writable / "systemc";
+    return ResolveSystemCExportBank(game, legacy, !godot.empty() && Within(godot, legacy) ? godot : user, encoding);
+}
+#endif
 
 #if defined(__linux__) && !defined(__ANDROID__)
 fs::path RenpyLegacySaveRoot(const fs::path &game_root, const fs::path &user_root) {
@@ -1002,7 +859,7 @@ fs::path AppleCmvsLegacySaveRoot(const SaveLocationRequest &request) {
     if (error || !Directory(game)) return {};
 
     const auto find = [&](std::string_view identity) -> fs::path {
-        const auto bank = original / "cmvs" / Hex64(Fnv(identity));
+        const auto bank = CmvsSaveBankPath(original, identity);
         if (LegacyBankHasSaveFiles(original, {bank, {}, {".cmvs-system.lock"}})) return bank;
         return {};
     };
@@ -1039,7 +896,7 @@ fs::path AppleArtemisLegacySaveRoot(const SaveLocationRequest &request) {
 #endif
     if (!has_keys(original) && !has_prior_preview) return {};
     const Paths paths{game, user, game / "savedata"};
-    const auto layout = ReadArtemisSaveLayout(paths);
+    const auto layout = ReadArtemisSaveLayout(paths.game);
     if (!layout.relative.empty() && !SafeBankBelow(game, game / layout.relative)) return {};
     const auto source = FindAppleArtemisSource(paths, layout, request, original, false);
     if (source.empty()) return {};
@@ -1055,7 +912,7 @@ std::optional<AppleRfvpStorage> ResolveAppleRfvpStorage(const SaveLocationReques
     const auto godot = AppleGodotUserRoot(user);
     if (godot.empty()) return std::nullopt;
     if (!game.is_absolute() || !Directory(game) || !user.is_absolute()) return AppleRfvpStorage{};
-    const auto bank = RfvpLocation({game, user, game / "savedata"}, request, true);
+    const auto bank = RfvpLocation({game, user, game / "savedata"}, request);
     if (bank.local.empty() || !SafeBankBelow(bank.root, bank.local / "save")) return AppleRfvpStorage{};
 
     AppleRfvpStorage result{bank.local, bank.legacy, {}, {}, SafeBankBelow(user, bank.legacy / "save")};
@@ -1105,9 +962,9 @@ std::optional<AppleOnsStorage> ResolveAppleOnsStorage(const SaveLocationRequest 
     if (!game.is_absolute() || !Directory(game) || !user.is_absolute()) return AppleOnsStorage{};
 
     const Paths paths{game, user, game / "savedata"};
-    const auto prefix = fs::path("onscripter_saves") / OnsPrefix(paths);
+    const auto prefix = OnsSaveDirectoryPrefix(game);
     const auto key = Fnv(game.generic_u8string(), kLegacyFnvOffset);
-    const auto fallback = user / (prefix.u8string() + Hex64(key));
+    const auto fallback = user / (prefix + Hex64(key));
     std::error_code error;
     if (fs::is_symlink(fs::symlink_status(paths.saved, error)) || !SafeBankBelow(user, fallback)) {
         return AppleOnsStorage{};
@@ -1128,7 +985,7 @@ std::optional<AppleOnsStorage> ResolveAppleOnsStorage(const SaveLocationRequest 
     for (const auto &base : {user, godot}) {
         for (const auto &identity : keys) {
             for (const auto &suffix : {Hex64(identity), GodotHex(identity, 16)}) {
-                const auto bank = base / (prefix.u8string() + suffix);
+                const auto bank = base / (prefix + suffix);
                 if (bank == result.target || !SafeBankBelow(base, bank) ||
                     std::find(result.sources.begin(), result.sources.end(), bank) != result.sources.end()) continue;
                 result.sources.push_back(bank);
@@ -1160,14 +1017,36 @@ SaveLocations ResolveSaveLocations(const SaveLocationRequest &request) {
     const auto &runtime = request.runtime;
     const bool alice = IsAliceSaveRuntime(runtime);
     const auto godot = runtime == "wa2" || runtime == "mages" || runtime == "yuris" || runtime == "artemis" ||
-        runtime == "catsystem2" || runtime == "systemc" || runtime == "kaguya" ||
-        runtime == "tyranoscript" || runtime == "renpy" || runtime == "majiro" || alice
+        runtime == "catsystem2" || runtime == "systemc" || runtime == "kaguya" || runtime == "nexas" ||
+        runtime == "tyranoscript" || runtime == "renpy" || runtime == "majiro" || runtime == "advhd" || alice
         ? AppleGodotUserRoot(user) : fs::path{};
+    auto game_bank_root = game;
     fs::path godot_migration_bank;
     SaveLocations result;
     if (runtime == "flash") {
         return {{}, {}, "save_location_unavailable", "save_location_unavailable"};
     }
+#if defined(AETHER_NATIVE_HOST_WITH_SAVE_ARCHIVES)
+    if (runtime == "cmvs") return ResolveCmvsArchiveLocations(paths);
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_N2SYSTEM) && defined(AETHER_NATIVE_HOST_WITH_SAVE_ARCHIVES)
+    if (runtime == "n2system") {
+        const auto identity = aetherkiri::n2system::SaveIdentity(game.u8string());
+        const auto bank = ResolveN2SystemSaveBank(game, user, identity, aetherkiri::n2system::PendingMigrationFiles);
+        if (!bank.error.empty()) return {{}, {}, bank.error, bank.error};
+        if (!bank.root.empty()) {
+            AddBank(result, "main", bank.root);
+            result.for_export.at("main").archive_directory = bank.archive_directory;
+            result.for_restore.at("main").archive_directory = bank.archive_directory;
+            result.n2system_profile = bank.profile_directory;
+            for (const auto &file : bank.migration_files) {
+                result.export_overlay.emplace("main/" + bank.profile_directory + "/" + file,
+                                              bank.migration_source / fs::u8path(file));
+            }
+            return result;
+        }
+    }
+#endif
     if (runtime == "systemnnn") {
         std::string folder = "sav";
         if (!Directory(game / folder)) {
@@ -1228,10 +1107,8 @@ SaveLocations ResolveSaveLocations(const SaveLocationRequest &request) {
         if (!godot.empty() && SafeBankBelow(game, paths.saved)) {
             auto &exporting = result.for_export.at("main");
             // Keep archives that contain the old marker readable. New exports omit it.
-            exporting.exclude.emplace_back(".aether-yuris-migrated");
-            // The root marker counts as authority even after the user clears every slot.
-            const bool uninitialized = !Directory(paths.saved) || YurisBankHasSaveFiles(paths.saved) == false;
-            if (uninitialized && (SafeBankBelow(paths.user, legacy) || SafeBankBelow(godot, legacy)) &&
+            exporting.exclude.emplace_back(kYurisMigrationMarker);
+            if (YurisBankIsUninitialized(paths.saved) && (SafeBankBelow(paths.user, legacy) || SafeBankBelow(godot, legacy)) &&
                 YurisBankHasSaveFiles(legacy) == true) {
                 exporting.root = legacy;
                 result.for_restore.at("main").root = paths.saved;
@@ -1312,8 +1189,12 @@ SaveLocations ResolveSaveLocations(const SaveLocationRequest &request) {
         } else {
             AddBank(result, "main", paths.saved, legacy, LegacyBank::ReadWrite);
         }
-    } else if (runtime == "siglus" && Directory(game / "save_chs")) {
-        AddBank(result, "main", game / "save_chs");
+    } else if (runtime == "siglus") {
+        AddBank(result, "main", SiglusSaveDirectory(game));
+    } else if (runtime == "avg32" || runtime == "uk2") {
+        AddBank(result, "main", paths.saved / runtime);
+    } else if (runtime == "reallive") {
+        AddBank(result, "main", game / "savedata_rs");
     } else if (runtime == "onscripter") {
 #if defined(__APPLE__)
         if (const auto storage = ResolveAppleOnsStorage(request)) {
@@ -1322,11 +1203,11 @@ SaveLocations ResolveSaveLocations(const SaveLocationRequest &request) {
             return result;
         }
 #endif
-        const auto prefix = "onscripter_saves/" + OnsPrefix(paths);
+        const auto prefix = OnsSaveDirectoryPrefix(game);
         AddBank(result, "main", paths.saved,
-                ExistingLegacyKey(paths, prefix, Fnv(game.generic_u8string(), kLegacyFnvOffset), 16), LegacyBank::ReadWrite);
+                ExistingLegacyKey(user, prefix, Fnv(game.generic_u8string(), kLegacyFnvOffset), 16), LegacyBank::ReadWrite);
     } else if (runtime == "catsystem2") {
-        const auto storage = CatSystem2SaveStorage(paths);
+        const auto storage = ResolveCatSystem2SaveStorage(game, user, AppleGodotUserRoot(user));
         std::error_code error;
         if (fs::is_symlink(fs::symlink_status(paths.saved, error))) {
             return {{}, {}, "unsafe_path", "unsafe_path"};
@@ -1348,23 +1229,25 @@ SaveLocations ResolveSaveLocations(const SaveLocationRequest &request) {
             return AppleBgiSaveLocations(paths, original, request);
         }
 #endif
-        AddBank(result, "main", paths.saved, ExistingLegacyKey(paths, "bgi/", Fnv(game.generic_u8string()), 0), LegacyBank::ReadWrite);
+        AddBank(result, "main", paths.saved, ExistingLegacyKey(user, "bgi/", Fnv(game.generic_u8string()), 0), LegacyBank::ReadWrite);
     } else if (alice) {
-        const auto key = AliceIdentity(paths, runtime);
-        if (!key.empty()) {
-            const auto relative = runtime + "/" + key;
-            const auto local = paths.saved / fs::u8path(relative);
+        const auto identity = AliceIdentity(paths, runtime);
+        if (!identity.canonical.empty()) {
+            const auto local = aetherkiri::xsystem4::SelectLocalAinSaveBank(paths.saved / runtime, identity);
             fs::path source;
             if (SafeBankBelow(game, local) && !PopulatedSaveBank(game, local)) {
-                const auto preview = paths.Legacy(relative);
-                if (LegacyBankHasSaveFiles(user, {preview, {}})) {
-                    source = preview;
-                } else if (!godot.empty()) {
+                for (const auto &key : {identity.canonical, identity.previous}) {
+                    if (key.empty()) continue;
+                    const auto relative = runtime + "/" + key;
+                    const auto preview = paths.Legacy(relative);
                     const auto original = godot / fs::u8path(relative);
-                    if (LegacyBankHasSaveFiles(godot, {original, {}})) {
+                    if (LegacyBankHasSaveFiles(user, {preview, {}})) {
+                        source = preview;
+                    } else if (!godot.empty() && LegacyBankHasSaveFiles(godot, {original, {}})) {
                         source = original;
                         godot_migration_bank = original;
                     }
+                    if (!source.empty()) break;
                 }
             }
             AddBank(result, "main", local, source, LegacyBank::MoveForward);
@@ -1384,6 +1267,17 @@ SaveLocations ResolveSaveLocations(const SaveLocationRequest &request) {
             }
             AddBank(result, "main", paths.saved / "mages" / fs::u8path(bank), legacy, LegacyBank::MoveForward);
         }
+    } else if (runtime == "advhd") {
+        AddBank(result, "main", paths.saved);
+        auto &exporting = result.for_export.at("main");
+        exporting.exclude.emplace_back(kAdvhdSaveMigrationMarker);
+        exporting.exclude.emplace_back(kAdvhdSaveMigrationStaging);
+#if defined(AETHER_NATIVE_HOST_WITH_ADVHD) && (defined(__APPLE__) || defined(__ANDROID__))
+        if (AdvhdAllowsLegacyExport(game)) {
+            auto legacy = FindAdvhdHostLegacyBank(game, user);
+            if (!legacy.files.empty()) exporting = std::move(legacy);
+        }
+#endif
     } else if (runtime == "minori" || runtime == "softpal") {
         const auto bank = paths.saved / runtime;
         AddBank(result, "main", bank);
@@ -1400,8 +1294,44 @@ SaveLocations ResolveSaveLocations(const SaveLocationRequest &request) {
 #endif
         const auto bank = RfvpLocation(paths, request);
         if (!bank.local.empty()) {
+            game_bank_root = bank.library_root;
             AddBank(result, "main", bank.local, bank.legacy);
             if (!Directory(bank.local)) result.restore_error = "launch_required";
+        }
+    } else if (runtime == "nexas") {
+        const auto current = InspectNexasSaveBank(game, user);
+        if (!current.error.empty()) return {{}, {}, current.error, current.error};
+        SaveBank bank{current.root};
+        bank.exclude.emplace_back("LegacyOwner.txt");
+        bank.fold_excludes = true;
+        result.for_export["main"] = result.for_restore["main"] = bank;
+        if (!godot.empty() && !Directory(current.root)) {
+            std::set<fs::path> sources;
+            const auto consider = [&](const NexasSaveBank &candidate, const fs::path &base) {
+                if (!candidate.error.empty() || candidate.root == current.root) return;
+                bank.root = candidate.root;
+                if (LegacyBankHasSaveFiles(base, bank, true)) sources.insert(candidate.root);
+            };
+            consider(InspectNexasSaveBank(game, godot), godot);
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
+            std::error_code error;
+            const auto identity = ManagedGameIdentity(fs::canonical(game, error), request.managed_library);
+            if (!error && !identity.empty()) {
+                auto prior = PriorIosManagedPath(request.prior_game_root, identity);
+                if (!prior.empty()) {
+                    // The provider hashed weakly_canonical(), which resolves /var to /private/var on iOS.
+                    if (prior.compare(0, 5, "/var/") == 0) prior = "/private" + prior;
+                    for (const auto &base : {user, godot})
+                        consider(InspectNexasSaveBankForPath(fs::u8path(prior), base), base);
+                }
+            }
+#endif
+            if (sources.size() > 1) return {{}, {}, "ambiguous_save_location", "ambiguous_save_location"};
+            if (!sources.empty()) {
+                bank.root = *sources.begin();
+                result.for_export["main"] = bank;
+                result.migration_sources["main"] = godot_migration_bank = bank.root;
+            }
         }
     } else if (runtime == "wa2") {
         std::vector<std::string> saves{"save_Q.sav"};
@@ -1418,7 +1348,7 @@ SaveLocations ResolveSaveLocations(const SaveLocationRequest &request) {
     const auto valid = [&](const SaveBanks &banks) {
         return std::all_of(banks.begin(), banks.end(), [&](const auto &entry) {
             const auto &bank = entry.second.root;
-            if (Within(game, bank)) return SafeBankBelow(game, bank);
+            if (Within(game_bank_root, bank)) return SafeBankBelow(game_bank_root, bank);
             if (SafeBankBelow(user, bank)) return true;
             return !godot.empty() && SafeBankBelow(godot, bank);
         });

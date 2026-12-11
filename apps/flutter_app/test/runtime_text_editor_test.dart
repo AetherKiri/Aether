@@ -23,15 +23,16 @@ const _seed = TextEditingValue(
 
 Widget _app(
   RuntimeTextInputState input,
-  Future<RuntimeTextInputState?> Function(Map<String, Object>) apply,
-) => MaterialApp(
+  Future<RuntimeTextInputState?> Function(Map<String, Object>) apply, {
+  VoidCallback? onBackspace,
+}) => MaterialApp(
   home: Scaffold(
     body: RuntimeTextEditor(
       input: input,
       apply: apply,
       onKey: (_) => KeyEventResult.ignored,
       onDone: () {},
-      onBackspace: () {},
+      onBackspace: onBackspace ?? () {},
     ),
   ),
 );
@@ -120,6 +121,89 @@ void main() {
     },
     variant: const TargetPlatformVariant({TargetPlatform.iOS}),
   );
+
+  testWidgets(
+    'direct editor preserves erases and typing during a pending commit',
+    (tester) async {
+      const direct = RuntimeTextInputState(
+        revision: 1,
+        imeActive: true,
+        hasAttention: false,
+        attention: Offset.zero,
+        editingValue: null,
+      );
+      final first = Completer<RuntimeTextInputState?>();
+      final events = <String>[];
+      await tester.pumpWidget(
+        _app(direct, (edit) {
+          events.add(edit['replacement'] as String);
+          return events.length == 1 ? first.future : Future.value(direct);
+        }, onBackspace: () => events.add('Backspace')),
+      );
+      await tester.pumpAndSettle();
+      final field = tester.widget<EditableText>(find.byType(EditableText));
+      final marker = field.controller.text;
+      void type(String text) => tester.testTextInput.updateEditingValue(
+        TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
+        ),
+      );
+      type('${marker}😀');
+      await tester.pump();
+      type(marker); // Delete the pending scalar.
+      type(''); // Delete once more against the marker.
+      type('${marker}語');
+      expect(events, ['😀']);
+      first.complete(direct);
+      await tester.pumpAndSettle();
+      expect(events, ['😀', 'Backspace', 'Backspace', '語']);
+      expect(field.controller.text, marker);
+    },
+  );
+
+  testWidgets('a newer focus revision discards queued direct erases', (
+    tester,
+  ) async {
+    RuntimeTextInputState direct(int revision) => RuntimeTextInputState(
+      revision: revision,
+      imeActive: true,
+      hasAttention: false,
+      attention: Offset.zero,
+      editingValue: null,
+    );
+    final old = direct(1), current = direct(2);
+    final first = Completer<RuntimeTextInputState?>();
+    final events = <Object>[];
+    Future<RuntimeTextInputState?> apply(Map<String, Object> edit) {
+      events.add([edit['revision'], edit['replacement']]);
+      return events.length == 1 ? first.future : Future.value(current);
+    }
+
+    void type(String text) => tester.testTextInput.updateEditingValue(
+      TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      ),
+    );
+    void erase() => events.add('Backspace');
+    await tester.pumpWidget(_app(old, apply, onBackspace: erase));
+    await tester.pumpAndSettle();
+    final field = tester.widget<EditableText>(find.byType(EditableText));
+    final marker = field.controller.text;
+    type('${marker}A');
+    type(marker);
+    await tester.pumpWidget(_app(current, apply, onBackspace: erase));
+    first.complete(old);
+    await tester.pumpAndSettle();
+    type('${marker}B');
+    await tester.pumpAndSettle();
+    expect(events, [
+      [1, 'A'],
+      [2, 'B'],
+    ]);
+    expect(field.controller.text, marker);
+  });
 
   testWidgets('commits composition once and replaces a full emoji', (
     tester,

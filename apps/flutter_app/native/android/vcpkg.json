@@ -246,6 +246,21 @@
         {"name": "sdl2-mixer", "features": ["mpg123"]}
       ]
     },
+    "nexas": {
+      "description": "Dependencies for embedded NeXAS and its native media host",
+      "dependencies": [
+        {"name": "boost-locale", "default-features": false},
+        {"name": "ffmpeg", "default-features": false, "features": ["avfilter"]},
+        "freetype",
+        "libvorbis",
+        "lua",
+        {"name": "sdl2", "default-features": false},
+        {"name": "sdl2-mixer", "features": ["mpg123"]},
+        "stb",
+        "zlib",
+        "zstd"
+      ]
+    },
     "n2system": {
       "description": "Dependencies for embedded N2System NativeAOT and its media support",
       "dependencies": [

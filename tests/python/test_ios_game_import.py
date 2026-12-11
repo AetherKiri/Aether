@@ -87,6 +87,63 @@ class IOSGameImportTests(unittest.TestCase):
         (runtime / "Frameworks").mkdir()
         stage_renpy_ios.stage(self.project, runtime)
 
+    def test_flutter_action_is_opt_in_and_preserves_runner_features(self):
+        # Exercise the actual Runner graph in an isolated staged copy.
+        ios = REPO / "apps/flutter_app/ios"
+        runner_root = self.root / "flutter"
+        project = runner_root / "Runner.xcodeproj"
+        project.mkdir(parents=True)
+        shutil.copy2(ios / "Runner.xcodeproj/project.pbxproj", project)
+        (runner_root / "Runner").mkdir()
+        shutil.copy2(ios / "Runner/Info.plist", runner_root / "Runner/Info.plist")
+        info = runner_root / "Runner/Info.plist"
+        original_info = plistlib.loads(info.read_bytes())
+        original = stage.read_project(project)
+        runner_id, runner = stage.app_target(original)
+        self.assertFalse(runner["dependencies"])
+        self.assertNotIn("AetherImportAppGroup", original_info)
+        host_entitlements = self.root / "existing-flutter.entitlements"
+        stage.write_plist(host_entitlements, {"com.apple.developer.icloud-services": ["CloudDocuments"]})
+        kwargs = dict(flutter_group=self.group, flutter_bundle=self.bundle, flutter_host_entitlements=host_entitlements)
+        stage.stage(project, **kwargs)
+        staged = (project / "project.pbxproj").read_bytes()
+        stage.stage(project, **kwargs)
+        self.assertEqual((project / "project.pbxproj").read_bytes(), staged)
+        data = stage.read_project(project)
+        objects = data["objects"]
+        runner = objects[runner_id]
+        extension = objects[objects[runner["dependencies"][0]]["target"]]
+        self.assertEqual(extension["productType"], "com.apple.product-type.app-extension")
+        self.assertEqual(len(runner["dependencies"]), 1)
+        runner_phases = [objects[phase] for phase in runner["buildPhases"]]
+        self.assertEqual(sum(phase.get("dstSubfolderSpec") == "13" for phase in runner_phases), 1)
+        phase_names = [phase.get("name") for phase in runner_phases]
+        self.assertLess(phase_names.index("Embed Game Import Extension"), phase_names.index("Thin Binary"))
+        phases = {objects[key]["isa"]: objects[key] for key in extension["buildPhases"]}
+        self.assertEqual(len(phases["PBXSourcesBuildPhase"]["files"]), 2)
+        self.assertEqual(len(phases["PBXResourcesBuildPhase"]["files"]), 2)
+        self.assertEqual(phases["PBXFrameworksBuildPhase"]["files"], [])
+        for cfg in stage.configurations(objects, extension):
+            settings = cfg["buildSettings"]
+            self.assertEqual(settings["PRODUCT_BUNDLE_IDENTIFIER"], self.bundle + ".GameImport")
+            self.assertEqual(settings["APPLICATION_EXTENSION_API_ONLY"], "YES")
+            self.assertEqual(settings["MARKETING_VERSION"], "$(FLUTTER_BUILD_NAME)")
+            self.assertEqual(settings["CURRENT_PROJECT_VERSION"], "$(FLUTTER_BUILD_NUMBER)")
+            self.assertEqual(objects[cfg["baseConfigurationReference"]]["path"], "AetherGameImport/FlutterVersion.xcconfig")
+        extension_info = plistlib.loads((runner_root / "AetherGameImport/Info.plist").read_bytes())
+        self.assertEqual(extension_info["AetherImportAppGroup"], self.group)
+        self.assertEqual(extension_info["NSExtension"]["NSExtensionPointIdentifier"], "com.apple.ui-services")
+        self.assertEqual(extension_info["NSExtension"]["NSExtensionPrincipalClass"], "GameImportActionViewController")
+        extension_entitlements = plistlib.loads((runner_root / "AetherGameImport/GameImport.entitlements").read_bytes())
+        self.assertEqual(extension_entitlements, {stage.GROUP_KEY: [self.group]})
+        for cfg in stage.configurations(objects, runner):
+            settings = cfg["buildSettings"]
+            self.assertEqual(settings["PRODUCT_BUNDLE_IDENTIFIER"], self.bundle)
+            self.assertEqual(settings["CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]"], settings["CODE_SIGN_ENTITLEMENTS"])
+            actual = plistlib.loads((runner_root / settings["CODE_SIGN_ENTITLEMENTS"]).read_bytes())
+            self.assertEqual(actual, {"com.apple.developer.icloud-services": ["CloudDocuments"], stage.GROUP_KEY: [self.group]})
+        self.assertEqual(plistlib.loads(info.read_bytes()), {**original_info, "AetherImportAppGroup": self.group})
+
     def profiles(self, include_group=True, include_cloud=True):
         paths = []
         for index, bundle in enumerate((self.bundle, self.bundle + ".GameImport")):

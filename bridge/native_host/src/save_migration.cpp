@@ -1,4 +1,5 @@
 #include "aether/native_host/save_locations.h"
+#include "aether/native_host/ons_save_bank.h"
 
 #include "alice_save_storage.h"
 #include "archive_publish.h"
@@ -8,9 +9,11 @@
 #include "renpy_save_storage.h"
 #include "rfvp_save_migration.h"
 #include "tyrano_save_storage.h"
-#include "../../onscripter_runtime/include/onscripter_save_name.h"
 #if defined(AETHER_NATIVE_HOST_WITH_SAVE_ARCHIVES)
 #include "save_archive_internal.h"
+#if defined(AETHER_NATIVE_HOST_WITH_SYSTEMC)
+#include "aether/native_host/systemc_save_bank.h"
+#endif
 #endif
 
 #include <algorithm>
@@ -65,7 +68,7 @@ bool CopyLegacyTree(const fs::path &source, const fs::path &destination, const S
         const auto first = relative.begin()->u8string();
         const auto file = relative.filename().u8string();
         if (file.compare(0, kStagePrefix.size(), kStagePrefix) == 0 ||
-            std::find(bank.exclude.begin(), bank.exclude.end(), first) != bank.exclude.end()) {
+            bank.excludes(first)) {
             it.disable_recursion_pending();
             continue;
         }
@@ -359,33 +362,10 @@ bool PrepareRenpyBank(const fs::path &path, const fs::path &source) {
 #endif
 
 #if defined(__APPLE__)
-bool FindMissingOnsFiles(const AppleOnsStorage &storage, SaveArchiveFiles &files) {
-    std::error_code error;
-    for (const auto &source : storage.sources) {
-        fs::directory_iterator it(source, error), end;
-        if (error == std::errc::no_such_file_or_directory || error == std::errc::permission_denied) continue;
-        if (error) return false;
-        for (; !error && it != end; it.increment(error)) {
-            const auto name = it->path().filename().u8string();
-            if (!aetherkiri::onscripter::IsOnsSaveName(name) || files.count(name)) continue;
-            const auto status = it->symlink_status(error);
-            if (error) return false;
-            if (!fs::is_regular_file(status)) continue;
-
-            const auto target = fs::symlink_status(storage.target / fs::u8path(name), error);
-            if (error && error != std::errc::no_such_file_or_directory) return false;
-            if (target.type() == fs::file_type::not_found) files.emplace(name, it->path());
-            error.clear();
-        }
-        if (error) return false;
-    }
-    return true;
-}
-
 bool BringOnsSavesForward(const AppleOnsStorage &storage) {
     if (storage.target.empty()) return false;
     SaveArchiveFiles files;
-    if (!FindMissingOnsFiles(storage, files)) return false;
+    if (!FindMissingOnsSaveFiles(storage.target, storage.sources, files)) return false;
     if (files.empty()) return true;
     if (!WritableSaveBank(storage.target)) return false;
     const MigrationStage stage(storage.target);
@@ -521,6 +501,14 @@ fs::path PrepareRenpyStorage(const fs::path &game_root, const fs::path &user_roo
 }
 #endif
 
+fs::path PrepareNexasWritableRoot(const SaveLocationRequest &request) {
+    const auto locations = ResolveSaveLocations(request);
+    // Only actual playback may make the provider's first-game ownership decision.
+    if (locations.restore_error == "ambiguous_save_location") return request.user_root;
+    if (!locations.restore_error.empty() || !BringSelectedBankForward(locations, "nexas")) return {};
+    return request.user_root;
+}
+
 fs::path PrepareMagesWritableRoot(const fs::path &game_root, const fs::path &user_root) {
     const auto locations = ResolveSaveLocations({game_root, user_root, "mages"});
     if (!locations.restore_error.empty()) return {};
@@ -584,6 +572,20 @@ fs::path PrepareKaGuYaWritableRoot(const SaveLocationRequest &request) {
 #if defined(AETHER_NATIVE_HOST_WITH_SAVE_ARCHIVES)
 SaveArchiveResult ExportGameSaveArchive(std::string_view title, const SaveLocationRequest &request,
                                        const fs::path &output) {
+#if defined(AETHER_NATIVE_HOST_WITH_SYSTEMC)
+    if (request.runtime == "systemc") {
+        std::string encoding;
+#if defined(__APPLE__) || defined(__ANDROID__)
+        encoding = StandaloneSystemCScriptEncoding(request.game_root.u8string().c_str(),
+                                                   request.user_root.u8string());
+#endif
+        const auto selected = ResolveNativeSystemCExport(request, encoding);
+        if (!selected.error.empty()) return {std::string(selected.error)};
+        SaveArchiveFiles overlay;
+        for (const auto &[name, source] : selected.files) overlay.emplace("main/" + name, source);
+        return ExportSaveArchiveWithOverlay(title, request.runtime, {{"main", {selected.root}}}, output, overlay);
+    }
+#endif
     const auto locations = ResolveSaveLocations(request);
     if (!locations.export_error.empty()) return {locations.export_error};
 #if defined(__APPLE__)
@@ -591,40 +593,36 @@ SaveArchiveResult ExportGameSaveArchive(std::string_view title, const SaveLocati
         if (const auto storage = ResolveAppleOnsStorage(request)) {
             if (storage->target != locations.for_export.at("main").root) return {"save_location_changed"};
             SaveArchiveFiles files;
-            if (!FindMissingOnsFiles(*storage, files)) return {"read_failed"};
+            if (!FindMissingOnsSaveFiles(storage->target, storage->sources, files)) return {"read_failed"};
             SaveArchiveFiles overlay;
             for (auto &[name, source] : files) overlay.emplace("main/" + name, std::move(source));
             return ExportSaveArchiveWithOverlay(title, request.runtime, locations.for_export, output, overlay);
         }
     }
 #endif
-    if (request.runtime == "tyranoscript") {
-        const auto source = locations.migration_sources.find("main");
-        const auto exporting = locations.for_export.find("main");
-        if (source != locations.migration_sources.end() && exporting != locations.for_export.end() &&
-            source->second == exporting->second.root && CommittedTyranoStorage(source->second) == kTyranoStorageBackup) {
-            return ExportSaveArchiveWithSource(title, request.runtime, locations.for_export, output,
-                                               {"main", kTyranoStorage, kTyranoStorageBackup});
-        }
-    }
-    return ExportSaveArchive(title, request.runtime, locations.for_export, output);
+    return ExportSaveArchiveWithOverlay(title, request.runtime, locations.for_export, output,
+                                        locations.export_overlay);
 }
 
 SaveArchiveResult RestoreGameSaveArchive(std::string_view title, const SaveLocationRequest &request,
                                         const fs::path &input, const fs::path &backup) {
     const auto locations = ResolveSaveLocations(request);
     if (!locations.restore_error.empty()) return {locations.restore_error};
+    SaveArchiveFiles backup_overlay;
     const auto prepare = [&]() -> std::string {
         const auto current = ResolveSaveLocations(request);
         if (!current.restore_error.empty()) return current.restore_error;
         // A bank may have appeared or disappeared while decoding the ZIP.
         // Re-resolve before choosing the migration source or touching saves.
+        if (current.n2system_profile != locations.n2system_profile) return "save_location_changed";
         for (const auto &[id, bank] : locations.for_restore) {
             const auto selected = current.for_restore.find(id);
-            if (selected == current.for_restore.end() || selected->second.root != bank.root) {
+            if (selected == current.for_restore.end() || selected->second.root != bank.root ||
+                selected->second.archive_directory != bank.archive_directory) {
                 return "save_location_changed";
             }
         }
+        backup_overlay = current.export_overlay;
 #if defined(__APPLE__)
         if (request.runtime == "yuris") {
             const auto source = current.migration_sources.find("main");
@@ -664,9 +662,10 @@ SaveArchiveResult RestoreGameSaveArchive(std::string_view title, const SaveLocat
 #if defined(__ANDROID__)
     // NDK filesystem APIs do not inherit Android's Java temporary directory.
     return RestorePreparedSaveArchive(title, request.runtime, locations.for_restore, input, backup, prepare,
-                                      request.user_root);
+                                      request.user_root, backup_overlay);
 #else
-    return RestorePreparedSaveArchive(title, request.runtime, locations.for_restore, input, backup, prepare);
+    return RestorePreparedSaveArchive(title, request.runtime, locations.for_restore, input, backup, prepare,
+                                      {}, backup_overlay);
 #endif
 }
 #endif

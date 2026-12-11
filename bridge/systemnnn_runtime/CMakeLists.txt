@@ -15,7 +15,20 @@ add_library(aether_systemnnn_runtime STATIC src/systemnnn_runtime.cpp src/sadist
 target_include_directories(aether_systemnnn_runtime PUBLIC include)
 target_compile_features(aether_systemnnn_runtime PRIVATE cxx_std_17)
 target_link_libraries(aether_systemnnn_runtime PRIVATE engine_api emberfall-sdl
-    nlohmann_json::nlohmann_json aether_game_hooks Iconv::Iconv)
+    nlohmann_json::nlohmann_json Iconv::Iconv)
+if(TARGET aether_game_hooks)
+    target_link_libraries(aether_systemnnn_runtime PRIVATE aether_game_hooks)
+else()
+    # Public standalone builds have no Lua hooks. Only the resource digest is needed.
+    target_sources(aether_systemnnn_runtime PRIVATE ../game_hooks/src/AetherResourceCache.cpp)
+    target_include_directories(aether_systemnnn_runtime PRIVATE ../game_hooks/include)
+    if(APPLE)
+        target_compile_definitions(aether_systemnnn_runtime PRIVATE AETHER_GAME_HOOKS_COMMON_CRYPTO=1)
+    else()
+        find_package(OpenSSL REQUIRED)
+        target_link_libraries(aether_systemnnn_runtime PRIVATE OpenSSL::Crypto)
+    endif()
+endif()
 
 if(ANDROID AND BUILD_GODOT_EXTENSION)
     set(EMBERFALL_USE_SYSTEM_FFMPEG ON)

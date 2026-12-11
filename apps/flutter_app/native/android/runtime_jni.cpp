@@ -1,3 +1,4 @@
+#include "aether/native_host/game_cards.h"
 #include "aether/native_host/game_render_settings.h"
 #include "aether/native_host/game_text.h"
 #include "aether/native_host/launch_router.h"
@@ -115,6 +116,15 @@ jstring WriteJson(JNIEnv *env, const Json &data) {
     return env->NewStringUTF(data.dump(-1, ' ', true, Json::error_handler_t::replace).c_str());
 }
 
+#if defined(AETHER_FLUTTER_ANDROID_SAVE_ARCHIVES)
+jstring WriteArchiveReply(JNIEnv *env, char *reply) {
+    std::unique_ptr<char, decltype(&aether_archive_free_result)> result(reply, aether_archive_free_result);
+    if (!result) return nullptr;
+    const auto json = Json::parse(result.get(), nullptr, false);
+    return json.is_discarded() ? nullptr : WriteJson(env, json);
+}
+#endif
+
 fs::path LaunchPath(std::string text) {
     if (text.find('\0') != text.npos) return {};
     std::replace(text.begin(), text.end(), '\\', '/');
@@ -122,14 +132,21 @@ fs::path LaunchPath(std::string text) {
 }
 
 fs::path ManagedLaunchRoot(const fs::path &requested, const fs::path &library) {
-    const auto name = requested.filename();
-    if (!requested.is_absolute() || name.empty() || name == "." || name == "..") return {};
+    if (!requested.is_absolute() || !library.is_absolute()) return {};
     std::error_code error;
     if (!fs::is_directory(fs::symlink_status(library, error)) || error) return {};
     const auto managed = fs::canonical(library, error);
-    if (error || fs::canonical(requested.parent_path(), error) != managed || error) return {};
-    const auto game = managed / name;
-    return fs::is_directory(fs::symlink_status(game, error)) && !error ? game : fs::path{};
+    if (error) return {};
+    auto relative = requested.lexically_relative(library);
+    if (relative.empty() || *relative.begin() == "..") relative = requested.lexically_relative(managed);
+    if (relative.empty()) return {};
+    auto game = managed;
+    for (const auto &part : relative) {
+        if (part.empty() || part == "." || part == "..") return {};
+        game /= part;
+        if (!fs::is_directory(fs::symlink_status(game, error)) || error) return {};
+    }
+    return game;
 }
 
 routing::LaunchFileSelection ValidateManagedLaunchFile(const fs::path &root, const fs::path &path) {
@@ -287,13 +304,32 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(runArchiveJob)(
     const auto secret = ReadUtf8(env, password);
     if (!job || path.empty() || path.find('\0') != path.npos ||
         target.find('\0') != target.npos || secret.find('\0') != secret.npos) return nullptr;
-    std::unique_ptr<char, decltype(&aether_archive_free_result)> result(
+    return WriteArchiveReply(env,
         destination ? aether_archive_job_extract(job, path.c_str(), target.c_str(), secret.c_str())
-                    : aether_archive_job_inspect(job, path.c_str(), secret.c_str()),
-        aether_archive_free_result);
-    if (!result) return nullptr;
-    const auto json = Json::parse(result.get(), nullptr, false);
-    return json.is_discarded() ? nullptr : WriteJson(env, json);
+                    : aether_archive_job_inspect(job, path.c_str(), secret.c_str()));
+#else
+    return nullptr;
+#endif
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(runArchiveJobTo)(
+    [[maybe_unused]] JNIEnv *env, jobject, [[maybe_unused]] jlong handle,
+    [[maybe_unused]] jbyteArray archive, [[maybe_unused]] jbyteArray destination,
+    [[maybe_unused]] jbyteArray password, [[maybe_unused]] jbyteArray layout,
+    [[maybe_unused]] jbyteArray conflict) {
+#if defined(AETHER_FLUTTER_ANDROID_SAVE_ARCHIVES)
+    auto *job = reinterpret_cast<aether_archive_job *>(handle);
+    const auto path = ReadUtf8(env, archive);
+    const auto target = ReadUtf8(env, destination);
+    const auto secret = ReadUtf8(env, password);
+    const auto mode = ReadUtf8(env, layout);
+    const auto policy = ReadUtf8(env, conflict);
+    if (!job || path.empty() || target.empty() || path.find('\0') != path.npos ||
+        target.find('\0') != target.npos || secret.find('\0') != secret.npos ||
+        (mode != "direct" && mode != "strip") ||
+        (policy != "keep" && policy != "skip" && policy != "stop" && policy != "replace")) return nullptr;
+    return WriteArchiveReply(env, aether_archive_job_extract_to(
+        job, path.c_str(), target.c_str(), secret.c_str(), mode.c_str(), policy.c_str()));
 #else
     return nullptr;
 #endif
@@ -509,6 +545,36 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(launchFileOptions)(
     return WriteJson(env, {{"canSelect", false}, {"suggestions", Json::array()}});
 }
 
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(parseLegacyGameCards)(JNIEnv *env, jobject, jbyteArray data) {
+    if (!data || env->GetArrayLength(data) > AETHER_GAME_CARDS_MAXIMUM_BYTES) return nullptr;
+    const auto bytes = ReadUtf8(env, data);
+    std::unique_ptr<char, decltype(&aether_game_cards_free_json)> result(
+        aether_game_cards_parse_json(bytes.data(), bytes.size()), aether_game_cards_free_json);
+    if (!result) return nullptr;
+    const auto cards = Json::parse(result.get(), nullptr, false);
+    return cards.is_array() ? WriteJson(env, cards) : nullptr;
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(validatePortableLaunchFile)(
+    JNIEnv *env, jobject, jbyteArray path, jbyteArray library, jbyteArray relative) {
+    try {
+        const auto root = ManagedLaunchRoot(LaunchPath(ReadUtf8(env, path)), LaunchPath(ReadUtf8(env, library)));
+        const auto entry = ReadUtf8(env, relative);
+        if (!root.empty() && entry.find('\0') == entry.npos) {
+            std::unique_ptr<char, decltype(&aether_game_cards_free_json)> result(
+                aether_game_cards_validate_entry_json(root.u8string().c_str(), entry.c_str()),
+                aether_game_cards_free_json);
+            if (result) {
+                const auto selection = Json::parse(result.get(), nullptr, false);
+                if (selection.is_object()) return WriteJson(env, selection);
+            }
+        }
+    } catch (const std::exception &) {
+    }
+    return WriteJson(env, {{"reason", routing::LaunchReasonName(routing::LaunchReason::EntryOutsideGame)},
+                           {"launchFile", ""}});
+}
+
 extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(validateLaunchFile)(
     JNIEnv *env, jobject, jbyteArray path, jbyteArray library, jbyteArray selected, jboolean suggestion) {
     routing::LaunchFileSelection selection{routing::LaunchReason::EntryOutsideGame, {}};
@@ -678,9 +744,12 @@ extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(destroy)(JNIEnv *, jobject, jlong 
 
 static jstring OpenWithEnhancement(
     JNIEnv *env, jlong handle, jbyteArray path, jbyteArray selected, jbyteArray app_storage,
-    jbyteArray font, jbyteArray library, jbyteArray previous_runtime,
+    jbyteArray font, jbyteArray library, jbyteArray previous_runtime, jbyteArray plugin_load_mode,
     jbyteArray game_enhancement, jbyteArray app_enhancement) {
     auto *player = FromHandle(handle).player.get();
+    const auto mode = ReadUtf8(env, plugin_load_mode);
+    aether_runtime_playback_set_kirikiri_plugin_load_mode(
+        player, mode.find('\0') == mode.npos ? mode.c_str() : nullptr);
     const bool started = aether_runtime_playback_open_library_game(
         player, ReadUtf8(env, path).c_str(), ReadUtf8(env, selected).c_str(),
         ReadUtf8(env, app_storage).c_str(), ReadUtf8(env, font).c_str(), ReadUtf8(env, library).c_str(),
@@ -712,13 +781,22 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(open)(
     JNIEnv *env, jobject, jlong handle, jbyteArray path, jbyteArray selected, jbyteArray app_storage,
     jbyteArray font, jbyteArray library, jbyteArray previous_runtime) {
     return OpenWithEnhancement(env, handle, path, selected, app_storage, font, library, previous_runtime,
-                               nullptr, nullptr);
+                               nullptr, nullptr, nullptr);
 }
 
 extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(openWithEnhancement)(
     JNIEnv *env, jobject, jlong handle, jbyteArray path, jbyteArray selected, jbyteArray app_storage,
     jbyteArray font, jbyteArray library, jbyteArray previous_runtime, jbyteArray game, jbyteArray app) {
-    return OpenWithEnhancement(env, handle, path, selected, app_storage, font, library, previous_runtime, game, app);
+    return OpenWithEnhancement(env, handle, path, selected, app_storage, font, library, previous_runtime,
+                               nullptr, game, app);
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(openWithPluginLoadMode)(
+    JNIEnv *env, jobject, jlong handle, jbyteArray path, jbyteArray selected, jbyteArray app_storage,
+    jbyteArray font, jbyteArray library, jbyteArray previous_runtime, jbyteArray plugin_load_mode,
+    jbyteArray game, jbyteArray app) {
+    return OpenWithEnhancement(env, handle, path, selected, app_storage, font, library, previous_runtime,
+                               plugin_load_mode, game, app);
 }
 
 extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(setOutputSampling)(

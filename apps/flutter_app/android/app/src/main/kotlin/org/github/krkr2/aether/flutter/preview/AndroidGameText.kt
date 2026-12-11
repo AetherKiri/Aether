@@ -27,20 +27,25 @@ internal class AndroidGameText(
         private const val MAX_FONT_BYTES = 32 * 1024 * 1024
 
         internal fun managedGame(library: File, path: String?): File {
-            val entry = File(path ?: throw Failure("text_file_access"))
-            val parent = entry.parentFile ?: throw Failure("text_file_access")
+            val requested = File(path ?: throw Failure("text_file_access"))
+            if (!requested.isAbsolute) throw Failure("text_file_access")
             val managed = library.canonicalFile
             val libraryParent = library.parentFile?.canonicalFile ?: throw Failure("text_file_access")
-            if (managed != File(libraryParent, library.name) ||
-                !entry.isAbsolute || !validDocumentName(entry.name)) throw Failure("text_file_access")
-            if (parent.canonicalFile == managed && entry.canonicalFile == File(managed, entry.name) && entry.isDirectory) {
-                return entry.canonicalFile
+            if (managed != File(libraryParent, library.name) || !managed.isDirectory) {
+                throw Failure("text_file_access")
             }
-            if (parent.parentFile?.canonicalFile == managed && validDocumentName(parent.name) &&
-                parent.canonicalFile == File(managed, parent.name) &&
-                entry.canonicalFile == File(parent.canonicalFile, entry.name) && entry.isFile) {
-                return entry.canonicalFile
+            // Older cards can retain the filesDir spelling. Accept that root and
+            // its canonical equivalent, and validate each component below it.
+            val prefix = listOf(library.absolutePath, managed.path).map { it + File.separator }
+                .firstOrNull(requested.path::startsWith) ?: throw Failure("text_file_access")
+            val parts = requested.path.removePrefix(prefix).split(File.separatorChar)
+            var entry = managed
+            for (part in parts) {
+                if (!validDocumentName(part) || !entry.isDirectory) throw Failure("text_file_access")
+                entry = File(entry, part)
+                if (entry.canonicalFile != entry) throw Failure("text_file_access")
             }
+            if (entry.isDirectory || (parts.size > 1 && entry.isFile)) return entry
             throw Failure("text_file_access")
         }
 

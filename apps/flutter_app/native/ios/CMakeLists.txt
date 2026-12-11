@@ -28,11 +28,13 @@ foreach(symbol IN ITEMS aether_runtime_playback_provider_count aether_runtime_pl
         aether_runtime_playback_create aether_runtime_playback_destroy aether_runtime_playback_close
         aether_runtime_playback_open aether_runtime_playback_open_with_library
         aether_runtime_playback_open_library_game
+        aether_runtime_playback_set_kirikiri_plugin_load_mode
         aether_runtime_playback_tick aether_runtime_playback_set_paused
         aether_runtime_playback_input aether_runtime_playback_read_frame aether_runtime_playback_error
         aether_runtime_playback_get_text_input aether_runtime_playback_edit_text
         aether_runtime_playback_xsystem_modifier
-        aether_runtime_playback_copy_metal_frame aether_runtime_playback_configure_apple_frame_output
+        aether_runtime_playback_copy_metal_frame aether_runtime_playback_copy_siglus_metal_frame
+        aether_runtime_playback_configure_apple_frame_output
         aether_runtime_playback_set_frame_enhancement aether_runtime_playback_frame_enhancement_requested
         aether_runtime_playback_metal_enhancement_active
         aether_runtime_playback_poll_platform_request aether_runtime_playback_submit_platform_response
@@ -47,6 +49,7 @@ foreach(symbol IN ITEMS aether_runtime_playback_provider_count aether_runtime_pl
         aether_frame_output_apple_enhancement_active aether_frame_output_apple_enhancement_capabilities_json
         aether_game_render_scaling aether_game_render_read_settings
         aether_game_render_read_settings_json aether_game_render_free_json
+        aether_game_cards_read_json aether_game_cards_validate_entry_json aether_game_cards_free_json
         aether_xsystem_mods_available aether_xsystem_mods_run aether_xsystem_mods_free
         aether_runtime_cache_measure aether_runtime_cache_clear
         aether_runtime_cache_measure_game aether_runtime_cache_clear_game)
@@ -55,9 +58,10 @@ endforeach()
 if(BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
     foreach(symbol IN ITEMS aether_archive_job_create aether_archive_job_destroy
             aether_archive_job_progress aether_archive_job_cancel aether_archive_job_inspect
-            aether_archive_job_extract aether_archive_free_result
+            aether_archive_job_extract aether_archive_job_extract_to aether_archive_free_result
             aether_save_exchange aether_save_exchange_with_library aether_save_exchange_free
-            aether_save_exchange_ios_game aether_runtime_playback_open_ios_game
+            aether_save_exchange_ios_game aether_save_sync_route_ios_game aether_save_sync_route_ios_dedicated_game
+            aether_runtime_playback_open_ios_game aether_runtime_playback_uses_artemis
             aether_recover_minori_legacy_saves
             aether_tyrano_prepare_launch aether_tyrano_prepare_launch_with_job aether_tyrano_launch_job_create
             aether_tyrano_launch_job_destroy aether_tyrano_launch_job_cancel aether_tyrano_launch_job_progress

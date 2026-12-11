@@ -5,9 +5,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -28,6 +30,25 @@ struct TestDirectory {
     ~TestDirectory() {
         std::error_code error;
         fs::remove_all(path, error);
+    }
+};
+
+struct OnsEncodingEnvironment {
+    static constexpr const char *key = "AETHERKIRI_ONS_ENCODING";
+    std::optional<std::string> original;
+
+    OnsEncodingEnvironment() {
+        if (const char *value = std::getenv(key)) original = value;
+    }
+
+    ~OnsEncodingEnvironment() { Set(original ? original->c_str() : nullptr); }
+
+    static bool Set(const char *value) {
+#ifdef _WIN32
+        return _putenv_s(key, value ? value : "") == 0;
+#else
+        return (value ? setenv(key, value, 1) : unsetenv(key)) == 0;
+#endif
     }
 };
 
@@ -350,6 +371,144 @@ TEST_CASE("Native host plays and reopens an ONScripter game through the engine A
 #endif
         }
 #endif
+    }
+}
+
+TEST_CASE("Native ONScripter uses the environment encoding behind game-local settings") {
+    TestDirectory directory;
+    const OnsEncodingEnvironment restore_environment;
+    const auto game = directory.path / "game";
+    REQUIRE(fs::create_directory(game));
+    const auto game_path = game.u8string();
+    const auto writable_path = directory.path.u8string();
+
+    // These bytes produce different glyphs in UTF-8, GBK and CP932.
+    std::ofstream script(game / "0.txt", std::ios::binary);
+    script << "*define\ngame\n*start\nbg \"black\",1\n"
+              "lsp 0,\":s/42,42,0,0;#ffffff\xe4\xbd\x9c\xe5\x93\x81\",10,10\n"
+              "print 1\n*hold\nwait 100\ngoto *hold\n";
+    script.close();
+    REQUIRE(script.good());
+
+    engine_create_desc_t description{};
+    description.struct_size = sizeof(description);
+    description.api_version = ENGINE_API_VERSION;
+    description.writable_path_utf8 = writable_path.c_str();
+    description.cache_path_utf8 = writable_path.c_str();
+    aether::native_host::RegisterProviders();
+
+    const auto render = [&](const char *environment, const char *encoding = nullptr) {
+        CAPTURE(environment, encoding);
+        REQUIRE(OnsEncodingEnvironment::Set(environment));
+        RuntimeSession session;
+        REQUIRE(session.Create(description) == ENGINE_RESULT_OK);
+        const auto engine = session.handle();
+        const engine_option_t runtime{"runtime", "onscripter"};
+        const engine_option_t font{"default_font", AETHER_TEST_RUNTIME_FONT};
+        REQUIRE(engine_set_option(engine, &runtime) == ENGINE_RESULT_OK);
+        REQUIRE(engine_set_option(engine, &font) == ENGINE_RESULT_OK);
+        if (encoding) {
+            const engine_option_t option{"onscripter_encoding", encoding};
+            REQUIRE(engine_set_option(engine, &option) == ENGINE_RESULT_OK);
+        }
+        REQUIRE(aether::native_host::ConfigureStandaloneRuntime(engine, "onscripter", game_path.c_str()) == ENGINE_RESULT_OK);
+        REQUIRE(engine_open_game_async(engine, game_path.c_str(), nullptr) == ENGINE_RESULT_OK);
+        RequireStarted(engine);
+
+        // The white text sprite is the only nonblack content in this region.
+        constexpr size_t region_size = 128;
+        std::vector<uint8_t> glyph(region_size * region_size);
+        const auto has_glyph = [&] {
+            REQUIRE(engine_tick(engine, 5) == ENGINE_RESULT_OK);
+            engine_frame_desc_t frame{};
+            frame.struct_size = sizeof(frame);
+            if (engine_get_frame_desc(engine, &frame) != ENGINE_RESULT_OK || !frame.frame_serial) return false;
+            REQUIRE(frame.width == 640);
+            REQUIRE(frame.height == 480);
+            REQUIRE(frame.pixel_format == ENGINE_PIXEL_FORMAT_RGBA8888);
+            REQUIRE(frame.stride_bytes >= frame.width * 4);
+            std::vector<uint8_t> pixels(static_cast<size_t>(frame.stride_bytes) * frame.height);
+            REQUIRE(engine_read_frame_rgba(engine, pixels.data(), pixels.size()) == ENGINE_RESULT_OK);
+            for (size_t y = 0; y < region_size; ++y) {
+                for (size_t x = 0; x < region_size; ++x) {
+                    glyph[y * region_size + x] = pixels[y * frame.stride_bytes + x * 4];
+                }
+            }
+            return std::any_of(glyph.begin(), glyph.end(), [](uint8_t pixel) { return pixel != 0; });
+        };
+        REQUIRE(WaitFor(has_glyph));
+        REQUIRE(session.Close() == ENGINE_RESULT_OK);
+        return glyph;
+    };
+
+    const auto gbk = render(nullptr, "GBK");
+    const auto utf8 = render(nullptr, "UTF-8");
+    const auto cp932 = render(nullptr, "CP932");
+    REQUIRE((gbk != utf8 && gbk != cp932 && utf8 != cp932));
+    CHECK((render(" \t uTf-8 \r\n") == utf8));
+    CHECK((render(" \t ShIfT-JiS \r\n") == cp932));
+    CHECK((render(" \t\r\n", "UTF-8") == utf8));
+    CHECK((render(nullptr) == gbk));
+
+    REQUIRE((std::ofstream(game / "ons_args") << "--enc:sjis\n").good());
+    CHECK((render("UTF-8") == cp932));
+    REQUIRE((std::ofstream(game / "aether_config.json") << R"({"text":{"encoding":"GBK"}})").good());
+    CHECK((render("UTF-8") == gbk));
+}
+
+TEST_CASE("ONScripter receives the individual hardware Ctrl and Shift keys") {
+    TestDirectory directory;
+    const auto writable_path = directory.path.u8string();
+    engine_create_desc_t description{};
+    description.struct_size = sizeof(description);
+    description.api_version = ENGINE_API_VERSION;
+    description.writable_path_utf8 = writable_path.c_str();
+    description.cache_path_utf8 = writable_path.c_str();
+    aether::native_host::RegisterProviders();
+
+    for (const int code : {0x10, 0xa0, 0xa1, 0x11, 0xa2, 0xa3}) {
+        CAPTURE(code);
+        const auto game = directory.path / std::to_string(code);
+        REQUIRE(fs::create_directory(game));
+        const auto game_path = game.u8string();
+        const bool shift = code == 0x10 || code == 0xa0 || code == 0xa1;
+        std::ofstream script(game / "0.txt");
+        script << "*define\ngame\n*start\nbg \"white\",1\n"
+               << (shift ? "bexec $0\nif $0!=\"SHIFT\" goto *hold\n" : "click\n")
+               << "bg \"black\",1\n*hold\nwait 100\ngoto *hold\n";
+        script.close();
+        REQUIRE(script.good());
+
+        RuntimeSession session;
+        REQUIRE(session.Create(description) == ENGINE_RESULT_OK);
+        const auto engine = session.handle();
+        const engine_option_t runtime{"runtime", "onscripter"};
+        const engine_option_t font{"default_font", AETHER_TEST_RUNTIME_FONT};
+        REQUIRE(engine_set_option(engine, &runtime) == ENGINE_RESULT_OK);
+        REQUIRE(engine_set_option(engine, &font) == ENGINE_RESULT_OK);
+        REQUIRE(engine_open_game_async(engine, game_path.c_str(), nullptr) == ENGINE_RESULT_OK);
+        RequireStarted(engine);
+        uint64_t initial = 0;
+        REQUIRE(WaitFor([&] { return FrameHasShade(engine, 255, initial); }));
+
+        engine_input_event_t key{};
+        key.struct_size = sizeof(key);
+        key.key_code = code;
+        key.modifiers = shift ? 1 : 4;
+        key.type = ENGINE_INPUT_EVENT_KEY_DOWN;
+        REQUIRE(engine_send_input(engine, &key) == ENGINE_RESULT_OK);
+        const auto release = [&] {
+            key.type = ENGINE_INPUT_EVENT_KEY_UP;
+            key.modifiers = 0;
+            REQUIRE(engine_send_input(engine, &key) == ENGINE_RESULT_OK);
+        };
+        // bexec reports Shift on release. A held Ctrl skips click immediately.
+        if (shift) release();
+        uint64_t advanced = 0;
+        REQUIRE(WaitFor([&] { return FrameHasShade(engine, 0, advanced); }));
+        REQUIRE(advanced > initial);
+        if (!shift) release();
+        REQUIRE(session.Close() == ENGINE_RESULT_OK);
     }
 }
 

@@ -302,6 +302,13 @@ if(AETHERKIRI_INTERNAL_ENABLED AND
     aetherinternal_extend_godot_extension(
         aether_kiri_godot
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    if(TARGET aether_advhd_runtime)
+        aether_link_advhd_save_storage(aether_kiri_godot)
+        target_compile_definitions(aether_kiri_godot PRIVATE AETHERKIRI_WITH_ADVHD_SAVE_BANK=1)
+    endif()
+    if(TARGET aether_systemc_runtime)
+        aether_link_systemc_save_storage(aether_kiri_godot)
+    endif()
 endif()
 
 if(TARGET aetherkiri_wa2_runtime)
@@ -480,8 +487,7 @@ if(IOS)
         list(APPEND _runtime_targets_to_bundle aether_exhibit_provider aether_exhibit_core)
     endif()
     if(AETHERKIRI_ENABLE_NEXAS)
-        list(APPEND _runtime_targets_to_bundle
-            nexas_abi nexas_save_store nexas_runtime nexas_vm_core)
+        list(APPEND _runtime_targets_to_bundle nexas_abi nexas_save_store nexas_runtime nexas_vm_core)
     endif()
     if(_runtime_targets_to_bundle)
         set(_runtime_archives)

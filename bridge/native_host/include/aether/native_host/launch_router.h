@@ -2,9 +2,18 @@
 
 #include "aether/game_detection.h"
 
+#include <filesystem>
 #include <optional>
 
 namespace aether::native_host {
+
+inline bool IsVisualArtsLegacyRuntime(std::string_view id) {
+    return id == "avg32" || id == "reallive" || id == "uk2";
+}
+
+inline bool VisualArtsHasTextInput(std::string_view id) {
+    return id == "avg32" || id == "reallive";
+}
 
 enum class LaunchSource { Library, Direct, Probe, Flash };
 enum class HostPreference { Automatic, Native, Legacy };
@@ -93,9 +102,26 @@ struct LaunchFileSelection {
 LaunchFileOptions GameLaunchFileOptions(const LaunchEnvironment &environment, const std::string &root);
 LaunchFileSelection ValidateGameLaunchFile(const game_detection::Files &files, const std::string &root,
                                            const std::string &selected_path);
+// Archive filenames that identify a card for a game launched from its directory.
+bool HasDirectoryArchiveExtension(const game_detection::Files &files, std::string_view path);
 
 std::vector<std::string> RegisteredLaunchProviders();
 LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequest &request);
+// Resolve the save identity of an automatic launch after the host chose its
+// actual entry. Artemis can own a KiriKiri-labelled library directory.
+std::string ResolveSaveRuntime(std::string_view library_runtime, std::string_view actual_launch_path);
+struct AutomaticSaveSyncRoute {
+    std::string path;
+    std::string game;
+    std::string bank;
+};
+
+// Use the actual dispatcher path. The optional reader is linked by hosts that
+// have Artemis save storage. An empty path leaves the game playable without sync.
+using ArtemisSaveDirectoryReader = std::filesystem::path (*)(const std::filesystem::path &);
+AutomaticSaveSyncRoute ResolveAutomaticSaveSyncRoute(
+    std::string_view game_root, std::string_view runtime, std::string_view launch_entry,
+    std::string_view engine_option, ArtemisSaveDirectoryReader artemis_bank = nullptr);
 // An existing game directory or supported entry can be imported regardless
 // of whether its player is available in the current build.
 std::optional<GameImportInfo> InspectGameImport(const LaunchEnvironment &environment,

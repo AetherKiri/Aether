@@ -70,6 +70,16 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
   bool get _linuxRenpy =>
       defaultTargetPlatform == TargetPlatform.linux && _runtime == 'renpy';
 
+  Map<String, String> get _projectFolder {
+    final game = widget.game;
+    if (game.directFile == null) return game.folder;
+    final separator = game.path.lastIndexOf('/');
+    return {
+      'path': separator > 0 ? game.path.substring(0, separator) : '/',
+      'bookmark': ?game.bookmark,
+    };
+  }
+
   static final _renpyKeyNames = {
     for (final key in GamePadKey.values) key.code: key.name,
     GameControlPad.f5: 'f5',
@@ -95,6 +105,7 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
   int? _preparationProgress;
   bool _foreground = false;
   bool _requestingState = false;
+  bool _syncing = false;
   bool _ready = false;
   bool _paused = false;
   bool _confirmingExit = false;
@@ -174,7 +185,7 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
     try {
       final result = await MethodChannel(_viewType)
           .invokeMapMethod<String, Object?>('open', {
-            ...widget.game.folder,
+            ..._projectFolder,
             'touchControls': widget.preferences.touchControls,
             'controlLayout': widget.controlLayout.name,
             'keyboardOpacity': widget.preferences.keyboardOpacity,
@@ -237,7 +248,7 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
         final channel = MethodChannel(_viewType);
         _view = channel;
         await channel.invokeMethod<void>('open', {
-          ...widget.game.folder,
+          ..._projectFolder,
           'bounds': _nativeBounds(bounds),
         });
         if (!mounted || _closing) return;
@@ -268,13 +279,26 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
       switch (state?['phase']) {
         case 'preparing':
           final progress = state?['progress'] as int?;
-          if (_preparationProgress != progress) {
-            setState(() => _preparationProgress = progress);
+          if (_syncing || _preparationProgress != progress) {
+            setState(() {
+              _syncing = false;
+              _preparationProgress = progress;
+            });
+          }
+        case 'syncing':
+          if (!_syncing) {
+            setState(() {
+              _syncing = true;
+              _preparationProgress = null;
+            });
           }
         case 'loading':
           final start = _documentLoadStart ??= _launchTime.elapsed;
-          if (_preparationProgress != null) {
-            setState(() => _preparationProgress = null);
+          if (_syncing || _preparationProgress != null) {
+            setState(() {
+              _syncing = false;
+              _preparationProgress = null;
+            });
           }
           if (_launchTime.elapsed - start > const Duration(seconds: 45)) {
             await _finish(code: 'startup_timeout');
@@ -293,7 +317,8 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
         case 'closed':
           await _finish();
         case 'error':
-          await _finish(code: state?['error'] as String? ?? 'invalid_project');
+          final code = state?['error'] as String? ?? 'invalid_project';
+          await _finish(code: code == 'launch_cancelled' ? null : code);
       }
     } on PlatformException catch (error) {
       if (mounted) await _finish(code: error.code);
@@ -444,6 +469,21 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
       'Could not prepare the $_engine save folder.',
       '无法准备 $_engine 存档目录。',
     ),
+    'save_sync_busy' => tr(
+      context,
+      'Wait for the current save operation to finish.',
+      '请等当前存档操作完成。',
+    ),
+    'save_sync_failed' => tr(
+      context,
+      'Could not sync this game’s iCloud saves.',
+      '无法同步此游戏的 iCloud 存档。',
+    ),
+    'save_location_changed' => tr(
+      context,
+      'This game’s save location changed. Open the game again to retry.',
+      '此游戏的存档位置已变更。请重新打开游戏后重试。',
+    ),
     'asar_preparation_failed' => tr(
       context,
       'Could not prepare the TyranoScript archive. Check its game files and available space.',
@@ -516,7 +556,10 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
   Widget _nativeView() => switch (defaultTargetPlatform) {
     TargetPlatform.iOS => UiKitView(
       viewType: _viewType,
-      creationParams: widget.game.folder,
+      creationParams: {
+        ..._projectFolder,
+        if (widget.game.directFile != null) 'directPlayback': 'true',
+      },
       creationParamsCodec: const StandardMessageCodec(),
       onPlatformViewCreated: _onViewCreated,
       gestureRecognizers: {
@@ -525,14 +568,14 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
     ),
     TargetPlatform.macOS => AppKitView(
       viewType: _viewType,
-      creationParams: widget.game.folder,
+      creationParams: _projectFolder,
       creationParamsCodec: const StandardMessageCodec(),
       onPlatformViewCreated: _onViewCreated,
     ),
     TargetPlatform.android when _androidRenpy => const SizedBox.expand(),
     TargetPlatform.android => AndroidView(
       viewType: _viewType,
-      creationParams: widget.game.folder,
+      creationParams: _projectFolder,
       creationParamsCodec: const StandardMessageCodec(),
       onPlatformViewCreated: _onViewCreated,
       gestureRecognizers: {
@@ -796,16 +839,33 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
                   ],
                   if (!_ready)
                     Center(
-                      child: CircularProgressIndicator(
-                        key: Key('$_key-loading'),
-                        value: _preparationProgress == null
-                            ? null
-                            : _preparationProgress! / 100,
-                        semanticsLabel: tr(
-                          context,
-                          'Preparing $_engine',
-                          '正在准备 $_engine',
-                        ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 12,
+                        children: [
+                          CircularProgressIndicator(
+                            key: Key('$_key-loading'),
+                            value: _preparationProgress == null
+                                ? null
+                                : _preparationProgress! / 100,
+                            semanticsLabel: _syncing
+                                ? null
+                                : tr(
+                                    context,
+                                    'Preparing $_engine',
+                                    '正在准备 $_engine',
+                                  ),
+                          ),
+                          if (_syncing)
+                            Text(
+                              tr(
+                                context,
+                                'Syncing iCloud saves…',
+                                '正在同步 iCloud 存档…',
+                              ),
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                        ],
                       ),
                     ),
                 ],

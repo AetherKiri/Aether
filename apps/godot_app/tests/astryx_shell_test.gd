@@ -9,6 +9,7 @@ class TestHost:
     var opened_video := ""
     var cover_picker_opened := false
     var launch_picker_opened := false
+    var library_export_requested := false
     var cover_cleared := false
     var removal_requested := ""
     var game_removal_requested := ""
@@ -65,6 +66,8 @@ class TestHost:
         cover_picker_opened = true
     func _set_launch_file_for_selected() -> void:
         launch_picker_opened = true
+    func _export_game_library_cards() -> void:
+        library_export_requested = true
     func _clear_cover_for_selected() -> void:
         # The host action also writes the shared user:// cover index. Keep this
         # presenter test in memory while verifying delegation and the new state.
@@ -1174,6 +1177,16 @@ func _run() -> void:
         await _click("AstryxSection_" + category)
         _check_settings_geometry()
         if category == "storage":
+            if OS.get_name() in ["macOS", "iOS", "Android"]:
+                var library_export := _button("AstryxExportGameLibraryCards")
+                var classic_export := app.find_child("ExportGameLibraryCards", true, false) as Button
+                var export_label := app._game_save_transfer().library_export_label()
+                _expect(library_export != null and library_export.text == export_label and library_export.accessibility_name == export_label,
+                    "Storage exposes an accessible library export action")
+                _expect(classic_export != null and classic_export.text == export_label and classic_export.accessibility_name == export_label,
+                    "Classic storage exposes the same accessible action")
+                await _click("AstryxExportGameLibraryCards")
+                _expect(app.library_export_requested, "The Storage action delegates to the library export host")
             _write(app.cache_base.path_join("cache/abandoned-engine/audio.bin"))
             controller.view.refresh_content(true)
             await _settle()

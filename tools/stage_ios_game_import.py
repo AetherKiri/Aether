@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 
@@ -48,19 +49,33 @@ def write_plist(path, data):
     path.write_bytes(plistlib.dumps(data, sort_keys=False))
 
 
-def stage(project):
+def stage(project, *, flutter_group=None, flutter_bundle=None, flutter_host_entitlements=None):
     data = read_project(project)
     objects = data["objects"]
     root = objects[data["rootObject"]]
     app_id, app = app_target(data)
     configs = configurations(objects, app)
+    flutter = flutter_group is not None
+    if flutter:
+        thin_phase = next((key for key in app["buildPhases"] if objects[key].get("name") == "Thin Binary"), None)
+        if app.get("name") != "Runner" or thin_phase is None:
+            raise ValueError("Flutter game import requires the Flutter Runner project")
+    if flutter_bundle is not None:
+        if not flutter or not re.fullmatch(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", flutter_bundle):
+            raise ValueError("Supply a valid Flutter host bundle ID")
+        for config in configs:
+            config["buildSettings"]["PRODUCT_BUNDLE_IDENTIFIER"] = flutter_bundle
     bundles = {c["buildSettings"]["PRODUCT_BUNDLE_IDENTIFIER"] for c in configs}
     if len(bundles) != 1:
         raise ValueError("Game import requires the same app bundle ID in all configurations")
     bundle = bundles.pop()
     if "$" in bundle:
         raise ValueError("Resolve the app bundle ID before staging game import")
-    group = "group." + bundle + ".game-import"
+    if flutter and not re.fullmatch(r"group\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*", flutter_group):
+        raise ValueError("Supply the registered App Group identifier beginning with group.")
+    group = flutter_group if flutter else "group." + bundle + ".game-import"
+    host_signing = (plistlib.loads(flutter_host_entitlements.read_bytes())
+                    if flutter_host_entitlements else None)
     export = project.parent
     extension_dir = export / "AetherGameImport"
     extension_dir.mkdir(exist_ok=True)
@@ -74,44 +89,56 @@ def stage(project):
         info_path = export / settings["INFOPLIST_FILE"].strip('"')
         info = plistlib.loads(info_path.read_bytes())
         info["AetherImportAppGroup"] = group
-        cloud = "iCloud." + bundle
-        info["AetherSaveCloudContainer"] = cloud
-        info.setdefault("NSUbiquitousContainers", {})[cloud] = {
-            "NSUbiquitousContainerIsDocumentScopePublic": True,
-            "NSUbiquitousContainerName": "aether",
-            "NSUbiquitousContainerSupportedFolderLevels": "Any",
-        }
-        info["LSSupportsOpeningDocumentsInPlace"] = True
-        info["UIFileSharingEnabled"] = True
-        # Preserve other document handlers supplied by the exporter.
-        types = [t for t in info.get("CFBundleDocumentTypes", [])
-                 if t.get("CFBundleTypeName") != "Aether Game"]
-        types.append({"CFBundleTypeName": "Aether Game", "CFBundleTypeRole": "Editor",
-                      "LSHandlerRank": "Alternate",
-                      "LSItemContentTypes": ["public.folder", "public.directory", "public.data", "org.aether.xp3"]})
-        info["CFBundleDocumentTypes"] = types
-        imported = [t for t in info.get("UTImportedTypeDeclarations", [])
-                    if t.get("UTTypeIdentifier") != "org.aether.xp3"]
-        imported.append({"UTTypeIdentifier": "org.aether.xp3", "UTTypeDescription": "KiriKiri XP3 Archive",
-                         "UTTypeConformsTo": ["public.data"],
-                         "UTTypeTagSpecification": {"public.filename-extension": ["xp3"]}})
-        info["UTImportedTypeDeclarations"] = imported
+        if flutter:
+            original = settings.get("CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]") or settings.get("CODE_SIGN_ENTITLEMENTS")
+            original = export / original.strip('"') if original else None
+            entitlements = {}
+            if original and original.is_file():
+                entitlements = plistlib.loads(original.read_bytes())
+            if host_signing is not None:
+                entitlements.update(host_signing)
+            entitlement = f'AetherGameImport/{config["name"]}-Host.entitlements'
+            settings["CODE_SIGN_ENTITLEMENTS"] = entitlement
+            settings["CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]"] = entitlement
+        else:
+            cloud = "iCloud." + bundle
+            info["AetherSaveCloudContainer"] = cloud
+            info.setdefault("NSUbiquitousContainers", {})[cloud] = {
+                "NSUbiquitousContainerIsDocumentScopePublic": True,
+                "NSUbiquitousContainerName": "aether",
+                "NSUbiquitousContainerSupportedFolderLevels": "Any",
+            }
+            info["LSSupportsOpeningDocumentsInPlace"] = True
+            info["UIFileSharingEnabled"] = True
+            # Preserve other document handlers supplied by the exporter.
+            types = [t for t in info.get("CFBundleDocumentTypes", [])
+                     if t.get("CFBundleTypeName") != "Aether Game"]
+            types.append({"CFBundleTypeName": "Aether Game", "CFBundleTypeRole": "Editor",
+                          "LSHandlerRank": "Alternate",
+                          "LSItemContentTypes": ["public.folder", "public.directory", "public.data", "org.aether.xp3"]})
+            info["CFBundleDocumentTypes"] = types
+            imported = [t for t in info.get("UTImportedTypeDeclarations", [])
+                        if t.get("UTTypeIdentifier") != "org.aether.xp3"]
+            imported.append({"UTTypeIdentifier": "org.aether.xp3", "UTTypeDescription": "KiriKiri XP3 Archive",
+                             "UTTypeConformsTo": ["public.data"],
+                             "UTTypeTagSpecification": {"public.filename-extension": ["xp3"]}})
+            info["UTImportedTypeDeclarations"] = imported
+            entitlement = settings.get("CODE_SIGN_ENTITLEMENTS") or "AetherGameImport/Host.entitlements"
+            settings["CODE_SIGN_ENTITLEMENTS"] = entitlement
+            existing = export / entitlement.strip('"')
+            entitlements = plistlib.loads(existing.read_bytes()) if existing.exists() else {}
+            for key in ("com.apple.developer.icloud-container-identifiers", "com.apple.developer.ubiquity-container-identifiers"):
+                containers = entitlements.setdefault(key, [])
+                if cloud not in containers:
+                    containers.append(cloud)
+            services = entitlements.setdefault("com.apple.developer.icloud-services", [])
+            if "CloudDocuments" not in services:
+                services.append("CloudDocuments")
         write_plist(info_path, info)
-        entitlement = settings.get("CODE_SIGN_ENTITLEMENTS") or "AetherGameImport/Host.entitlements"
-        settings["CODE_SIGN_ENTITLEMENTS"] = entitlement
-        path = export / entitlement.strip('"')
-        entitlements = plistlib.loads(path.read_bytes()) if path.exists() else {}
         groups = entitlements.setdefault(GROUP_KEY, [])
         if group not in groups:
             groups.append(group)
-        for key in ("com.apple.developer.icloud-container-identifiers", "com.apple.developer.ubiquity-container-identifiers"):
-            containers = entitlements.setdefault(key, [])
-            if cloud not in containers:
-                containers.append(cloud)
-        services = entitlements.setdefault("com.apple.developer.icloud-services", [])
-        if "CloudDocuments" not in services:
-            services.append("CloudDocuments")
-        write_plist(path, entitlements)
+        write_plist(export / entitlement.strip('"'), entitlements)
 
     write_plist(extension_dir / "GameImport.entitlements", {GROUP_KEY: [group]})
     matching = ('ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.directory" OR '
@@ -163,6 +190,15 @@ def stage(project):
                          "sourceTree": "<group>"})
         group_children.append(ref)
         resources.append(put(name + "-build", {"isa": "PBXBuildFile", "fileRef": ref}))
+    if flutter:
+        # Only inherit Flutter's generated version variables. The extension
+        # does not link against Flutter, CocoaPods, or the native game host.
+        (extension_dir / "FlutterVersion.xcconfig").write_text('#include "../Flutter/Generated.xcconfig"\n')
+        version_ref = put("FlutterVersion.xcconfig", {
+            "isa": "PBXFileReference", "lastKnownFileType": "text.xcconfig",
+            "path": "AetherGameImport/FlutterVersion.xcconfig", "sourceTree": "SOURCE_ROOT",
+        })
+        group_children.append(version_ref)
     group_ref = put("group", {"isa": "PBXGroup", "name": "Game Import", "children": group_children,
                               "sourceTree": "<group>"})
     append(objects[root["mainGroup"]]["children"], group_ref)
@@ -188,8 +224,12 @@ def stage(project):
             "MARKETING_VERSION": original.get("MARKETING_VERSION", main_info.get("CFBundleShortVersionString", "1.0")),
             "CURRENT_PROJECT_VERSION": original.get("CURRENT_PROJECT_VERSION", main_info.get("CFBundleVersion", "1")),
         }
-        build_configs.append(put("config-" + config["name"], {"isa": "XCBuildConfiguration",
-                                                            "name": config["name"], "buildSettings": settings}))
+        extension_config = {"isa": "XCBuildConfiguration", "name": config["name"], "buildSettings": settings}
+        if flutter:
+            settings.update(MARKETING_VERSION="$(FLUTTER_BUILD_NAME)",
+                            CURRENT_PROJECT_VERSION="$(FLUTTER_BUILD_NUMBER)")
+            extension_config["baseConfigurationReference"] = version_ref
+        build_configs.append(put("config-" + config["name"], extension_config))
     config_list = put("configs", {"isa": "XCConfigurationList", "buildConfigurations": build_configs,
                                    "defaultConfigurationIsVisible": "0", "defaultConfigurationName": "Release"})
     product = put("product", {"isa": "PBXFileReference", "explicitFileType": "wrapper.app-extension",
@@ -209,15 +249,31 @@ def stage(project):
     embed = put("embed", {"isa": "PBXCopyFilesBuildPhase", "buildActionMask": "2147483647", "dstPath": "",
                            "dstSubfolderSpec": "13", "files": [embed_file], "name": "Embed Game Import Extension",
                            "runOnlyForDeploymentPostprocessing": "0"})
-    append(app["buildPhases"], embed)
+    phases = app["buildPhases"]
+    if flutter:
+        # Thin Binary reads the processed Info.plist, which depends on the
+        # embedded extension. Place the copy before the Flutter script.
+        if embed in phases:
+            phases.remove(embed)
+        phases.insert(phases.index(thin_phase), embed)
+    else:
+        append(phases, embed)
     attributes = root.setdefault("attributes", {}).setdefault("TargetAttributes", {})
     for key in (app_id, target):
         attributes.setdefault(key, {}).setdefault("SystemCapabilities", {})["com.apple.ApplicationGroups.iOS"] = {"enabled": "1"}
-    attributes[app_id]["SystemCapabilities"]["com.apple.iCloud"] = {"enabled": "1"}
+    if not flutter:
+        attributes[app_id]["SystemCapabilities"]["com.apple.iCloud"] = {"enabled": "1"}
     write_project(project, data)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", type=Path, required=True)
-    stage(parser.parse_args().project.resolve())
+    parser.add_argument("--flutter-app-group", help="Stage a Flutter Runner checkout using this registered App Group")
+    parser.add_argument("--flutter-bundle-id", help="Override the Flutter Runner bundle ID")
+    parser.add_argument("--flutter-host-entitlements", type=Path, help="Carry existing entitlements into the opt-in Runner")
+    args = parser.parse_args()
+    if not args.flutter_app_group and (args.flutter_bundle_id or args.flutter_host_entitlements):
+        parser.error("Flutter signing options require --flutter-app-group")
+    stage(args.project.resolve(), flutter_group=args.flutter_app_group,
+          flutter_bundle=args.flutter_bundle_id, flutter_host_entitlements=args.flutter_host_entitlements)

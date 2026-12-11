@@ -22,6 +22,7 @@
 
 /* Begin PBXBuildFile section */
 		331C80D8294CF71000263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C80D7294CF71000263BE5 /* RunnerTests.swift */; };
+		A37E120100000000000000F3 /* TrackpadTests.mm in Sources */ = {isa = PBXBuildFile; fileRef = A37E120100000000000000F2 /* TrackpadTests.mm */; };
 		335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */; };
 		A37E12010000000000000045 /* AppleSaveTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000044 /* AppleSaveTransfer.swift */; };
 		A37E12010000000000000047 /* MediaLibraryPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000046 /* MediaLibraryPlugin.swift */; };
@@ -74,6 +75,7 @@
 		115AC5EC38989FF2FCE940B3 /* Pods-RunnerTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.release.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.release.xcconfig"; sourceTree = "<group>"; };
 		331C80D5294CF71000263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		331C80D7294CF71000263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
+		A37E120100000000000000F2 /* TrackpadTests.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = TrackpadTests.mm; sourceTree = "<group>"; };
 		333000ED22D3DE5D00554162 /* Warnings.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Warnings.xcconfig; sourceTree = "<group>"; };
 		335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GeneratedPluginRegistrant.swift; sourceTree = "<group>"; };
 		33CC10ED2044A3C60003C045 /* Aether Flutter Preview.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Aether Flutter Preview.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -147,6 +149,7 @@
 			isa = PBXGroup;
 			children = (
 				331C80D7294CF71000263BE5 /* RunnerTests.swift */,
+				A37E120100000000000000F2 /* TrackpadTests.mm */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -434,6 +437,9 @@
 				"$(AETHER_NATIVE_LIB_DIR)/libaether_flash_session.dylib",
 				"$(AETHER_NATIVE_LIB_DIR)/libengine_api.dylib",
 				"$(AETHER_ROOT)/apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf",
+				"$(SRCROOT)/../native/stage_fallback_fonts.sh",
+				"$(AETHER_ROOT)/apps/godot_app/assets/fonts/aetherkiri-runtime-symbols.ttf",
+				"$(AETHER_ROOT)/apps/godot_app/assets/fonts/NotoSansSymbols2-OFL.txt",
 			);
 			name = "Stage Aether libraries and font";
 			outputPaths = (
@@ -442,6 +448,8 @@
 				"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/libengine_api.dylib",
 				"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/n2system-runtime/aether_n2system.dylib",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/aetherkiri-runtime-cjk.otf",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/font-fallbacks/aetherkiri-runtime-symbols.ttf",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/font-fallbacks/NotoSansSymbols2-OFL.txt",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
@@ -477,6 +485,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				331C80D8294CF71000263BE5 /* RunnerTests.swift in Sources */,
+				A37E120100000000000000F3 /* TrackpadTests.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -532,6 +541,7 @@
 			baseConfigurationReference = 79970D008D5BD6CCE5146B71 /* Pods-RunnerTests.debug.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
@@ -547,6 +557,7 @@
 			baseConfigurationReference = 115AC5EC38989FF2FCE940B3 /* Pods-RunnerTests.release.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
@@ -562,6 +573,7 @@
 			baseConfigurationReference = 349A782A16D35140BE88EE66 /* Pods-RunnerTests.profile.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;

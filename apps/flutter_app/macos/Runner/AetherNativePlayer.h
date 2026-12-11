@@ -11,6 +11,8 @@
 + (instancetype)registerPlayerWithRegistrar:(NSObject<FlutterPluginRegistrar> *)registrar
     NS_SWIFT_NAME(registerPlayer(with:));
 - (void)finishPlayback:(void (^)(void))completed;
+- (void)interruptScrollMomentum;
+- (void)recordWheelEvent:(NSEvent *)event NS_SWIFT_NAME(recordWheelEvent(_:));
 - (void)fullscreenTransitionFailedForWindow:(NSWindow *)window
     NS_SWIFT_NAME(fullscreenTransitionFailed(for:));
 @end

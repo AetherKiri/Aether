@@ -70,3 +70,4 @@ if [[ "${CODE_SIGNING_ALLOWED:-NO}" == YES ]]; then
 fi
 
 cp "$AETHER_ROOT/apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf" "$resources_dir/"
+"$SRCROOT/../native/stage_fallback_fonts.sh" "$resources_dir"

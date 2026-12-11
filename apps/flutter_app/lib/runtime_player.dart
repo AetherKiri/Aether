@@ -50,6 +50,7 @@ class RuntimePlayerPage extends StatefulWidget {
     this.outputResolutionOverride,
     this.frameEnhancementOverride,
     this.appFrameEnhancement = FrameEnhancementSettings.off,
+    this.pluginLoadMode = KiriKiriPluginLoadMode.core,
     this.controlLayout = GameControlLayout.standard,
   });
 
@@ -60,6 +61,7 @@ class RuntimePlayerPage extends StatefulWidget {
   final GameOutputResolution? outputResolutionOverride;
   final FrameEnhancementSettings? frameEnhancementOverride;
   final FrameEnhancementSettings appFrameEnhancement;
+  final KiriKiriPluginLoadMode pluginLoadMode;
   final GameControlLayout controlLayout;
   final VoidCallback onStarted;
   final ValueChanged<String?> onFinished;
@@ -216,6 +218,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   RuntimeTextInputState? _gameText;
   Timer? _reopenKeyboard;
   bool _confirmingExit = false;
+  DialogRoute<bool>? _exitConfirmation;
   bool _typingText = false;
   bool _siglusControllerBlocked = false;
   final _pendingMajiroMenus = <int, String>{};
@@ -405,11 +408,29 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
           }
         }
       case 'ended':
+        final reply = call.arguments;
+        final terminal = reply is Map<Object?, Object?> ? reply : null;
+        if (terminal != null &&
+            (_session == null ||
+                terminal['session'] != _session ||
+                _closing ||
+                _cancellingLaunch)) {
+          return null;
+        }
+        final openAlert = terminal?['keepKirikiriAlert'] == true
+            ? _platformRoute
+            : null;
         _resetPointerGestures();
-        _dismissPlatformPrompt();
-        _closing = true;
+        _dismissExitConfirmation();
+        if (openAlert == null) _dismissPlatformPrompt();
+        if (terminal == null) {
+          _closing = true;
+        } else {
+          setState(() => _closing = true);
+        }
         _updatePlayClock();
-        final message = call.arguments as String?;
+        final message =
+            (terminal == null ? reply : terminal['message']) as String?;
         if (message == null) {
           _record('exited');
         } else if (_firstFrameMs == null) {
@@ -428,7 +449,11 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
             data: {'code': 'runtime_player'},
           );
         }
-        widget.onFinished(message);
+        if (openAlert != null) await openAlert.popped;
+        if (terminal != null) {
+          await _showKirikiriAlerts(terminal['kirikiriAlerts']);
+        }
+        if (mounted) widget.onFinished(message);
       case 'textInput':
         final request = call.arguments as Map<Object?, Object?>;
         if (_session != null && request['session'] == _session && !_closing) {
@@ -647,6 +672,9 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
             ),
           );
         }
+      case 'runtimePanPosition':
+        final request = call.arguments;
+        if (request is Map<Object?, Object?>) return _panPosition(request);
       case 'runtimeCursorWarp':
         final request = call.arguments;
         if (request is Map<Object?, Object?>) {
@@ -674,10 +702,16 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
   void _syncSiglusControllerBlock() {
     final session = _session;
+    final isSiglus = defaultTargetPlatform == TargetPlatform.android
+        ? _route['runtime'] == 'siglus'
+        : _siglusPad;
     if (kIsWeb ||
-        (defaultTargetPlatform != TargetPlatform.iOS &&
-            defaultTargetPlatform != TargetPlatform.macOS) ||
-        !_siglusPad ||
+        !const {
+          TargetPlatform.android,
+          TargetPlatform.iOS,
+          TargetPlatform.macOS,
+        }.contains(defaultTargetPlatform) ||
+        !isSiglus ||
         session == null) {
       return;
     }
@@ -774,7 +808,42 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     });
   }
 
-  bool _canWarpCursor(Map<Object?, Object?> request) =>
+  Map<String, double>? _panPosition(Map<Object?, Object?> request) {
+    final frame = _frameSize;
+    final surface = _gameSurface.currentContext?.findRenderObject();
+    final x = request['x'];
+    final y = request['y'];
+    if (!_canUseGameSurface(request) ||
+        _busy ||
+        _confirmingExit ||
+        _typingText ||
+        frame == null ||
+        surface is! RenderBox ||
+        !surface.hasSize ||
+        x is! num ||
+        y is! num ||
+        !x.isFinite ||
+        !y.isFinite) {
+      return null;
+    }
+    final point = Offset(x.toDouble(), y.toDouble());
+    final hit = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(hit, point, View.of(context).viewId);
+    if (!hit.path.any((entry) => entry.target == surface)) return null;
+    final local = surface.globalToLocal(point);
+    return {
+      'x': (local.dx / surface.size.width * frame.width).clamp(
+        0,
+        frame.width - 1,
+      ),
+      'y': (local.dy / surface.size.height * frame.height).clamp(
+        0,
+        frame.height - 1,
+      ),
+    };
+  }
+
+  bool _canUseGameSurface(Map<Object?, Object?> request) =>
       _acceptsDisplayEvent(request) &&
       _textureId != null &&
       _foreground &&
@@ -787,7 +856,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   ) async {
     final u = request['u'];
     final v = request['v'];
-    if (!_canWarpCursor(request) ||
+    if (!_canUseGameSurface(request) ||
         u is! num ||
         v is! num ||
         !u.isFinite ||
@@ -801,7 +870,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     // An aspect or size request from the same tick can change the texture's
     // rectangle before the cursor request is applied.
     await WidgetsBinding.instance.endOfFrame;
-    if (!mounted || !_canWarpCursor(request)) return null;
+    if (!mounted || !_canUseGameSurface(request)) return null;
     final surface = _gameSurface.currentContext?.findRenderObject();
     final viewport = _gameViewport.currentContext?.findRenderObject();
     if (surface is! RenderBox ||
@@ -1450,6 +1519,19 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     );
   }
 
+  Future<void> _showKirikiriAlerts(Object? alerts) async {
+    if (alerts is! List<Object?>) return;
+    for (final alert in alerts) {
+      if (!mounted || _cancellingLaunch) return;
+      if (alert case {
+        'title': final String title,
+        'message': final String message,
+      }) {
+        await _showRuntimeMessage(title, message, 0);
+      }
+    }
+  }
+
   Future<int?> _requestChoice(List<String> options) => _showPlatformPrompt<int>(
     (context) => PopScope(
       canPop: false,
@@ -1486,7 +1568,9 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     _record(
       'launch_requested',
       data: {
-        'manualEntry': widget.game.launchFile?.isNotEmpty == true,
+        'manualEntry':
+            widget.game.directFile != null ||
+            widget.game.launchFile?.isNotEmpty == true,
         'scaling': widget.preferences.scaling.id,
       },
     );
@@ -1508,15 +1592,20 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
           if (widget.appFrameEnhancement != FrameEnhancementSettings.off)
             'appFrameEnhancement': widget.appFrameEnhancement.toJson(),
         },
+        if (supportsKiriKiriPluginLoadMode)
+          'pluginLoadMode': widget.pluginLoadMode.id,
         if (kIsWeb ||
             defaultTargetPlatform == TargetPlatform.android ||
-            defaultTargetPlatform == TargetPlatform.iOS)
+            defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.macOS ||
+            defaultTargetPlatform == TargetPlatform.linux)
           'runtime': widget.game.runtime,
       });
       if (!mounted || _cancellingLaunch) return;
       _route = RuntimeDiagnostics.route(result?['route']);
       final texture = result?['textureId'];
       if (texture is! int) {
+        _dismissExitConfirmation();
         _record(
           'launch_failed',
           failed: true,
@@ -1540,6 +1629,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         if (result?['siglusPad'] == true) _siglusPad = true;
         _busy = false;
       });
+      _syncSiglusControllerBlock();
       final initialMenu = _pendingMajiroMenus[_session];
       _pendingMajiroMenus.clear();
       if (initialMenu != null) _updateMajiroMenu(initialMenu);
@@ -1558,6 +1648,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       }
     } on MissingPluginException {
       if (!mounted || _cancellingLaunch) return;
+      _dismissExitConfirmation();
       _record(
         'launch_failed',
         failed: true,
@@ -1566,14 +1657,27 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       widget.onFinished(_text('Game playback is unavailable.', '当前平台无法播放游戏。'));
     } on PlatformException catch (error) {
       if (!mounted || _cancellingLaunch) return;
-      _route = RuntimeDiagnostics.route(error.details);
+      _dismissExitConfirmation();
+      final details = error.details;
+      _route = RuntimeDiagnostics.route(details);
       _record('launch_failed', failed: true, data: {'code': error.code});
-      final message = switch (error.code) {
-        'save_sync_busy' => _text(
+      final runtime = runtimeDisplayName(
+        _route['runtime'] ?? widget.game.runtime,
+      );
+      final message = switch ((_route['reason'], error.code)) {
+        ('unsupported_game', _) => _text(
+          'Could not identify this game’s engine. Check that the game files are complete and that Aether supports its engine.',
+          '无法识别此游戏的引擎。请确认游戏文件完整，且 Aether 支持该引擎。',
+        ),
+        ('provider_missing', _) => _text(
+          'This build does not include the $runtime runtime.',
+          '当前版本未包含 $runtime 引擎。',
+        ),
+        (_, 'save_sync_busy') => _text(
           'Wait for the current save operation to finish.',
           '请等当前存档操作完成。',
         ),
-        'save_sync_failed' =>
+        (_, 'save_sync_failed') =>
           error.message ??
               _text(
                 'Could not sync this game’s iCloud saves.',
@@ -1581,7 +1685,13 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
               ),
         _ => error.message ?? error.code,
       };
-      widget.onFinished(message);
+      if (details case {
+        'kirikiriAlerts': final List<Object?> alerts,
+      } when alerts.isNotEmpty) {
+        setState(() => _closing = true);
+        await _showKirikiriAlerts(alerts);
+      }
+      if (mounted && !_cancellingLaunch) widget.onFinished(message);
     }
   }
 
@@ -1668,8 +1778,19 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     }
   }
 
-  Future<void> _confirmExit() async {
-    if (_busy || _textureId == null) return;
+  void _dismissExitConfirmation() {
+    final route = _exitConfirmation;
+    _exitConfirmation = null;
+    if (route != null && route.isActive) route.navigator?.removeRoute(route);
+  }
+
+  Future<void> _confirmExit({bool allowLaunching = false}) async {
+    if (_closing ||
+        _confirmingExit ||
+        _cancellingLaunch ||
+        (_textureId == null ? !allowLaunching : _busy)) {
+      return;
+    }
     _resetPointerGestures();
     _keys.releaseAll();
     final colors = _playerTheme(Theme.of(context).brightness).colorScheme;
@@ -1681,8 +1802,10 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     );
     setState(() => _confirmingExit = true);
     _syncSiglusControllerBlock();
-    final confirmed = await showDialog<bool>(
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final route = DialogRoute<bool>(
       context: context,
+      themes: InheritedTheme.capture(from: context, to: navigator.context),
       barrierColor: Colors.black.withValues(alpha: 0.44),
       builder: (context) => AlertDialog(
         constraints: const BoxConstraints(
@@ -1741,10 +1864,13 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         ],
       ),
     );
-    if (!mounted) return;
+    _exitConfirmation = route;
+    final confirmed = await navigator.push(route);
+    if (!mounted || _exitConfirmation != route) return;
+    _exitConfirmation = null;
     setState(() => _confirmingExit = false);
     if (confirmed == true) {
-      await _closeGame();
+      await (_textureId == null ? _cancelLaunch() : _closeGame());
     } else {
       _syncSiglusControllerBlock();
       if (_textureId != null && !_paused && !_gameEditorActive) {
@@ -2353,6 +2479,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         PointerEvent event, {
         int? pointer,
         int button = 0,
+        int modifiers = 0,
         Offset? position,
         Offset? delta,
         bool cancelled = false,
@@ -2372,6 +2499,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
             size.height - 1,
           ),
           'button': button,
+          if (modifiers != 0) 'modifiers': modifiers,
           if (_isTouch(event) &&
               (event is PointerMoveEvent || delta != null)) ...{
             'deltaX':
@@ -2384,7 +2512,14 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
                 size.height,
           },
           if (cancelled || event is PointerCancelEvent) 'cancelled': true,
-          if (event is PointerScrollEvent) 'scroll': -event.scrollDelta.dy,
+          if (event is PointerScrollEvent) ...{
+            'scroll': -event.scrollDelta.dy,
+            if (defaultTargetPlatform == TargetPlatform.macOS)
+              'wheelTimeMicros': event.timeStamp.inMicroseconds,
+            if (defaultTargetPlatform == TargetPlatform.android)
+              'wheelPixels':
+                  -event.scrollDelta.dy * View.of(context).devicePixelRatio,
+          },
         });
       }
 
@@ -2469,7 +2604,11 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
             !_pointerContacts.values.any(
               (contact) => contact.nativeId >= _touchPointerIdBase,
             );
-        final button = (event.buttons & kSecondaryMouseButton) != 0 ? 1 : 0;
+        final button = event.buttons & kSecondaryMouseButton != 0
+            ? 1
+            : event.buttons & kMiddleMouseButton != 0
+            ? 2
+            : 0;
         final cursorOnly = cursorOnlyTouch && gestureTouch && button == 0;
         if (cursorOnly && !firstTouch) return;
         final pointer = _nativePointerId(event);
@@ -2529,7 +2668,13 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
             );
           }
         }
-        sendPointer(_Input.move, event, delta: delta);
+        const mouseButtons =
+            kPrimaryMouseButton | kSecondaryMouseButton | kMiddleMouseButton;
+        // The engine stores its held mouse buttons in modifier bits 3–5.
+        final modifiers = event.kind == PointerDeviceKind.mouse
+            ? (event.buttons & mouseButtons) << 3
+            : 0;
+        sendPointer(_Input.move, event, delta: delta, modifiers: modifiers);
       }
 
       final gameInput = Focus(
@@ -2940,10 +3085,22 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Theme(
-    data: _playerTheme(Theme.of(context).brightness),
-    child: Builder(builder: _buildPlayer),
-  );
+  Widget build(BuildContext context) {
+    final player = Theme(
+      data: _playerTheme(Theme.of(context).brightness),
+      child: Builder(builder: _buildPlayer),
+    );
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return player;
+    }
+    return PopScope<void>(
+      canPop: false,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) unawaited(_confirmExit(allowLaunching: true));
+      },
+      child: player,
+    );
+  }
 
   Widget _buildPlayer(BuildContext context) {
     final hasGame = _textureId != null;
@@ -2957,7 +3114,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         children: [
           if (hasGame && _frameSize != null)
             Center(child: _gameView())
-          else
+          else if (!_closing)
             _launchPanel(),
           if (hasGame)
             Positioned(

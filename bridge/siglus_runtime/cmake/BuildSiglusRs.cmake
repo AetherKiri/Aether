@@ -5,7 +5,7 @@
 #   * locates a Rust toolchain (cargo/rustc),
 #   * maps the active CMake platform to a Rust target triple,
 #   * schedules an always-run `cargo rustc --crate-type staticlib` build of the
-#     shared VisualArts launcher and its runtimes (cargo stays incremental),
+#     embedded VisualArts launcher (cargo itself stays incremental),
 #   * creates a GLOBAL IMPORTED STATIC target pointing at the archive so plain
 #     target_link_libraries() propagation carries it through intermediate
 #     static libraries up to the final GDExtension shared object.
@@ -152,12 +152,9 @@ function(aetherkiri_add_siglus_rs imported_target)
         set(rust_profile_flag "--release")
     endif()
 
-    set(SIGLUS_RS_ROOT "${AETHERKIRI_SIGLUS_DIR}")
-    set(SIGLUS_RS_MANIFEST "${SIGLUS_RS_ROOT}/crates/game_launcher/Cargo.toml")
-    if(NOT EXISTS "${SIGLUS_RS_MANIFEST}")
-        message(FATAL_ERROR
-            "siglus_rs submodule is unavailable. Run "
-            "`git submodule update --init packages/AetherSiglus`.")
+    set(siglus_features "")
+    if(SIGLUS_RUST_CRATE STREQUAL "game_launcher")
+        set(siglus_features --no-default-features --features aether)
     endif()
 
     # The submodule stays pristine: sources are copied into the build tree,
@@ -165,7 +162,7 @@ function(aetherkiri_add_siglus_rs imported_target)
     # and cargo builds from the workspace copy.
     set(SIGLUS_RS_WORKSPACE "${CMAKE_BINARY_DIR}/siglus-rs-workspace")
     set(SIGLUS_RS_MANIFEST
-        "${SIGLUS_RS_WORKSPACE}/crates/game_launcher/Cargo.toml")
+        "${SIGLUS_RS_WORKSPACE}/crates/${SIGLUS_RUST_CRATE}/Cargo.toml")
 
     set(SIGLUS_CARGO_TARGET_DIR "${CMAKE_BINARY_DIR}/siglus-rs-target")
     if(BUILD_FLUTTER_ANDROID_HOST AND AETHERKIRI_SIGLUS_ANDROID_CARGO_TARGET_DIR)
@@ -176,10 +173,13 @@ function(aetherkiri_add_siglus_rs imported_target)
     # imported target resolves and the Godot extension can link it.
     if(WIN32 AND NOT MINGW)
         set(SIGLUS_STATIC_LIB
-            "${SIGLUS_CARGO_TARGET_DIR}/${rust_triple}/${rust_profile}/game_launcher.lib")
+            "${SIGLUS_CARGO_TARGET_DIR}/${rust_triple}/${rust_profile}/${SIGLUS_RUST_CRATE}.lib")
     else()
         set(SIGLUS_STATIC_LIB
-            "${SIGLUS_CARGO_TARGET_DIR}/${rust_triple}/${rust_profile}/libgame_launcher.a")
+            "${SIGLUS_CARGO_TARGET_DIR}/${rust_triple}/${rust_profile}/lib${SIGLUS_RUST_CRATE}.a")
+    endif()
+    if(IOS AND BUILD_GODOT_EXTENSION)
+        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/rust-archive-path" "${SIGLUS_STATIC_LIB}\n")
     endif()
 
     # Directories prepended to PATH for the cargo invocation. Kept as a single
@@ -329,6 +329,7 @@ function(aetherkiri_add_siglus_rs imported_target)
                 "-DCARGO_EXECUTABLE=${CARGO_EXECUTABLE}"
                 "-DSIGLUS_RS_MANIFEST=${SIGLUS_RS_MANIFEST}"
                 "-DSIGLUS_RUST_TARGET=${rust_triple}"
+                "-DSIGLUS_RUST_CRATE=${SIGLUS_RUST_CRATE}"
                 -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/CheckSiglusAndroidAudio.cmake")
     endif()
 
@@ -349,7 +350,7 @@ function(aetherkiri_add_siglus_rs imported_target)
             ${siglus_cargo_command}
                 --manifest-path "${SIGLUS_RS_MANIFEST}"
                 --target "${rust_triple}"
-                --no-default-features --features aether
+                ${siglus_features}
                 --lib
                 ${rust_profile_flag}
                 --crate-type staticlib
@@ -377,7 +378,7 @@ function(aetherkiri_add_siglus_rs imported_target)
                 CoreGraphics CoreAudio AudioToolbox)
         else()
             list(APPEND SIGLUS_APPLE_FRAMEWORKS
-                AppKit Foundation ApplicationServices Metal QuartzCore IOKit Security
+                AppKit Foundation ApplicationServices Carbon Metal QuartzCore IOKit Security
                 CoreGraphics CoreAudio AudioToolbox AudioUnit)
         endif()
         set(siglus_framework_flags "")

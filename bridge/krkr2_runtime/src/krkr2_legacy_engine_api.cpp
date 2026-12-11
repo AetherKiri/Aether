@@ -2,6 +2,10 @@
 #include "engine_api.h"
 #include "engine_input_queue_gate.h"
 
+#if defined(AETHER_KRKR2_FLUTTER_ANDROID_ALERTS)
+#include "flutter_android_alerts.h"
+#endif
+
 #if defined(AETHER_KRKR2_FLUTTER_TEXT_INPUT)
 #include "flutter_text_editor.h"
 #endif
@@ -808,6 +812,11 @@ bool ShouldUseGodotGpuFrameForRenderer(const std::string& renderer) {
 class StartupLogSink final : public spdlog::sinks::sink {
  public:
   void log(const spdlog::details::log_msg& msg) override {
+#if defined(AETHER_KRKR2_FLUTTER_ANDROID_ALERTS)
+    if (msg.level == spdlog::level::info && msg.logger_name == "core") {
+      aether::krkr2_runtime::FlutterAndroidAlerts::Capture({msg.payload.data(), msg.payload.size()});
+    }
+#endif
     PushRuntimeSpdlogToStartupQueue(msg);
   }
 

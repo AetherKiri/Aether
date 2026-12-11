@@ -1,6 +1,8 @@
 #include "siglus_shared_frame.h"
 #include "siglus_ffi.h"
+#if !defined(AETHER_SIGLUS_STANDALONE_APPLE)
 #include "engine_gpu_bridge.h"
+#endif
 #import <CoreVideo/CoreVideo.h>
 #import <Metal/Metal.h>
 #include <array>
@@ -23,11 +25,30 @@ struct SharedFrame::Impl {
     void *runtime = nullptr;
     bool unavailable = false;
 
+#if defined(AETHER_SIGLUS_STANDALONE_APPLE)
+    void promote() {
+        // The standalone consumer waits for its Metal copy into a separate
+        // buffer, so only the producer can still be using a retired target.
+        for (size_t index = 0; index < targets.size(); ++index) {
+            const auto &target = targets[index];
+            if (target.used && target.serial > serial &&
+                siglus_ak_metal_target_ready(runtime, (__bridge void *)target.native) != 0) {
+                presented = static_cast<int>(index);
+                serial = target.serial;
+            }
+        }
+    }
+#endif
+
     void release() {
+#if !defined(AETHER_SIGLUS_STANDALONE_APPLE)
         const auto *bridge = TVPGodotGpuBridgeGet();
+#endif
         for (auto &target : targets) {
+#if !defined(AETHER_SIGLUS_STANDALONE_APPLE)
             if (target.godot != 0 && bridge != nullptr && bridge->release_texture != nullptr)
                 bridge->release_texture(target.godot);
+#endif
             if (target.native != nil) [target.native release];
             if (target.buffer != nullptr) CVPixelBufferRelease(target.buffer);
             target = {};
@@ -55,11 +76,13 @@ bool SharedFrame::begin(void *runtime, uint32_t width, uint32_t height) {
         if (state.unavailable) return false;
         const char *override = std::getenv("SIGLUS_SHARED_METAL");
         if (override != nullptr && std::strcmp(override, "0") == 0) return false;
+#if !defined(AETHER_SIGLUS_STANDALONE_APPLE)
         const auto *external = TVPGodotGpuExternalTextureGet();
         const auto *bridge = TVPGodotGpuBridgeGet();
         if (external == nullptr || external->import_apple_pixel_buffer == nullptr ||
             external->prepare_for_native_write == nullptr || bridge == nullptr ||
             bridge->release_texture == nullptr) return false;
+#endif
         if (state.width != width || state.height != height) {
             reset(runtime);
             id<MTLDevice> device = (__bridge id<MTLDevice>)siglus_ak_metal_device(runtime);
@@ -96,8 +119,10 @@ bool SharedFrame::begin(void *runtime, uint32_t width, uint32_t height) {
                 if (ok) target.native = [CVMetalTextureGetTexture(wrapped) retain];
                 if (wrapped != nullptr) CFRelease(wrapped);
                 if (!ok || target.native == nil) { ok = false; break; }
+#if !defined(AETHER_SIGLUS_STANDALONE_APPLE)
                 target.godot = external->import_apple_pixel_buffer(target.buffer, width, height);
                 if (target.godot == 0) { ok = false; break; }
+#endif
             }
             if (cache != nullptr) CFRelease(cache);
             if (!ok) {
@@ -108,7 +133,11 @@ bool SharedFrame::begin(void *runtime, uint32_t width, uint32_t height) {
             state.width = width;
             state.height = height;
         }
+#if defined(AETHER_SIGLUS_STANDALONE_APPLE)
+        state.promote();
+#else
         state.previous_active = state.active;
+#endif
         state.active = -1;
         for (size_t index = 0; index < state.targets.size(); ++index) {
             auto &target = state.targets[index];
@@ -120,8 +149,16 @@ bool SharedFrame::begin(void *runtime, uint32_t width, uint32_t height) {
             // sampling it, and the producer WGPU queue may still be writing
             // it. Checking only the former can race a just-submitted target
             // when all three IOSurfaces are in flight.
-            if (target.used && (!external->prepare_for_native_write(target.godot) ||
-                siglus_ak_metal_target_ready(runtime, (__bridge void *)target.native) == 0)) continue;
+            if (target.used) {
+#if defined(AETHER_SIGLUS_STANDALONE_APPLE)
+                // A producer callback may have completed since promote().
+                // A newer submission must be considered for publication first.
+                if (target.serial > state.serial) continue;
+#else
+                if (!external->prepare_for_native_write(target.godot)) continue;
+#endif
+                if (siglus_ak_metal_target_ready(runtime, (__bridge void *)target.native) == 0) continue;
+            }
             if (siglus_ak_select_metal_target(runtime, (__bridge void *)target.native,
                     width, height) < 0) {
                 reset(runtime);
@@ -138,6 +175,15 @@ bool SharedFrame::begin(void *runtime, uint32_t width, uint32_t height) {
 
 bool SharedFrame::publish(uint64_t serial) {
     auto &state = *impl_;
+#if defined(AETHER_SIGLUS_STANDALONE_APPLE)
+    if (state.active >= 0) {
+        auto &current = state.targets[state.active];
+        current.serial = serial;
+        current.used = true;
+    }
+    state.promote();
+    return state.presented >= 0;
+#else
     if (state.active < 0) return state.presented >= 0;
     auto &current = state.targets[state.active];
     current.serial = serial;
@@ -172,12 +218,17 @@ bool SharedFrame::publish(uint64_t serial) {
     state.presented = publish_index;
     state.serial = target.serial;
     return true;
+#endif
 }
 
 bool SharedFrame::get(uint64_t *texture, uint32_t *width, uint32_t *height, uint64_t *serial) const {
     const auto &state = *impl_;
     if (state.presented < 0) return false;
+#if defined(AETHER_SIGLUS_STANDALONE_APPLE)
+    *texture = reinterpret_cast<uintptr_t>((__bridge void *)state.targets[state.presented].native);
+#else
     *texture = state.targets[state.presented].godot;
+#endif
     *width = state.width; *height = state.height; *serial = state.serial;
     return true;
 }

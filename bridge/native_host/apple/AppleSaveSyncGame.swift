@@ -1,28 +1,43 @@
 import Foundation
 import CoreFoundation
 
-/// Automatic sync uses the directory name and the same portable game flag as Godot.
-struct AppleSaveSyncGame: Sendable {
+/// Automatic sync uses the same portable game preferences as Godot.
+struct AppleSaveSyncGame: Equatable, Sendable {
     let directory: URL
+    let saves: URL
+    let bank: String
     var name: String { directory.lastPathComponent }
-    var saves: URL { directory.appendingPathComponent("savedata", isDirectory: true) }
 
     init?(_ location: URL, inside managedGames: URL) {
         let root = managedGames.standardizedFileURL.resolvingSymlinksInPath()
         let game = location.standardizedFileURL.resolvingSymlinksInPath()
-        let gameName = game.lastPathComponent
-        guard game.path.hasPrefix(root.path + "/"), !gameName.hasPrefix("."), !gameName.contains("\\"),
+        let name = game.lastPathComponent
+        guard game.path.hasPrefix(root.path + "/"), !name.hasPrefix("."), !name.contains("\\"),
               (try? game.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { return nil }
-        directory = game
+        self.init(directory: game, saves: game.appendingPathComponent("savedata", isDirectory: true),
+                  bank: "savedata")
     }
 
-    func enabled() throws -> Bool {
+    private init(directory: URL, saves: URL, bank: String) {
+        self.directory = directory
+        self.saves = saves
+        self.bank = bank
+    }
+
+    func routed(savePath: String, gameName: String, bank: String) -> Self? {
+        guard gameName == name, savePath.hasPrefix("/"), !bank.isEmpty else { return nil }
+        let path = URL(fileURLWithPath: savePath, isDirectory: true).standardizedFileURL
+        guard path.deletingLastPathComponent().resolvingSymlinksInPath().path == directory.path else { return nil }
+        return Self(directory: directory, saves: directory.appendingPathComponent(path.lastPathComponent, isDirectory: true),
+                    bank: bank)
+    }
+
+    func enabled(validateBankPreferences: Bool = false) throws -> Bool {
         try access(writing: false) { _, _, saves in
-            if let value = saves["icloud_auto_sync"] as? NSNumber,
-               CFGetTypeID(value) == CFBooleanGetTypeID() {
-                return value.boolValue
-            }
-            return false
+            if validateBankPreferences { _ = try Self.bankPreferences(saves) }
+            let value = bank == "savedata" ? saves["icloud_auto_sync"]
+                : (saves["icloud_auto_sync_banks"] as? [String: Any])?[bank]
+            return Self.boolean(value) ?? false
         }
     }
 
@@ -30,11 +45,30 @@ struct AppleSaveSyncGame: Sendable {
         try access(writing: true) { file, document, saves in
             var updated = document
             var fields = saves
-            fields["icloud_auto_sync"] = enabled
+            var banks = try Self.bankPreferences(saves)
+            if bank == "savedata" {
+                fields["icloud_auto_sync"] = enabled
+            } else {
+                banks[bank] = enabled
+                fields["icloud_auto_sync_banks"] = banks
+            }
             updated["saves"] = fields
             try JSONSerialization.data(withJSONObject: updated, options: [.prettyPrinted, .sortedKeys])
                 .write(to: file, options: .atomic)
         }
+    }
+
+    private static func bankPreferences(_ saves: [String: Any]) throws -> [String: Any] {
+        guard let banks = (saves["icloud_auto_sync_banks"] ?? [:]) as? [String: Any],
+              banks.values.allSatisfy({ boolean($0) != nil }) else {
+            throw AetherSaveSyncStore.failure("Invalid automatic save sync banks in aether_config.json.")
+        }
+        return banks
+    }
+
+    private static func boolean(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
     }
 
     private func access<T>(writing: Bool,

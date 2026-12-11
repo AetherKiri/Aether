@@ -14,6 +14,8 @@ void SetKirikiriMetalFrameEnhancement(const GameFrameEnhancementSettings &settin
 bool KirikiriMetalFrameEnhancementActive();
 bool ConfigureAppleFrameEnhancement(aether_frame_output_apple_renderer *renderer, bool kirikiri_metal,
                                     const char *config_root, const char *game_json, const char *app_json);
+bool ConfigureAppleFrameEnhancement(aether_frame_output_apple_renderer *renderer, bool kirikiri_metal,
+                                    bool artemis_metal, const char *config_root, const char *game_json, const char *app_json);
 uint64_t KirikiriMetalFrameTexture(engine_handle_t engine, const engine_frame_desc_t &frame);
 bool PresentKirikiriMetalFrame(uint64_t texture, CVPixelBufferRef destination);
 bool PresentKirikiriMetalFrame(uint64_t texture, CVPixelBufferRef destination, bool nearest);

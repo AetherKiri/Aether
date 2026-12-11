@@ -67,6 +67,33 @@ per-game caches are included. Clearing never removes savedata. iOS game deletion
 removes the game and these caches directly, without a hidden trash directory.
 Unattributed shared caches from old versions are not assigned to arbitrary games.
 
+## Moving Godot game cards to Flutter
+
+Use **Settings → Storage → Export game library cards** in Godot. In Flutter on
+macOS, iOS or Android, use **Games → Import → Godot game cards** and select the
+exported JSON. Flutter also reads an existing `aetherkiri_games.json` catalog.
+
+For each card, choose its game folder in the system picker. Flutter imports
+the display name, play history and relative launch choice, and identifies the
+runtime from the authorized game folder. When the original launch file is
+missing, the card stays available for retry. An existing Flutter card retains
+its own title, history and launch choice.
+
+For a card that opens an XP3, HCB or EXE directly, choose the folder containing
+that file. Flutter keeps the selected file as the launch target and uses the
+folder's access for adjacent resources and saves. Separate direct files in
+that folder can have separate library cards.
+
+For an archive card that points to an AIN or `.a` file, choose the folder
+containing that file. Flutter keeps the filename on the card and checks that
+the folder is recognized by an engine that launches from a directory. That
+engine opens the folder and uses its existing saves.
+
+The card file carries library metadata. Game files, text settings and saves
+continue to come from the selected game folder and the engine's existing
+storage rules. Keep the original folder when linking a game that already has
+local progress.
+
 ## Archive and storage contract
 
 `game_save_locations.gd` maps runtime-owned locations to logical save banks. The
@@ -83,6 +110,70 @@ Older Minori saves are shared and do not name their game. If they all belong to 
 In the Flutter host on macOS, iOS and Android, select the old data folder that contains the `save/` subfolder and the optional `system.dat` file. On iOS the old Aether folder may be available in Files. For a folder held in a different app's private storage, select a copy of the folder that you can open in the system file picker. If the old app already recovered the files into the game folder, move the whole game folder or export its saves as a ZIP. When automatic iCloud sync is enabled, an existing cloud save bank takes precedence on the next launch.
 
 Save archives use the current game bank, not the entire game or application data directory. The resolver can read some identifiable legacy banks before the first launch; downloads write to the game folder. Launch and close SoftPal or RFVP once before syncing so the provider can migrate any legacy bank. Cache, font-cache folders, and migration markers are not part of the archive.
+
+For a SoftPal game whose saves are still in the old Godot app, open its details
+in Godot and choose **Export saves**. A build with the SoftPal provider can
+export the old bank associated with that game's script when the game-local
+bank is absent or empty. This also works with read-only game files. After
+importing the game in Flutter, launch and close it once to initialize
+`savedata/softpal`, then choose **Restore from backup** and select the ZIP.
+Use the same game title in both hosts so the archive can identify the game.
+
+For Artemis games with a configured `Save` or `SaveData` directory, Godot
+and Flutter can export the game's scoped legacy saves before launching it.
+If the game has local saves, the export uses those. Flutter restores the ZIP
+into the directory configured by the game.
+
+A library card can show KiriKiri for a folder that also contains an Artemis
+project. When the automatic directory launch selects Artemis, Godot and
+Flutter use Artemis save locations and write `artemis` in the ZIP manifest.
+An explicitly selected XP3 continues to use KiriKiri save handling. Restore
+checks the game title and runtime in the manifest before touching local saves.
+
+For ADVHD, **Export saves** can also read the old bank for the selected
+game's own ID. This works from a read-only game folder. A game with local
+progress or an existing migration marker keeps its local bank as the export
+source. Flutter restores the selected ZIP to the game's `savedata` folder.
+
+For CatSystem2, Godot exports from the game's `savedata` folder when it
+exists. Otherwise it looks up the native provider's bank for that game's
+canonical folder path, then checks the older Godot bank for the same game.
+Import the game into Flutter with the same display title and choose **Restore
+from backup** to place the ZIP contents in the Flutter runtime's save bank.
+
+For ONScripter, Godot exports the game's local `savedata` or its per-game
+application bank. The export fills missing ONS save files from the game's
+current application bank, the older bank and recognized files in the game
+folder, in that order. It leaves the original files in place. To transfer
+the ZIP, use the same game title in Flutter and select **Restore from backup**.
+
+For BGI/Ethornell, Godot exports an existing game-local bank first. For a
+game using application storage, it looks for the bank keyed by the game's
+launch folder and can also read the older Godot key. This exports the selected
+game's database and slots. Use the same game title in Flutter to restore the ZIP.
+
+For CMVS, Godot uses the game's `savedata` directory when it exists. Otherwise
+it looks up the application bank for the resolved game folder, including when
+the game was opened through a directory alias. The ZIP contains portable game
+and system saves, their supported backups, and CMVS/CVNS configuration files.
+Restore the ZIP in Flutter using the same game title.
+
+Flutter exports and restores CMVS saves in the game-local directory when the
+runtime can write there. For a read-only game, both actions use the runtime's
+per-game application bank. Older ZIPs can contain lock and migration files.
+Aether verifies those entries as part of the archive and keeps the destination's
+lock and migration state in place.
+
+For YU-RIS, Godot can export an older per-game application bank even when the
+game's `savedata` directory already contains cache files or system metadata.
+An existing local save or migration marker keeps the local bank authoritative.
+The ZIP carries progress and companion files without moving the original bank.
+
+For SystemC, Godot and Flutter can export a matching legacy global save and
+any missing numbered slots before first launch. The game’s current files win
+when both locations contain the same slot. A local global save keeps the
+whole bank local. Export reads the legacy files in place, using the same game
+identity and slot limits as playback.
 
 Archives are bounded to 10,000 files, 128 MiB per file and 1 GiB total. Import
 checks the ZIP directory before decompression and rejects traversal, symlinks,

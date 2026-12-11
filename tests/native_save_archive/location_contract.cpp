@@ -1,11 +1,22 @@
+#include "aether/native_host/bgi_save_bank.h"
+#include "aether/native_host/catsystem2_save_bank.h"
+#include "aether/native_host/cmvs_save_bank.h"
+#include "aether/native_host/ons_save_bank.h"
+#include "aether/native_host/renpy_save_bank.h"
+#include "aether/native_host/yuris_save_bank.h"
 #include "aether/native_host/save_locations.h"
 #include "aether/native_host/save_exchange.h"
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
+#include "aether/native_host/renpy_launch.h"
+#endif
 
 #include <nlohmann/json.hpp>
 
 #if defined(__APPLE__)
 #include <CommonCrypto/CommonDigest.h>
+#include <sys/stat.h>
 #if defined(AETHER_TEST_ADVHD_SAVE_LOCATOR)
+#include "advhd/save.h"
 #include "../../bridge/native_host/src/advhd_standalone.h"
 #endif
 #if defined(AETHER_TEST_CMVS_SAVE_LOCATOR)
@@ -14,6 +25,8 @@
 #endif
 
 #if defined(AETHER_TEST_ARTEMIS_SAVES)
+#include "aether/native_host/artemis_save_bank.h"
+#include "aether/native_host/launch_router.h"
 #include "storage/Sha1.h"
 #endif
 
@@ -65,6 +78,112 @@ void Put(const fs::path &file, std::string_view value) {
 std::string Read(const fs::path &path) {
     std::ifstream stream(path);
     return {std::istreambuf_iterator<char>(stream), {}};
+}
+
+void ExerciseVisualArtsSaveArchives() {
+    const Fixture fixture;
+    const auto root = fs::canonical(fixture.root);
+    const auto game = root / "game";
+    const auto user = root / "user";
+    const std::pair<std::string, fs::path> banks[] = {
+        {"avg32", game / "savedata" / "avg32"},
+        {"reallive", game / "savedata_rs"},
+        {"uk2", game / "savedata" / "uk2"},
+    };
+    for (const auto &[runtime, bank] : banks) Put(bank / "001.sav", runtime);
+    Put(game / "savedata" / "unrelated.sav", "other bank");
+    for (const auto &[runtime, bank] : banks) {
+        const SaveLocationRequest request{game, user, runtime, "launcher.exe"};
+        const auto locations = ResolveSaveLocations(request);
+        Check(locations.for_export.at("main").root == bank &&
+              locations.for_restore.at("main").root == bank, "VisualArts uses its Godot bank regardless of launcher");
+        const auto archive = root / (runtime + ".zip");
+        const auto backup = root / (runtime + "-backup.zip");
+        const auto extracted = root / (runtime + "-extracted");
+        Check(ExportGameSaveArchive(runtime, request, archive).count == 1 &&
+              RestoreSaveArchive(runtime, runtime, {{"main", {extracted}}}, archive, backup).count == 1 &&
+              Read(extracted / "001.sav") == runtime, "only the selected VisualArts bank appears inside main/");
+        Put(bank / "001.sav", "replacement");
+        const auto restored = RestoreGameSaveArchive(runtime, request, archive, backup);
+        Check(restored.count == 1 && restored.backed_up &&
+              Read(bank / "001.sav") == runtime, "archive restores game progress and backs up the bank");
+    }
+    Check(Read(game / "savedata" / "unrelated.sav") == "other bank", "other banks remain untouched");
+}
+
+void ExerciseLocalizedSiglusSaveLocations() {
+    const Fixture fixture;
+    const auto root = fs::canonical(fixture.root);
+    const auto game = root / "game";
+    const auto plain = game / "savedata";
+    const auto localized = game / "savedata_zh";
+    const auto translation = game / "save_chs";
+    const SaveLocationRequest request{game, root / "user", "siglus"};
+    const auto expect = [&](const fs::path &expected) {
+        const auto locations = ResolveSaveLocations(request);
+        Check(locations.for_export.at("main").root == expected &&
+              locations.for_restore.at("main").root == expected, "localized Siglus uses the runtime save directory");
+    };
+    fs::create_directory(game);
+    expect(plain);
+    Put(localized / "0001.sav", "localized");
+    Put(plain / "+123.sav", "unrelated");
+    Put(plain / "0001.sav" / "child", "directory");
+    expect(localized);
+    Put(plain / "0027.SAV", "plain");
+    expect(plain);
+    Put(translation / "0001.sav", "translation");
+    expect(translation);
+}
+
+void ExerciseRenpyLegacyExport() {
+    const Fixture fixture;
+    const auto root = fs::canonical(fixture.root);
+    const auto game = root / "game";
+    const auto local = game / "savedata";
+    const auto user = root / "user";
+    const std::string key(64, '1');
+    const auto legacy = user / "renpy_saves" / key;
+    const auto decoy = user / "renpy_saves" / std::string(64, '2');
+    const auto resolve = [&] { return ResolveRenpyExportBank(game, user, key); };
+    Put(local / ".DS_Store", "metadata");
+    Put(local / ".aether-save-write-1.tmp", "interrupted write probe");
+    Put(decoy / "aether.save", "different game");
+    Check(resolve().root == local && !fs::exists(legacy), "RenPy finds only the requested existing key");
+    Put(legacy / ".aether-renpy-migrated", "old source marker");
+    Check(resolve().root == local, "a legacy RenPy marker without progress cannot populate an archive");
+    Put(legacy / "aether.save", "legacy slot");
+    Put(legacy / "security_keys.txt", "matching key");
+    Put(legacy / "sync/persistent", "signed persistent data");
+    Put(legacy / "_engine/compiled/script.rpyc", "script identity");
+    Put(legacy / ".aether-save-stage-2/ignore.save", "staged");
+    const auto old = resolve();
+    const auto archive = root / "legacy.zip";
+    const auto snapshot = root / "snapshot";
+    Check(old.root == legacy && ExportSaveArchive("RenPy", "renpy", {{"main", {old.root, {}, old.exclude}}}, archive).count == 4 &&
+          RestoreSaveArchive("RenPy", "renpy", {{"main", {snapshot}}}, archive, root / "unused.zip").count == 4 &&
+          Read(snapshot / "aether.save") == "legacy slot" && Read(snapshot / "security_keys.txt") == "matching key" &&
+          Read(snapshot / "sync/persistent") == "signed persistent data" &&
+          Read(snapshot / "_engine/compiled/script.rpyc") == "script identity",
+          "RenPy exports a complete bank without mixing metadata-only current storage or exporting internals");
+    Check(!fs::exists(local / "aether.save") && Read(legacy / "aether.save") == "legacy slot",
+          "RenPy export does not migrate or alter any source bank");
+    Put(local / ".aether-renpy-migrated", "cleared");
+    const auto cleared = resolve();
+    Check(cleared.root == local &&
+          ExportSaveArchive("RenPy", "renpy", {{"main", {cleared.root, {}, cleared.exclude}}}, root / "empty.zip").error == "no_saves",
+          "a local RenPy marker remains authoritative without becoming archived progress");
+    fs::rename(legacy, root / "held");
+    fs::create_directory_symlink(decoy, legacy);
+    Check(resolve().root == local, "RenPy local authority is independent of an unused legacy bank");
+    fs::remove(local / ".aether-renpy-migrated");
+    Check(resolve().error == "unsafe_path", "never follow a needed redirected RenPy bank");
+    fs::remove(legacy);
+    fs::remove_all(local);
+    fs::create_directory_symlink(decoy, local);
+    Check(resolve().error == "unsafe_path", "never follow a redirected local RenPy bank");
+    Check(ResolveRenpyExportBank(game, user, "../other").error == "save_location_unavailable",
+          "only a canonical digest can identify a RenPy legacy bank");
 }
 
 void ExerciseSoftPalArchive() {
@@ -121,6 +240,46 @@ void PutArtemisPf8(const fs::path &file, std::string config) {
     archive += index;
     archive += config;
     Put(file, archive);
+}
+
+void ExerciseArtemisAutomaticSaveSync() {
+    const Fixture fixture;
+    const auto root = fs::canonical(fixture.root);
+    const auto game = root / "Story";
+    const auto entry = game.generic_u8string();
+    const auto query = [&] {
+        return ResolveAutomaticSaveSyncRoute(entry, "artemis", entry, "artemis", ArtemisAutomaticSaveDirectory);
+    };
+
+    PutArtemisPf8(game / "data.pfs", "[WINDOWS]\nSAVEPATH=./SaveData/\n");
+    Put(game / "data.xp3", "explicit KiriKiri entry");
+    auto route = query();
+    Check(route.bank == "artemis-saves" && route.game == "Story" &&
+          fs::u8path(route.path) == game / "SaveData" && !fs::exists(game / "SaveData"),
+          "automatic Artemis sync reads the packed configuration without creating or changing saves");
+    const auto selected = ResolveAutomaticSaveSyncRoute(entry, "kirikiri",
+        (game / "data.xp3").generic_u8string(), "auto", ArtemisAutomaticSaveDirectory);
+    Check(selected.bank == "savedata" && fs::u8path(selected.path) == game / "savedata",
+          "an explicit XP3 remains in the legacy cloud bank");
+
+    Put(game / "system.ini", "[WINDOWS]\nSAVEPATH=savedata\n");
+    route = query();
+    Check(route.bank == "savedata" && fs::u8path(route.path) == game / "savedata",
+          "an exact lowercase Artemis savedata configuration retains the original cloud identity");
+    Put(game / "system.ini", "[WINDOWS]\nSAVEPATH=Save\n");
+    route = query();
+    Check(route.bank == "artemis-saves" && fs::u8path(route.path) == game / "Save",
+          "Save and SaveData use one Artemis cloud bank with their configured local spelling");
+    fs::create_directory(root / "elsewhere");
+    fs::create_directory_symlink(root / "elsewhere", game / "Save");
+    Check(query().path.empty(), "do not mirror a redirected Artemis save directory");
+    fs::remove(game / "Save");
+    for (const char *path : {"", ".", "../Other", "scenario", "Progress/Episode"}) {
+        Put(game / "system.ini", std::string("[WINDOWS]\nSAVEPATH=") + path + "\n");
+        Check(query().path.empty(), "a root-level, unsafe or custom Artemis path does not expose game assets to sync");
+    }
+    Check(ResolveAutomaticSaveSyncRoute(entry, "artemis", entry, "artemis").path.empty(),
+          "a build without an Artemis reader cannot sync to an assumed directory");
 }
 
 #if defined(__APPLE__)
@@ -295,11 +454,25 @@ void ExerciseArtemis() {
     Check(ResolveSaveLocations(request).for_export.at("main").root == per_game,
           "use the pinned provider's per-game application bank for the conventional Save folder");
 
+    const auto conventional = game / "Save";
+    fs::create_directories(conventional);
+    auto scoped = ResolveSaveLocations(request);
+    Check(scoped.for_export.at("main").root == per_game && scoped.for_restore.at("main").root == conventional,
+          "an empty local directory does not mask the scoped legacy bank or change the restore target");
+    Put(conventional / ".DS_Store", "metadata");
+    Put(conventional / "cache/preview", "cache");
+    Check(ResolveSaveLocations(request).for_export.at("main").root == per_game,
+          "local metadata and cache do not supersede scoped legacy progress");
+    Put(conventional / "gamestate", "current per-game bank");
+    Check(ResolveSaveLocations(request).for_export.at("main").root == conventional &&
+          Read(per_game / "gamestate") == "previous per-game bank",
+          "populated local progress takes precedence without changing the scoped legacy bank");
+
     Put(game / "system.ini", "[WINDOWS]\nSAVEPATH=.\n");
     Check(ResolveSaveLocations(request).for_export.at("main").root == game / "savedata",
           "preserve old exchange behavior for saves written into the game root");
     fs::create_directory_symlink(root, game / "redirected");
-    for (const auto *path : {"redirected/slots", "../outside", "/external"}) {
+    for (const auto *path : {"redirected/slots", "../outside", "/external", "C:\\external"}) {
         Put(game / "system.ini", std::string("[WINDOWS]\nSAVEPATH=") + path + '\n');
         const auto invalid = ResolveSaveLocations(request);
         Check(invalid.export_error == "unsafe_path" && invalid.restore_error == "unsafe_path" &&
@@ -308,6 +481,56 @@ void ExerciseArtemis() {
     }
 }
 #endif
+
+void ExerciseOnsExport() {
+    const Fixture fixture;
+    const auto root = fs::canonical(fixture.root);
+    const auto user = root / "godot";
+    fs::path game;
+    uint64_t hash = 0;
+    for (unsigned attempt = 0; attempt < 4096 && (hash >> 63) == 0; ++attempt) {
+        game = root / ("ONS game-" + std::to_string(attempt));
+        hash = 1469598103934665603ull;
+        for (unsigned char byte : game.generic_u8string()) hash = (hash ^ byte) * 1099511628211ull;
+    }
+    Check((hash >> 63) != 0, "ONS export fixture has a high-bit app bank key");
+    const auto prefix = "onscripter_saves/ONS_game-" + game.filename().u8string().substr(9) + "-";
+    std::ostringstream unsigned_suffix;
+    unsigned_suffix << std::hex << std::setfill('0') << std::setw(16) << hash;
+    std::ostringstream signed_suffix;
+    signed_suffix << '-' << std::hex << std::setfill('0') << std::setw(15) << (uint64_t{0} - hash);
+    const auto current = user / (prefix + unsigned_suffix.str());
+    const auto historical = user / (prefix + signed_suffix.str());
+    const auto local = game / "savedata";
+    Put(local, "block the runtime's local directory");
+    Put(current / "save1.dat", "current progress");
+    Put(historical / "save1.dat", "wrong older state");
+    Put(historical / "save2.dat", "another slot");
+    Put(historical / "other.dat", "unrelated file");
+    Put(game / "envdata", "loose configuration");
+    Put(game / "0.txt", "game script");
+    auto selected = ResolveOnsExportBank(game, user);
+    Check(selected.error.empty() && selected.root == current &&
+          selected.files == decltype(selected.files){{"envdata", game / "envdata"}, {"save2.dat", historical / "save2.dat"}},
+          "ONS exports the real unsigned fallback and fills missing recognized files");
+
+    fs::remove(local);
+    Put(local / "save1.dat", "local progress");
+    Put(current / "save3.dat", "another current slot");
+    fs::create_symlink(game / "0.txt", historical / "save4.dat");
+    selected = ResolveOnsExportBank(game, user);
+    Check(selected.error.empty() && selected.root == local && selected.files.size() == 3 &&
+          selected.files.at("save3.dat") == current / "save3.dat" &&
+          Read(local / "save1.dat") == "local progress" && Read(current / "save1.dat") == "current progress" &&
+          !fs::exists(local / "save2.dat"), "ONS lookup merges without mutating banks or following save links");
+
+    fs::remove_all(local);
+    fs::remove_all(current);
+    fs::create_directory_symlink(game, current);
+    Check(ResolveOnsExportBank(game, user).root == historical, "ONS lookup ignores redirected app banks");
+    fs::create_directory_symlink(historical, local);
+    Check(ResolveOnsExportBank(game, user).error == "unsafe_path", "ONS lookup rejects redirected local banks");
+}
 
 void ExerciseCatSystem2() {
     const Fixture fixture;
@@ -388,6 +611,78 @@ void ExerciseCatSystem2() {
     Check(ResolveSaveLocations(request).for_export.at("main").root == local &&
           ResolveSaveLocations(request).for_restore.at("main").root == local,
           "the game-local directory remains authoritative once it is present");
+
+    const auto godot_user = root / "godot-user";
+    fs::path high_game;
+    uint64_t high_hash = 0;
+    for (unsigned attempt = 0; attempt < 4096 && (high_hash >> 63) == 0; ++attempt) {
+        high_game = root / ("cat-export-" + std::to_string(attempt) + "-story");
+        high_hash = 1469598103934665603ull;
+        for (unsigned char byte : high_game.u8string()) high_hash = (high_hash ^ byte) * 1099511628211ull;
+    }
+    Check((high_hash >> 63) != 0, "the export fixture has a high-bit provider key");
+    Put(high_game / "savedata", "save directory obstruction");
+    const auto app_banks = godot_user / "catsystem2/savedata";
+    std::ostringstream unsigned_key;
+    unsigned_key << std::hex << std::setw(16) << std::setfill('0') << high_hash;
+    std::ostringstream signed_key;
+    signed_key << '-' << std::hex << std::setw(15) << std::setfill('0') << (uint64_t{0} - high_hash);
+    const auto native_export = app_banks / unsigned_key.str();
+    const auto legacy_export = app_banks / signed_key.str();
+    Put(native_export / "slot0.aecs2", "new story progress");
+    Check(ResolveCatSystem2ExportBank(high_game, godot_user) == native_export,
+          "Godot export finds the high-bit provider fallback");
+    Put(legacy_export / "slot0.aecs2", "older story progress");
+    Check(ResolveCatSystem2ExportBank(high_game, godot_user) == native_export,
+          "Godot export prioritizes the provider's current bank over the signed key");
+    fs::remove_all(native_export);
+    Check(ResolveCatSystem2ExportBank(high_game, godot_user) == legacy_export,
+          "Godot export can still read the old signed key");
+    fs::remove(high_game / "savedata");
+    Put(high_game / "savedata" / "slot0.aecs2", "portable story progress");
+    Check(ResolveCatSystem2ExportBank(high_game, godot_user) == high_game / "savedata",
+          "Godot export prioritizes the portable bank");
+    fs::remove_all(high_game / "savedata");
+    fs::create_directory_symlink(legacy_export, high_game / "savedata");
+    Check(ResolveCatSystem2ExportBank(high_game, godot_user).empty(),
+          "Godot export rejects a redirected local save directory");
+}
+
+void ExerciseYurisExport() {
+    const Fixture fixture;
+    const auto root = fs::canonical(fixture.root);
+    const auto game = root / "Story";
+    const auto user = root / "Godot";
+    const auto local = game / "savedata";
+    const std::string key(64, 'b');
+    const auto legacy = user / "yuris" / key;
+    const auto other = user / "yuris" / std::string(64, 'c');
+    Put(local / ".DS_Store", "local metadata");
+    Put(local / "cache/renderer", "local cache");
+    Put(other / "observatory.sd", "other title");
+    Check(ResolveYurisExportBank(game, user, key).root == local && !fs::exists(legacy),
+          "unrelated YU-RIS banks are not searched");
+    Put(legacy / "observatory.sd", "old checkpoint");
+    Put(legacy / "observatory.sd.yuris", "old sidecar");
+    Check(ResolveYurisExportBank(game, user, key).root == legacy &&
+          !fs::exists(local / "observatory.sd") && Read(legacy / "observatory.sd.yuris") == "old sidecar",
+          "YU-RIS export selects the authorized old bank when local has only metadata");
+    Put(local / kYurisMigrationMarker, "1\n");
+    Check(ResolveYurisExportBank(game, user, key).root == local,
+          "the local marker preserves a cleared YU-RIS bank");
+    fs::remove(local / kYurisMigrationMarker);
+    Put(local / "observatory.sd", "new checkpoint");
+    fs::remove_all(legacy);
+    fs::create_directory_symlink(other, legacy);
+    Check(ResolveYurisExportBank(game, user, key).root == local,
+          "an unused redirected old bank does not affect current YU-RIS saves");
+    fs::remove(local / "observatory.sd");
+    Check(ResolveYurisExportBank(game, user, key).error == "unsafe_path",
+          "YU-RIS export rejects a redirected old bank when it needs a fallback");
+    fs::remove_all(local);
+    fs::create_directory_symlink(other, local);
+    Check(ResolveYurisExportBank(game, user, key).error == "unsafe_path",
+          "YU-RIS export rejects a redirected local bank");
 }
 
 #if defined(__APPLE__)
@@ -820,6 +1115,365 @@ void ExercisePriorKaGuYaBank() {
 }
 #endif
 
+std::string BgiTestKey(const fs::path &game, bool godot_signed = false) {
+    uint64_t hash = 14695981039346656037ULL;
+    for (const unsigned char byte : game.generic_u8string()) hash = (hash ^ byte) * 1099511628211ULL;
+    const bool negative = godot_signed && (hash >> 63);
+    std::ostringstream key;
+    key << (negative ? "-" : "") << std::hex << (negative ? 0 - hash : hash);
+    return key.str();
+}
+
+std::string CmvsTestKey(const fs::path &path) {
+    const auto hex = BgiTestKey(path);
+    return std::string(16 - hex.size(), '0') + hex;
+}
+
+void ExerciseCmvsLegacyZip(const SaveLocationRequest &request, const fs::path &root, const fs::path &current) {
+    // Aether Saves v1 archives made before CMVS host files were filtered.
+    // They use ordinary ZIP members and complete SHA-256 manifests.
+    constexpr std::string_view mixed =
+        "UEsDBBQAAAAAAAAAIQBoMnBWEAAAABAAAAAWAAAAbWFpbi8uY212cy1zeXN0ZW0ubG9ja29sZCBsb2NrIHBheWxvYWRQSwMEFAAA"
+        "AAAAAAAhALtTINEKAAAACgAAABoAAABtYWluLy5jbXZzLWxlZ2FjeS1pbXBvcnRlZG9sZCBtYXJrZXJQSwMEFAAAAAAAAAAhANv0"
+        "1nIaAAAAGgAAACAAAABtYWluLy5jbXZzLWltcG9ydC1oaXN0b3JpY2FsLnRtcGFyY2hpdmUtc3VwcGxpZWQgaG9zdCBwYXRoUEsD"
+        "BBQAAAAAAAAAIQA6hgMsDQAAAA0AAAAZAAAAbWFpbi8uY212cy1pbXBvcnQtNy0wLnRtcHN0YWdlZCBpbXBvcnRQSwMEFAAAAAAA"
+        "AAAhAKxZAHgNAAAADQAAABkAAABtYWluLy5jbXZzLXN5c3RlbS03LTAudG1wc3RhZ2VkIHN5c3RlbVBLAwQUAAAAAAAAACEAL780"
+        "ChIAAAASAAAADwAAAG1haW4vc3lzdGVtLmRhdG9sZCBhcmNoaXZlIHN5c3RlbVBLAwQUAAAAAAAAACEArl1jIhUAAAAVAAAAEAAA"
+        "AG1haW4vc2F2ZTAwMC5iYWtsZWdhY3kgcm91dGluZSBiYWNrdXBQSwMEFAAAAAAAAAAhAJdm13QVAAAAFQAAAA4AAABtYWluL25v"
+        "dGVzLmluaWxlZ2FjeSBhbmNpbGxhcnkgZGF0YVBLAwQUAAAACAAAACEAqe5NChMCAAARBAAAEAAAAGFldGhlci1zYXZlLmpzb259"
+        "k0trXDEMhf/LXWemkvzOtuuuCt2UUiRLTi6dR5h7CaQh/70aUpIpSboxfsh8x0fHj9M4nva8TtcT23prp83C97ZMV9O9nZb5eJiu"
+        "8Wq64b39PPjgZZ+/fPvqx3a4mQ/ndd/fn8vHvPNr198fpzteb31/z/Ph0/Z8ulkeltX2292x//LKZf7t9zD77JYpZa/VkhuwgAEq"
+        "EUUwU4m1pG4yikod1EePhSxmgEYxSmtSJUG0EjRMT1fvcXd2w/1hM+/vjqfV9JUNF+wOaVABDiqJgo/YNAVS7VqFy8AByYbiKIgp"
+        "Rc0jnNWwslBORh+wn6Gb23lZj6e582677u9eFNDl67FWiTSgBLGOUShooZRSljIiD+ZeSgouUbTl3iGbb0MvkGMvyvH/CsoG/kFj"
+        "uECPjO6wxZYLUSXS2nBgjV0TQXYnlLpT9GwOUisYRxRukgU7lQ/Rzw3/P1pzolIyQ0XWZsP7mSQPpSilWOjVEtQmSA6O4I83qnFI"
+        "zNJAvewN+m/K1MP8AqwXQNLApXSO4r3tkSMBlkDdbARiN11cEmgPWFtXRQihSrWMkEczkbdA/ykAsBV+jTXhZbRyTolDNootZQi9"
+        "NYIu3L1vOath6DqsYWcs6EqqiZoV0jjSCMZviIfjast2Pszv87DEHIYEoJpacB9TSbH6tyGPsCdZLYk1FhEMAqmBpKZImJp54yNM"
+        "Tz+e/gBQSwECFAMUAAAAAAAAACEAaDJwVhAAAAAQAAAAFgAAAAAAAAAAAAAAgAEAAAAAbWFpbi8uY212cy1zeXN0ZW0ubG9ja1BL"
+        "AQIUAxQAAAAAAAAAIQC7UyDRCgAAAAoAAAAaAAAAAAAAAAAAAACAAUQAAABtYWluLy5jbXZzLWxlZ2FjeS1pbXBvcnRlZFBLAQIU"
+        "AxQAAAAAAAAAIQDb9NZyGgAAABoAAAAgAAAAAAAAAAAAAACAAYYAAABtYWluLy5jbXZzLWltcG9ydC1oaXN0b3JpY2FsLnRtcFBL"
+        "AQIUAxQAAAAAAAAAIQA6hgMsDQAAAA0AAAAZAAAAAAAAAAAAAACAAd4AAABtYWluLy5jbXZzLWltcG9ydC03LTAudG1wUEsBAhQD"
+        "FAAAAAAAAAAhAKxZAHgNAAAADQAAABkAAAAAAAAAAAAAAIABIgEAAG1haW4vLmNtdnMtc3lzdGVtLTctMC50bXBQSwECFAMUAAAA"
+        "AAAAACEAL780ChIAAAASAAAADwAAAAAAAAAAAAAAgAFmAQAAbWFpbi9zeXN0ZW0uZGF0UEsBAhQDFAAAAAAAAAAhAK5dYyIVAAAA"
+        "FQAAABAAAAAAAAAAAAAAAIABpQEAAG1haW4vc2F2ZTAwMC5iYWtQSwECFAMUAAAAAAAAACEAl2bXdBUAAAAVAAAADgAAAAAAAAAA"
+        "AAAAgAHoAQAAbWFpbi9ub3Rlcy5pbmlQSwECFAMUAAAACAAAACEAqe5NChMCAAARBAAAEAAAAAAAAAAAAAAAgAEpAgAAYWV0aGVy"
+        "LXNhdmUuanNvblBLBQYAAAAACQAJAF0CAABqBAAAAAA=";
+    constexpr std::string_view host_only =
+        "UEsDBBQAAAAAAAAAIQBoMnBWEAAAABAAAAAWAAAAbWFpbi8uY212cy1zeXN0ZW0ubG9ja29sZCBsb2NrIHBheWxvYWRQSwMEFAAA"
+        "AAgAAAAhAIseBMqkAAAAygAAABAAAABhZXRoZXItc2F2ZS5qc29uFYvLDoIwEEX/ZdaIpRQKbF27MnFjjOljCo20GEpIlPDvDpub"
+        "+zh3AzfNQS3QgcJlwPmU1IoJMlhxTn6K0BUZ9CrgK5IQdrnebzRj7H08sgnrgTs/0q17bPBRy0B9UD6e82M9pW9aMOTjZN5EJv+j"
+        "X1GTGxSvamKtrFumNENWWM65YIhWi0ZWBrWTVjeOG2eE5ChqxlouhG5b3eiKCZSlLWF/7n9QSwECFAMUAAAAAAAAACEAaDJwVhAA"
+        "AAAQAAAAFgAAAAAAAAAAAAAAgAEAAAAAbWFpbi8uY212cy1zeXN0ZW0ubG9ja1BLAQIUAxQAAAAIAAAAIQCLHgTKpAAAAMoAAAAQ"
+        "AAAAAAAAAAAAAACAAUQAAABhZXRoZXItc2F2ZS5qc29uUEsFBgAAAAACAAIAggAAABYBAAAAAA==";
+    const auto decode = [](std::string_view text) {
+        constexpr std::string_view symbols = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        std::string bytes;
+        uint32_t value = 0;
+        unsigned bits = 0;
+        for (const char symbol : text) {
+            if (symbol == '=') break;
+            const auto digit = symbols.find(symbol);
+            Check(digit != std::string_view::npos, "valid CMVS fixture encoding");
+            value = (value << 6) | static_cast<uint32_t>(digit);
+            bits += 6;
+            if (bits >= 8) {
+                bits -= 8;
+                bytes.push_back(static_cast<char>((value >> bits) & 0xff));
+            }
+        }
+        return bytes;
+    };
+
+    const auto obsolete = root / "legacy-host-only.zip";
+    const auto backup = root / "legacy-restore-backup.zip";
+    Put(obsolete, decode(host_only));
+    Check(RestoreGameSaveArchive("CMVS", request, obsolete, backup).error == "no_saves" && !fs::exists(backup),
+          "a valid obsolete host-only CMVS archive cannot write or produce a backup");
+
+    auto old = decode(mixed);
+    const auto archive = root / "legacy-mixed.zip";
+    Put(archive, old);
+    const auto corrupt = root / "legacy-corrupt-host-file.zip";
+    const auto payload = old.find("archive-supplied host path");
+    Check(payload != std::string::npos, "the historical journal was a stored ZIP payload");
+    old[payload] ^= 1;
+    Put(corrupt, old);
+    Check(RestoreGameSaveArchive("CMVS", request, corrupt, backup).error == "invalid_archive" &&
+          !fs::exists(backup) && Read(current / "system.dat") == "replacement system",
+          "ignored CMVS host payloads are still validated before modifying Preview");
+
+    const auto restored = RestoreGameSaveArchive("CMVS", request, archive, backup);
+    Check(restored && restored.backed_up && Read(current / "system.dat") == "old archive system" &&
+          Read(current / "save000.bak") == "legacy routine backup" && Read(current / "notes.ini") == "legacy ancillary data" &&
+          Read(current / ".cmvs-legacy-imported") == "1\n" && Read(current / ".cmvs-import-historical.tmp") == "host-only path" &&
+          fs::file_size(current / ".cmvs-system.lock") == 0 &&
+          !fs::exists(current / ".cmvs-import-7-0.tmp") && !fs::exists(current / ".cmvs-system-7-0.tmp"),
+          "older CMVS archives preserve portable data without restoring lock, marker, journal or staging files");
+}
+
+void ExerciseCmvsPreviewArchive() {
+    const Fixture fixture;
+    const auto root = fs::canonical(fixture.root);
+    fs::path game;
+    for (int index = 0; index < 1024; ++index) {
+        game = root / "Games" / std::to_string(index) / fs::u8path(u8"CMVS 中文");
+        if (CmvsTestKey(game).front() == '0') break;
+    }
+    Check(CmvsTestKey(game).front() == '0', "exercise the padded CMVS Preview path");
+    fs::create_directories(game);
+    const auto alias = root / "Selected";
+    fs::create_directory_symlink(game, alias);
+    const auto local = game / "savedata";
+    const auto support = root / "Library/Application Support";
+    const auto user = support / "Aether ONS Preview";
+    const auto current = user / "cmvs" / CmvsTestKey(game);
+    const auto lexical = user / "cmvs" / CmvsTestKey(alias);
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
+    const auto historical = root / "Documents/cmvs" / CmvsTestKey(game);
+#else
+    const auto historical = support / "Godot/app_userdata/AetherKiri/cmvs" / CmvsTestKey(game);
+#endif
+    Put(lexical / "system.dat", "other lexical bank");
+    Put(user / "cmvs" / BgiTestKey(game) / "system.dat", "other unpadded bank");
+    Put(historical / "system.dat", "historical Godot data");
+    const SaveLocationRequest request{alias, user, "cmvs"};
+
+    struct ReadOnlyDirectory {
+        fs::path directory;
+        explicit ReadOnlyDirectory(const fs::path &path) : directory(path) {
+            fs::permissions(directory, fs::perms::owner_read | fs::perms::owner_exec);
+        }
+        ~ReadOnlyDirectory() {
+            std::error_code error;
+            fs::permissions(directory, fs::perms::owner_all, error);
+        }
+    };
+    const auto media_cannot_be_written = [](const fs::path &directory) {
+        const auto probe = directory / "permission-probe";
+        std::error_code error;
+        if (fs::create_directory(probe, error)) {
+            fs::remove(probe);
+            return false;
+        }
+        Check(error == std::errc::permission_denied || error == std::errc::read_only_file_system,
+              "verify actual write denial rather than a path or fixture error");
+        return true;
+    };
+
+    const std::string first_save("CSS1\0first\xff", 11);
+    const auto donor = root / "donor";
+    const auto incoming = root / "incoming.zip";
+    const auto backup = root / "backup.zip";
+    Put(donor / "system.dat", first_save);
+    Check(static_cast<bool>(ExportSaveArchive("CMVS", "cmvs", {{"main", {donor}}}, incoming)),
+          "create a CMVS archive for the permission-gated profile");
+    const auto other_engine = root / "other-engine.zip";
+    Check(static_cast<bool>(ExportSaveArchive("CMVS", "kirikiri", {{"main", {donor}}}, other_engine)),
+          "create an otherwise compatible archive for a different engine");
+    const auto corrupt = root / "invalid.zip";
+    Put(corrupt, "invalid ZIP");
+    {
+        const ReadOnlyDirectory read_only(game);
+        if (!media_cannot_be_written(game)) {
+            std::cout << "CMVS read-only archive checks skipped (permission bypass)\n";
+            return;
+        }
+        const auto locations = ResolveSaveLocations(request);
+        Check(locations.export_error.empty() && locations.restore_error.empty() &&
+              locations.for_export.at("main").root == current && locations.for_restore.at("main").root == current &&
+              locations.migration_sources.empty() && !fs::exists(local) && !fs::exists(current),
+              "CMVS selects the provider's canonical, padded Preview bank without creating it");
+        Check(ExportGameSaveArchive("CMVS", request, root / "absent.zip").error == "no_saves" &&
+              !fs::exists(current) && !fs::exists(local), "absent Preview does not expose any old, unpadded or lexical bank");
+        const SaveLocationRequest nested{alias, game / "misconfigured-host", "cmvs"};
+        Check(ExportGameSaveArchive("CMVS", nested, root / "inside.zip").error == "unsafe_path" &&
+              RestoreGameSaveArchive("CMVS", nested, incoming, backup).error == "unsafe_path" &&
+              !fs::exists(nested.user_root), "the external Preview bank must stay outside the canonical game");
+        Check(RestoreGameSaveArchive("Wrong title", request, incoming, backup).error == "different_game" &&
+              RestoreGameSaveArchive("CMVS", request, other_engine, backup).error == "different_game" &&
+              RestoreGameSaveArchive("CMVS", request, corrupt, backup).error == "invalid_archive" &&
+              !fs::exists(current) && !fs::exists(local) && !fs::exists(backup),
+              "invalid title, engine or ZIP cannot create a CMVS bank or backup");
+        const auto restored = RestoreGameSaveArchive("CMVS", request, incoming, backup);
+        Check(restored && restored.count == 1 && !restored.backed_up && !fs::exists(backup) &&
+              Read(current / "system.dat") == first_save && !fs::exists(local),
+              "validated CMVS restore creates only the active Preview bank");
+
+        Put(current / "save999.dat", "preserved slot");
+        Put(current / ".cmvs-system.lock", "");
+        Put(current / ".cmvs-legacy-imported", "1\n");
+        Put(current / ".cmvs-import-historical.tmp", "host-only path");
+        Put(current / ".cmvs-system-1-0.tmp", "incomplete write");
+        const auto cold_zip = root / "cold.zip";
+        const auto snapshot = root / "cold-snapshot";
+        Check(ExportGameSaveArchive("CMVS", request, cold_zip).count == 2 &&
+              RestoreSaveArchive("CMVS", "cmvs", {{"main", {snapshot}}}, cold_zip, root / "unused.zip").count == 2 &&
+              Read(snapshot / "system.dat") == first_save && Read(snapshot / "save999.dat") == "preserved slot" &&
+              !fs::exists(snapshot / ".cmvs-system.lock") && !fs::exists(snapshot / ".cmvs-import-historical.tmp"),
+              "cold CMVS export contains the effective files and leaves out all host storage internals");
+        const auto update = root / "update.zip";
+        Put(donor / "system.dat", "replacement system");
+        Put(donor / "save010.dat", "new slot");
+        Check(static_cast<bool>(ExportSaveArchive("CMVS", "cmvs", {{"main", {donor}}}, update)), "create a CMVS update archive");
+        Put(backup, "backup already exists");
+        Check(!RestoreGameSaveArchive("CMVS", request, update, backup) &&
+              Read(current / "system.dat") == first_save && !fs::exists(current / "save010.dat") &&
+              Read(backup) == "backup already exists", "CMVS restore preserves Preview if it cannot back up the existing saves");
+        fs::remove(backup);
+        const auto applied = RestoreGameSaveArchive("CMVS", request, update, backup);
+        const auto previous = root / "previous";
+        Check(applied && applied.backed_up && applied.count == 2 &&
+              Read(current / "system.dat") == "replacement system" && Read(current / "save010.dat") == "new slot" &&
+              Read(current / "save999.dat") == "preserved slot" && Read(current / ".cmvs-legacy-imported") == "1\n" &&
+              Read(current / ".cmvs-import-historical.tmp") == "host-only path" &&
+              RestoreSaveArchive("CMVS", "cmvs", {{"main", {previous}}}, backup, root / "unused.zip").count == 2 &&
+              Read(previous / "system.dat") == first_save && Read(previous / "save999.dat") == "preserved slot" &&
+              !fs::exists(previous / ".cmvs-legacy-imported") && !fs::exists(previous / ".cmvs-system.lock"),
+              "CMVS backs up the old Preview files and preserves unmentioned files and storage markers");
+
+        const auto held_system = root / "held-system.dat";
+        fs::rename(current / "system.dat", held_system);
+        fs::create_directory(current / "system.dat");
+        Put(current / "save010.dat", "before write conflict");
+        const auto rollback_backup = root / "rollback.zip";
+        const auto rollback = RestoreGameSaveArchive("CMVS", request, update, rollback_backup);
+        Check(rollback.error == "write_failed" && rollback.backed_up && fs::exists(rollback_backup) &&
+              Read(current / "save010.dat") == "before write conflict" && fs::is_directory(current / "system.dat"),
+              "a failed CMVS Preview restore rolls back an earlier file and retains the backup");
+        fs::remove(current / "system.dat");
+        fs::rename(held_system, current / "system.dat");
+        fs::create_symlink(lexical / "system.dat", current / "save008.dat");
+        Check(ExportGameSaveArchive("CMVS", request, root / "linked-slot.zip").error == "unsafe_path" &&
+              RestoreGameSaveArchive("CMVS", request, update, root / "linked-slot-backup.zip").error == "unsafe_path",
+              "a recognized CMVS save symlink cannot be read or backed up");
+        fs::remove(current / "save008.dat");
+        fs::rename(current, root / "held-preview");
+        fs::create_directory_symlink(lexical, current);
+        Check(ExportGameSaveArchive("CMVS", request, root / "linked-preview.zip").error == "unsafe_path" &&
+              RestoreGameSaveArchive("CMVS", request, update, root / "linked-preview-backup.zip").error == "unsafe_path" &&
+              !fs::exists(lexical / "save010.dat"), "redirected Preview cannot expose or overwrite another bank");
+        fs::remove(current);
+        fs::rename(root / "held-preview", current);
+    }
+
+    Put(local / "system.dat", "stale readable local");
+    Put(local / ".cmvs-system.lock", "");
+    {
+        const ReadOnlyDirectory read_only(game);
+        Check(ResolveSaveLocations(request).for_export.at("main").root == local &&
+              ResolveSaveLocations(request).for_restore.at("main").root == local,
+              "a writable existing CMVS bank remains local even when its parent is read-only");
+    }
+    fs::remove(local / ".cmvs-system.lock");
+    fs::create_symlink(lexical / "system.dat", local / ".cmvs-system.lock");
+    {
+        const ReadOnlyDirectory read_only(local);
+        Check(ResolveSaveLocations(request).restore_error == "unsafe_path",
+              "a redirected local CMVS lock cannot masquerade as a read-only bank");
+    }
+    fs::remove(local / ".cmvs-system.lock");
+    Put(local / ".cmvs-system.lock", "corrupt lock");
+    Check(!ResolveSaveLocations(request).restore_error.empty(), "a malformed local CMVS lock cannot select Preview");
+    Put(local / ".cmvs-system.lock", "");
+    {
+        const ReadOnlyDirectory read_only(local);
+        Check(media_cannot_be_written(local) &&
+              ResolveSaveLocations(request).for_export.at("main").root == current &&
+              ResolveSaveLocations(request).for_restore.at("main").root == current,
+              "an existing readable bank and lock cannot conceal genuinely unwritable game-local storage");
+        const auto from_preview = root / "preview-still-active.zip";
+        Check(ExportGameSaveArchive("CMVS", request, from_preview).count == 3 &&
+              Read(local / "system.dat") == "stale readable local", "unwritable local files cannot replace the active Preview");
+        ExerciseCmvsLegacyZip(request, root, current);
+    }
+    const auto local_backup = root / "local-backup.zip";
+    Check(ResolveSaveLocations(request).for_export.at("main").root == local &&
+          ResolveSaveLocations(request).for_restore.at("main").root == local &&
+          RestoreGameSaveArchive("CMVS", request, incoming, local_backup) && Read(local / "system.dat") == first_save &&
+          Read(current / "system.dat") == "old archive system" && Read(lexical / "system.dat") == "other lexical bank" &&
+          Read(historical / "system.dat") == "historical Godot data",
+          "writable game-local storage again takes precedence and Preview and Godot banks stay untouched");
+    fs::remove_all(local);
+    fs::create_directory_symlink(lexical, local);
+    Check(ExportGameSaveArchive("CMVS", request, root / "linked-local.zip").error == "unsafe_path" &&
+          RestoreGameSaveArchive("CMVS", request, incoming, root / "linked-local-backup.zip").error == "unsafe_path",
+          "a linked local bank fails explicitly instead of redirecting I/O or falling back");
+    fs::remove(local);
+    Put(local, "regular file replacing the save folder");
+    Check(ResolveSaveLocations(request).export_error == "unsafe_path" &&
+          ResolveSaveLocations(request).restore_error == "unsafe_path",
+          "a non-directory CMVS bank cannot be treated as read-only game media");
+}
+
+std::string RfvpTestKey(const fs::path &game, const fs::path &script, const std::string &nls) {
+    const auto bytes = game.generic_u8string() + '\0' + script.generic_u8string() + '\0' + nls;
+    uint64_t hash = 0xcbf29ce484222325ULL;
+    for (const unsigned char byte : bytes) hash = (hash ^ byte) * 0x100000001b3ULL;
+    std::ostringstream key;
+    key << std::hex << std::setfill('0') << std::setw(16) << hash;
+    return key.str();
+}
+
+void ExerciseRfvpSelectedHcbArchive() {
+    const Fixture fixture;
+    const auto root = fs::canonical(fixture.root);
+    const auto game = root / "Games/RFVP";
+    const auto user = root / "files";
+    const fs::path script = "Script/input.hcb";
+    const fs::path slot = "save/rfvp_s000.bin";
+    const auto nested = game / "Script/savedata/rfvp" / RfvpTestKey({}, script.filename(), "UTF8");
+    const auto folder = game / "savedata/rfvp" / RfvpTestKey({}, script, "UTF8");
+    std::string hcb(23, '\0');
+    hcb[0] = 8; // Descriptor offset.
+    hcb[8] = 4; // Script entry offset.
+    Put(game / script, hcb);
+    Put(game / "Other.hcb", "unselected HCB");
+    Put(game / "aether_config.json", R"({"text":{"encoding":"UTF-8"}})");
+    Put(nested / slot, "nested playback slot");
+    Put(folder / slot, "directory startup slot");
+    const SaveLocationRequest request{game, user, "rfvp", script.generic_u8string()};
+
+    const auto archive = root / "nested.zip";
+    const auto snapshot = root / "snapshot";
+    Check(ExportGameSaveArchive("RFVP", request, archive).count == 1 &&
+          RestoreSaveArchive("RFVP", "rfvp", {{"main", {snapshot}}}, archive, root / "unused.zip") &&
+          Read(snapshot / slot) == "nested playback slot",
+          "a library card selecting a nested HCB exports the playback bank with the library encoding");
+
+    Put(nested / slot, "newer playback slot");
+    const auto backup = root / "before-restore.zip";
+    Check(RestoreGameSaveArchive("RFVP", request, archive, backup) &&
+          Read(nested / slot) == "nested playback slot" && Read(folder / slot) == "directory startup slot" &&
+          RestoreSaveArchive("RFVP", "rfvp", {{"main", {snapshot}}}, backup, root / "snapshot-backup.zip") &&
+          Read(snapshot / slot) == "newer playback slot",
+          "restoring the nested playback bank backs up that bank and leaves the directory startup bank alone");
+
+    auto explicit_startup = request;
+    explicit_startup.startup_script = script.generic_u8string();
+    Check(ResolveSaveLocations(explicit_startup).for_restore.at("main").root == folder,
+          "explicit directory startup retains the original root and relative bank key");
+
+    auto selected_exe = request;
+    selected_exe.launch_file = "Script/Game.EXE";
+    Put(game / selected_exe.launch_file, "executable beside selected HCB");
+    Check(ResolveSaveLocations(selected_exe).for_restore.at("main").root == nested,
+          "a selected executable uses the single HCB beside it");
+    Put(game / "Script/ambiguous.hcb", "second HCB");
+    Check(ResolveSaveLocations(selected_exe).restore_error == "save_location_unavailable",
+          "an executable with multiple sibling HCBs does not select a save bank");
+#if !defined(_WIN32)
+    auto aliased = request;
+    aliased.game_root = root / "alias";
+    fs::create_directory_symlink(game, aliased.game_root);
+    Check(ResolveSaveLocations(aliased).for_restore.at("main").root == nested,
+          "a library alias resolves to the same canonical playback bank");
+    fs::rename(nested, root / "outside-bank");
+    fs::create_directory_symlink(root / "outside-bank", nested);
+    const auto unsafe = ResolveSaveLocations(aliased);
+    Check(unsafe.export_error == "unsafe_path" && unsafe.restore_error == "unsafe_path",
+          "a redirected bank under the nested playback root is rejected");
+#endif
+}
+
 #if defined(__APPLE__)
 std::string GodotSha256(const std::string &text) {
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
@@ -1148,15 +1802,6 @@ void ExerciseAppleOnsSaves() {
 #endif
 }
 
-std::string BgiTestKey(const fs::path &game, bool godot_signed = false) {
-    uint64_t hash = 14695981039346656037ULL;
-    for (const unsigned char byte : game.generic_u8string()) hash = (hash ^ byte) * 1099511628211ULL;
-    const bool negative = godot_signed && (hash >> 63);
-    std::ostringstream key;
-    key << (negative ? "-" : "") << std::hex << (negative ? 0 - hash : hash);
-    return key.str();
-}
-
 void ExerciseAppleBgiSaves() {
     const Fixture fixture;
     const auto root = fs::canonical(fixture.root);
@@ -1171,6 +1816,11 @@ void ExerciseAppleBgiSaves() {
 #endif
     Check(BgiTestKey("/Games/BGI") == "c00a23ab228b9e80" && BgiTestKey("/Games/BGI", true) == "-3ff5dc54dd746180" &&
           BgiTestKey("/Games/Story") == "26c17101b7ec40b", "BGI uses unpadded unsigned provider and signed Godot keys");
+    std::vector<fs::path> keys;
+    AppendBgiSaveBankKeys(keys, "/Games/BGI");
+    AppendBgiSaveBankKeys(keys, "/Games/Story");
+    Check(keys == std::vector<fs::path>{"bgi/c00a23ab228b9e80", "bgi/-3ff5dc54dd746180", "bgi/26c17101b7ec40b"},
+          "BGI shared bank keys use the engine's unpadded hash and historical spelling");
     fs::path game;
     for (int i = 0; i < 256; ++i) {
         game = library / std::to_string(i) / fs::u8path(u8"BGI 中文");
@@ -1198,6 +1848,8 @@ void ExerciseAppleBgiSaves() {
     fs::create_directories(original.parent_path());
     fs::create_directory_symlink(root / "other-title", original);
     Put(godot / "UserData/BGI.gdb", "unattributed shared globals");
+    Check(ResolveBgiExportBank(game, godot).root == local,
+          "Godot BGI export ignores redirected and unscoped app banks");
     Check(!ExportGameSaveArchive("Novel", request, root / "unsafe.zip"),
           "BGI cannot export the shared global database or another title through a linked original bank");
     fs::remove(original);
@@ -1208,6 +1860,8 @@ void ExerciseAppleBgiSaves() {
     };
     Put(original / "Novel01.sud", "original slot");
     Put(signed_original / "BGI.gdb", "signed archive alias");
+    Check(ResolveBgiExportBank(game, godot).root == original && !fs::is_directory(local),
+          "Godot BGI export prefers the populated unsigned app bank without creating local saves");
     const auto archive = root / "original.zip";
     const auto exported = ExportGameSaveArchive("Novel", request, archive);
     Check(exported && exported.count == 2 && !fs::is_directory(local) && !fs::exists(target),
@@ -1219,8 +1873,13 @@ void ExerciseAppleBgiSaves() {
     };
     check_original(archive, root / "exported");
     fs::rename(original, root / "held");
+    Put(original / "cache/BGI.gdb", "disposable cache");
+    Put(original / ".DS_Store", "directory metadata");
+    Check(ResolveBgiExportBank(game, godot).root == signed_original,
+          "Godot BGI export can read the historical signed bank when the unsigned bank contains only metadata and cache");
     Check(ResolveSaveLocations(request).for_export.at("main").root == signed_original,
           "BGI can read the signed Godot alias in the absence of the real unsigned bank");
+    fs::remove_all(original);
     fs::rename(root / "held", original);
     const auto preview_alias = preview / "bgi" / alias;
     Put(preview_alias / "BGI.gdb", "signed Preview globals");
@@ -1262,13 +1921,17 @@ void ExerciseAppleBgiSaves() {
           "BGI restores a writable local database without changing the original read-only permissions");
     Put(target / "BGI.gdb", "new Preview globals");
     Check(ResolveSaveLocations(request).for_export.at("main").root == local, "populated BGI local files take priority");
+    Check(ResolveBgiExportBank(game, godot).root == local,
+          "Godot BGI export preserves the existing local bank");
     fs::remove_all(local);
     Put(local / ".aether-bgi-migrated", "BGI save migration 1\n");
+    Check(ResolveBgiExportBank(game, godot).root == local, "Godot BGI export keeps a local bank with the migration marker");
     Check(ResolveSaveLocations(request).for_export.at("main").root == local &&
           RestoreGameSaveArchive("Novel", request, incoming, root / "clear-backup.zip") && !fs::exists(local / "BGI.gdb"),
           "the provider's BGI clear marker prevents historical globals returning on restore");
     fs::remove_all(local);
     fs::create_directory_symlink(root / "other-title", local);
+    Check(ResolveBgiExportBank(game, godot).error == "unsafe_path", "Godot BGI export rejects a redirected local bank");
     Check(RestoreGameSaveArchive("Novel", request, incoming, root / "unsafe-local.zip").error == "unsafe_path" &&
           !fs::exists(root / "other-title/Novel01.sud"), "reject a local BGI bank redirected outside the title");
 
@@ -1326,6 +1989,14 @@ void ExerciseAppleAdvhdLegacyLocator() {
     Put(game / "VariableSize.lua", "-- authored variable layout");
     Put(game / "VersionInfo.lua", "-- authored version");
     const auto selected = [&] { return AdvhdLegacySaveRoot(game, preview); };
+    const auto encoded = [](const std::string &id) {
+        aetherkiri::advhd::SaveRecord record;
+        record.game_id = id;
+        const auto bytes = aetherkiri::advhd::EncodeSave(record, 9);
+        return std::string(bytes.begin(), bytes.end());
+    };
+    const auto slot = encoded("synthetic");
+    const auto different_game = encoded("another-game");
 
     fs::create_directories(preview);
     Check(selected() == fs::path{}, "ADVHD leaves migration pending when no old bank is available");
@@ -1335,9 +2006,6 @@ void ExerciseAppleAdvhdLegacyLocator() {
     Check(selected() == fs::path{}, "ADVHD ignores a linked old bank, unkeyed files and another title's ID");
     fs::remove(original);
     fs::create_directories(original);
-#if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
-    Check(selected() == godot, "iOS ADVHD retains its original same-title directory presence rule");
-#else
     Check(selected() == fs::path{}, "an empty original ADVHD bank must not complete the migration");
     Put(original / ".DS_Store", "metadata");
     Put(original / "readme.txt", "unrelated");
@@ -1357,22 +2025,26 @@ void ExerciseAppleAdvhdLegacyLocator() {
     Check(selected() == fs::path{}, "ADVHD cannot select records through a linked auxiliary directory");
     fs::remove(original / "auxiliary");
     for (const char *member : {"4-10000.advsave", "Save000", "auxiliary/records.DAT", "auxiliary/notes.TxT"}) {
-        Put(original / member, "eligible member");
+        Put(original / member, std::string_view(member) == "4-10000.advsave" ? slot : "eligible member");
         Check(selected() == godot, "ADVHD recognizes the last slot, native common data and flat auxiliary files");
         fs::remove(original / member);
     }
-#endif
-    Put(original / "0-1.advsave", "original story slot");
+    Put(original / "0-1.advsave", "damaged save");
+    Put(original / "0-2.advsave", different_game);
+    Put(original / "system.advstate", different_game);
+    Check(selected() == fs::path{}, "corrupt or foreign saves cannot complete migration");
+    Put(original / "0-1.advsave", slot);
+    Put(original / "system.advstate", slot);
     fs::permissions(original / "0-1.advsave", fs::perms::owner_read);
     Check(selected() == godot && !fs::exists(game / "savedata") &&
-          Read(original / "0-1.advsave") == "original story slot",
+          Read(original / "0-1.advsave") == slot,
           "ADVHD selects the authorized original application root for provider-owned import");
     fs::create_directories(root / "Games/Unidentified");
     Check(AdvhdLegacySaveRoot(root / "Games/Unidentified", preview) == fs::path{},
           "ADVHD cannot supply a historical bank without reading the selected game's own identity");
     Put(current / "system.advstate.tmp", "incomplete Preview");
     Check(selected() == godot, "an unfinished Preview bank does not hide original ADVHD progress");
-    Put(current / "system.advstate", "Preview profile");
+    Put(current / "system.advstate", slot);
 #if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
     Check(selected() == godot, "iOS ADVHD retains its original source when Preview also contains saves");
 #else
@@ -1387,17 +2059,29 @@ void ExerciseAppleAdvhdLegacyLocator() {
     fs::rename(redirected, preview);
 #endif
     fs::remove_all(current);
+    const SaveLocationRequest request{game, preview, "advhd"};
+    const auto local = game / "savedata";
+    Put(local / ".DS_Store", "metadata");
+    const auto historical = ResolveSaveLocations(request);
+    Check(historical.export_error.empty() && historical.restore_error.empty() &&
+          historical.for_export.at("main").root == original &&
+          historical.for_export.at("main").files == std::vector<std::string>{"0-1.advsave", "system.advstate"} &&
+          historical.for_restore.at("main").root == local,
+          "export the matching historical records and keep restore directed to game-local saves");
+    const auto zip = root / "historical.zip";
+    Check(ExportGameSaveArchive("ADVHD", request, zip).count == 2 &&
+          !fs::exists(local / "0-1.advsave") && Read(original / "0-1.advsave") == slot,
+          "export the original save without modifying either bank");
+    Put(local / ".aether-advhd-migrated", "1\n");
+    Check(ExportGameSaveArchive("ADVHD", request, root / "cleared.zip").error == "no_saves",
+          "a cleared local bank must not resurrect old saves or export its marker");
+    fs::remove_all(local);
     fs::create_directory_symlink(godot / "advhd-1", current);
     Check(selected() == godot, "a redirected Preview bank cannot supply another game's ADVHD saves");
     fs::create_directory_symlink(godot / "advhd-1", game / "savedata");
     Check(!selected().has_value(), "ADVHD rejects a linked writable destination before opening the provider");
 }
 #endif
-
-std::string CmvsTestKey(const fs::path &path) {
-    const auto hex = BgiTestKey(path);
-    return std::string(16 - hex.size(), '0') + hex;
-}
 
 #if defined(AETHER_TEST_CMVS_SAVE_LOCATOR)
 void ExerciseAppleCmvsLegacyLocator() {
@@ -1505,13 +2189,50 @@ void ExerciseAppleCmvsArchive() {
           "CMVS ZIP contains only game-local progress");
 }
 
-std::string RfvpTestKey(const fs::path &game, const fs::path &script, const std::string &nls) {
-    const auto bytes = game.generic_u8string() + '\0' + script.generic_u8string() + '\0' + nls;
-    uint64_t hash = 0xcbf29ce484222325ULL;
-    for (const unsigned char byte : bytes) hash = (hash ^ byte) * 0x100000001b3ULL;
-    std::ostringstream key;
-    key << std::hex << std::setfill('0') << std::setw(16) << hash;
-    return key.str();
+void ExerciseCmvsExport() {
+    const Fixture fixture;
+    const auto root = fs::canonical(fixture.root);
+    const auto user = root / "Godot";
+    const auto game = root / fs::u8path(u8"CMVS 中文");
+    fs::create_directories(game);
+    const auto alias = root / "Selected";
+    fs::create_directory_symlink(game, alias);
+    const auto local = game / "savedata";
+    const auto bank = user / "cmvs" / CmvsTestKey(game);
+    Put(user / "cmvs" / CmvsTestKey(alias) / "save008.dat", "wrong lexical bank");
+    Check(CmvsSaveBankPath(user, "/Games/Story") == user / "cmvs/026c17101b7ec40b" &&
+          ResolveCmvsExportBank(alias, user).error == "no_saves",
+          "CMVS uses the 16-digit canonical game identity for export");
+
+    Put(bank / "system.dat", "legacy system data");
+    Put(bank / "save000.bak", "portable system backup");
+    Put(bank / "save999.dat", "legacy slot");
+    Put(bank / "cvns.cfg.bak", "portable configuration");
+    Put(bank / "save001.bak", "unknown slot extension");
+    Put(bank / ".cmvs-system.lock", "");
+    Put(bank / ".cmvs-legacy-imported", "1\n");
+    Put(bank / ".cmvs-import-historical.tmp", "host-only source path");
+    Put(bank / ".cmvs-system-1-0.tmp", "uncommitted data");
+    Put(bank / "font-faces/file-cache", "nonportable font metadata");
+    const auto old = ResolveCmvsExportBank(alias, user);
+    Check(old.root == bank && old.files == std::vector<std::string>{"cvns.cfg.bak", "save000.bak", "save999.dat", "system.dat"} &&
+          Read(bank / "system.dat") == "legacy system data" && !fs::exists(local),
+          "CMVS export finds only provider-owned portable files without touching the original bank");
+
+    Put(local / ".cmvs-legacy-imported", "1\n");
+    Check(ResolveCmvsExportBank(alias, user).error == "no_saves",
+          "CMVS export does not revive historical saves for a cleared local bank");
+    Put(local / "save123.dat", "current slot");
+    Put(local / "cmvs.cfg", "current options");
+    const auto current = ResolveCmvsExportBank(alias, user);
+    Check(current.root == local && current.files == std::vector<std::string>{"cmvs.cfg", "save123.dat"},
+          "CMVS exports local progress independently of the old bank");
+    fs::create_symlink(bank / "system.dat", local / "system.dat");
+    Check(ResolveCmvsExportBank(alias, user).error == "unsafe_path", "CMVS export rejects a redirected portable file");
+    fs::remove_all(local);
+    fs::remove_all(bank);
+    fs::create_directory_symlink(user / "cmvs" / CmvsTestKey(alias), bank);
+    Check(ResolveCmvsExportBank(alias, user).error == "unsafe_path", "CMVS export rejects a redirected application bank");
 }
 
 void ExerciseAppleRfvpSaves() {
@@ -1656,6 +2377,78 @@ void ExerciseAppleRfvpSaves() {
           "current RFVP Preview identity precedes prior Preview without changing the originals");
 #endif
 }
+
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
+void ExerciseIosDedicatedSaveSync() {
+    const Fixture fixture;
+    const auto root = fs::canonical(fixture.root);
+    const auto library = root / "Documents/Games";
+    const auto user = root / "Library/Application Support/Aether ONS Preview";
+    const auto tyrano = library / "Tyrano";
+    const auto renpy = library / "RenPy";
+    const auto resolve = [&](const fs::path &game, const char *runtime) -> json {
+        auto *raw = aether_save_sync_route_ios_dedicated_game(game.c_str(), user.c_str(), runtime);
+        Check(raw != nullptr, "dedicated inspection returns JSON");
+        const auto result = json::parse(raw, nullptr, false);
+        aether_save_exchange_free(raw);
+        Check(result.is_object(), "dedicated inspection returns a JSON object");
+        return result;
+    };
+    const auto expect_portable = [&](const fs::path &game, const char *runtime) {
+        Check(resolve(game, runtime) == json{{"path", (game / "savedata").generic_u8string()},
+                                             {"game", game.filename().generic_u8string()},
+                                             {"bank", "savedata"}},
+              "dedicated sync returns the actual portable bank");
+    };
+    const auto expect_ineligible = [&](const fs::path &game, const char *runtime, const char *reason) {
+        Check(resolve(game, runtime) == json{{"reason", reason}}, "dedicated sync rejects the ineligible bank");
+    };
+
+    for (const auto &marker : {"index.html", "tyrano/tyrano.js", "tyrano/plugins/kag/kag.js", "data/system/Config.tjs"}) {
+        Put(tyrano / marker, "QA");
+    }
+    expect_portable(tyrano, "tyranoscript");
+    Check(!fs::exists(tyrano / "savedata"), "a new Tyrano bank can sync without creating local files");
+    Check(!fs::exists(user), "dedicated inspection does not create Preview storage");
+    expect_ineligible(tyrano / "index.html", "tyranoscript", "invalid_project");
+    expect_ineligible(tyrano, "kirikiri", "unsupported_runtime");
+    Check(aether_save_sync_route_ios_game(tyrano.c_str(), "tyranoscript", nullptr) == nullptr,
+          "the original native-player route remains unchanged");
+
+    const auto tyrano_storage = tyrano / "savedata/tyranoscript/local_storage.json";
+    Put(tyrano_storage, R"({"progress":"QA"})");
+    expect_portable(tyrano, "tyranoscript");
+    Check(Read(tyrano_storage) == R"({"progress":"QA"})", "inspection preserves the committed Tyrano store");
+    fs::remove(tyrano_storage);
+    Put(root / "external.json", "{}");
+    fs::create_symlink(root / "external.json", tyrano_storage);
+    expect_ineligible(tyrano, "tyranoscript", "unsafe_path");
+    Check(Read(root / "external.json") == "{}", "the selected storage cannot link outside its bank");
+    fs::remove(tyrano_storage);
+    fs::remove(tyrano / "index.html");
+    Put(root / "external.html", "<html></html>");
+    fs::create_symlink(root / "external.html", tyrano / "index.html");
+    expect_ineligible(tyrano, "tyranoscript", "invalid_project");
+
+    Put(renpy / "game/script.rpy", "label start:");
+    if (!aether_renpy_flutter_available()) {
+        expect_ineligible(renpy, "renpy", "player_unavailable");
+        return;
+    }
+    expect_portable(renpy, "renpy");
+    const auto portable = renpy / "savedata";
+    Check(!fs::exists(portable), "a new Ren'Py bank can sync without creating local files");
+    const auto preview = user / "renpy_saves" / GodotSha256(renpy.generic_u8string());
+    Put(preview / "slot.save", "preview");
+    expect_ineligible(renpy, "renpy", "save_location_unavailable");
+    Check(!fs::exists(portable) && Read(preview / "slot.save") == "preview",
+          "inspection must neither migrate the active Ren'Py Preview bank nor create a misleading empty bank");
+    Put(portable / "slot.save", "portable");
+    expect_portable(renpy, "renpy");
+    Check(Read(portable / "slot.save") == "portable" && Read(preview / "slot.save") == "preview",
+          "the established portable bank is authoritative and both copies are preserved");
+}
+#endif
 
 void ExerciseAppleRenpySaves() {
     const Fixture fixture;
@@ -1968,8 +2761,15 @@ void ExerciseAppleSystemCSaves() {
           "first SystemC launch passes the original Godot bank to the provider");
     const auto archive = root / "saves.zip";
     const auto exported = ExportGameSaveArchive("SystemC", request, archive);
+#if defined(AETHER_TEST_SYSTEMC_EXPORT)
+    Check(exported.error == "no_saves" && !fs::exists(local),
+          "SystemC export refuses an unverified legacy program for an unplayable directory");
+    Check(static_cast<bool>(ExportSaveArchive("SystemC", "systemc", {{"main", {source}}}, archive)),
+          "create the incoming SystemC archive independently of the export under test");
+#else
     Check(exported && exported.count == 2 && !fs::exists(local),
-          "SystemC export before launch reads the original hashed Godot bank");
+          "without the provider, SystemC export retains the historical bank route");
+#endif
 
     Put(preview_bank / "global.json", global);
     Put(preview_bank / "slot-1.json", "preview checkpoint");
@@ -2351,6 +3151,82 @@ void ExerciseAliceSaveRecovery(const std::string &runtime, const char *script, c
     if (original != preview) Check(Read(original / slot) == "newer original", "the Apple original remains untouched");
 }
 
+void ExerciseSystem4KeepBothIdentity() {
+    const Fixture fixture;
+    const auto game = fs::canonical(fixture.root) / "Games/Story";
+    const SaveLocationRequest request{game, fixture.root / "user", "xsystem4"};
+    const auto script = game / "Story.AIN";
+    const auto alias = game / "Story (2).ain";
+    const auto prefix = std::string(65536, '\0');
+    Put(script, prefix + "original tail");
+    const auto bank = ResolveSaveLocations(request).for_restore.at("main").root;
+    Put(bank / "checkpoint.asd", "existing checkpoint");
+
+    Put(alias, prefix + "original tail");
+    Put(game / "Story (10000).AIN", prefix + "original tail");
+    const auto matching = ResolveSaveLocations(request);
+    Check(matching.for_restore.at("main").root == bank && matching.for_export.at("main").root == bank,
+          "byte-identical Keep both aliases preserve the original System 4 save bank");
+    const auto archive = fixture.root / "checkpoint.zip";
+    Check(static_cast<bool>(ExportGameSaveArchive("Story", request, archive)),
+          "export the original System 4 checkpoint with numbered copies present");
+    const auto restored = fixture.root / "verified";
+    Check(RestoreSaveArchive("Story", "xsystem4", {{"main", {restored}}}, archive, fixture.root / "unused.zip") &&
+          Read(restored / "checkpoint.asd") == "existing checkpoint", "unchanged System 4 checkpoint bytes");
+
+    fs::remove(game / "Story (10000).AIN");
+    Put(alias, prefix + "modified tail");
+    const auto different = ResolveSaveLocations(request).for_restore.at("main").root;
+    Check(different != bank, "compare beyond the legacy 64 KiB fingerprint before dropping an alias");
+    Check(!ExportGameSaveArchive("Story", request, fixture.root / "wrong-bank.zip"),
+          "genuinely distinct numbered script cannot export the original checkpoint");
+
+    fs::remove(alias);
+    Put(game / "Story (10001).AIN", prefix + "original tail");
+    Check(ResolveSaveLocations(request).for_restore.at("main").root != bank,
+          "files outside the Keep both suffix range still contribute their script name");
+    fs::remove(game / "Story (10001).AIN");
+    fs::create_symlink(script, alias);
+    Check(ResolveSaveLocations(request).for_restore.at("main").root == bank,
+          "save archive continues excluding symbolic links");
+
+    fs::remove(alias);
+    Put(alias, prefix + "original tail");
+    Put(different / "checkpoint.asd", "older alias checkpoint");
+    Check(ResolveSaveLocations(request).for_export.at("main").root == bank &&
+          Read(different / "checkpoint.asd") == "older alias checkpoint",
+          "a populated canonical bank wins without touching the old bank");
+    fs::remove(bank / "checkpoint.asd");
+    Put(bank / ".aether-local-bank-v1", "");
+    Check(ResolveSaveLocations(request).for_export.at("main").root == bank &&
+          !ExportGameSaveArchive("Story", request, fixture.root / "cleared.zip"),
+          "an intentional canonical clear cannot revive old alias progress");
+    fs::remove(bank / ".aether-local-bank-v1");
+
+    const auto previous = ResolveSaveLocations(request);
+    Check(previous.for_export.at("main").root == different && previous.for_restore.at("main").root == different,
+          "an existing pre-fix local bank stays active when canonical is empty");
+    const auto previous_archive = fixture.root / "previous-alias.zip";
+    const auto previous_snapshot = fixture.root / "verified-previous";
+    Check(ExportGameSaveArchive("Story", request, previous_archive) &&
+          RestoreSaveArchive("Story", "xsystem4", {{"main", {previous_snapshot}}}, previous_archive,
+                             fixture.root / "unused-previous.zip") &&
+          Read(previous_snapshot / "checkpoint.asd") == "older alias checkpoint",
+          "export keeps previously written alias checkpoint bytes");
+
+    fs::remove_all(different);
+    const auto old_app = request.user_root / "xsystem4" / different.filename();
+    Put(old_app / "checkpoint.asd", "older app checkpoint");
+    const auto pending = ResolveSaveLocations(request);
+    Check(pending.for_export.at("main").root == old_app && pending.for_restore.at("main").root == bank &&
+          pending.migration_sources.at("main") == old_app, "previous app data can seed the canonical bank");
+    const auto canonical_app = request.user_root / "xsystem4" / bank.filename();
+    Put(canonical_app / "checkpoint.asd", "canonical app checkpoint");
+    Check(ResolveSaveLocations(request).for_export.at("main").root == canonical_app &&
+          Read(old_app / "checkpoint.asd") == "older app checkpoint",
+          "canonical app progress wins without disturbing older app progress");
+}
+
 void ExerciseMigration() {
     const Fixture fixture;
     const auto root = fixture.root / "game";
@@ -2471,6 +3347,201 @@ void ExerciseMigration() {
     Check(PrepareTyranoStorage(tyrano_launch, user) == storage && Read(storage) == R"({"slot":"newer"})",
           "reopen Tyrano without overwriting newer local WebView data");
 }
+
+void ExerciseNexasSaveLocations() {
+    Fixture f;
+    const auto game = f.root / "games" / "NeXAS";
+    const auto other = f.root / "more" / "NeXAS";
+    fs::create_directories(game);
+    fs::create_directories(other);
+    const auto user = f.root / "profile";
+    const SaveLocationRequest request{game, user, "nexas"}, second{other, user, "nexas"};
+    const auto bank = ResolveSaveLocations(request).for_restore.at("main").root;
+    const auto foreign = ResolveSaveLocations(second).for_restore.at("main").root;
+    const auto id = bank.parent_path().filename().string();
+    Check(bank == user / "nexas_games" / id / "nexas" && id.size() == 16 && bank != foreign &&
+          !fs::exists(user), "NeXAS preview must select a distinct canonical game bank without writes");
+    Put(game / "savedata" / "unrelated.txt", "not provider data");
+    const auto archive = f.root / "game.zip", backup = f.root / "backup.zip";
+    Check(ExportGameSaveArchive("Game", request, archive).error == "no_saves", "ignore unrelated game savedata");
+    const auto flat = user / "nexas", marker = flat / "LegacyOwner.txt";
+    Put(flat / "save001.nxs", "old game");
+    Check(!ResolveSaveLocations(request).restore_error.empty() &&
+          !ExportGameSaveArchive("Game", request, archive) && !fs::exists(marker),
+          "unbound NeXAS saves must not be attributed by a ZIP preview");
+    Put(marker, id + "\n");
+    Put(flat / "GlobalProfile.dat", "settings");
+    fs::create_directories(flat / "retail-protected/save001");
+    Check(ResolveSaveLocations(request).for_export.at("main").root == flat &&
+          ResolveSaveLocations(second).for_restore.at("main").root == foreign, "only the matching owner uses the flat bank");
+    const auto exported = ExportGameSaveArchive("Game", request, archive);
+    Check(exported && exported.count == 3, "NeXAS exports slots, protection and profile without its owner");
+    Put(foreign / "save001.nxs", "before");
+    const auto restore = RestoreGameSaveArchive("Game", second, archive, backup);
+    Check(restore && restore.backed_up && Read(foreign / "save001.nxs") == "old game" &&
+          fs::is_directory(foreign / "retail-protected/save001") && Read(foreign / "GlobalProfile.dat") == "settings" && !fs::exists(foreign / "LegacyOwner.txt") &&
+          Read(marker) == id + "\n", "restore NeXAS to another selected copy without claiming its neighbor");
+    const auto restore_again = RestoreGameSaveArchive("Game", second, archive, f.root / "already-protected.zip");
+    Check(restore_again && fs::is_empty(foreign / "retail-protected/save001"),
+          "restoring an already protected slot preserves its empty directory");
+    Put(foreign / "retail-protected/save001/unexpected", "keep");
+    Check(!ExportGameSaveArchive("Game", second, f.root / "unexpected.zip") &&
+          !RestoreGameSaveArchive("Game", second, archive, f.root / "unexpected-backup.zip") &&
+          Read(foreign / "retail-protected/save001/unexpected") == "keep",
+          "a malformed protection directory cannot be silently truncated");
+    const auto reserved = f.root / "reserved";
+    Put(reserved / "LEGACYOWNER.TXT", "foreign");
+    Check(bool(ExportSaveArchive("Game", "nexas", {{"main", {reserved}}}, f.root / "owner.zip")),
+          "create an independent ZIP with an ownership marker");
+    Check(!RestoreGameSaveArchive("Game", request, f.root / "owner.zip", f.root / "invalid-backup.zip") &&
+          Read(marker) == id + "\n" && !fs::exists(f.root / "invalid-backup.zip"), "ZIP cannot replace owner aliases");
+#if defined(__APPLE__)
+    const auto apple_user = f.root / "Library/Application Support/Aether ONS Preview";
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
+    const auto original = f.root / "Documents";
+#else
+    const auto original = apple_user.parent_path() / "Godot/app_userdata/AetherKiri";
+#endif
+    const SaveLocationRequest apple{game, apple_user, "nexas"};
+    Put(original / "nexas/LegacyOwner.txt", id + "\n");
+    Put(original / "nexas/Save/save.dat", "old Godot slot");
+    const auto current = apple_user / "nexas_games" / id / "nexas";
+    Check(ResolveSaveLocations(apple).for_export.at("main").root == original / "nexas" &&
+          bool(ExportGameSaveArchive("Game", apple, f.root / "old-godot.zip")) && !fs::exists(current),
+          "preview and export identified NeXAS Godot saves before play without migrating them");
+    Check(PrepareNexasWritableRoot(apple) == apple_user && Read(current / "Save/save.dat") == "old Godot slot" &&
+          !fs::exists(current / "LegacyOwner.txt") && Read(original / "nexas/LegacyOwner.txt") == id + "\n",
+          "playback seeds a scoped NeXAS bank without copying or changing legacy ownership");
+    fs::remove_all(current);
+    fs::create_directories(current);
+    Check(ExportGameSaveArchive("Game", apple, f.root / "cleared.zip").error == "no_saves" &&
+          PrepareNexasWritableRoot(apple) == apple_user && fs::is_empty(current), "a cleared scoped bank stays cleared");
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
+    const auto library = original / "Games";
+    SaveLocationRequest moved{library / "Collection/NeXAS", apple_user, "nexas"};
+    moved.managed_library = library;
+    moved.prior_game_root = "/var/mobile/Containers/Data/Application/"
+                            "12345678-1234-4abc-8def-123456789abc/Documents/Games/Collection/NeXAS";
+    fs::create_directories(moved.game_root);
+    const auto old_key = fs::path("nexas_games/106033ef71020960/nexas");
+    Put(original / old_key / "save002.nxs", "old container");
+    const auto target = ResolveSaveLocations(moved).for_restore.at("main").root;
+    auto unrelated = moved;
+    unrelated.game_root = library / "Other/NeXAS";
+    fs::create_directories(unrelated.game_root);
+    Check(ResolveSaveLocations(unrelated).migration_sources.empty(), "a different managed card cannot borrow an old NeXAS bank");
+    Put(apple_user / old_key / "save002.nxs", "other history");
+    Check(ResolveSaveLocations(moved).export_error == "ambiguous_save_location" && !fs::exists(target),
+          "competing historical NeXAS banks cannot be merged by preview");
+    fs::remove_all(apple_user / old_key);
+    Check(ResolveSaveLocations(moved).for_export.at("main").root == original / old_key && !fs::exists(target) &&
+          PrepareNexasWritableRoot(moved) == apple_user && Read(target / "save002.nxs") == "old container",
+          "a validated previous iOS card locates and copies its own NeXAS bank at first play");
+#endif
+#endif
+}
+
+void ExerciseTyranoLocalAtomicFile() {
+    const Fixture fixture;
+    const auto root = fixture.root;
+    const auto game = root / "game";
+    const auto user = root / "files";
+    const auto local = game / "savedata/tyranoscript";
+    const auto storage = local / "local_storage.json";
+    const auto committed = local / "local_storage.json.bak";
+    const auto pending = local / "local_storage.json.new";
+    const auto content = root / "incoming";
+    const auto input = root / "incoming.zip";
+    const auto snapshot = root / "snapshot";
+    const SaveLocationRequest request{game, user, "tyranoscript"};
+    constexpr auto new_progress = R"({"slot":"restored"})";
+    constexpr auto old_progress = R"({"slot":"committed"})";
+    constexpr auto old_base = R"({"slot":"uncommitted"})";
+    constexpr auto draft = R"({"slot":"pending"})";
+    Put(content / "local_storage.json", new_progress);
+    Check(static_cast<bool>(ExportSaveArchive("Tyrano", "tyranoscript", {{"main", {content}}}, input)),
+          "build a portable Tyrano restore fixture");
+    Put(storage, old_base);
+    Put(committed, old_progress);
+    Put(pending, draft);
+    Put(local / ".aether-local-bank-v1", "marker");
+    const auto legacy = ResolveSaveLocations(request).migration_sources.at("main");
+    Put(legacy / "local_storage.json", "old application bank");
+
+    const auto extract = [&](const fs::path &archive, const std::string &label) {
+        const auto target = snapshot / label;
+        const auto unpacked = RestoreSaveArchive("Tyrano", "tyranoscript", {{"main", {target}}}, archive,
+                                                 root / ("unused-" + label + ".zip"));
+        Check(unpacked && unpacked.count == 1 && !fs::exists(target / "local_storage.json.bak") &&
+              !fs::exists(target / "local_storage.json.new"), "archive contains only the canonical Tyrano save");
+        return Read(target / "local_storage.json");
+    };
+    const auto output = root / "export.zip";
+    Check(ExportGameSaveArchive("Tyrano", request, output).count == 1 &&
+          extract(output, "export") == old_progress &&
+          Read(storage) == old_base && Read(committed) == old_progress && Read(pending) == draft,
+          "Tyrano exports the committed local backup without touching either pending file");
+
+    const auto backup = root / "backup.zip";
+    const auto malformed = root / "malformed.zip";
+    Put(malformed, "truncated archive");
+    Check(RestoreGameSaveArchive("Another game", request, input, backup).error == "different_game" &&
+          RestoreGameSaveArchive("Tyrano", request, malformed, backup).error == "invalid_archive" &&
+          !fs::exists(backup) && Read(storage) == old_base && Read(committed) == old_progress && Read(pending) == draft,
+          "a wrong-game or malformed ZIP cannot alter the local AtomicFile state");
+
+    fs::remove(storage);
+    const auto only_backup = root / "only-backup.zip";
+    Check(ExportGameSaveArchive("Tyrano", request, only_backup).count == 1 &&
+          extract(only_backup, "only-backup") == old_progress,
+          "a local AtomicFile backup can be the only committed save");
+    const auto restored = RestoreGameSaveArchive("Tyrano", request, input, backup);
+    Check(restored && restored.backed_up && extract(backup, "backup") == old_progress &&
+          Read(storage) == new_progress && !fs::exists(committed) && !fs::exists(pending) &&
+          Read(local / ".aether-local-bank-v1") == "marker" &&
+          Read(legacy / "local_storage.json") == "old application bank",
+          "Tyrano restores canonical storage and backs up the previous committed value");
+
+    Put(storage, old_base);
+    Put(pending, draft);
+    Put(committed / "keep", "blocked sidecar");
+    const auto blocked_backup = root / "blocked-backup.zip";
+    const auto blocked = RestoreGameSaveArchive("Tyrano", request, input, blocked_backup);
+    Check(blocked.error == "unsafe_path" && Read(storage) == old_base && Read(pending) == draft &&
+          Read(committed / "keep") == "blocked sidecar" && !fs::exists(blocked_backup),
+          "a non-file sidecar is rejected before backup or restore");
+    fs::remove_all(committed);
+
+#if defined(__APPLE__)
+    Put(committed, old_progress);
+    const auto failed_path = root / "rollback-backup.zip";
+    Check(chflags(committed.c_str(), UF_IMMUTABLE) == 0, "make the committed sidecar immutable for rollback");
+    const auto failed = RestoreGameSaveArchive("Tyrano", request, input, failed_path);
+    Check(chflags(committed.c_str(), 0) == 0, "clear the fixture's immutable flag");
+    Check(failed.error == "write_failed" && failed.backed_up && extract(failed_path, "rollback") == old_progress &&
+          Read(storage) == old_base && Read(pending) == draft && Read(committed) == old_progress,
+          "a failed final sidecar retirement rolls back the primary file and unfinished write");
+    fs::remove(committed);
+#endif
+
+    fs::remove(storage);
+    Check(ExportGameSaveArchive("Tyrano", request, root / "pending-only.zip").error == "no_saves",
+          "an uncommitted local write cannot be exported or revive a legacy checkpoint");
+    const auto empty_backup = root / "pending-only-backup.zip";
+    const auto committed_restore = RestoreGameSaveArchive("Tyrano", request, input, empty_backup);
+    Check(committed_restore && !committed_restore.backed_up && !fs::exists(empty_backup) &&
+          !fs::exists(pending) && Read(storage) == new_progress,
+          "restoring over empty local progress discards only the unfinished write");
+
+    const auto unrestricted = root / "unrestricted";
+    Put(unrestricted / "local_storage.json.bak", old_progress);
+    Put(unrestricted / "local_storage.json.new", draft);
+    Check(RestoreSaveArchive("Tyrano", "tyranoscript", {{"main", {unrestricted}}}, input,
+                             root / "unrestricted-backup.zip") &&
+          Read(unrestricted / "local_storage.json.bak") == old_progress &&
+          Read(unrestricted / "local_storage.json.new") == draft,
+          "an unrestricted caller can continue to restore the named files only");
+}
 } // namespace
 
 
@@ -2479,12 +3550,19 @@ int main(int argc, char **argv) {
     if (argc == 1) {
         try {
             ExerciseMigration();
+            ExerciseTyranoLocalAtomicFile();
+            ExerciseNexasSaveLocations();
             ExerciseSoftPalArchive();
+            ExerciseVisualArtsSaveArchives();
+            ExerciseLocalizedSiglusSaveLocations();
+            ExerciseRenpyLegacyExport();
             // Godot FNV-1a identities for the eight bytes "scenario" and each lowercased scenario filename.
             ExerciseAliceSaveRecovery("system3", "aDiSk.DaT", "f4685df23f246560", "ASLEEP_A.DAT");
             ExerciseAliceSaveRecovery("xsystem35", "StorySA.ALD", "51b76e87ad845393", "asleep.asd");
             ExerciseAliceSaveRecovery("xsystem4", "Story.AIN", "1dd9679486906216", "checkpoint.asd");
+            ExerciseSystem4KeepBothIdentity();
             ExerciseMinoriLegacyRecovery();
+            ExerciseRfvpSelectedHcbArchive();
 #if defined(__APPLE__)
             ExerciseAppleWa2Flags();
             ExerciseAppleMagesSaves();
@@ -2492,11 +3570,15 @@ int main(int argc, char **argv) {
             ExerciseAppleKaGuYaSaves();
             ExerciseAppleTyranoSaves();
             ExerciseAppleRenpySaves();
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
+            ExerciseIosDedicatedSaveSync();
+#endif
             ExerciseAppleMajiroSaves();
             ExerciseAppleOnsSaves();
             ExerciseAppleRfvpSaves();
             ExerciseAppleBgiSaves();
             ExerciseAppleCmvsArchive();
+            ExerciseCmvsExport();
 #if defined(AETHER_TEST_ADVHD_SAVE_LOCATOR)
             ExerciseAppleAdvhdLegacyLocator();
 #endif
@@ -2504,13 +3586,19 @@ int main(int argc, char **argv) {
             ExerciseAppleCmvsLegacyLocator();
 #endif
 #endif
+#if !defined(_WIN32)
+            ExerciseCmvsPreviewArchive();
+#endif
 #if defined(AETHER_TEST_ARTEMIS_SAVES)
             ExerciseArtemis();
+            ExerciseArtemisAutomaticSaveSync();
 #if defined(__APPLE__)
             ExerciseAppleArtemisSaves();
 #endif
 #endif
+            ExerciseOnsExport();
             ExerciseCatSystem2();
+            ExerciseYurisExport();
 #if defined(__APPLE__)
             ExerciseAppleYurisScaffolding();
 #endif

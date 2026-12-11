@@ -4,6 +4,7 @@ set -euo pipefail
 frameworks_dir="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
 resources_dir="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
 mkdir -p "$frameworks_dir" "$resources_dir"
+"$SRCROOT/../native/stage_fallback_fonts.sh" "$resources_dir"
 frameworks=(AetherFlutterNative.framework)
 entisgls_framework=AetherEntisGLS.framework
 if [[ "$(cat "$AETHER_FLUTTER_NATIVE_DIR/entisgls-runtime.txt")" == "$entisgls_framework" ]]; then

@@ -20,6 +20,12 @@ void aether_archive_job_cancel(aether_archive_job *job);
 char *aether_archive_job_inspect(aether_archive_job *job, const char *path, const char *password);
 char *aether_archive_job_extract(aether_archive_job *job, const char *path,
                                  const char *library, const char *password);
+// Extract into an existing, authorized directory. Layout is direct or strip
+// and conflict is keep, skip, stop or replace. A published file gamePath also
+// includes its directFile basename. Inspect reports whether strip is possible.
+char *aether_archive_job_extract_to(aether_archive_job *job, const char *path,
+                                   const char *destination, const char *password,
+                                   const char *layout, const char *conflict);
 void aether_archive_free_result(char *result);
 
 #ifdef __cplusplus

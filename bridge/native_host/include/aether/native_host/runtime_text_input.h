@@ -44,7 +44,7 @@ typedef struct aether_runtime_text_edit {
 
 namespace aether::native_host {
 
-// Call on the engine owner thread for a running KiriKiri session. Reset
+// Call on the engine owner thread for a running session. Reset
 // before closing it so no focused script objects survive engine destruction.
 class RuntimeTextInput final {
 public:
@@ -52,6 +52,9 @@ public:
     // Use -1 for all four offsets to commit direct typing to an attention
     // point where the runtime does not expose an editable KAG layer.
     bool Edit(engine_handle_t engine, const aether_runtime_text_edit *edit);
+    // Provider v1 can report text focus without exposing the game field.
+    bool ReadDirect(engine_handle_t engine, aether_runtime_text_input_state *state);
+    bool EditDirect(engine_handle_t engine, const aether_runtime_text_edit *edit);
     void Reset();
 
 private:

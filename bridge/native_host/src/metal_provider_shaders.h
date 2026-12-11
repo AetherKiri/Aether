@@ -2,6 +2,8 @@
 
 namespace aether::native_host {
 
+inline constexpr uint32_t kMetalProviderCopyTriangles = 0x40000u;
+
 inline NSString *MetalProviderShader() {
     return @R"MSL(
 #include <metal_stdlib>
@@ -38,34 +40,47 @@ float4 straight(float4 color) {
     return saturate(float4(color.a > 0.00001f ? color.rgb / color.a : float3(0), color.a));
 }
 
-float4 bilinear(texture2d<float, access::read> source, float2 coordinates) {
+float4 sample_alpha(float4 color, bool already_premultiplied) {
+    return already_premultiplied ? color : premultiply(color);
+}
+
+float4 bilinear(texture2d<float, access::read> source, float2 coordinates, bool already_premultiplied) {
     uint2 limit = uint2(source.get_width() - 1, source.get_height() - 1);
     float2 center = clamp(coordinates - 0.5f, float2(0), float2(limit));
     uint2 low = uint2(center);
     uint2 high = min(low + 1, limit);
     float2 weight = fract(center);
-    return mix(mix(premultiply(source.read(low)),
-                   premultiply(source.read(uint2(high.x, low.y))), weight.x),
-               mix(premultiply(source.read(uint2(low.x, high.y))),
-                   premultiply(source.read(high)), weight.x), weight.y);
+    return mix(mix(sample_alpha(source.read(low), already_premultiplied),
+                   sample_alpha(source.read(uint2(high.x, low.y)), already_premultiplied), weight.x),
+               mix(sample_alpha(source.read(uint2(low.x, high.y)), already_premultiplied),
+                   sample_alpha(source.read(high), already_premultiplied), weight.x), weight.y);
 }
 
 float4 sample_footprint(texture2d<float, access::read> source, float2 position,
-                        float2 dx, float2 dy) {
-    if (max(length(dx), length(dy)) <= 1.0001f) {
-        return bilinear(source, position);
+                        float2 dx, float2 dy, bool already_premultiplied) {
+    const float footprint = max(length(dx), length(dy));
+    if (footprint <= 1.0001f) {
+        return bilinear(source, position, already_premultiplied);
     }
     // Match the default host bridge footprint when minifying straight RGBA.
     dx *= 0.5f;
     dy *= 0.5f;
-    return (bilinear(source, position - dx - dy) +
-            bilinear(source, position + dx - dy) +
-            bilinear(source, position - dx + dy) +
-            bilinear(source, position + dx + dy)) * 0.25f;
+    const float4 reduced = (bilinear(source, position - dx - dy, already_premultiplied) +
+                            bilinear(source, position + dx - dy, already_premultiplied) +
+                            bilinear(source, position - dx + dy, already_premultiplied) +
+                            bilinear(source, position + dx + dy, already_premultiplied)) * 0.25f;
+    if (already_premultiplied && footprint > (1.0f / 0.9f)) {
+        // Keep detail in a minified native model while integrating its alpha edges.
+        return (bilinear(source, position, true) + reduced) * 0.5f;
+    }
+    return reduced;
 }
 
 constant uint tvp_alpha_mode = 0x10001u;
+constant uint tvp_alpha_d_mode = 0x10002u;
 constant uint mask_write_mode = 0x20000u;
+constant uint copy_triangles_mode = 0x40000u;
+constant uint premultiplied_source = 0x20000000u;
 
 float4 composite(float4 destination, float4 source, uint opacity, uint mode) {
     if (mode == tvp_alpha_mode) {
@@ -75,6 +90,23 @@ float4 composite(float4 destination, float4 source, uint opacity, uint mode) {
         int4 src = int4(round(source * 255.0f));
         int alpha = (src.a * int(opacity)) >> 8;
         dst.rgb += ((src.rgb - dst.rgb) * alpha) >> 8;
+        return float4(dst) / 255.0f;
+    }
+    if (mode == tvp_alpha_d_mode) {
+        // Match Godot's TVP AlphaBlend_d, including its full-opacity fast paths.
+        int4 dst = int4(round(destination * 255.0f));
+        const int4 src = int4(round(source * 255.0f));
+        int alpha = src.a;
+        if (opacity == 255u) {
+            if (!alpha) return destination;
+            if (alpha == 255 || !dst.a) return source;
+        } else {
+            alpha = (alpha * int(opacity)) >> 8;
+        }
+        const int denominator = dst.a * (255 - alpha) + 255 * alpha;
+        const int blend = !dst.a ? 255 : min(255, (255 * 255 * alpha) / denominator);
+        dst.rgb += ((src.rgb - dst.rgb) * blend) >> 8;
+        dst.a = 255 - ((255 - dst.a) * (255 - alpha)) / 255;
         return float4(dst) / 255.0f;
     }
     float3 src = source.rgb * source.a;
@@ -94,14 +126,14 @@ float4 composite(float4 destination, float4 source, uint opacity, uint mode) {
 
 float4 interpolated_sample(texture2d<float, access::read> texture,
                            float2 a, float2 b, float2 c, float3 weights,
-                           float2 gradient_x, float2 gradient_y) {
+                           float2 gradient_x, float2 gradient_y, bool already_premultiplied = false) {
     float2 uv = a * weights.x + b * weights.y + c * weights.z;
     float2 du = b - a;
     float2 dv = c - a;
     float2 dx = du * gradient_x.x + dv * gradient_x.y;
     float2 dy = du * gradient_y.x + dv * gradient_y.y;
     if (!all(isfinite(uv)) || !all(isfinite(dx)) || !all(isfinite(dy))) return float4(0);
-    return sample_footprint(texture, uv, dx, dy);
+    return sample_footprint(texture, uv, dx, dy, already_premultiplied);
 }
 
 kernel void draw_triangles(device const float4 *vertices [[buffer(0)]],
@@ -116,6 +148,8 @@ kernel void draw_triangles(device const float4 *vertices [[buffer(0)]],
     uint2 target_position = params.origin + local;
     float2 point = float2(target_position) + 0.5f;
     float4 result = target.read(target_position);
+    const bool source_pre = (params.mode & premultiplied_source) != 0u;
+    const uint mode = params.mode & ~premultiplied_source;
     for (uint triangle = 0; triangle < params.count; ++triangle) {
         float4 a = vertices[triangle * 3];
         float4 b = vertices[triangle * 3 + 1];
@@ -138,8 +172,12 @@ kernel void draw_triangles(device const float4 *vertices [[buffer(0)]],
             coverage = params.mask_polarity == 1u ? alpha : 1.0f - alpha;
             if (coverage <= 0.00001f) continue;
         }
-        float4 color = straight(interpolated_sample(source, a.zw, b.zw, c.zw, weight, dx, dy));
-        if (params.mode != tvp_alpha_mode) {
+        float4 color = straight(interpolated_sample(source, a.zw, b.zw, c.zw, weight, dx, dy, source_pre));
+        if (mode == copy_triangles_mode) {
+            result = color;
+            break;
+        }
+        if (mode != tvp_alpha_mode && mode != tvp_alpha_d_mode) {
             // Inverse Cubism coverage retains the legacy green clear-color key.
             // Positive masks contain authored alpha and can cover green artwork.
             if (params.mask_polarity == 2u && color.g >= 0.70f &&
@@ -147,11 +185,11 @@ kernel void draw_triangles(device const float4 *vertices [[buffer(0)]],
             color.a *= coverage * (float(params.opacity) / 255.0f);
             if (color.a <= 0.00001f) continue;
         }
-        if (params.mode == mask_write_mode) {
+        if (mode == mask_write_mode) {
             // Match the Live2D bridge's inverse alpha accumulation across ArtMeshes.
             result = float4(1.0f, 1.0f, 1.0f, result.a * (1.0f - color.a));
         } else {
-            result = composite(result, color, params.opacity, params.mode);
+            result = composite(result, color, params.opacity, mode);
         }
         break; // Adjacent triangles in one surface share a single coverage sample.
     }

@@ -3,6 +3,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <fstream>
 
 namespace {
 using namespace aether::native_host;
@@ -10,6 +12,7 @@ namespace detection = aether::game_detection;
 
 struct FixtureFiles : detection::Files {
     std::vector<std::string> files;
+    std::vector<detection::DirectoryEntry> entries;
     bool FileExists(const std::string &path) const override {
         return std::find(files.begin(), files.end(), path) != files.end();
     }
@@ -17,7 +20,7 @@ struct FixtureFiles : detection::Files {
         return path == "user://a game " || path == "user://a game /nested";
     }
     std::vector<detection::DirectoryEntry> List(const std::string &, bool) const override {
-        return {};
+        return entries;
     }
     std::unique_ptr<detection::File> Open(const std::string &) const override {
         return {};
@@ -68,7 +71,8 @@ TEST_CASE("A library keeps a previously detected engine when its provider is una
     const auto freshImport = InspectGameImport(fixture.environment, fixture.request.path);
     REQUIRE(freshImport);
     CHECK(freshImport->metadata.engine == "kirikiri");
-    CHECK(freshImport->route.host == LaunchHost::Native);
+    CHECK(freshImport->route.host == LaunchHost::None);
+    CHECK(freshImport->route.reason == LaunchReason::UnsupportedGame);
     fixture.request.source = LaunchSource::Direct;
     CHECK(fixture.Resolve().runtime == "kirikiri");
 
@@ -85,6 +89,7 @@ TEST_CASE("A library keeps a previously detected engine when its provider is una
 
 TEST_CASE("Shared launch routing preserves all runtime families and engine auto dispatch") {
     RouteFixture fixture;
+    fixture.files.entries = {{"startup.tjs", false, false}};
     for (const std::string id : {
         "kirikiri", "artemis", "onscripter", "renpy", "tyranoscript", "flash",
         "advhd", "exhibit", "bgi", "escude", "entisgls", "catsystem2", "mages", "n2system",
@@ -115,6 +120,24 @@ TEST_CASE("Shared launch routing preserves all runtime families and engine auto 
             CHECK(fixture.Resolve().reason == LaunchReason::ProviderMissing);
         }
     }
+}
+
+TEST_CASE("An unavailable Artemis provider cannot replace legacy auto dispatch") {
+    RouteFixture fixture;
+    fixture.request.host = HostPreference::Native;
+    fixture.capabilities.native_sessions = {"kirikiri"};
+    fixture.detected = "artemis";
+    fixture.files.entries = {{"data.xp3", false, false}};
+    const auto missing = fixture.Resolve();
+    CHECK(missing.host == LaunchHost::None);
+    CHECK(missing.provider == ProviderStatus::Missing);
+    CHECK(missing.reason == LaunchReason::ProviderMissing);
+
+    fixture.detected = "kirikiri";
+    const auto fallback = fixture.Resolve();
+    CHECK(fallback.host == LaunchHost::Native);
+    CHECK(fallback.provider == ProviderStatus::Deferred);
+    CHECK(fallback.engine_option == "auto");
 }
 
 TEST_CASE("Shared launch routing selects an ONS session and explains fallback") {
@@ -236,7 +259,8 @@ TEST_CASE("Shared local writable paths match the Godot provider layout") {
 TEST_CASE("Library launch file options follow the Godot runtime and directory rules") {
     RouteFixture fixture;
     CHECK(GameLaunchFileOptions(fixture.environment, fixture.request.path).can_select);
-    for (const auto *runtime : {"onscripter", "n2system", "xsystem4", "xsystem35", "system3", "tyranoscript"}) {
+    for (const auto *runtime : {"onscripter", "n2system", "xsystem4", "xsystem35", "system3",
+                                "tyranoscript", "avg32", "reallive", "uk2"}) {
         CAPTURE(runtime);
         fixture.detected = runtime;
         CHECK_FALSE(GameLaunchFileOptions(fixture.environment, fixture.request.path).can_select);
@@ -245,6 +269,79 @@ TEST_CASE("Library launch file options follow the Godot runtime and directory ru
     CHECK(GameLaunchFileOptions(fixture.environment, fixture.request.path).can_select);
     CHECK(GameLaunchFileOptions(fixture.environment, fixture.request.path).suggestions.empty());
     CHECK_FALSE(GameLaunchFileOptions(fixture.environment, "user://movie.XP3").can_select);
+}
+
+TEST_CASE("VisualArts launches use the scenario directory and retain unavailable library metadata") {
+    RouteFixture fixture;
+    fixture.request.host = HostPreference::Native;
+    fixture.request.selected_file = "nested/missing.exe";
+    for (const auto *runtime : {"avg32", "reallive", "uk2"}) {
+        CAPTURE(runtime);
+        fixture.detected = runtime;
+        fixture.capabilities.providers = {runtime};
+        fixture.capabilities.native_sessions = {runtime};
+        const auto route = fixture.Resolve();
+        CHECK(route.host == LaunchHost::Native);
+        CHECK(route.engine_option == runtime);
+        CHECK(route.root == fixture.request.path);
+        CHECK(route.entry == fixture.request.path);
+
+        fixture.request.previous_runtime = runtime;
+        fixture.detected = "siglus";
+        fixture.signals = {"siglus-marker"};
+        fixture.files.entries = {{"Gameexe.ini", false, false}};
+        fixture.capabilities.providers.clear();
+        fixture.capabilities.native_sessions.clear();
+        const auto disabled = fixture.Resolve();
+        CHECK(disabled.runtime == runtime);
+        CHECK(disabled.entry == fixture.request.path);
+        CHECK(disabled.reason == LaunchReason::ProviderMissing);
+        const auto card = InspectGameImport(fixture.environment, fixture.request.path, runtime);
+        REQUIRE(card);
+        CHECK(card->metadata.engine == runtime);
+        CHECK(card->route.reason == LaunchReason::ProviderMissing);
+
+        fixture.files.entries.push_back({"SceneZH.pck", false, false});
+        CHECK(fixture.Resolve().runtime == "siglus");
+    }
+    fixture.request.previous_runtime.clear();
+    fixture.files.entries = {{"Gameexe.ini", false, false}};
+    CHECK(fixture.Resolve().runtime == "siglus");
+}
+
+TEST_CASE("Apple automatic VisualArts sync uses the same cloud bank names as Godot") {
+    namespace fs = std::filesystem;
+    struct TemporaryGame {
+        fs::path root = fs::canonical(fs::temp_directory_path()) /
+            ("aether-visualarts-sync-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        ~TemporaryGame() {
+            std::error_code error;
+            fs::remove_all(root, error);
+        }
+    };
+    const TemporaryGame game;
+    REQUIRE(fs::create_directory(game.root));
+    const auto path = game.root.u8string();
+    const auto expect_bank = [&](const std::string &runtime, const std::string &name) {
+        const auto route = ResolveAutomaticSaveSyncRoute(path, runtime, path, runtime);
+        CHECK(route.path == (game.root / name).u8string());
+        CHECK(route.bank == name);
+        CHECK(route.game == game.root.filename().u8string());
+    };
+    expect_bank("avg32", "savedata");
+    expect_bank("uk2", "savedata");
+    expect_bank("reallive", "savedata_rs");
+    expect_bank("siglus", "savedata");
+    REQUIRE(fs::create_directory(game.root / "savedata_zh"));
+    expect_bank("siglus", "savedata_zh");
+    REQUIRE(fs::create_directory(game.root / "savedata"));
+    std::ofstream(game.root / "savedata" / "0451.SAV") << "legacy save";
+    expect_bank("siglus", "savedata");
+    REQUIRE(fs::create_directory(game.root / "save_chs"));
+    expect_bank("siglus", "save_chs");
+    CHECK(ResolveAutomaticSaveSyncRoute(path, "siglus", (game.root / "savedata").u8string(), "siglus").path.empty());
+    fs::create_directory_symlink(game.root / "savedata", game.root / "savedata_rs");
+    CHECK(ResolveAutomaticSaveSyncRoute(path, "reallive", path, "reallive").path.empty());
 }
 
 TEST_CASE("Native file selection saves the relative launch path and explains invalid picks") {
@@ -368,7 +465,49 @@ TEST_CASE("Direct and probe routing preserve virtual and Windows paths") {
     fixture.request.path = "C:\\games\\Example\\Game.XP3";
     CHECK(fixture.Resolve().entry == "C:/games/Example/Game.XP3");
     CHECK(fixture.Resolve().provider == ProviderStatus::Deferred);
-    CHECK(fixture.Resolve().reason == LaunchReason::NativeUnavailable);
+    CHECK(fixture.Resolve().reason == LaunchReason::UnsupportedGame);
+}
+
+TEST_CASE("Directory archives keep a file identity and open the detected game directory") {
+    RouteFixture fixture;
+    const auto root = fixture.request.path;
+    fixture.request.source = LaunchSource::Direct;
+    fixture.request.host = HostPreference::Native;
+
+    for (const auto *name : {"Game.AIN", "Game.a"}) {
+        CAPTURE(name);
+        fixture.request.path = root + "/" + name;
+        fixture.files.files = {fixture.request.path};
+        fixture.detected = "kirikiri";
+        fixture.capabilities.providers.clear();
+        CHECK_FALSE(InspectGameImport(fixture.environment, fixture.request.path));
+        // Direct launches outside the library can still use the existing auto dispatch.
+        CHECK(fixture.Resolve().engine_option == "auto");
+        CHECK(fixture.Resolve().entry == fixture.request.path);
+        CHECK(ValidateGameLaunchFile(fixture.files, root, fixture.request.path).reason ==
+              LaunchReason::UnsupportedEntry);
+
+        fixture.detected = "xsystem4";
+        fixture.capabilities.native_sessions = {"xsystem4"};
+        const auto missing_provider = InspectGameImport(fixture.environment, fixture.request.path);
+        REQUIRE(missing_provider);
+        CHECK(missing_provider->route.reason == LaunchReason::ProviderMissing);
+        fixture.capabilities.providers = {"xsystem4"};
+        const auto imported = InspectGameImport(fixture.environment, fixture.request.path);
+        REQUIRE(imported);
+        CHECK(imported->metadata.engine == "xsystem4");
+        CHECK(imported->title == name);
+        CHECK(imported->launch_file.empty());
+        CHECK(imported->route.host == LaunchHost::Native);
+        CHECK(fixture.Resolve().entry == root);
+        CHECK(LocalGameWritablePath(fixture.Resolve()) == root + "/savedata");
+
+        fixture.detected = "renpy";
+        const auto dedicated = InspectGameImport(fixture.environment, fixture.request.path);
+        REQUIRE(dedicated);
+        CHECK(dedicated->route.host == LaunchHost::Dedicated);
+        CHECK(dedicated->route.entry == "game");
+    }
 }
 
 TEST_CASE("SystemNNN routes to its native provider and preserves Godot fallback") {

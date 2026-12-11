@@ -2,9 +2,13 @@ extends Node
 
 const Config := preload("res://scripts/game_render_config.gd")
 const Locations := preload("res://scripts/game_save_locations.gd")
+const LEGACY_BANK := "savedata"
+const SCOPED_BANKS := ["artemis-saves", "savedata_rs", "savedata_zh", "save_chs"]
+const BANK_PREFERENCES := "icloud_auto_sync_banks"
 var host
 var busy := false
 var pending: Dictionary = {}
+var pending_bank := ""
 var continuation: Callable
 var tracking := false
 var was_running := false
@@ -20,22 +24,79 @@ func supported() -> bool:
 func _root(game: Dictionary) -> String:
     return String(host._game_runtime_root(String(game.get("path", "")))).trim_suffix("/")
 
-func enabled(game: Dictionary) -> bool:
+func _configured_banks(game: Dictionary) -> Array[String]:
     var loaded := Config.read(_root(game))
     var saves = loaded.document.get("saves", {})
-    return loaded.error == OK and saves is Dictionary and saves.get("icloud_auto_sync", false) == true
+    var banks: Array[String] = []
+    if loaded.error != OK or not saves is Dictionary:
+        return banks
+    var legacy = saves.get("icloud_auto_sync", false)
+    if legacy is bool and legacy:
+        banks.append(LEGACY_BANK)
+    var preferences = saves.get(BANK_PREFERENCES, {})
+    if preferences is Dictionary:
+        for bank: String in SCOPED_BANKS:
+            var enabled = preferences.get(bank, false)
+            if enabled is bool and enabled:
+                banks.append(bank)
+    return banks
 
-func _persist(game: Dictionary, value: bool) -> Error:
-    var loaded := Config.read(_root(game))
+func _planned_launch(game: Dictionary) -> Dictionary:
+    return host._resolve_launch(game) if host.has_method("_resolve_launch") else {}
+
+func _save_route(game: Dictionary, launch: Dictionary) -> Dictionary:
+    var root := _root(game)
+    var player = host.player
+    if root.is_empty() or player == null:
+        return {}
+    var runtime := String(launch.get("runtime", ""))
+    if runtime == "qlie":
+        var qlie_root := String(launch.get("root", root))
+        if launch.get("host") == "unavailable" or qlie_root.is_empty():
+            return {}
+        return {"qlie_root": qlie_root, "game": root.get_file(), "bank": LEGACY_BANK}
+    if not player.has_method("resolve_automatic_save_sync_route"):
+        var location := Locations.launch_location(root, String(game.get("engine", "")), launch)
+        var path := Locations.game_root_save_dir(location.root, location.engine)
+        if location.engine in ["reallive", "siglus"]:
+            path = String(Locations.resolve(location.root, location.engine, game).main.path)
+        return {"path": path, "game": root.get_file(), "bank": LEGACY_BANK}
+    var entry := String(launch.get("entry", ""))
+    if entry.is_empty() or launch.get("host") == "unavailable":
+        return {}
+    return player.resolve_automatic_save_sync_route(ProjectSettings.globalize_path(root), String(launch.get("runtime", "")),
+        ProjectSettings.globalize_path(entry), String(launch.get("engine_option", "")))
+
+func enabled(game: Dictionary) -> bool:
+    var banks := _configured_banks(game)
+    return not banks.is_empty() and String(_save_route(game, _planned_launch(game)).get("bank", "")) in banks
+
+func _settings_error(loaded: Dictionary) -> Error:
     if loaded.error != OK:
         return loaded.error
-    var document: Dictionary = loaded.document
-    var saves = document.get("saves", {})
+    var saves = loaded.document.get("saves", {})
     if not saves is Dictionary:
         return ERR_PARSE_ERROR
-    saves["icloud_auto_sync"] = value
+    var preferences = saves.get(BANK_PREFERENCES, {})
+    if not preferences is Dictionary or not preferences.values().all(func(value): return value is bool):
+        return ERR_PARSE_ERROR
+    return OK
+
+func _persist(game: Dictionary, bank: String, value: bool) -> Error:
+    var loaded := Config.read(_root(game))
+    var error := _settings_error(loaded)
+    if error != OK:
+        return error
+    var document: Dictionary = loaded.document
+    var saves: Dictionary = document.get("saves", {})
+    if bank == LEGACY_BANK:
+        saves["icloud_auto_sync"] = value
+    else:
+        var preferences: Dictionary = saves.get(BANK_PREFERENCES, {})
+        preferences[bank] = value
+        saves[BANK_PREFERENCES] = preferences
     document["saves"] = saves
-    return Config.write_document(loaded.path, document)
+    return Config.write_document(loaded.path, document, true)
 
 func _refresh() -> void:
     var shell = host.get_node_or_null("ShellInterface")
@@ -49,20 +110,21 @@ func _notice(message: String) -> void:
     else:
         host._show_message(message)
 
-func _native(operation: String, game: Dictionary = {}) -> bool:
+func _native(operation: String, route: Dictionary = {}) -> bool:
     var player = host.player
-    if player == null or not player.has_method("native_cloud_save_sync_begin"):
+    if player == null:
         return false
-    if game.is_empty():
-        return player.native_cloud_save_sync_begin(operation, "", "")
-    var root := _root(game)
-    var location := Locations.launch_location(root, Locations.save_engine(host, game), host._resolve_launch(game))
-    var bank := Locations.game_root_save_dir(location.root, location.engine)
-    if location.engine == "qlie":
-        bank = Locations.qlie_save_dir(location.root)
-    elif location.engine in ["reallive", "siglus"]:
-        bank = String(Locations.resolve(location.root, location.engine, game).main.path)
-    return not bank.is_empty() and player.native_cloud_save_sync_begin(operation, bank, root.get_file())
+    var bank := String(route.get("bank", LEGACY_BANK))
+    var path := String(route.get("path", ""))
+    if route.has("qlie_root"):
+        path = Locations.qlie_save_dir(String(route.qlie_root))
+        if path.is_empty():
+            return false
+    var game := String(route.get("game", ""))
+    if not route.is_empty() and player.has_method("native_cloud_save_sync_begin_routed"):
+        return player.native_cloud_save_sync_begin_routed(operation, path, game, bank)
+    return bank == LEGACY_BANK and player.has_method("native_cloud_save_sync_begin") and \
+        player.native_cloud_save_sync_begin(operation, path, game)
 
 func set_enabled(game: Dictionary, value: bool) -> void:
     if busy or _running() or host.game_storage_busy or not supported():
@@ -70,8 +132,13 @@ func set_enabled(game: Dictionary, value: bool) -> void:
     var transfer = host.get_node_or_null("GameSaveTransfer")
     if transfer != null and transfer.busy:
         return
+    var route := _save_route(game, _planned_launch(game))
+    if route.is_empty():
+        _notice("iCloud Drive unavailable")
+        _refresh()
+        return
     if not value:
-        var error := _persist(game, false)
+        var error := _persist(game, route.bank, false)
         if error == OK:
             _native("disable")
             tracking = false
@@ -79,23 +146,36 @@ func set_enabled(game: Dictionary, value: bool) -> void:
             _notice(error_string(error))
         _refresh()
         return
-    _begin("enable", game)
+    var error := _settings_error(Config.read(_root(game)))
+    if error != OK:
+        _notice(error_string(error))
+        _refresh()
+        return
+    _begin("enable", game, route)
 
 func prepare_start(game: Dictionary, after_sync: Callable) -> void:
     if busy:
         return
-    if not supported() or not enabled(game):
-        after_sync.call()
+    var banks := _configured_banks(game) if supported() else []
+    if banks.is_empty():
+        after_sync.call({})
         return
-    continuation = after_sync
-    _begin("start", game)
+    var launch := _planned_launch(game)
+    var route := _save_route(game, launch)
+    if String(route.get("bank", "")) not in banks:
+        after_sync.call(launch)
+        return
+    continuation = after_sync.bind(launch)
+    _begin("start", game, route)
 
-func _begin(operation: String, game: Dictionary) -> void:
+func _begin(operation: String, game: Dictionary, route: Dictionary) -> void:
     pending = game.duplicate(true)
+    pending_bank = route.bank
     action = operation
-    if not _native(operation, pending):
+    if not _native(operation, route):
         continuation = Callable()
         _notice("iCloud Drive unavailable")
+        _refresh()
         return
     busy = true
     _refresh()
@@ -161,7 +241,7 @@ func _process(_delta: float) -> void:
         _refresh()
         return
     if action == "enable":
-        var error := _persist(pending, true)
+        var error := _persist(pending, pending_bank, true)
         if error != OK:
             _native("disable")
             _notice(error_string(error))

@@ -16,10 +16,27 @@ final class RenpyPlayback: NSObject, FlutterPlatformViewFactory {
   private let preparations = DispatchQueue(label: "org.github.krkr2.flutter.renpy", qos: .userInitiated)
   private weak var activeView: RenpyPlatformView?
 
+  #if os(iOS)
+  private let makeSaveSession: () -> RuntimePlayback.DedicatedSaveSession
+
+  init(messenger: FlutterBinaryMessenger, resolveLocation: @escaping ([String: String]) throws -> URL?,
+       makeSaveSession: @escaping () -> RuntimePlayback.DedicatedSaveSession) {
+    self.messenger = messenger
+    self.resolveLocation = resolveLocation
+    self.makeSaveSession = makeSaveSession
+    super.init()
+    registerAvailability()
+  }
+  #else
   init(messenger: FlutterBinaryMessenger, resolveLocation: @escaping ([String: String]) throws -> URL?) {
     self.messenger = messenger
     self.resolveLocation = resolveLocation
     super.init()
+    registerAvailability()
+  }
+  #endif
+
+  private func registerAvailability() {
     FlutterMethodChannel(name: Self.channelName, binaryMessenger: messenger).setMethodCallHandler { call, result in
       if call.method == "available" { result(aether_renpy_flutter_available()) }
       else { result(FlutterMethodNotImplemented) }
@@ -45,15 +62,20 @@ final class RenpyPlayback: NSObject, FlutterPlatformViewFactory {
   #endif
 
   private func makeView(_ frame: CGRect, id: Int64, args: Any?) -> RenpyPlatformView {
-    let view = RenpyPlatformView(
-      frame: frame,
-      channel: FlutterMethodChannel(name: "\(Self.channelName)/\(id)", binaryMessenger: messenger),
-      preparations: preparations,
-      resolveLocation: { [resolveLocation] in
-        guard let arguments = args as? [String: String] else { return nil }
+    let view = RenpyPlatformView(frame: frame, channel: FlutterMethodChannel(
+      name: "\(Self.channelName)/\(id)", binaryMessenger: messenger))
+    let arguments = args as? [String: String]
+    let prepare: () -> Void = { [weak view, preparations, resolveLocation] in
+      view?.prepare(on: preparations) {
+        guard let arguments else { return nil }
         return try resolveLocation(arguments)
       }
-    )
+    }
+    #if os(iOS)
+    view.reserve(makeSaveSession(), allowAutomaticSync: arguments?["directPlayback"] != "true", then: prepare)
+    #else
+    prepare()
+    #endif
     activeView = view
     return view
   }
@@ -66,6 +88,16 @@ private final class RenpyPlatformView: RenpyView {
     let game: AppleGameGrant
     let sdk: String
     let manifest: URL
+    #if os(iOS)
+    func saves() throws -> URL {
+      let data = try Data(contentsOf: manifest)
+      guard let fields = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let path = fields["saves"] as? String, path.hasPrefix("/") else {
+        throw Failure(code: "session_unavailable")
+      }
+      return URL(fileURLWithPath: path, isDirectory: true)
+    }
+    #endif
   }
 
   private struct Failure: LocalizedError {
@@ -90,8 +122,23 @@ private final class RenpyPlatformView: RenpyView {
   #endif
   private var imePoint: CGPoint?
 
-  init(frame: CGRect, channel: FlutterMethodChannel, preparations: DispatchQueue,
-       resolveLocation: @escaping () throws -> URL?) {
+  #if os(iOS)
+  private var saveSession: RuntimePlayback.DedicatedSaveSession?
+  private var preparingOn: DispatchQueue?
+  private var allowAutomaticSync = true
+
+  fileprivate func reserve(_ session: RuntimePlayback.DedicatedSaveSession, allowAutomaticSync: Bool,
+                           then prepare: @escaping () -> Void) {
+    self.saveSession = session
+    self.allowAutomaticSync = allowAutomaticSync
+    session.reserve { [weak self] error in
+      guard let self, self.phase == "preparing" else { return }
+      if let error { self.fail(error) } else { prepare() }
+    }
+  }
+  #endif
+
+  init(frame: CGRect, channel: FlutterMethodChannel) {
     self.channel = channel
     super.init(frame: frame)
     channel.setMethodCallHandler { [weak self] call, result in
@@ -120,15 +167,38 @@ private final class RenpyPlatformView: RenpyView {
         result(FlutterMethodNotImplemented)
       }
     }
+  }
+
+  fileprivate func prepare(on preparations: DispatchQueue, resolveLocation: @escaping () throws -> URL?) {
+    #if os(iOS)
+    preparingOn = preparations
+    #endif
     preparations.async { [weak self] in
       guard self != nil else { return }
       do {
         guard let url = try resolveLocation() else { throw Failure(code: "invalid_project") }
         let session = try Self.prepare(url)
-        DispatchQueue.main.async {
+        #if os(iOS)
+        let saves = try session.saves()
+        #endif
+        DispatchQueue.main.async { [weak self] in
           guard let self, self.phase == "preparing" else { return }
+          #if os(iOS)
+          self.preparingOn = nil
+          self.saveSession?.prepare(runtime: "renpy", grant: session.game, savedata: saves,
+                                    allowAutomaticSync: self.allowAutomaticSync, onSyncing: { [weak self] in
+            if self?.phase == "preparing" { self?.phase = "syncing" }
+          }) { [weak self] error in
+            guard let self, self.phase == "syncing" || self.phase == "preparing" else { return }
+            if let error { self.fail(error); return }
+            self.phase = "preparing"
+            self.session = session
+            self.startIfAttached()
+          }
+          #else
           self.session = session
           self.startIfAttached()
+          #endif
         }
       } catch {
         DispatchQueue.main.async { self?.fail((error as? Failure)?.code ?? "invalid_project") }
@@ -139,9 +209,8 @@ private final class RenpyPlatformView: RenpyView {
   required init?(coder: NSCoder) { fatalError("Ren'Py must be created by its view factory") }
 
   deinit {
-    timer?.invalidate()
-    if let handle { aether_renpy_native_close(handle) }
     channel.setMethodCallHandler(nil)
+    releaseSession()
   }
 
   private static func prepare(_ url: URL) throws -> Session {
@@ -293,15 +362,29 @@ private final class RenpyPlatformView: RenpyView {
   }
 
   fileprivate func close() {
+    guard phase != "closed" else { return }
+    phase = "closed"
     #if os(iOS)
     resignFirstResponder()
     #endif
+    releaseSession()
+  }
+
+  private func releaseSession() {
     timer?.invalidate()
     timer = nil
-    if let handle { aether_renpy_native_close(handle) }
-    handle = nil
+    if let handle {
+      self.handle = nil
+      aether_renpy_native_close(handle)
+    }
+    #if os(iOS)
+    if let session = saveSession {
+      // Keep the reservation while a cancelled preparation can still write the shared game cache.
+      if let preparingOn { preparingOn.async { session.close() } } else { session.close() }
+      saveSession = nil
+    }
+    #endif
     session = nil
-    phase = "closed"
   }
 
   private func send(_ event: [String: Any]) {
@@ -488,13 +571,9 @@ private final class RenpyPlatformView: RenpyView {
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { finishTouch(touches) }
 
   private func keys(_ presses: Set<UIPress>, pressed: Bool) {
-    let names = [40: "enter", 41: "esc", 42: "backspace", 43: "tab", 44: "space",
-                 74: "home", 75: "pgup", 76: "delete", 77: "end", 78: "pgdn",
-                 79: "right", 80: "left", 81: "down", 82: "up"]
     for press in presses {
       guard let key = press.key else { continue }
-      let code = key.keyCode.rawValue
-      let name = names[code] ?? ((58...69).contains(code) ? "f\(code - 57)" : key.charactersIgnoringModifiers.lowercased())
+      let name = renpyHardwareKeyName(key.keyCode, characters: key.charactersIgnoringModifiers)
       let flags = key.modifierFlags
       let mod = (flags.contains(.shift) ? 3 : 0) | (flags.contains(.control) ? 192 : 0) |
         (flags.contains(.alternate) ? 768 : 0) | (flags.contains(.command) ? 3072 : 0)
@@ -513,6 +592,11 @@ private final class RenpyPlatformView: RenpyView {
     if imePoint != nil { super.pressesEnded(presses, with: event) }
   }
 
+  override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    keys(presses, pressed: false)
+    if imePoint != nil { super.pressesCancelled(presses, with: event) }
+  }
+
   var hasText: Bool { true }
   func insertText(_ text: String) { send(["type": "text", "text": text]) }
   func deleteBackward() {
@@ -523,6 +607,24 @@ private final class RenpyPlatformView: RenpyView {
 }
 
 #if os(iOS)
+private let renpyHardwareKeyNames: [UIKeyboardHIDUsage: String] = [
+  // These keys carry no characters. SDL names preserve independent presses and releases.
+  .keyboardLeftControl: "LCTRL", .keyboardRightControl: "RCTRL",
+  .keyboardLeftShift: "LSHIFT", .keyboardRightShift: "RSHIFT",
+  .keyboardLeftAlt: "LALT", .keyboardRightAlt: "RALT",
+  .keyboardLeftGUI: "LGUI", .keyboardRightGUI: "RGUI",
+  .keyboardReturnOrEnter: "enter", .keyboardEscape: "esc", .keyboardDeleteOrBackspace: "backspace",
+  .keyboardTab: "tab", .keyboardSpacebar: "space", .keyboardHome: "home", .keyboardPageUp: "pgup",
+  .keyboardDeleteForward: "delete", .keyboardEnd: "end", .keyboardPageDown: "pgdn",
+  .keyboardRightArrow: "right", .keyboardLeftArrow: "left", .keyboardDownArrow: "down", .keyboardUpArrow: "up",
+]
+
+func renpyHardwareKeyName(_ usage: UIKeyboardHIDUsage, characters: String) -> String {
+  if let name = renpyHardwareKeyNames[usage] { return name }
+  if (58...69).contains(usage.rawValue) { return "f\(usage.rawValue - 57)" }
+  return characters.lowercased()
+}
+
 extension RenpyPlatformView: FlutterPlatformView, UIKeyInput {
   func view() -> UIView { self }
 }

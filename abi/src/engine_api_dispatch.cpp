@@ -681,30 +681,7 @@ engine_result_t SelectBackendLocked(DispatchHandle* handle,
   const auto providers = aetherkiri::runtime::SnapshotProviders();
   const aetherkiri::runtime::RegisteredProvider* selected = nullptr;
   if (requested.empty() || requested == "auto") {
-    int32_t selected_score = 0;
-    for (const auto& candidate : providers) {
-      // The built-in KiriKiri backend is the automatic fallback when no other
-      // runtime claims a directory, not a probe participant; probing it would
-      // let it steal directories that other providers already recognize.
-      if (candidate.is_legacy_builtin) continue;
-      int32_t score = 0;
-      try {
-        score = candidate.api->probe(candidate.api->provider_user_data,
-                                     game_root_path_utf8);
-      } catch (...) {
-        score = 0;
-      }
-      if (score <= 0) continue;
-      if (selected == nullptr || score > selected_score ||
-          (score == selected_score &&
-           candidate.api->priority > selected->api->priority) ||
-          (score == selected_score &&
-           candidate.api->priority == selected->api->priority &&
-           candidate.registration_order < selected->registration_order)) {
-        selected = &candidate;
-        selected_score = score;
-      }
-    }
+    selected = aetherkiri::runtime::SelectAutoProvider(providers, game_root_path_utf8);
     if (selected == nullptr) {
       // Nothing claimed the directory: KiriKiri stays the default engine,
       // exactly like the pre-registry behavior.

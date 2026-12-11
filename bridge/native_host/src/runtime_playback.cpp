@@ -11,10 +11,15 @@
 #include "aether/native_host/runtime_session.h"
 #include "aether/native_host/runtime_tick_pacer.h"
 #include "aether/native_host/xsystem_modifier.h"
+#include "engine_options.h"
+#include "standalone_runtime_options.h"
+
+#if defined(AETHER_NATIVE_HOST_WITH_ANDROID_KIRIKIRI)
+#include "flutter_android_alerts.h"
+#endif
 
 #if defined(__ANDROID__) && defined(AETHER_NATIVE_HOST_WITH_ARTEMIS)
 #include "runtime_playback_android.h"
-#include <string_view>
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_WEB_KIRIKIRI)
 #include "web_kirikiri_project.h"
@@ -25,10 +30,16 @@
 #endif
 #if defined(AETHER_NATIVE_HOST_FLUTTER_IOS)
 #include "aether/native_host/runtime_playback_apple.h"
+#include "aether/native_host/siglus_metal.h"
 #include "game_frame_enhancement_settings.h"
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
 #include "aether/native_host/kirikiri_metal.h"
+#endif
+#if defined(AETHER_NATIVE_HOST_FLUTTER_IOS) && defined(AETHER_NATIVE_HOST_WITH_ARTEMIS) && \
+    defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_GPU)
+#include "aether/native_host/metal_provider_gpu.h"
+#define AETHER_NATIVE_HOST_WITH_IOS_ARTEMIS_METAL
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
 #include "aether/native_host/save_locations.h"
@@ -58,6 +69,7 @@
 #include <new>
 #include <optional>
 #include <set>
+#include <string_view>
 #include <utility>
 
 namespace aether::native_host {
@@ -98,6 +110,7 @@ struct aether_runtime_playback {
     Clock::time_point startup_deadline;
     std::optional<routing::ArtemisRuntimeTicks> artemis_ticks;
     bool paused = false;
+    bool kirikiri_full_plugins_on_open = false;
     std::string error;
     std::string launch_runtime;
     const char *launch_host = nullptr;
@@ -112,6 +125,9 @@ struct aether_runtime_playback {
 #endif
     std::vector<uint8_t> pixels;
     routing::PlatformRequest platform_request;
+#if defined(AETHER_NATIVE_HOST_WITH_ANDROID_KIRIKIRI)
+    std::optional<aether::krkr2_runtime::FlutterAndroidAlerts> kirikiri_alerts;
+#endif
     routing::RuntimeTextInput text_input;
     routing::XSystemModifier xsystem_modifier;
     std::set<int32_t> held_keys;
@@ -184,7 +200,11 @@ struct aether_runtime_playback {
         return result == ENGINE_RESULT_OK;
     }
 
-    void close() {
+    void close(aether_runtime_playback_state next_state = AETHER_RUNTIME_IDLE) {
+#if defined(AETHER_NATIVE_HOST_WITH_ANDROID_KIRIKIRI)
+        if (next_state == AETHER_RUNTIME_IDLE) kirikiri_alerts.reset();
+        else if (kirikiri_alerts) kirikiri_alerts->StopCapture();
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_MOBILE_YURIS_FLASH)
         yuris_flash.reset();
         yuris_flash_revision = yuris_source_serial = yuris_presented_serial = 0;
@@ -227,14 +247,13 @@ struct aether_runtime_playback {
 #if defined(AETHER_NATIVE_HOST_FLUTTER_IOS)
         frame_enhancement = {};
 #endif
-        state = AETHER_RUNTIME_IDLE;
+        state = next_state;
         paused = false;
     }
 
     bool fail(std::string message) {
-        close();
+        close(AETHER_RUNTIME_FAILED);
         error = std::move(message);
-        state = AETHER_RUNTIME_FAILED;
         return false;
     }
 
@@ -246,8 +265,7 @@ struct aether_runtime_playback {
     void finish_or_fail_engine() {
         const char *message = engine_get_last_error(session.handle());
         if (message && routing::RuntimeRequestedExit(message)) {
-            close();
-            state = AETHER_RUNTIME_FINISHED;
+            close(AETHER_RUNTIME_FINISHED);
         } else {
             fail_engine();
         }
@@ -280,7 +298,16 @@ extern "C" void aether_runtime_playback_destroy(aether_runtime_playback *player)
 }
 
 extern "C" void aether_runtime_playback_close(aether_runtime_playback *player) {
-    if (player) player->close();
+    if (!player) return;
+    player->kirikiri_full_plugins_on_open = false;
+    player->close();
+}
+
+extern "C" void aether_runtime_playback_set_kirikiri_plugin_load_mode(aether_runtime_playback *player,
+                                                                    const char *mode) {
+    if (player) {
+        player->kirikiri_full_plugins_on_open = mode && std::string_view(mode) == ENGINE_PLUGIN_LOAD_MODE_AETHER_ALL;
+    }
 }
 
 extern "C" bool aether_runtime_playback_open(aether_runtime_playback *player, const char *path,
@@ -302,6 +329,8 @@ static bool OpenLibraryGame(
     const char *app_storage, const char *default_font, const char *managed_library,
     const char *previous_runtime, const char *prior_game_root) {
     if (!player) return false;
+    const auto plugin_mode = std::exchange(player->kirikiri_full_plugins_on_open, false)
+        ? ENGINE_PLUGIN_LOAD_MODE_AETHER_ALL : ENGINE_PLUGIN_LOAD_MODE_KRKRSDL3;
     player->close();
     player->error.clear();
     player->launch_host = nullptr;
@@ -324,7 +353,7 @@ static bool OpenLibraryGame(
             routing::RegisteredLaunchProviders(), sessions, {}, true};
         const routing::LaunchEnvironment environment{disk, capabilities, {}, {}, {}};
         std::string recovery_error;
-        const auto route = routing::ResolvePlaybackLaunch(environment, request, recovery_error);
+        auto route = routing::ResolvePlaybackLaunch(environment, request, recovery_error);
         player->launch_runtime = route.runtime;
         player->launch_host = routing::LaunchHostName(route.host);
         player->launch_reason = routing::LaunchReasonName(route.reason);
@@ -335,10 +364,7 @@ static bool OpenLibraryGame(
         }
 
 #if defined(AETHER_NATIVE_HOST_WITH_WEB_KIRIKIRI)
-        const auto launch_entry = route.runtime == "kirikiri"
-            ? routing::PrepareLegacyWebKirikiriEntry(route) : route.entry;
-#else
-        const auto &launch_entry = route.entry;
+        if (route.runtime == "kirikiri") route.entry = routing::PrepareLegacyWebKirikiriEntry(route);
 #endif
         const auto config_root = request.source == routing::LaunchSource::Library ? path : route.root.c_str();
         const auto game_render = aether_game_render_read_settings(config_root);
@@ -385,15 +411,19 @@ static bool OpenLibraryGame(
         font.key_utf8 = route.runtime == "wa2" ? "wa2.font_path" : "default_font";
         font.value_utf8 = default_font;
         const engine_option_t flags{"wa2.system_flags_dir", wa2_flags.c_str()};
+        bool kirikiri = false;
         if (engine_set_option(engine, &runtime) != ENGINE_RESULT_OK ||
             engine_set_option(engine, &font) != ENGINE_RESULT_OK ||
             (!wa2_flags.empty() && engine_set_option(engine, &flags) != ENGINE_RESULT_OK) ||
-            routing::ConfigureStandaloneRuntime(engine, route.runtime, config_root, app_storage, managed_library,
-                prior_game_root) != ENGINE_RESULT_OK) {
+            routing::ConfigureStandaloneRuntime(engine, route, config_root, app_storage, plugin_mode,
+                managed_library, prior_game_root, default_font, kirikiri) != ENGINE_RESULT_OK) {
             return player->fail_engine();
         }
+#if defined(AETHER_NATIVE_HOST_FLUTTER_IOS)
+        [[maybe_unused]] const bool artemis = player->session.PrepareArtemisMetal(route.engine_option, route.entry.c_str());
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
-        if (route.runtime == "kirikiri") {
+        if (route.runtime == "kirikiri" && !artemis) {
             player->kirikiri_metal = routing::BeginKirikiriMetalPresentation(engine);
         }
 #endif
@@ -401,9 +431,13 @@ static bool OpenLibraryGame(
 #if defined(AETHER_NATIVE_HOST_WITH_ANDROID_KIRIKIRI)
         // KiriKiri caches its bootstrap thread for later engine work. The
         // Flutter Android host already calls this on its native owner thread.
-        if (route.runtime == "kirikiri") open_game = engine_open_game;
+        if (route.runtime == "kirikiri") {
+            // Failed synchronous opens never reach the renderer check on the first tick.
+            if (kirikiri) player->kirikiri_alerts.emplace();
+            open_game = engine_open_game;
+        }
 #endif
-        if (open_game(engine, launch_entry.c_str(),
+        if (open_game(engine, route.entry.c_str(),
                 route.startup_script.empty() ? nullptr : route.startup_script.c_str()) != ENGINE_RESULT_OK) {
             return player->fail_engine();
         }
@@ -465,6 +499,9 @@ extern "C" aether_runtime_playback_state aether_runtime_playback_tick(aether_run
             player->finish_or_fail_engine();
         } else if (startup == ENGINE_STARTUP_STATE_SUCCEEDED) {
             if (routing::RuntimeUsesArtemis(engine, player->launch_runtime)) {
+#if defined(AETHER_NATIVE_HOST_WITH_ANDROID_KIRIKIRI)
+                player->kirikiri_alerts.reset();
+#endif
                 player->artemis_ticks.emplace();
                 player->last_tick = now;
             }
@@ -476,7 +513,7 @@ extern "C" aether_runtime_playback_state aether_runtime_playback_tick(aether_run
             if (player->launch_runtime == "wa2" || minori || player->launch_runtime == "bgi" ||
                 player->launch_runtime == "systemc" || player->launch_runtime == "kaguya" ||
                 player->launch_runtime == "escude" || player->launch_runtime == "yuris" ||
-                player->launch_runtime == "advhd") {
+                player->launch_runtime == "advhd" || player->launch_runtime == "nexas") {
                 try {
                     player->audio = routing::RuntimeAudio::Create(engine, player->launch_runtime);
                     player->movies = routing::RuntimeMovies::Create(engine, player->launch_runtime);
@@ -523,6 +560,10 @@ extern "C" aether_runtime_playback_state aether_runtime_playback_tick(aether_run
     return player->state;
 }
 
+extern "C" bool aether_runtime_playback_uses_artemis(const aether_runtime_playback *player) {
+    return player && player->artemis_ticks.has_value();
+}
+
 extern "C" bool aether_runtime_playback_set_paused(aether_runtime_playback *player, bool paused) {
     if (!player || (player->state != AETHER_RUNTIME_OPENING && player->state != AETHER_RUNTIME_PLAYING)) return false;
     if (player->paused == paused) return true;
@@ -567,14 +608,20 @@ extern "C" void aether_runtime_playback_input(aether_runtime_playback *player, c
 
 extern "C" bool aether_runtime_playback_get_text_input(aether_runtime_playback *player,
                                                         aether_runtime_text_input_state *state) {
-    return player && player->state == AETHER_RUNTIME_PLAYING && !player->paused &&
-        player->launch_runtime == "kirikiri" && player->text_input.Read(player->session.handle(), state);
+    if (!player || player->state != AETHER_RUNTIME_PLAYING || player->paused) return false;
+    const auto engine = player->session.handle();
+    if (routing::VisualArtsHasTextInput(player->launch_runtime) || player->launch_runtime == "nexas")
+        return player->text_input.ReadDirect(engine, state);
+    return player->launch_runtime == "kirikiri" && player->text_input.Read(engine, state);
 }
 
 extern "C" bool aether_runtime_playback_edit_text(aether_runtime_playback *player,
                                                    const aether_runtime_text_edit *edit) {
-    return player && player->state == AETHER_RUNTIME_PLAYING && !player->paused &&
-        player->launch_runtime == "kirikiri" && player->text_input.Edit(player->session.handle(), edit);
+    if (!player || player->state != AETHER_RUNTIME_PLAYING || player->paused) return false;
+    const auto engine = player->session.handle();
+    if (routing::VisualArtsHasTextInput(player->launch_runtime) || player->launch_runtime == "nexas")
+        return player->text_input.EditDirect(engine, edit);
+    return player->launch_runtime == "kirikiri" && player->text_input.Edit(engine, edit);
 }
 
 extern "C" bool aether_runtime_playback_xsystem_modifier(aether_runtime_playback *player, const char *operation,
@@ -631,7 +678,15 @@ static bool PollMinoriRequest(aether_runtime_playback &player) {
 
 extern "C" bool aether_runtime_playback_poll_platform_request(aether_runtime_playback *player,
                                                                aether_runtime_platform_request *request) {
-    if (!player || player->state != AETHER_RUNTIME_PLAYING || !request) return false;
+    if (!player || !request) return false;
+    if (player->state == AETHER_RUNTIME_IDLE || player->state == AETHER_RUNTIME_OPENING) return false;
+#if defined(AETHER_NATIVE_HOST_WITH_ANDROID_KIRIKIRI)
+    if (player->kirikiri_alerts && player->kirikiri_alerts->Take(player->platform_request.argument)) {
+        *request = {"kirikiri_alert", player->platform_request.argument.c_str()};
+        return true;
+    }
+#endif
+    if (player->state != AETHER_RUNTIME_PLAYING) return false;
 #if defined(AETHER_NATIVE_HOST_WITH_MINORI_PLAYBACK)
     if (player->presentation) {
         if (!PollMinoriRequest(*player)) return false;
@@ -660,6 +715,8 @@ extern "C" bool aether_runtime_playback_poll_platform_request(aether_runtime_pla
     } else
 #endif
     if (!routing::PollPlatformRequest(player->session.handle(), player->platform_request)) return false;
+    if (player->launch_runtime == "nexas" && player->platform_request.operation == "cursor_visible")
+        player->platform_request.operation = "runtime_cursor_visible";
     *request = {player->platform_request.operation.c_str(), player->platform_request.argument.c_str()};
     return true;
 }
@@ -764,6 +821,9 @@ extern "C" void aether_runtime_playback_set_frame_enhancement(
 #if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
     if (player->kirikiri_metal) routing::SetKirikiriMetalFrameEnhancement(player->frame_enhancement);
 #endif
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_ARTEMIS_METAL)
+    if (player->session.ArtemisMetalEnabled()) routing::SetArtemisMetalFrameEnhancement(player->frame_enhancement);
+#endif
 }
 
 extern "C" bool aether_runtime_playback_frame_enhancement_requested(const aether_runtime_playback *player) {
@@ -771,10 +831,13 @@ extern "C" bool aether_runtime_playback_frame_enhancement_requested(const aether
 }
 
 extern "C" bool aether_runtime_playback_metal_enhancement_active(const aether_runtime_playback *player) {
+    if (!player) return false;
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_ARTEMIS_METAL)
+    if (player->session.ArtemisMetalEnabled()) return routing::ArtemisMetalFrameEnhancementActive();
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
-    return player && player->kirikiri_metal && routing::KirikiriMetalFrameEnhancementActive();
+    return player->kirikiri_metal && routing::KirikiriMetalFrameEnhancementActive();
 #else
-    (void)player;
     return false;
 #endif
 }
@@ -788,26 +851,72 @@ extern "C" void aether_runtime_playback_configure_apple_frame_output(
 
 extern "C" CVPixelBufferRef aether_runtime_playback_copy_metal_frame(
     aether_runtime_playback *player, const uint64_t *previous_serial, engine_frame_desc_t *frame) {
-#if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL) || defined(AETHER_NATIVE_HOST_WITH_IOS_ARTEMIS_METAL)
     engine_frame_desc_t next{};
     const uint8_t *movie_frame = nullptr;
-    if (!player || !player->kirikiri_metal || !frame ||
-        !NewPlaybackFrame(player, previous_serial, next, movie_frame) || movie_frame) return nullptr;
-    const auto texture = routing::KirikiriMetalFrameTexture(player->session.handle(), next);
-    if (texture) {
-        const auto plan = aether_runtime_playback_output_plan(player, {next.width, next.height});
-        auto buffer = routing::CopyKirikiriMetalFrame(texture, plan);
-        if (buffer) {
-#if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MEDIA)
-            player->presented_movie = false;
+    if (!player || !frame) return nullptr;
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_ARTEMIS_METAL)
+    const bool artemis = player->session.ArtemisMetalEnabled() && player->artemis_ticks.has_value();
+#else
+    constexpr bool artemis = false;
 #endif
-            *frame = next;
-            return buffer;
-        }
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
+    const bool kirikiri = player->kirikiri_metal && !player->artemis_ticks.has_value();
+#else
+    constexpr bool kirikiri = false;
+#endif
+    if ((!artemis && !kirikiri) ||
+        !NewPlaybackFrame(player, previous_serial, next, movie_frame) || movie_frame) return nullptr;
+    const auto plan = aether_runtime_playback_output_plan(player, {next.width, next.height});
+    CVPixelBufferRef buffer = nullptr;
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_ARTEMIS_METAL)
+    if (artemis) {
+        const auto texture = routing::ArtemisMetalFrameTexture(player->session.handle(), next);
+        if (texture) buffer = routing::CopyArtemisMetalFrame(texture, plan);
+    }
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
+    if (kirikiri) {
+        const auto texture = routing::KirikiriMetalFrameTexture(player->session.handle(), next);
+        if (texture) buffer = routing::CopyKirikiriMetalFrame(texture, plan);
+    }
+#endif
+    if (buffer) {
+#if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MEDIA)
+        player->presented_movie = false;
+#endif
+        *frame = next;
+        return buffer;
     }
 #endif
     return nullptr;
 }
+
+extern "C" CVPixelBufferRef aether_runtime_playback_copy_siglus_metal_frame(
+    aether_runtime_playback *player, const uint64_t *previous_serial, engine_frame_desc_t *frame,
+    aether_frame_output_apple_renderer *renderer, aether_siglus_metal_frame_status *status) {
+    if (!status) return nullptr;
+    *status = AETHER_SIGLUS_METAL_UNAVAILABLE;
+    if (!player || player->launch_runtime != "siglus" || !frame || !renderer) return nullptr;
+    engine_frame_desc_t next{};
+    const uint8_t *movie_frame = nullptr;
+    if (!NewPlaybackFrame(player, nullptr, next, movie_frame) || movie_frame) return nullptr;
+#if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MEDIA)
+    if (player->presented_movie) previous_serial = nullptr;
+#endif
+    uint64_t texture = 0;
+    *status = routing::GetSiglusMetalFrame(player->session.handle(), previous_serial, &next, &texture);
+    if (*status != AETHER_SIGLUS_METAL_READY) return nullptr;
+    const auto plan = aether_runtime_playback_output_plan(player, {next.width, next.height});
+    auto buffer = routing::CopySiglusMetalFrame(texture, renderer, plan, *status);
+    if (!buffer) return nullptr;
+#if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MEDIA)
+    player->presented_movie = false;
+#endif
+    *frame = next;
+    return buffer;
+}
+
 #endif
 
 extern "C" bool aether_runtime_playback_launch_info(const aether_runtime_playback *player,

@@ -62,14 +62,16 @@ uint32_t ArtemisImageStride(const engine_runtime_shader_image_v1_t &image) {
 class Renderer {
 public:
     ~Renderer() {
-#if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
+#if defined(AETHER_NATIVE_HOST_FLUTTER_IOS)
         if (presentation_pool_) CFRelease(presentation_pool_);
 #endif
     }
 
     bool Initialize() {
-        return InitializeDevice() && presentation_.Initialize(queue_);
+        return InitializeDevice() && InitializePresentation();
     }
+
+    bool InitializePresentation() { return presentation_.Initialize(queue_); }
 
 #if defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_GPU)
     bool InitializeProvider() {
@@ -127,12 +129,16 @@ public:
                        const tTVPPointD *mask_points = nullptr, bool positive_mask = false) {
         constexpr uint32_t max_triangles = 64;
         constexpr uint32_t tvp_alpha = TVP_GODOT_GPU_TRIANGLE_TVP_BLEND | TVP_GODOT_GPU_BLEND_ALPHA;
+        constexpr uint32_t tvp_alpha_d = TVP_GODOT_GPU_TRIANGLE_TVP_BLEND | TVP_GODOT_GPU_BLEND_ALPHA_D;
         constexpr uint32_t source_over = 0;
         constexpr uint32_t additive = 1;
         constexpr uint32_t multiply = 2;
         constexpr uint32_t mask_write = TVP_GODOT_GPU_BLEND_MASK_WRITE;
-        if (mode != source_over && mode != additive && mode != multiply && mode != mask_write &&
-            mode != TVP_GODOT_GPU_TRIANGLE_SCREEN_ADD_ALPHA && mode != tvp_alpha) {
+        const auto blend = mode & ~TVP_GODOT_GPU_TRIANGLE_SOURCE_PREMULTIPLIED;
+        const bool fixed_alpha = blend == tvp_alpha || blend == tvp_alpha_d;
+        if (blend != mode && !fixed_alpha) return false;
+        if (blend != source_over && blend != additive && blend != multiply && blend != mask_write &&
+            blend != TVP_GODOT_GPU_TRIANGLE_SCREEN_ADD_ALPHA && blend != kMetalProviderCopyTriangles && !fixed_alpha) {
             return false;
         }
         auto target = Texture(dst);
@@ -140,7 +146,7 @@ public:
         auto mask_texture = Texture(mask);
         if (!target || !source || !clip || !positions || !samples || !std::isfinite(opacity) ||
             !count || count > max_triangles || clip->right <= clip->left || clip->bottom <= clip->top ||
-            (mask_points && (!mask_texture || mode == tvp_alpha || mode == mask_write))) {
+            (mask_points && (!mask_texture || fixed_alpha || blend == mask_write || blend == kMetalProviderCopyTriangles))) {
             return false;
         }
         std::array<std::array<float, 4>, max_triangles * 3> vertices;
@@ -417,8 +423,8 @@ public:
 
     bool EnhancementActive() const { return presentation_.EnhancementActive(); }
 
-#if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
-    CVPixelBufferRef CopyPresentedFrame(uint64_t handle, aether_frame_output_plan plan) {
+#if defined(AETHER_NATIVE_HOST_FLUTTER_IOS)
+    CVPixelBufferRef CopyPresentedFrame(uint64_t handle, aether_frame_output_plan plan, [[maybe_unused]] const char *runtime) {
         const auto [width, height] = plan.output;
         if (!presentation_pool_ || presentation_width_ != width || presentation_height_ != height) {
             NSDictionary *attributes = @{
@@ -444,7 +450,7 @@ public:
         if (Present(handle, buffer, plan)) {
 #if defined(DEBUG)
             if (!reported_presentation_) {
-                NSLog(@"Aether KiriKiri published its first iOS Metal frame");
+                NSLog(@"Aether %s published its first iOS Metal frame", runtime);
                 reported_presentation_ = true;
             }
 #endif
@@ -639,7 +645,7 @@ private:
     id<MTLCommandBuffer> batch_commands_;
     uint64_t batch_token_ = 0;
     bool batch_failed_ = false;
-#if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
+#if defined(AETHER_NATIVE_HOST_FLUTTER_IOS)
     CVPixelBufferPoolRef presentation_pool_ = nullptr;
     uint32_t presentation_width_ = 0;
     uint32_t presentation_height_ = 0;
@@ -696,6 +702,12 @@ const TVPGodotGpuBridgeCallbacks &Callbacks() {
         };
 #if defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_GPU)
         if constexpr (Provider) {
+            table.copy_triangles = [](uint64_t dst, uint64_t src, uint32_t count, const tTVPRect *clip,
+                                      const tTVPPointD *positions, const tTVPPointD *samples) {
+                return WithRenderer<true>([&](Renderer &current) {
+                    return current.DrawTriangles(dst, src, count, clip, positions, samples, 1, kMetalProviderCopyTriangles);
+                });
+            };
             table.draw_triangles = [](uint64_t dst, uint64_t src, uint32_t count, const tTVPRect *clip,
                                       const tTVPPointD *positions, const tTVPPointD *samples,
                                       float opacity, uint32_t mode) {
@@ -928,7 +940,7 @@ CVPixelBufferRef CopyKirikiriMetalFrame(uint64_t texture, uint32_t width, uint32
 }
 
 CVPixelBufferRef CopyKirikiriMetalFrame(uint64_t texture, aether_frame_output_plan plan) {
-    return WithRenderer([&](Renderer &current) { return current.CopyPresentedFrame(texture, plan); });
+    return WithRenderer([&](Renderer &current) { return current.CopyPresentedFrame(texture, plan, "KiriKiri"); });
 }
 #endif
 #endif
@@ -969,6 +981,7 @@ bool KirikiriMetalFrameEnhancementActive() { return false; }
 uint64_t KirikiriMetalFrameTexture(engine_handle_t, const engine_frame_desc_t &) { return 0; }
 bool PresentKirikiriMetalFrame(uint64_t, CVPixelBufferRef) { return false; }
 bool PresentKirikiriMetalFrame(uint64_t, CVPixelBufferRef, bool) { return false; }
+bool PresentKirikiriMetalFrame(uint64_t, CVPixelBufferRef, aether_frame_output_plan) { return false; }
 bool ReadKirikiriMetalFrame(uint64_t, void *, size_t, uint32_t) { return false; }
 
 } // namespace aether::native_host
@@ -989,6 +1002,10 @@ bool BeginArtemisMetalGpu() {
 #if defined(AETHER_NATIVE_HOST_WITH_ARTEMIS) && defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_GPU)
     MetalProviderGpuCallbacks callbacks;
     if (!BeginMetalProviderGpu(callbacks)) return false;
+    if (!WithRenderer<true>([](Renderer &current) { return current.InitializePresentation(); })) {
+        EndMetalProviderGpu();
+        return false;
+    }
     engine_register_godot_gpu_bridge(callbacks.textures);
     engine_register_godot_gpu_batch_bridge(callbacks.batches);
     return true;
@@ -1004,5 +1021,66 @@ void EndArtemisMetalGpu() {
     EndMetalProviderGpu();
 #endif
 }
+
+uint64_t ArtemisMetalFrameTexture(engine_handle_t engine, const engine_frame_desc_t &frame) {
+#if defined(AETHER_NATIVE_HOST_WITH_ARTEMIS) && defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_GPU)
+    uint64_t handle = 0;
+    uint64_t serial = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    if (engine_get_godot_native_frame_texture(engine, &handle, &width, &height, &serial) == ENGINE_RESULT_OK &&
+        serial == frame.frame_serial && width == frame.width && height == frame.height) return handle;
+#else
+    (void)engine;
+    (void)frame;
+#endif
+    return 0;
+}
+
+bool PresentArtemisMetalFrame(uint64_t texture, CVPixelBufferRef destination, aether_frame_output_plan plan) {
+#if defined(AETHER_NATIVE_HOST_WITH_ARTEMIS) && defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_GPU)
+    return WithRenderer<true>([&](Renderer &current) {
+        return current.Flush() && current.Present(texture, destination, plan);
+    });
+#else
+    (void)texture;
+    (void)destination;
+    (void)plan;
+    return false;
+#endif
+}
+
+void SetArtemisMetalFrameEnhancement(const GameFrameEnhancementSettings &settings) {
+#if defined(AETHER_NATIVE_HOST_WITH_ARTEMIS) && defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_GPU)
+    WithRenderer<true>([&](Renderer &current) {
+        current.ConfigureEnhancement(settings);
+        return true;
+    });
+#else
+    (void)settings;
+#endif
+}
+
+bool ArtemisMetalFrameEnhancementActive() {
+#if defined(AETHER_NATIVE_HOST_WITH_ARTEMIS) && defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_GPU)
+    return WithRenderer<true>([](Renderer &current) { return current.EnhancementActive(); });
+#else
+    return false;
+#endif
+}
+
+#if defined(AETHER_NATIVE_HOST_FLUTTER_IOS)
+CVPixelBufferRef CopyArtemisMetalFrame(uint64_t texture, aether_frame_output_plan plan) {
+#if defined(AETHER_NATIVE_HOST_WITH_ARTEMIS) && defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_GPU)
+    return WithRenderer<true>([&](Renderer &current) {
+        return current.Flush() ? current.CopyPresentedFrame(texture, plan, "Artemis") : nullptr;
+    });
+#else
+    (void)texture;
+    (void)plan;
+    return nullptr;
+#endif
+}
+#endif
 
 } // namespace aether::native_host

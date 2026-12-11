@@ -27,6 +27,10 @@ if(NOT BUILD_GODOT_EXTENSION AND
     target_compile_definitions(aether_krkr2_runtime PRIVATE AETHER_KRKR2_FLUTTER_TEXT_INPUT)
 endif()
 
+if(ANDROID AND BUILD_FLUTTER_ANDROID_HOST AND NOT BUILD_GODOT_EXTENSION)
+    target_compile_definitions(aether_krkr2_runtime PRIVATE AETHER_KRKR2_FLUTTER_ANDROID_ALERTS)
+endif()
+
 target_compile_features(aether_krkr2_runtime PRIVATE cxx_std_17)
 target_include_directories(aether_krkr2_runtime
     PRIVATE
@@ -140,6 +144,14 @@ block(SCOPE_FOR VARIABLES)
     if((AETHERKIRI_INTERNAL_ENABLED OR AETHERKIRI_STANDALONE_ARTEMIS) AND
        COMMAND aetherinternal_extend_artemis)
         aetherinternal_extend_artemis(aether_krkr2_runtime)
+        if(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
+            target_sources(aether_krkr2_runtime PRIVATE src/artemis_save_bank.cpp)
+            target_include_directories(aether_krkr2_runtime PRIVATE
+                "${AETHERINTERNAL_ARTEMIS_SOURCE_ROOT}"
+                "${CMAKE_SOURCE_DIR}/bridge/native_host/include"
+                "${CMAKE_SOURCE_DIR}/bridge/native_host/src")
+            target_compile_definitions(aether_krkr2_runtime PUBLIC AETHERKIRI_WITH_ARTEMIS_SAVE_BANK=1)
+        endif()
         target_compile_definitions(aether_krkr2_runtime PRIVATE
             AETHERKIRI_INTERNAL_ARTEMIS=1)
     endif()

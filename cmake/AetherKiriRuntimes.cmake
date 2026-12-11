@@ -58,6 +58,16 @@ endif()
 option(AETHERKIRI_ENABLE_MAJIRO "Enable the native Majiro runtime" ${_majiro_default})
 unset(_majiro_default)
 option(AETHERKIRI_ENABLE_SOFTPAL_RUNTIME "Enable the SoftPal runtime" OFF)
+set(AETHERKIRI_NEXAS_DIR "${CMAKE_SOURCE_DIR}/packages/AetherNeXAS"
+    CACHE PATH "Path to an AetherNeXAS package checkout")
+set(_nexas_default OFF)
+if(NOT WEB AND NOT EMSCRIPTEN AND AETHERKIRI_RUNTIMES_DEFAULT AND
+   AETHERKIRI_ENABLE_KRKR2 AND BUILD_ENGINE_API AND BUILD_GODOT_EXTENSION AND
+   EXISTS "${AETHERKIRI_NEXAS_DIR}/cmake/AetherNeXASConfig.cmake")
+    set(_nexas_default ON)
+endif()
+option(AETHERKIRI_ENABLE_NEXAS "Enable the NeXAS runtime" ${_nexas_default})
+unset(_nexas_default)
 
 # QLIE is available on native product builds with the private package.
 set(_aetherkiri_qlie_default OFF)

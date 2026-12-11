@@ -30,7 +30,9 @@ static func payload(root: String = "user://") -> String:
             records[name] = json.data
     if records.is_empty():
         return ""
-    var text := JSON.stringify({"format": "aether.godot-media", "version": 1, "records": records}, "", false, true)
+    return escape_jni_json(JSON.stringify({"format": "aether.godot-media", "version": 1, "records": records}, "", false, true))
+
+static func escape_jni_json(text: String) -> String:
     # JavaClassWrapper passes strings through JNI NewStringUTF. Escape supplementary
     # characters as JSON surrogate pairs so their paths survive that conversion.
     var chunks := PackedStringArray()

@@ -1,9 +1,11 @@
 #import "AetherNativePlayer.h"
 #import "AetherMajiroCursor.h"
+#import "AetherWheelEvents.h"
 
 #include "aether/native_host/yuris_flash_playback.h"
 
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreVideo/CoreVideo.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -12,9 +14,11 @@
 #include "aether/native_host/apple_game_text.h"
 #include "aether/native_host/frame_output_apple.h"
 #include "aether/native_host/game_render_settings.h"
+#include "aether/native_host/game_cards.h"
 #include "aether/native_host/apple_save_transfer.h"
 #include "aether/native_host/archive_import.h"
 #include "aether/native_host/kirikiri_metal.h"
+#include "aether/native_host/metal_provider_gpu.h"
 #include "aether/native_host/launch_router.h"
 #include "aether/native_host/minori_presentation.h"
 #include "aether/native_host/runtime_audio.h"
@@ -25,6 +29,7 @@
 #include "aether/native_host/runtime_tick_pacer.h"
 #include "aether/native_host/save_exchange.h"
 #include "aether/native_host/save_locations.h"
+#include "aether/native_host/siglus_metal.h"
 #include "aether/native_host/xsystem_modifier.h"
 #include "aether/native_host/xsystem_mods.h"
 
@@ -338,30 +343,71 @@ id AccessShell(NSString *state) {
     return [FlutterError errorWithCode:@"shell_storage" message:error.localizedDescription details:nil];
 }
 
-// A selected folder outside the sandbox can be revisited on later launches.
+id DecodeJSON(const char *json) {
+    if (!json) return nil;
+    auto *data = [NSData dataWithBytes:json length:std::strlen(json)];
+    return [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+}
+
+NSURL *ManagedLibrary() {
+    NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
+                                                          inDomains:NSUserDomainMask].firstObject;
+    return [support URLByAppendingPathComponent:@"Games" isDirectory:YES];
+}
+
+bool IsManagedLocation(NSURL *item) {
+    if (!item) return false;
+    NSURL *root = ManagedLibrary();
+    NSNumber *link = nil;
+    [root getResourceValue:&link forKey:NSURLIsSymbolicLinkKey error:nil];
+    if (link.boolValue) return false;
+    auto contains = [](NSURL *parent, NSURL *child) {
+        NSString *path = parent.URLByStandardizingPath.path;
+        NSString *candidate = child.URLByStandardizingPath.path;
+        return [candidate isEqualToString:path] || [candidate hasPrefix:[path stringByAppendingString:@"/"]];
+    };
+    return contains(root, item) && contains(root.URLByResolvingSymlinksInPath, item.URLByResolvingSymlinksInPath);
+}
+
+// Retain the grant separately from the selected file so engines can read sibling assets.
 class GameLocation {
 public:
-    explicit GameLocation(NSDictionary *arguments) {
+    explicit GameLocation(NSDictionary *arguments, bool requireGrant = false) {
         NSString *path = arguments[@"path"];
         NSString *savedBookmark = arguments[@"bookmark"];
-        if (![path isKindOfClass:NSString.class] || path.length == 0) {
-            return;
+        if (![path isKindOfClass:NSString.class] || path.length == 0) return;
+        if (requireGrant && (!path.isAbsolutePath || !path.UTF8String ||
+                std::strlen(path.UTF8String) != [path lengthOfBytesUsingEncoding:NSUTF8StringEncoding])) return;
+        NSURL *stored = [NSURL fileURLWithPath:path];
+        if (id direct = arguments[@"directFile"]) {
+            if (![direct isKindOfClass:NSString.class]) return;
+            NSString *entry = direct;
+            const char *name = entry.UTF8String;
+            if (!entry.length || ![entry isEqualToString:stored.lastPathComponent] ||
+                [entry containsString:@"/"] || [entry containsString:@"\\"] || !name ||
+                std::strlen(name) != [entry lengthOfBytesUsingEncoding:NSUTF8StringEncoding]) return;
+            directFile_ = entry;
         }
-        location_ = [NSURL fileURLWithPath:path];
-        if (![savedBookmark isKindOfClass:NSString.class]) {
-            return;
-        }
-        NSData *bookmark = [[NSData alloc] initWithBase64EncodedString:savedBookmark options:0];
-        if (bookmark) {
-            scoped_ = [NSURL URLByResolvingBookmarkData:bookmark
-                      options:NSURLBookmarkResolutionWithSecurityScope | NSURLBookmarkResolutionWithoutUI
-                      relativeToURL:nil bookmarkDataIsStale:nullptr error:nil];
-            if ([scoped_ startAccessingSecurityScopedResource]) {
-                location_ = scoped_;
-            } else {
-                scoped_ = nil;
+        scopeURL_ = directFile_ ? stored.URLByDeletingLastPathComponent : stored;
+        NSURL *resolved = nil;
+        if ([savedBookmark isKindOfClass:NSString.class]) {
+            NSData *bookmark = [[NSData alloc] initWithBase64EncodedString:savedBookmark options:0];
+            if (bookmark) {
+                resolved = [NSURL URLByResolvingBookmarkData:bookmark
+                            options:NSURLBookmarkResolutionWithSecurityScope | NSURLBookmarkResolutionWithoutUI
+                            relativeToURL:nil bookmarkDataIsStale:nullptr error:nil];
+                if ([resolved startAccessingSecurityScopedResource]) {
+                    scoped_ = resolved;
+                    scopeURL_ = resolved;
+                }
             }
         }
+        // A direct-file card is bound to the directory the user authorized.
+        if (directFile_ || requireGrant) {
+            if (resolved) scopeURL_ = resolved;
+            else if (!IsManagedLocation(scopeURL_)) scopeURL_ = nil;
+        }
+        location_ = item(scopeURL_);
     }
 
     ~GameLocation() {
@@ -371,10 +417,24 @@ public:
     GameLocation(const GameLocation &) = delete;
     GameLocation &operator=(const GameLocation &) = delete;
     NSURL *location() const { return location_; }
+    NSURL *scopeLocation() const { return location_ ? scopeURL_ : nil; }
+    bool isDirectFile() const { return directFile_ != nil; }
+
+    NSURL *item(NSURL *coordinatedURL) const {
+        if (!directFile_ || !coordinatedURL) return coordinatedURL;
+        char *json = aether_game_cards_validate_entry_json(coordinatedURL.fileSystemRepresentation,
+                                                        directFile_.UTF8String);
+        NSDictionary *selection = DecodeJSON(json);
+        aether_game_cards_free_json(json);
+        if (![selection[@"reason"] isEqual:@""] || ![selection[@"launchFile"] isEqual:directFile_]) return nil;
+        return [coordinatedURL URLByAppendingPathComponent:directFile_ isDirectory:NO];
+    }
 
 private:
     NSURL *location_ = nil;
+    NSURL *scopeURL_ = nil;
     NSURL *scoped_ = nil;
+    NSString *directFile_ = nil;
 };
 
 routing::LaunchCapabilities GameLaunchCapabilities() {
@@ -391,25 +451,24 @@ routing::LaunchRoute ResolveGame(NSURL *location, NSDictionary *arguments, std::
         ? routing::LaunchSource::Direct : routing::LaunchSource::Library;
     request.host = routing::HostPreference::Native;
     NSString *launchFile = arguments[@"launchFile"];
-    if ([launchFile isKindOfClass:NSString.class]) {
+    if (!arguments[@"directFile"] && [launchFile isKindOfClass:NSString.class]) {
         request.selected_file = launchFile.UTF8String;
     }
     const auto capabilities = GameLaunchCapabilities();
     NSString *runtime = arguments[@"runtime"];
-    if (([runtime isEqual:@"xsystem4"] || [runtime isEqual:@"xsystem35"]) &&
-        std::find(capabilities.native_sessions.begin(), capabilities.native_sessions.end(), runtime.UTF8String)
-            != capabilities.native_sessions.end()) {
-        request.previous_runtime = runtime.UTF8String;
+    if ([runtime isKindOfClass:NSString.class]) {
+        request.previous_runtime = runtime.UTF8String ?: "";
     }
     const routing::LaunchEnvironment environment{aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
     return routing::ResolvePlaybackLaunch(environment, request, error);
 }
 
-NSDictionary *InspectGame(NSURL *location) {
+NSDictionary *InspectGame(NSURL *location, NSString *previousRuntime) {
     if (!location) return nil;
     const auto capabilities = GameLaunchCapabilities();
     const routing::LaunchEnvironment environment{aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
-    const auto info = routing::InspectGameImport(environment, location.fileSystemRepresentation);
+    const auto info = routing::InspectGameImport(environment, location.fileSystemRepresentation,
+                                                  previousRuntime.UTF8String ?: "");
     if (!info) return nil;
     NSMutableArray<NSString *> *signals = [NSMutableArray array];
     for (const auto &signal : info->metadata.signals) {
@@ -436,12 +495,6 @@ NSURL *AppStorage() {
     NSURL *root = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
                                                        inDomains:NSUserDomainMask].firstObject;
     return [root URLByAppendingPathComponent:@"Aether ONS Preview" isDirectory:YES];
-}
-
-NSURL *ManagedLibrary() {
-    NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
-                                                          inDomains:NSUserDomainMask].firstObject;
-    return [support URLByAppendingPathComponent:@"Games" isDirectory:YES];
 }
 
 NSURL *SaveArchiveURL(NSString *identifier, BOOL previous) {
@@ -477,14 +530,13 @@ id SaveExchange(NSDictionary *arguments, BOOL restore) {
     if (![title isKindOfClass:NSString.class] || ![runtime isKindOfClass:NSString.class]) {
         return [FlutterError errorWithCode:@"save_location_unavailable" message:nil details:nil];
     }
-    if (![launch isKindOfClass:NSString.class]) launch = nil;
-
     GameLocation game(arguments);
+    if (game.isDirectFile() || ![launch isKindOfClass:NSString.class]) launch = nil;
     GameLocation source(@{
         @"path": arguments[@"archivePath"] ?: @"",
         @"bookmark": arguments[@"archiveBookmark"] ?: [NSNull null],
     });
-    NSURL *gameURL = game.location();
+    NSURL *gameURL = game.scopeLocation();
     NSURL *sourceURL = source.location();
     if (!gameURL || (restore && !sourceURL)) {
         return [FlutterError errorWithCode:@"save_location_unavailable" message:nil details:nil];
@@ -494,8 +546,11 @@ id SaveExchange(NSDictionary *arguments, BOOL restore) {
     NSURL *output = SaveArchiveURL(identifier, restore);
     NSError *coordinationError = nil;
     __block NSDictionary *report = nil;
-    void (^exchange)(NSURL *, NSURL *) = ^(NSURL *gameLocation, NSURL *archive) {
-        auto *json = aether_save_exchange(gameLocation.fileSystemRepresentation, AppStorage().fileSystemRepresentation,
+    const auto *selection = &game;
+    void (^exchange)(NSURL *, NSURL *) = ^(NSURL *coordinatedURL, NSURL *archive) {
+        NSURL *item = selection->item(coordinatedURL);
+        if (!item) return;
+        auto *json = aether_save_exchange(item.fileSystemRepresentation, AppStorage().fileSystemRepresentation,
                                           title.UTF8String, runtime.UTF8String, launch.UTF8String,
                                           archive.fileSystemRepresentation,
                                           restore ? output.fileSystemRepresentation : nullptr);
@@ -531,7 +586,7 @@ id SaveExchange(NSDictionary *arguments, BOOL restore) {
 
 id RecoverMinoriSaves(NSDictionary *arguments, NSURL *source) {
     GameLocation game(arguments);
-    NSURL *target = game.location();
+    NSURL *target = game.scopeLocation();
     if (!target) return [FlutterError errorWithCode:@"game_directory_missing" message:nil details:nil];
 
     const BOOL accessingSource = [source startAccessingSecurityScopedResource];
@@ -564,12 +619,6 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
         message:[NSString stringWithFormat:@"The Flutter preview cannot play this game (%s: %s).",
             route.runtime.c_str(), routing::LaunchReasonName(route.reason)]
         details:LaunchDetails(route)];
-}
-
-id DecodeRenderSettings(const char *json) {
-    if (!json) return nil;
-    auto *data = [NSData dataWithBytes:json length:std::strlen(json)];
-    return [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
 }
 
 NSString *EncodeRenderPreference(id value) {
@@ -650,6 +699,9 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
 @end
 
 @implementation AetherNativePlayer {
+    AetherWheelEvents _wheelEvents;
+    uint64_t _panSession;
+    uint64_t _panFocusGeneration;
     __weak NSObject<FlutterTextureRegistry> *_textures;
     __weak NSView *_flutterView;
     FlutterMethodChannel *_channel;
@@ -726,11 +778,13 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     Clock::time_point _startupDeadline;
     BOOL _active;
     BOOL _pausedByUser;
-    BOOL _started;
+    std::atomic<bool> _started;
     BOOL _waitingForPlatformReady;
     BOOL _presentingMovie;
     BOOL _kirikiriMetal;
     BOOL _presentingKirikiriTexture;
+    BOOL _presentingArtemisTexture;
+    BOOL _presentingSiglusTexture;
     uint64_t _serial;
     std::atomic<uint64_t> _sessionGeneration;
 
@@ -771,6 +825,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     }
     player->_tickPending.store(false);
     player->_sessionGeneration.store(0);
+    player->_started.store(false);
     player->_coverQueue = dispatch_queue_create("org.github.krkr2.game-cover", DISPATCH_QUEUE_SERIAL);
     player->_shellQueue = dispatch_queue_create("org.github.krkr2.flutter.shell", DISPATCH_QUEUE_SERIAL);
     player->_frameLock = [[NSLock alloc] init];
@@ -924,12 +979,14 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
                [call.method isEqualToString:@"chooseCover"] ||
                [call.method isEqualToString:@"chooseGameFont"] ||
                [call.method isEqualToString:@"chooseGameTextTransfer"] ||
+               [call.method isEqualToString:@"readLegacyGameCards"] ||
                [call.method isEqualToString:@"chooseSaveArchive"]) {
         const BOOL archive = [call.method isEqualToString:@"chooseArchive"];
         const BOOL launchFile = [call.method isEqualToString:@"chooseLaunchFile"];
         const BOOL cover = [call.method isEqualToString:@"chooseCover"];
         const BOOL font = [call.method isEqualToString:@"chooseGameFont"];
         const BOOL textTransfer = [call.method isEqualToString:@"chooseGameTextTransfer"];
+        const BOOL legacyCards = [call.method isEqualToString:@"readLegacyGameCards"];
         const BOOL save = [call.method isEqualToString:@"chooseSaveArchive"];
         NSDictionary *arguments = [call.arguments isKindOfClass:NSDictionary.class] ? call.arguments : @{};
         auto folder = std::make_shared<GameLocation>(arguments);
@@ -941,14 +998,18 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
             panel.title = NSLocalizedString(@"Import Legacy Encoding", nil);
             panel.allowedContentTypes = @[UTTypeJSON];
         }
+        if (legacyCards) {
+            panel.title = NSLocalizedString(@"Import Legacy Game Cards", nil);
+            panel.allowedContentTypes = @[UTTypeJSON];
+        }
         if (save) {
             panel.title = NSLocalizedString(@"Choose Save Backup", nil);
             panel.allowedContentTypes = @[UTTypeZIP];
         }
-        panel.canChooseDirectories = !archive && !launchFile && !cover && !font && !save && !textTransfer;
+        panel.canChooseDirectories = !archive && !launchFile && !cover && !font && !save && !textTransfer && !legacyCards;
         panel.canChooseFiles = !panel.canChooseDirectories;
         if (launchFile) {
-            panel.directoryURL = folder->location();
+            panel.directoryURL = folder->scopeLocation();
             panel.showsHiddenFiles = YES;
             NSMutableArray<UTType *> *types = [NSMutableArray array];
             for (NSString *extension in @[@"exe", @"xp3", @"hcb"]) {
@@ -956,10 +1017,10 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
             }
             panel.allowedContentTypes = types;
         } else if (cover) {
-            panel.directoryURL = folder->location();
+            panel.directoryURL = folder->scopeLocation();
             panel.allowedContentTypes = @[UTTypePNG, UTTypeJPEG, UTTypeWebP];
         } else if (font) {
-            panel.directoryURL = folder->location();
+            panel.directoryURL = folder->scopeLocation();
             NSMutableArray<UTType *> *types = [NSMutableArray array];
             for (NSString *extension in @[@"ttf", @"otf"]) {
                 if (UTType *type = [UTType typeWithFilenameExtension:extension]) [types addObject:type];
@@ -977,6 +1038,22 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
             (void)folder;
             if (launchFile) {
                 result(location.path);
+                return;
+            }
+            if (legacyCards) {
+                // AppKit starts the selected URL's scope. The reader releases it.
+                dispatch_async(self->_coverQueue, ^{
+                    __block id cards = nil;
+                    NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+                    [coordinator coordinateReadingItemAtURL:location options:0 error:nullptr byAccessor:^(NSURL *url) {
+                        char *json = aether_game_cards_read_json(url.fileSystemRepresentation);
+                        cards = DecodeJSON(json);
+                        aether_game_cards_free_json(json);
+                    }];
+                    [location stopAccessingSecurityScopedResource];
+                    Complete(result, [cards isKindOfClass:NSArray.class] ? cards :
+                        [FlutterError errorWithCode:@"game_cards_invalid" message:nil details:nil]);
+                });
                 return;
             }
             NSError *error = nil;
@@ -1111,13 +1188,13 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
                 return;
             }
             char *json = aether_game_render_read_settings_json(path);
-            id values = DecodeRenderSettings(json);
+            id values = DecodeJSON(json);
             aether_game_render_free_json(json);
             Complete(result, values ?: @{});
         });
     } else if ([call.method isEqualToString:@"frameEnhancementCapabilities"]) {
         dispatch_async(_coverQueue, ^{
-            Complete(result, DecodeRenderSettings(aether_frame_output_apple_enhancement_capabilities_json()));
+            Complete(result, DecodeJSON(aether_frame_output_apple_enhancement_capabilities_json()));
         });
     } else if (([call.method isEqualToString:@"launchFileOptions"] ||
                 [call.method isEqualToString:@"validateLaunchFile"]) &&
@@ -1143,6 +1220,23 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
                 Complete(result, @{@"canSelect": @(options.can_select), @"suggestions": suggestions});
                 return;
             }
+            if (id portable = arguments[@"portableEntry"]) {
+                if (![portable isKindOfClass:NSString.class]) {
+                    Complete(result, PlayerError(@"Choose a launch file."));
+                    return;
+                }
+                NSString *entry = portable;
+                const char *relative = entry.UTF8String;
+                if (!relative || std::strlen(relative) != [entry lengthOfBytesUsingEncoding:NSUTF8StringEncoding]) {
+                    Complete(result, @{@"reason": @"entry_outside_game", @"launchFile": @""});
+                    return;
+                }
+                char *json = aether_game_cards_validate_entry_json(root.fileSystemRepresentation, relative);
+                id validated = DecodeJSON(json);
+                aether_game_cards_free_json(json);
+                Complete(result, validated ?: PlayerError(@"Choose a launch file."));
+                return;
+            }
             NSString *path = arguments[@"selectedPath"];
             NSString *suggestion = arguments[@"suggestion"];
             if ([suggestion isKindOfClass:NSString.class]) path = [root URLByAppendingPathComponent:suggestion].path;
@@ -1162,7 +1256,9 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         NSDictionary *arguments = call.arguments;
         PostPlaybackWork(_ownerThread.get(), _queue, ^{
             GameLocation selection(arguments);
-            NSDictionary *details = InspectGame(selection.location());
+            NSString *previousRuntime = arguments[@"previousRuntime"];
+            if (![previousRuntime isKindOfClass:NSString.class]) previousRuntime = nil;
+            NSDictionary *details = InspectGame(selection.location(), previousRuntime);
             Complete(result, details ?: PlayerError(@"Choose a readable game folder or file."));
         });
     } else if (([call.method isEqualToString:@"inspectArchive"] || [call.method isEqualToString:@"extractArchive"]) &&
@@ -1367,6 +1463,11 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     } else if ([call.method isEqualToString:@"input"] &&
                [call.arguments isKindOfClass:NSDictionary.class]) {
         NSDictionary *input = call.arguments;
+        if (NSNumber *stamp = input[@"wheelTimeMicros"]) {
+            NSMutableDictionary *wheel = [input mutableCopy];
+            wheel[@"scroll"] = @(_wheelEvents.consume(stamp.longLongValue, [input[@"scroll"] doubleValue]));
+            input = wheel;
+        }
         PostPlaybackWork(_ownerThread.get(), _queue, ^{
             [self sendInput:input];
             Complete(result, nil);
@@ -1520,7 +1621,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     void (^run)(NSURL *) = ^(NSURL *source) {
         PostPlaybackWork(self->_ownerThread.get(), self->_queue, ^{
             GameLocation game(arguments);
-            const char *root = game.location().fileSystemRepresentation;
+            const char *root = game.scopeLocation().fileSystemRepresentation;
             if (availability) {
                 Complete(result, @(aether_xsystem_mods_available(root, runtime.UTF8String)));
                 return;
@@ -1560,8 +1661,8 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
 }
 
 - (void)processArchive:(NSDictionary *)arguments extract:(BOOL)extract result:(FlutterResult)result {
-    if (_archiveJob) {
-        result(PlayerError(@"An archive import is already running."));
+    if (_terminating || _archiveJob) {
+        result(PlayerError(_terminating ? @"The app is closing." : @"An archive import is already running."));
         return;
     }
     auto *job = aether_archive_job_create();
@@ -1570,27 +1671,74 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         return;
     }
     _archiveJob = job;
+    const BOOL placement = extract && (arguments[@"destinationPath"] || arguments[@"destinationBookmark"] ||
+                                       arguments[@"layout"] || arguments[@"conflict"]);
     PostPlaybackWork(_ownerThread.get(), _queue, ^{
-        GameLocation selection(arguments);
-        const char *path = selection.location().fileSystemRepresentation;
+        GameLocation selection(arguments, placement);
+        NSURL *source = selection.location();
         NSString *password = arguments[@"password"];
         const char *secret = [password isKindOfClass:NSString.class] ? password.UTF8String : nullptr;
-        char *json;
-        if (extract) {
-            json = aether_archive_job_extract(job, path, ManagedLibrary().fileSystemRepresentation, secret);
-        } else {
-            json = aether_archive_job_inspect(job, path, secret);
-        }
-        id details = nil;
-        if (json) {
-            NSData *data = [NSData dataWithBytes:json length:std::strlen(json)];
-            details = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        __block id details = nil;
+        auto decode = ^(char *json, NSURL *destination) {
+            NSMutableDictionary *reply = [DecodeJSON(json) mutableCopy];
             aether_archive_free_result(json);
+            NSString *path = reply[@"gamePath"];
+            if (path.length) {
+                NSURL *folder = [NSURL fileURLWithPath:path];
+                if ([reply[@"directFile"] isKindOfClass:NSString.class])
+                    folder = folder.URLByDeletingLastPathComponent;
+                if (placement || reply[@"directFile"]) {
+                    NSString *bookmark = nil;
+                    if ([folder.URLByResolvingSymlinksInPath.URLByStandardizingPath.path isEqualToString:
+                            destination.URLByResolvingSymlinksInPath.URLByStandardizingPath.path] &&
+                            [arguments[@"destinationBookmark"] isKindOfClass:NSString.class])
+                        bookmark = arguments[@"destinationBookmark"];
+                    if (!bookmark) {
+                        NSData *data = [folder bookmarkDataWithOptions:NSURLBookmarkCreationWithSecurityScope
+                            includingResourceValuesForKeys:nil relativeToURL:nil error:nil];
+                        bookmark = [data base64EncodedStringWithOptions:0];
+                    }
+                    if (bookmark) reply[@"bookmark"] = bookmark;
+                    else if (!IsManagedLocation(folder)) return;
+                }
+            }
+            details = reply;
+        };
+        NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+        NSError *error = nil;
+        if (placement && self->_session.handle()) {
+            details = [FlutterError errorWithCode:@"archive_busy" message:nil details:nil];
+        } else if (source && placement) {
+            GameLocation grant(@{@"path": arguments[@"destinationPath"] ?: NSNull.null,
+                                 @"bookmark": arguments[@"destinationBookmark"] ?: NSNull.null}, true);
+            NSURL *folder = grant.location();
+            NSNumber *directory = nil;
+            [folder getResourceValue:&directory forKey:NSURLIsDirectoryKey error:nil];
+            NSString *layout = arguments[@"layout"] ?: @"direct";
+            NSString *conflict = arguments[@"conflict"] ?: @"keep";
+            if (directory.boolValue && [(@[@"direct", @"strip"]) containsObject:layout] &&
+                [(@[@"keep", @"skip", @"stop", @"replace"]) containsObject:conflict]) {
+                const bool managedDestination = IsManagedLocation(folder);
+                [coordinator coordinateReadingItemAtURL:source options:0 writingItemAtURL:folder options:0
+                    error:&error byAccessor:^(NSURL *readable, NSURL *writable) {
+                        if (managedDestination && !IsManagedLocation(writable)) return;
+                        decode(aether_archive_job_extract_to(job, readable.fileSystemRepresentation,
+                            writable.fileSystemRepresentation, secret, layout.UTF8String, conflict.UTF8String), writable);
+                    }];
+            } else {
+                details = PlayerError(@"Choose a writable destination folder and a valid archive placement.");
+            }
+        } else if (source) {
+            [coordinator coordinateReadingItemAtURL:source options:0 error:&error byAccessor:^(NSURL *readable) {
+                const char *path = readable.fileSystemRepresentation;
+                decode(extract ? aether_archive_job_extract(job, path, ManagedLibrary().fileSystemRepresentation, secret)
+                               : aether_archive_job_inspect(job, path, secret), nil);
+            }];
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_archiveJob = nullptr;
             aether_archive_job_destroy(job);
-            result(details ?: PlayerError(@"Could not read the selected archive."));
+            result(details ?: PlayerError(error.localizedDescription ?: @"Could not read the selected archive."));
         });
     });
 }
@@ -1681,21 +1829,25 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     engine_option_t defaultFont{};
     defaultFont.key_utf8 = route.runtime == "wa2" ? "wa2.font_path" : "default_font";
     defaultFont.value_utf8 = font.UTF8String;
+    NSString *pluginLoadMode = arguments[@"pluginLoadMode"];
+    if (![pluginLoadMode isKindOfClass:NSString.class]) pluginLoadMode = nil;
     const engine_option_t flags{"wa2.system_flags_dir", wa2Flags.c_str()};
     const bool configured = engine_set_option(engine, &runtime) == ENGINE_RESULT_OK &&
         engine_set_option(engine, &defaultFont) == ENGINE_RESULT_OK &&
         (wa2Flags.empty() || engine_set_option(engine, &flags) == ENGINE_RESULT_OK) &&
-        routing::ConfigureStandaloneRuntime(engine, route.runtime, configRoot,
-                                            appStorage.fileSystemRepresentation) == ENGINE_RESULT_OK;
+        routing::ConfigureStandaloneRuntime(engine, route, configRoot,
+            appStorage.fileSystemRepresentation, pluginLoadMode.UTF8String ?: "",
+            nullptr, nullptr, font.fileSystemRepresentation) == ENGINE_RESULT_OK;
     if (configured) {
-        if (route.runtime == "kirikiri") {
+        const bool artemis = _session.PrepareArtemisMetal(route.engine_option, route.entry.c_str());
+        if (route.runtime == "kirikiri" && !artemis) {
             _kirikiriMetal = routing::BeginKirikiriMetalPresentation(engine);
         }
         _outputRenderer.reset(aether_frame_output_apple_renderer_create());
         NSString *frameEnhancement = EncodeRenderPreference(arguments[@"frameEnhancement"]);
         NSString *appFrameEnhancement = EncodeRenderPreference(arguments[@"appFrameEnhancement"]);
         _frameEnhancementRequested = routing::ConfigureAppleFrameEnhancement(_outputRenderer.get(), _kirikiriMetal,
-            configRoot, frameEnhancement.UTF8String, appFrameEnhancement.UTF8String);
+            _session.ArtemisMetalEnabled(), configRoot, frameEnhancement.UTF8String, appFrameEnhancement.UTF8String);
     }
     if (!configured ||
         engine_open_game_async(engine, route.entry.c_str(),
@@ -1760,7 +1912,12 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     }
     if (_runtime == "minori") opened[@"overlayFontPath"] = font;
     // Majiro can queue the initial cursor before the first frame.
-    _waitingForPlatformReady = _runtime == "artemis" || _runtime == "xsystem4" || _runtime == "majiro";
+    // Auto selection can open Artemis on a KiriKiri-labelled directory. Its boot
+    // script may already have queued a dialog before Flutter receives the session.
+    const bool pendingArtemis = _runtime == "kirikiri" && disk.DirectoryExists(route.entry) &&
+        routing::SupportsRuntime("artemis");
+    _waitingForPlatformReady = pendingArtemis || _runtime == "artemis" || _runtime == "xsystem4" ||
+        _runtime == "majiro" || routing::IsVisualArtsLegacyRuntime(_runtime);
     if (_waitingForPlatformReady) opened[@"requiresPlatformReady"] = @YES;
     if (_siglusKeys) opened[@"siglusPad"] = @YES;
     Complete(result, opened);
@@ -1900,6 +2057,8 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     _waitingForPlatformReady = NO;
     _presentingMovie = NO;
     _presentingKirikiriTexture = NO;
+    _presentingArtemisTexture = NO;
+    _presentingSiglusTexture = NO;
     _pausedByUser = NO;
     _serial = 0;
     _width = 0;
@@ -1955,13 +2114,34 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     return YES;
 }
 
+- (void)applyNexasFocus:(BOOL)focused heldKeys:(int)heldKeys {
+    const auto engine = _session.handle();
+    if (!_started || _runtime != "nexas" || !engine) return;
+    const engine_option_t focus{"nexas.window_focused", focused ? "1" : "0"};
+    if (engine_set_option(engine, &focus) != ENGINE_RESULT_OK || !focused) return;
+    const char mask[]{static_cast<char>('0' + heldKeys), '\0'};
+    const engine_option_t keys{"nexas.focus_held_keys", mask};
+    engine_set_option(engine, &keys);
+}
+
+- (int)nexasPhysicalKeys {
+    const bool f2 = CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, kVK_F2);
+    const bool control = (NSEvent.modifierFlags & NSEventModifierFlagControl) != 0;
+    return int(f2) | (int(control) << 1);
+}
+
 - (void)activityChanged:(NSNotification *)notification {
     const BOOL active = [notification.name isEqualToString:NSApplicationDidBecomeActiveNotification];
-    [self updateMajiroCursorFocus:active && [self majiroCursorWindowReady]];
+    if (!active) [self cancelWindowPan];
+    const BOOL focused = active && [self runtimeWindowReady];
+    const int heldKeys = focused ? [self nexasPhysicalKeys] : 0;
+    const auto session = _sessionGeneration.load();
+    [self updateMajiroCursorFocus:focused];
     PostPlaybackWork(_ownerThread.get(), _queue, ^{
         const BOOL wasPaused = [self isPaused];
         self->_active = active;
         [self updatePauseFrom:wasPaused];
+        if (self->_sessionGeneration == session) [self applyNexasFocus:focused heldKeys:heldKeys];
     });
 }
 
@@ -1969,9 +2149,14 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     if (notification.object != _flutterView.window) return;
     const auto generation = _sessionGeneration.load();
     const BOOL key = [notification.name isEqualToString:NSWindowDidBecomeKeyNotification];
-    [self updateMajiroCursorFocus:key && [self majiroCursorWindowReady]];
+    if (!key) [self cancelWindowPan];
+    const BOOL focused = key && [self runtimeWindowReady];
+    const int heldKeys = focused ? [self nexasPhysicalKeys] : 0;
+    [self updateMajiroCursorFocus:focused];
     PostPlaybackWork(_ownerThread.get(), _queue, ^{
-        if (self->_sessionGeneration != generation || !self->_siglusKeys) return;
+        if (self->_sessionGeneration != generation) return;
+        [self applyNexasFocus:focused heldKeys:heldKeys];
+        if (!self->_siglusKeys) return;
         self->_siglusWindowKey = key;
         if (!key) [self->_siglusKeys releaseAll];
     });
@@ -1979,6 +2164,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
 
 - (void)finishPlayback:(void (^)(void))completed {
     _terminating = YES;
+    aether_archive_job_cancel(_archiveJob);
     PostPlaybackWork(_ownerThread.get(), _queue, ^{
         [self closeSession];
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1989,6 +2175,47 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
             completed();
         });
     });
+}
+
+- (void)cancelWindowPan {
+    ++_panFocusGeneration;
+    _wheelEvents.cancelPan();
+}
+
+- (void)interruptScrollMomentum {
+    _wheelEvents.interruptMomentum();
+}
+
+- (void)recordWheelEvent:(NSEvent *)event {
+    if (event.phase == NSEventPhaseNone && event.momentumPhase == NSEventPhaseNone) {
+        _wheelEvents.record(event);
+        return;
+    }
+    if (!_started || ![self runtimeWindowReady]) return;
+    const auto session = _sessionGeneration.load();
+    if (_panSession != session) {
+        _wheelEvents.cancelPan();
+        _panSession = session;
+    }
+    const auto delta = _wheelEvents.pan(event);
+    if (!delta) return;
+    // Flutter drops AppKit momentum and merges pan, zoom and rotation. Ask its
+    // current hit test about each original scroll sample, including momentum.
+    NSView *view = _flutterView;
+    const NSPoint point = [view convertPoint:event.locationInWindow fromView:nil];
+    const auto focus = _panFocusGeneration;
+    [_channel invokeMethod:@"runtimePanPosition" arguments:@{
+        @"session": @(session), @"x": @(point.x), @"y": @(point.y),
+    } result:^(id reply) {
+        if (![reply isKindOfClass:NSDictionary.class] || ![reply[@"x"] isKindOfClass:NSNumber.class] ||
+            ![reply[@"y"] isKindOfClass:NSNumber.class] || self->_panFocusGeneration != focus ||
+            ![self runtimeWindowReady]) return;
+        NSDictionary *input = @{@"type": @(ENGINE_INPUT_EVENT_POINTER_SCROLL),
+            @"x": reply[@"x"], @"y": reply[@"y"], @"deltaX": @(delta->x), @"scroll": @(delta->y)};
+        PostPlaybackWork(self->_ownerThread.get(), self->_queue, ^{
+            if (self->_sessionGeneration == session) [self sendInput:input];
+        });
+    }];
 }
 
 - (void)sendInput:(NSDictionary *)input {
@@ -2021,6 +2248,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     event.unicode_codepoint = [input[@"unicode"] unsignedIntValue];
     event.x = [input[@"x"] doubleValue];
     event.y = [input[@"y"] doubleValue];
+    if (event.type == ENGINE_INPUT_EVENT_POINTER_SCROLL) event.delta_x = [input[@"deltaX"] doubleValue];
     event.delta_y = [input[@"scroll"] doubleValue];
     event.button = [input[@"button"] intValue];
     event.pointer_id = [input[@"pointer"] intValue];
@@ -2981,7 +3209,10 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
 
 - (NSDictionary *)readGameTextInput {
     aether_runtime_text_input_state state{};
-    if (!_textInput.Read(_session.handle(), &state)) return nil;
+    const auto engine = _session.handle();
+    const bool direct = routing::VisualArtsHasTextInput(_runtime) || _runtime == "nexas";
+    const bool available = direct ? _textInput.ReadDirect(engine, &state) : _textInput.Read(engine, &state);
+    if (!available) return nil;
     NSMutableDictionary *reply = [@{
         @"revision": @(state.revision), @"imeActive": @(state.ime_active),
         @"attention": @(state.attention_point_valid), @"x": @(state.attention_x), @"y": @(state.attention_y),
@@ -3015,13 +3246,16 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     }
     PostPlaybackWork(_ownerThread.get(), _queue, ^{
         NSDictionary *reply = nil;
-        if (self->_runtime == "kirikiri" && self->_sessionGeneration == [session unsignedLongLongValue] &&
+        const bool direct = routing::VisualArtsHasTextInput(self->_runtime) || self->_runtime == "nexas";
+        if ((self->_runtime == "kirikiri" || direct) && self->_sessionGeneration == [session unsignedLongLongValue] &&
             ![self isPaused]) {
             const aether_runtime_text_edit edit{
                 [revision unsignedLongLongValue], *start, *end, static_cast<const char *>(text.bytes),
                 text.length, *base, *extent,
             };
-            if (self->_textInput.Edit(self->_session.handle(), &edit)) reply = [self readGameTextInput];
+            const auto engine = self->_session.handle();
+            const bool applied = direct ? self->_textInput.EditDirect(engine, &edit) : self->_textInput.Edit(engine, &edit);
+            if (applied) reply = [self readGameTextInput];
         }
         Complete(result, reply);
     });
@@ -3073,7 +3307,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     });
 }
 
-- (BOOL)majiroCursorWindowReady {
+- (BOOL)runtimeWindowReady {
     NSWindow *window = _flutterView.window;
     return NSApp.isActive && window.isKeyWindow && !window.attachedSheet;
 }
@@ -3108,7 +3342,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
 - (void)majiroCursorSheetChanged:(NSNotification *)notification {
     if (notification.object != _flutterView.window) return;
     const BOOL ended = [notification.name isEqualToString:NSWindowDidEndSheetNotification];
-    [self updateMajiroCursorFocus:ended && [self majiroCursorWindowReady]];
+    [self updateMajiroCursorFocus:ended && [self runtimeWindowReady]];
 }
 
 - (void)setMajiroCursorAppearance:(NSDictionary *)arguments {
@@ -3123,7 +3357,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         return;
     }
     if (!_majiroCursor || !revision || revision.unsignedLongLongValue != _majiroCursorRevision ||
-        ![self majiroCursorWindowReady]) return;
+        ![self runtimeWindowReady]) return;
     _displayedMajiroCursor = _majiroCursor;
     _displayedMajiroCursorRevision = revision.unsignedLongLongValue;
     _displayedMajiroCursorDevice = device.integerValue;
@@ -3142,7 +3376,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         self->_majiroCursor = cursor;
         [self->_channel invokeMethod:@"majiroCursorImage" arguments:@{
             @"session": @(session), @"revision": @(++self->_majiroCursorRevision),
-            @"focused": @([self majiroCursorWindowReady]),
+            @"focused": @([self runtimeWindowReady]),
         }];
     });
 }
@@ -3206,11 +3440,16 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
 
 - (void)requestSessionWindowMode:(const std::string &)mode {
     const BOOL fullscreen = mode == "fullscreen";
-    if (!fullscreen && mode != "windowed") return;
+    const BOOL minimize = mode == "minimized";
+    if (!fullscreen && !minimize && mode != "windowed") return;
     const auto session = _sessionGeneration.load();
     dispatch_async(dispatch_get_main_queue(), ^{
         NSWindow *window = self->_flutterView.window;
         if (!window || self->_sessionGeneration != session) return;
+        if (minimize) {
+            [window miniaturize:nil];
+            return;
+        }
         self->_runtimeFullscreenWindow = window;
         if (!self->_runtimeOriginalFullscreen) {
             const bool current = bool(window.styleMask & NSWindowStyleMaskFullScreen);
@@ -3344,16 +3583,29 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         [self clearRfvpSaveStage];
         _started = YES;
         if (routing::RuntimeUsesArtemis(engine, _runtime)) {
+            _runtime = "artemis";
             _artemisTicks.emplace();
             _lastTick = Clock::now();
         }
         if (_runtime == "wa2" || _runtime == "minori" || _runtime == "bgi" || _runtime == "kaguya" ||
-            _runtime == "escude" || _runtime == "yuris" || _runtime == "systemc" || _runtime == "advhd") {
+            _runtime == "escude" || _runtime == "yuris" || _runtime == "systemc" || _runtime == "advhd" ||
+            _runtime == "nexas") {
             _audio = routing::RuntimeAudio::Create(engine, _runtime);
             _movies = routing::RuntimeMovies::Create(engine, _runtime);
         }
         if (_runtime == "minori") _presentation = std::make_unique<routing::MinoriPresentation>();
         [self updatePauseFrom:NO];
+        if (_runtime == "nexas") {
+            const auto session = _sessionGeneration.load();
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (self->_sessionGeneration != session) return;
+                const BOOL focused = [self runtimeWindowReady];
+                const int heldKeys = focused ? [self nexasPhysicalKeys] : 0;
+                PostPlaybackWork(self->_ownerThread.get(), self->_queue, ^{
+                    if (self->_sessionGeneration == session) [self applyNexasFocus:focused heldKeys:heldKeys];
+                });
+            });
+        }
     }
     if ([self isPaused]) {
         if (_refreshOutputFrame && _width && _height) [self readFrame:engine];
@@ -3368,12 +3620,18 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     if (_artemisTicks) step = _artemisTicks->Advance(std::chrono::duration<double>(elapsed).count());
     const auto delta = step.value_or(0);
     _majiroOutputNeedsTick = false;
+    const bool visualArts = routing::IsVisualArtsLegacyRuntime(_runtime);
+    const bool nexas = _runtime == "nexas";
     if (step && engine_tick(engine, delta) != ENGINE_RESULT_OK) {
         const char *error = engine_get_last_error(engine);
-        [self failSession:(_runtime == "advhd" && error && routing::RuntimeRequestedExit(error)) ? nil : EngineError(engine)];
+        [self failSession:((_runtime == "advhd" || visualArts || nexas) && error && routing::RuntimeRequestedExit(error))
+            ? nil : EngineError(engine)];
         return;
     }
-    if (_runtime == "kirikiri") [self publishGameTextInput];
+    if (_runtime == "kirikiri" ||
+        ((routing::VisualArtsHasTextInput(_runtime) || nexas) && !_waitingForPlatformReady)) {
+        [self publishGameTextInput];
+    }
     if (!_majiroOutputs.empty()) [self finishMajiroOutputs:NO];
     const bool systemNnn = _runtime == "systemnnn";
     const bool entisGls = _runtime == "entisgls";
@@ -3390,7 +3648,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     const bool advhd = _runtime == "advhd";
     const bool handlesRuntimeRequests = _audio || _movies || _presentation || systemNnn || entisGls ||
         majiro || siglus || catSystem || artemis || exhibit || kaguya || softPal || escude || yuris || systemC || advhd ||
-        _runtime == "xsystem4";
+        _runtime == "xsystem4" || visualArts;
     routing::PlatformRequest request;
     for (size_t count = 0; !_waitingForPlatformReady && count < 256 && routing::PollPlatformRequest(engine, request); ++count) {
         if (request.operation == "runtime_aspect_mode" || (softPal && request.operation == "softpal_aspect_mode")) {
@@ -3419,7 +3677,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
                 engine_submit_platform_response(engine, "purchase", "result=-1&title=&description=&price=&token="
                     "&error_response=-1&error_message=In%20App%20Billing%20is%20unavailable");
             }
-            if ((catSystem || exhibit || majiro) && request.operation == "runtime_form") {
+            if ((catSystem || exhibit || majiro || systemC) && request.operation == "runtime_form") {
                 [self requestRuntimeForm:request.argument];
             }
             if (majiro && request.operation == "majiro_save_preview") {
@@ -3479,8 +3737,8 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
             if (kaguya && request.operation == "runtime_popup_menu") {
                 [self requestRuntimePopupMenu:request.argument];
             }
-            if ((systemNnn || entisGls || majiro || kaguya || systemC || advhd || exhibit) &&
-                request.operation == "runtime_window_mode") {
+            if (((systemNnn || entisGls || majiro || kaguya || systemC || advhd || exhibit) &&
+                 request.operation == "runtime_window_mode") || (nexas && request.operation == "window_mode")) {
                 [self requestSessionWindowMode:request.argument];
             }
             if (((entisGls || majiro || kaguya || softPal || systemC || exhibit) && request.operation == "runtime_end") ||
@@ -3488,8 +3746,9 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
                 [self failSession:nil];
                 return;
             }
-            if (((entisGls || majiro) && request.operation == "runtime_cursor_visible") ||
-                (softPal && request.operation == "softpal_cursor_visible")) {
+            if (((entisGls || majiro || visualArts) && request.operation == "runtime_cursor_visible") ||
+                (softPal && request.operation == "softpal_cursor_visible") ||
+                (nexas && request.operation == "cursor_visible")) {
                 NSDictionary *cursor = @{
                     @"session": @(_sessionGeneration.load()), @"visible": @(request.argument != "visible=0"),
                 };
@@ -3515,38 +3774,8 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     [self readFrame:engine];
 }
 
-- (void)readFrame:(engine_handle_t)engine {
-    if ((_runtime == "xsystem4" || _runtime == "entisgls") && _rgba.empty()) {
-        // These providers expose placeholders before initializing graphics.
-        uint32_t rendered = 0;
-        if (engine_get_frame_rendered_flag(engine, &rendered) == ENGINE_RESULT_OK && !rendered) return;
-    }
-    engine_frame_desc_t frame{};
-    frame.struct_size = sizeof(frame);
-    const uint8_t *rgba = _movies ? _movies->Frame(frame) : nullptr;
-    const BOOL presentingMovie = rgba != nullptr;
-    if ((!presentingMovie && engine_get_frame_desc(engine, &frame) != ENGINE_RESULT_OK) ||
-        frame.width == 0 || frame.height == 0 ||
-        frame.pixel_format != ENGINE_PIXEL_FORMAT_RGBA8888 ||
-        (_runtime == "majiro" && frame.frame_serial == 0) ||
-        frame.stride_bytes < static_cast<size_t>(frame.width) * 4) {
-        return;
-    }
-    const uint64_t kirikiriTexture = _kirikiriMetal && !presentingMovie
-        ? routing::KirikiriMetalFrameTexture(engine, frame)
-        : 0;
-    const BOOL presentingKirikiriTexture = kirikiriTexture != 0;
-    const auto flashRevision = _yurisFlash && !presentingMovie ? _yurisFlash->Revision() : 0;
-    if (!_refreshOutputFrame && _serial && _serial == frame.frame_serial && _presentingMovie == presentingMovie &&
-        _presentingKirikiriTexture == presentingKirikiriTexture &&
-        _presentedYurisFlashRevision == flashRevision) return;
-
-    const auto plan = aether_frame_output_make_plan({frame.width, frame.height}, _outputResolution,
-                                                   _outputViewport, _outputSampling);
-    const auto output = plan.output;
-    if (!output.width || !output.height) return;
-    const bool resized = frame.width != _width || frame.height != _height ||
-        output.width != _presentedOutputSize.width || output.height != _presentedOutputSize.height;
+- (CVPixelBufferRef)newOutputBuffer:(aether_frame_output_size)output {
+    if (!output.width || !output.height) return nullptr;
     if (output.width != _poolSize.width || output.height != _poolSize.height || !_pool) {
         if (_pool) {
             CVPixelBufferPoolRelease(_pool);
@@ -3562,7 +3791,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         if (CVPixelBufferPoolCreate(nullptr, nullptr, (__bridge CFDictionaryRef)attributes, &_pool) !=
             kCVReturnSuccess) {
             [self failSession:@"Could not create the game frame buffer pool."];
-            return;
+            return nullptr;
         }
         _poolSize = output;
     }
@@ -3571,10 +3800,77 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     NSDictionary *limit = @{(__bridge NSString *)kCVPixelBufferPoolAllocationThresholdKey: @3};
     if (CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(
             nullptr, _pool, (__bridge CFDictionaryRef)limit, &pixels) != kCVReturnSuccess) {
-        return;
+        return nullptr;
     }
-    const bool gpuPresented = kirikiriTexture && routing::PresentKirikiriMetalFrame(kirikiriTexture, pixels, plan);
-    if (!gpuPresented) {
+    return pixels;
+}
+
+- (void)readFrame:(engine_handle_t)engine {
+    if ((_runtime == "xsystem4" || _runtime == "entisgls") && _rgba.empty()) {
+        // These providers expose placeholders before initializing graphics.
+        uint32_t rendered = 0;
+        if (engine_get_frame_rendered_flag(engine, &rendered) == ENGINE_RESULT_OK && !rendered) return;
+    }
+    engine_frame_desc_t frame{};
+    frame.struct_size = sizeof(frame);
+    const uint8_t *rgba = _movies ? _movies->Frame(frame) : nullptr;
+    const BOOL presentingMovie = rgba != nullptr;
+    uint64_t siglusTexture = 0;
+    if (!presentingMovie && _runtime == "siglus" && _outputRenderer) {
+        const auto *previous = _presentingSiglusTexture && !_refreshOutputFrame ? &_serial : nullptr;
+        const auto status = routing::GetSiglusMetalFrame(engine, previous, &frame, &siglusTexture);
+        if (status == AETHER_SIGLUS_METAL_WAITING) return;
+        if (status != AETHER_SIGLUS_METAL_READY) siglusTexture = 0;
+    }
+    const auto validFrame = [&] {
+        return frame.width && frame.height && frame.pixel_format == ENGINE_PIXEL_FORMAT_RGBA8888 &&
+            (_runtime != "majiro" || frame.frame_serial != 0) && frame.width <= frame.stride_bytes / 4;
+    };
+    const auto readEngineFrame = [&] {
+        frame = {};
+        frame.struct_size = sizeof(frame);
+        return engine_get_frame_desc(engine, &frame) == ENGINE_RESULT_OK;
+    };
+    if ((!presentingMovie && !siglusTexture && !readEngineFrame()) || !validFrame()) return;
+
+    const uint64_t kirikiriTexture = _kirikiriMetal && _runtime == "kirikiri" && !presentingMovie
+        ? routing::KirikiriMetalFrameTexture(engine, frame)
+        : 0;
+    const uint64_t artemisTexture = _session.ArtemisMetalEnabled() && _runtime == "artemis" && !presentingMovie
+        ? routing::ArtemisMetalFrameTexture(engine, frame)
+        : 0;
+    const BOOL presentingKirikiriTexture = kirikiriTexture != 0;
+    const BOOL presentingArtemisTexture = artemisTexture != 0;
+    const auto flashRevision = _yurisFlash && !presentingMovie ? _yurisFlash->Revision() : 0;
+    if (!_refreshOutputFrame && _serial && _serial == frame.frame_serial && _presentingMovie == presentingMovie &&
+        _presentingKirikiriTexture == presentingKirikiriTexture && _presentingArtemisTexture == presentingArtemisTexture &&
+        _presentingSiglusTexture == (siglusTexture != 0) &&
+        _presentedYurisFlashRevision == flashRevision) return;
+
+    const auto outputPlan = [&] {
+        return aether_frame_output_make_plan({frame.width, frame.height}, _outputResolution,
+                                             _outputViewport, _outputSampling);
+    };
+    auto plan = outputPlan();
+    auto pixels = [self newOutputBuffer:plan.output];
+    if (!pixels) return;
+    const bool kirikiriPresented = kirikiriTexture && routing::PresentKirikiriMetalFrame(kirikiriTexture, pixels, plan);
+    const bool artemisPresented = artemisTexture && routing::PresentArtemisMetalFrame(artemisTexture, pixels, plan);
+    const bool siglusPresented = siglusTexture && routing::PresentSiglusMetalFrame(
+        siglusTexture, _outputRenderer.get(), pixels, plan);
+    if (siglusTexture && !siglusPresented) {
+        if (!readEngineFrame() || !validFrame()) {
+            CVPixelBufferRelease(pixels);
+            return;
+        }
+        plan = outputPlan();
+        if (plan.output.width != CVPixelBufferGetWidth(pixels) || plan.output.height != CVPixelBufferGetHeight(pixels)) {
+            CVPixelBufferRelease(pixels);
+            pixels = [self newOutputBuffer:plan.output];
+            if (!pixels) return;
+        }
+    }
+    if (!kirikiriPresented && !artemisPresented && !siglusPresented) {
         if (!presentingMovie) {
             _rgba.resize(static_cast<size_t>(frame.stride_bytes) * frame.height);
             const bool read = kirikiriTexture
@@ -3593,10 +3889,17 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
             CVPixelBufferRelease(pixels);
             return;
         }
-    } else if (!_presentingKirikiriTexture) {
+    } else if (kirikiriPresented && !_presentingKirikiriTexture) {
         NSLog(@"Aether KiriKiri Metal frame presented (%ux%u)", frame.width, frame.height);
+    } else if (artemisPresented && !_presentingArtemisTexture) {
+        NSLog(@"Aether Artemis Metal frame presented (%ux%u)", frame.width, frame.height);
+    } else if (siglusPresented && !_presentingSiglusTexture) {
+        NSLog(@"Aether Siglus Metal frame presented (%ux%u)", frame.width, frame.height);
     }
 
+    const auto output = plan.output;
+    const bool resized = frame.width != _width || frame.height != _height ||
+        output.width != _presentedOutputSize.width || output.height != _presentedOutputSize.height;
     _width = frame.width;
     _height = frame.height;
     _presentedOutputSize = output;
@@ -3604,11 +3907,16 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     _serial = frame.frame_serial;
     _presentingMovie = presentingMovie;
     _presentingKirikiriTexture = presentingKirikiriTexture;
+    _presentingArtemisTexture = presentingArtemisTexture;
+    _presentingSiglusTexture = siglusPresented;
     _presentedYurisFlashRevision = flashRevision;
     [self publishFrame:pixels];
-    const bool enhancementActive = _frameEnhancementRequested && (gpuPresented
-        ? routing::KirikiriMetalFrameEnhancementActive()
-        : aether_frame_output_apple_enhancement_active(_outputRenderer.get()));
+    bool enhancementActive = false;
+    if (_frameEnhancementRequested) {
+        if (kirikiriPresented) enhancementActive = routing::KirikiriMetalFrameEnhancementActive();
+        else if (artemisPresented) enhancementActive = routing::ArtemisMetalFrameEnhancementActive();
+        else enhancementActive = aether_frame_output_apple_enhancement_active(_outputRenderer.get());
+    }
     const bool enhancementChanged = _frameEnhancementRequested && _lastFrameEnhancementActive != enhancementActive;
     if (enhancementChanged) _lastFrameEnhancementActive = enhancementActive;
     const auto session = _sessionGeneration.load();

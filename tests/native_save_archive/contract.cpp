@@ -1,4 +1,5 @@
 #include "aether/native_host/save_archive.h"
+#include "aether/native_host/n2system_save_bank.h"
 
 #include <chrono>
 #include <filesystem>
@@ -118,12 +119,77 @@ void Exercise() {
     fs::resize_file(truncated, fs::file_size(truncated) - 8);
     Check(VerifySaveArchive(kTitle, kEngine, Game(game), truncated).error == "invalid_archive", "reject truncated ZIP");
 }
+
+void ExerciseN2SystemFallback() {
+    const Fixture fixture;
+    constexpr auto runtime = "n2system";
+    constexpr auto profile = "AetherN2System/88070BC65E1D0AF912802AD1";
+    const auto ordinary = fixture.root / "ordinary";
+    const auto portable = fixture.root / "portable.zip";
+    fixture.Write(ordinary / profile / "0001/0001.sav", "saved progress");
+    Check(bool(ExportSaveArchive(kTitle, runtime, Game(ordinary), portable)),
+          "export the existing N2System portable layout");
+
+    auto fallback = Game(fixture.root / "fallback");
+    fallback.at("main").archive_directory = profile;
+    fixture.Write("fallback/0002/val.npf", "unmentioned slot");
+    fixture.Write("fallback/.migrated-to-game-EXAMPLE", "host migration state");
+    const auto backup = fixture.root / "before.zip";
+    const auto restored = RestoreSaveArchive(kTitle, runtime, fallback, portable, backup);
+    Check(restored && restored.backed_up && restored.count == 1, "restore into the app's profile bank");
+    Check(fs::exists(fixture.root / "fallback/0001/0001.sav") &&
+          fs::exists(fixture.root / "fallback/0002/val.npf") &&
+          !fs::exists(fixture.root / "fallback" / profile), "restore the slot without duplicating the archive prefix");
+    const auto checked = VerifySaveArchive(kTitle, runtime, fallback, backup);
+    Check(checked && checked.count == 1, "backup contains the existing slot and omits app migration state");
+
+    const auto exported = fixture.root / "from-app.zip";
+    Check(bool(ExportSaveArchive(kTitle, runtime, fallback, exported)), "export from the app's profile bank");
+    const auto verified = VerifySaveArchive(kTitle, runtime, Game(ordinary), exported);
+    Check(verified && verified.count == 2, "fallback archives remain portable");
+    fallback.at("main").archive_directory = "AetherN2System/308DD5BDB4AC3F81D23F1FFA";
+    Check(VerifySaveArchive(kTitle, runtime, fallback, exported).error == "unsafe_path",
+          "reject a ZIP for a different N2System profile");
+
+    constexpr auto identity = "88070BC65E1D0AF912802AD1";
+    const auto user = fixture.root / "app";
+    const auto selected = ResolveN2SystemSaveBank(ordinary, user, identity);
+    Check(selected.root == ordinary / "savedata" && selected.error.empty() &&
+          selected.archive_directory.empty() && selected.profile_directory == profile,
+          "keep a writable game's own bank and archive layout");
+    const auto old_bank = user / "savedata" / identity;
+    fixture.Write("app/savedata/88070BC65E1D0AF912802AD1/0002/val.npf", "pending slot");
+    const auto pending = ResolveN2SystemSaveBank(ordinary, user, identity,
+        [](const auto &, const auto &, const auto &, std::vector<std::string> &files) {
+            files = {"0002/val.npf"};
+            return true;
+        });
+    Check(pending.root == selected.root && pending.migration_source == old_bank &&
+          pending.migration_files == std::vector<std::string>{"0002/val.npf"} &&
+          !fs::exists(ordinary / "savedata" / profile / "0002"),
+          "project the active app bank without moving pending saves");
+    const auto invalid = ResolveN2SystemSaveBank(ordinary, user, identity,
+        [](const auto &, const auto &, const auto &, std::vector<std::string> &files) {
+            files = {"0002/../val.npf"};
+            return true;
+        });
+    Check(invalid.error == "unsafe_path", "do not accept an invalid provider migration path");
+    fixture.Write("blocked/savedata", "regular file preventing a game-local bank");
+    const auto blocked = ResolveN2SystemSaveBank(fixture.root / "blocked", user, identity);
+    Check(blocked.root == old_bank && blocked.archive_directory == profile,
+          "use only the active profile when the game bank cannot be created");
+    fs::create_directory(fixture.root / "alias");
+    fs::create_directory_symlink(ordinary / "savedata", fixture.root / "alias/savedata");
+    const auto alias = ResolveN2SystemSaveBank(fixture.root / "alias", user, identity);
+    Check(alias.error == "unsafe_path", "decline a linked game bank without selecting a different bank");
+}
 } // namespace
 
 int main(int argc, const char **argv) {
     try {
         if (argc == 1) {
             Exercise();
+            ExerciseN2SystemFallback();
             std::cout << "native save archive contract passed\n";
             return 0;
         }

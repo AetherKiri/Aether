@@ -1,3 +1,4 @@
+#include "../alicesoft_modifier_input.h"
 #include "xsystem4_runtime_provider.h"
 #include "lifecycle_fixture.h"
 #include <chrono>
@@ -90,6 +91,7 @@ int main() {
             WriteLifecycleFixture(game, 0, false, false, answer < 0 ? 0 : answer);
             Require(provider->open_game(runtime, game.string().c_str(), nullptr) == ENGINE_RESULT_OK,
                     "Opening a game with an initial dialog blocked");
+            aether::tests::CheckAliceSoftModifierInput(*provider, runtime);
             Require(provider->tick(runtime, 16) == ENGINE_RESULT_OK &&
                     provider->tick(runtime, 16) == ENGINE_RESULT_OK &&
                     dialogs.size() == 1 &&

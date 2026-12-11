@@ -9,6 +9,7 @@
 #include "yuris_audio.h"
 #endif
 #include "runtime_snapshot.h"
+#include "wa2_audio_settings.h"
 #if defined(AETHER_NATIVE_HOST_WITH_ADVHD_AUDIO)
 #include "advhd_audio_mixer.h"
 #include <cmath>
@@ -78,7 +79,7 @@ struct RuntimeAudio::State {
 #if defined(AETHER_NATIVE_HOST_WITH_ADVHD_AUDIO)
         if (runtime == "advhd") advhd_audio = std::make_unique<AdvhdAudioMixer>();
 #endif
-        if (wa2 && mixer.Open()) SetOption(engine, "wa2.audio.host", "1");
+        if (wa2 && !Wa2AudioSilent() && mixer.Open()) SetOption(engine, "wa2.audio.host", "1");
 #if defined(AETHER_NATIVE_HOST_WITH_ESCUDE)
         if (runtime == "escude") escude = std::make_unique<EscudeAudio>(engine);
 #endif

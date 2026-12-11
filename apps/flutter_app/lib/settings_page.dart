@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart' show CupertinoSwitch;
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -66,6 +66,7 @@ class SettingsPage extends StatefulWidget {
     required this.onDetailsChanged,
     required this.value,
     required this.playback,
+    required this.pluginLoadMode,
     required this.changed,
     required this.loading,
     required this.retryLoad,
@@ -88,6 +89,7 @@ class SettingsPage extends StatefulWidget {
   final ValueChanged<bool> onDetailsChanged;
   final Appearance value;
   final PlaybackPreferences playback;
+  final KiriKiriPluginLoadMode pluginLoadMode;
   final void Function({
     bool? dark,
     bool? backgroundEffects,
@@ -97,6 +99,7 @@ class SettingsPage extends StatefulWidget {
     FrameEnhancementSettings? frameEnhancement,
     bool? touchControls,
     double? keyboardOpacity,
+    KiriKiriPluginLoadMode? pluginLoadMode,
   })?
   changed;
   final bool loading;
@@ -250,7 +253,9 @@ class _SettingsPageState extends State<SettingsPage> {
         if (narrow) {
           return NavigatorPopHandler<Object?>(
             enabled: widget.active,
-            onPopWithResult: (_) => _navigator.currentState?.maybePop(),
+            onPopWithResult: widget.active
+                ? (_) => _navigator.currentState?.maybePop()
+                : null,
             child: Navigator(
               key: _navigator,
               pages: [
@@ -422,11 +427,7 @@ class _SettingsPageState extends State<SettingsPage> {
       ...switch (_section) {
         _Section.appearance => _appearance(),
         _Section.display => _display(),
-        _Section.compatibility => [
-          _heading(_t('Runtime compatibility', '运行时兼容性')),
-          _row(_t('Game detection', '游戏识别方式'), _t('Native', '原生')),
-          _row(_t('Available runtimes', '已接入的引擎'), _availableRuntimes),
-        ],
+        _Section.compatibility => _compatibility(),
         _Section.storage => [
           _heading(_t('Storage', '存储')),
           _cacheRow(),
@@ -509,6 +510,50 @@ class _SettingsPageState extends State<SettingsPage> {
       },
     ],
   );
+
+  List<Widget> _compatibility() {
+    final changed = widget.changed;
+    final label = _t('KiriKiri plugin load mode', 'KiriKiri 插件加载模式');
+    return [
+      _heading(_t('Runtime compatibility', '运行时兼容性')),
+      _row(_t('Game detection', '游戏识别方式'), _t('Native', '原生')),
+      if (supportsKiriKiriPluginLoadMode &&
+          (defaultTargetPlatform != TargetPlatform.linux ||
+              widget.nativeSessions.contains('kirikiri')))
+        _row(
+          label,
+          _t(
+            'Core loads common plugins. Full uses legacy full registration. '
+                'Applies the next time you launch a KiriKiri game.',
+            '核心兼容加载常用插件。完整兼容使用旧版全量注册。下次启动 KiriKiri 游戏时生效。',
+          ),
+          editor: Semantics(
+            container: true,
+            identifier: 'kirikiri-plugin-load-mode',
+            label: label,
+            child: DropdownButton<KiriKiriPluginLoadMode>(
+              key: const Key('plugin-load-mode'),
+              isExpanded: true,
+              value: widget.pluginLoadMode,
+              items: [
+                DropdownMenuItem(
+                  value: KiriKiriPluginLoadMode.core,
+                  child: Text(_t('Core Compatibility', '核心兼容')),
+                ),
+                DropdownMenuItem(
+                  value: KiriKiriPluginLoadMode.full,
+                  child: Text(_t('Full Compatibility', '完整兼容')),
+                ),
+              ],
+              onChanged: changed == null
+                  ? null
+                  : (mode) => changed(pluginLoadMode: mode),
+            ),
+          ),
+        ),
+      _row(_t('Available runtimes', '已接入的引擎'), _availableRuntimes),
+    ];
+  }
 
   List<Widget> _appearance() {
     final value = widget.value;

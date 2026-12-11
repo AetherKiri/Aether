@@ -36,6 +36,49 @@ class AndroidGameTextTest {
         }
     }
 
+    @Test fun resolvesNestedArchiveCardsOnlyUnderTheKnownManagedRoot() {
+        val appFiles = temporary.newFolder("files").canonicalFile
+        val library = File(appFiles, "games").apply { mkdir() }
+        val collection = File(library, "collection").apply { mkdir() }
+        val project = File(collection, "Project").apply { mkdir() }
+        val game = File(project, "故事.xp3").apply { writeText("game") }
+        val topFile = File(library, "not-a-card.xp3").apply { writeText("file") }
+        val alias = File(temporary.root, "app-files-alias")
+        Files.createSymbolicLink(alias.toPath(), appFiles.toPath())
+        val aliasLibrary = File(alias, "games")
+        val aliasCollection = File(aliasLibrary, "collection")
+        val aliasGame = File(aliasCollection, "Project/故事.xp3")
+        assertEquals(project, AndroidGameText.managedGame(library, project.path))
+        assertEquals(game, AndroidGameText.managedGame(aliasLibrary, aliasGame.path))
+        assertEquals(game, AndroidGameText.managedGame(aliasLibrary, game.path))
+        assertEquals(aliasGame, publishedArchivePath(aliasCollection, collection, game))
+        assertEquals(aliasCollection, publishedArchivePath(aliasCollection, collection, collection))
+        assertNull(publishedArchivePath(aliasCollection, collection, File(library, "collection-other/game.xp3")))
+
+        val link = File(collection, "linked-project")
+        Files.createSymbolicLink(link.toPath(), project.toPath())
+        val invalid = listOf(
+            File(link, game.name), link, File(collection, "Project/../Project/故事.xp3"),
+            File(project, "missing"), topFile, File(library, "other"),
+        )
+        for (path in invalid) {
+            assertThrows(IOException::class.java) { AndroidGameText.managedGame(library, path.path) }
+        }
+        assertThrows(IOException::class.java) { AndroidGameText.managedGame(library, aliasGame.path) }
+    }
+
+    @Test fun authenticatesTheExactStagedArchiveVolumeSet() {
+        val parts = listOf("game.7z.001", "game.7z.002")
+        assertEquals(true, archiveMemberNamesMatch(parts, parts.reversed()))
+        assertEquals(false, archiveMemberNamesMatch(parts, emptyList()))
+        assertEquals(false, archiveMemberNamesMatch(parts, listOf(parts.first())))
+        assertEquals(false, archiveMemberNamesMatch(parts, parts + "another.zip"))
+        assertEquals(false, archiveMemberNamesMatch(parts, listOf(parts.first(), parts.first())))
+        assertEquals(false, archiveMemberNamesMatch(parts, listOf("GAME.7z.001", parts.last())))
+        assertEquals(false, archiveMemberNamesMatch(listOf("game.7z"), parts))
+        assertEquals(true, archiveMemberNamesMatch(listOf("game.7z"), emptyList()))
+    }
+
     @Test fun boundsFontCopiesEvenWhenProviderOmitsTheSize() {
         val limit = 32 * 1024 * 1024
         fun copy(size: Int): Int {

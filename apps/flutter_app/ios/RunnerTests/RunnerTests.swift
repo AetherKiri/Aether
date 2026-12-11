@@ -1,12 +1,20 @@
-import Flutter
 import UIKit
 import XCTest
+@testable import Runner
 
-class RunnerTests: XCTestCase {
-
-  func testExample() {
-    // If you add code to the Runner application, consider adding tests here.
-    // See https://developer.apple.com/documentation/xctest for more information about using XCTest.
+final class RunnerTests: XCTestCase {
+  func testRenpyHardwareKeyNames() {
+    let modifiers: [(UIKeyboardHIDUsage, String)] = [
+      (.keyboardLeftControl, "LCTRL"), (.keyboardRightControl, "RCTRL"),
+      (.keyboardLeftShift, "LSHIFT"), (.keyboardRightShift, "RSHIFT"),
+      (.keyboardLeftAlt, "LALT"), (.keyboardRightAlt, "RALT"),
+      (.keyboardLeftGUI, "LGUI"), (.keyboardRightGUI, "RGUI"),
+    ]
+    for (usage, name) in modifiers {
+      XCTAssertEqual(renpyHardwareKeyName(usage, characters: ""), name)
+    }
+    XCTAssertEqual(renpyHardwareKeyName(.keyboardDeleteOrBackspace, characters: ""), "backspace")
+    XCTAssertEqual(renpyHardwareKeyName(.keyboardF9, characters: ""), "f9")
+    XCTAssertEqual(renpyHardwareKeyName(.keyboardA, characters: "A"), "a")
   }
-
 }

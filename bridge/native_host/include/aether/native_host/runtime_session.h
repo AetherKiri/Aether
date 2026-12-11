@@ -47,6 +47,16 @@ engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_v
 engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_view runtime,
                                           const char *config_root, std::string_view app_storage,
                                           const char *managed_library, const char *prior_game_root);
+// Use the exact engine open path in route.entry to resolve automatic dispatch.
+engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, const LaunchRoute &route,
+                                          const char *config_root, std::string_view app_storage,
+                                          std::string_view kirikiri_plugin_load_mode,
+                                          const char *managed_library = nullptr, const char *prior_game_root = nullptr);
+engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, const LaunchRoute &route,
+                                          const char *config_root, std::string_view app_storage,
+                                          std::string_view kirikiri_plugin_load_mode,
+                                          const char *managed_library, const char *prior_game_root,
+                                          const char *bundled_font);
 std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_storage);
 std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_storage,
                                 const char *managed_library, const char *prior_game_root = nullptr);
@@ -76,6 +86,10 @@ public:
 
     engine_result_t Create(const engine_create_desc_t &description);
     engine_result_t Create(const engine_create_desc_t &description, std::string_view runtime);
+    // Select using the exact entry before opening. The return value describes
+    // dispatch even when the selected Artemis session will render on the CPU.
+    bool PrepareArtemisMetal(std::string_view engine_option, const char *entry);
+    bool ArtemisMetalEnabled() const { return artemis_metal_; }
     void SetProviderMoviesPaused(bool paused);
     engine_result_t Close();
     engine_handle_t handle() const { return handle_; }

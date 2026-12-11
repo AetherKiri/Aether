@@ -28,6 +28,7 @@ struct Fixture {
     std::vector<uint64_t> acknowledgements;
     std::string response;
     std::vector<std::string> yuris_responses;
+    std::string silent_option;
     bool announced = false;
     bool drop_next_ack = false;
 };
@@ -35,6 +36,7 @@ struct Fixture {
 engine_result_t SetOption(void *runtime, const engine_option_t *option) {
     auto &fixture = *static_cast<Fixture *>(runtime);
     const std::string_view key(option->key_utf8);
+    if (key == "wa2.audio.silent") fixture.silent_option = option->value_utf8;
     if (key == "wa2.audio.host") fixture.announced = std::string_view(option->value_utf8) == "1";
     if (key == "wa2.audio.finished") {
         const auto id = std::stoull(option->value_utf8);
@@ -305,6 +307,20 @@ void ExerciseYuris(RuntimeAudio &audio, Fixture &fixture, const std::filesystem:
 }
 
 void Exercise(RuntimeSession &session, Fixture &fixture, const std::filesystem::path &wave) {
+    const auto configure = [&] {
+        Check(aether::native_host::ConfigureStandaloneRuntime(session.handle(), "wa2", nullptr) == ENGINE_RESULT_OK,
+              "configure WA2 audio before playback");
+    };
+    SDL_setenv("AETHER_WA2_SILENT", "1", 1);
+    configure();
+    {
+        auto silent = RuntimeAudio::Create(session.handle(), "wa2");
+        Check(fixture.silent_option == "1" && !fixture.announced && !Mix_QuerySpec(nullptr, nullptr, nullptr),
+              "silent WA2 sets the provider option without opening or announcing a live output");
+    }
+    SDL_setenv("AETHER_WA2_SILENT", "true", 1);
+    configure();
+    Check(fixture.silent_option == "0", "only the exact WA2 silent setting suppresses audio");
     auto audio = RuntimeAudio::Create(session.handle(), "wa2");
     Check(fixture.announced, "announce a live audio device");
     fixture.events.push_back(Play(1, "voice0", wave.u8string(), false));

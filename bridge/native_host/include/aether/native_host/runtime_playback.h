@@ -57,6 +57,9 @@ const char *aether_runtime_playback_provider_at(size_t index);
 aether_runtime_playback *aether_runtime_playback_create(void);
 void aether_runtime_playback_destroy(aether_runtime_playback *player);
 void aether_runtime_playback_close(aether_runtime_playback *player);
+// Select the next open's KiriKiri plugin preference ("krkrsdl3" or "aether_all").
+// NULL or an unknown value selects Core. An explicit close clears the pending preference.
+void aether_runtime_playback_set_kirikiri_plugin_load_mode(aether_runtime_playback *player, const char *mode);
 bool aether_runtime_playback_open(aether_runtime_playback *player, const char *path,
                                  const char *selected_file, const char *app_storage,
                                  const char *default_font);
@@ -75,6 +78,8 @@ bool aether_runtime_playback_open_ios_game(aether_runtime_playback *player, cons
                                            const char *default_font, const char *managed_library,
                                            const char *previous_runtime, const char *prior_game_root);
 aether_runtime_playback_state aether_runtime_playback_tick(aether_runtime_playback *player);
+// Query after tick first returns PLAYING. The library route can still be labelled KiriKiri.
+bool aether_runtime_playback_uses_artemis(const aether_runtime_playback *player);
 bool aether_runtime_playback_set_paused(aether_runtime_playback *player, bool paused);
 void aether_runtime_playback_input(aether_runtime_playback *player, const engine_input_event_t *event);
 bool aether_runtime_playback_get_text_input(aether_runtime_playback *player, aether_runtime_text_input_state *state);

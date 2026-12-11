@@ -19,9 +19,11 @@ void main() {
   const importButton = Key('import-game');
   const playButton = Key('play-$path');
   const detailTitle = Key('game-details-title');
+  const defaultNativeSessions = ['onscripter', 'system3', 'xsystem35'];
   final detailBack = find.byTooltip('Back to games');
   final calls = <MethodCall>[];
   String? stored;
+  var nativeSessions = defaultNativeSessions;
   String? pickedLaunchFile;
   String? gameRenderScaling;
   String? gameFileOutputResolution;
@@ -40,6 +42,7 @@ void main() {
   int? archiveVolumeCount;
   var failArchiveDiscard = false;
   Completer<Map<String, Object?>>? archiveInspection;
+  Map<String, Object?>? archiveExtraction;
   String? previousAndroidBackup;
   Future<Map<String, Object?>?>? minoriRecovery;
 
@@ -52,6 +55,7 @@ void main() {
     binding.platformDispatcher.localeTestValue = const Locale('en');
     calls.clear();
     stored = null;
+    nativeSessions = defaultNativeSessions;
     pickedLaunchFile = null;
     gameRenderScaling = null;
     gameFileOutputResolution = null;
@@ -70,6 +74,7 @@ void main() {
     archiveVolumeCount = null;
     failArchiveDiscard = false;
     archiveInspection = null;
+    archiveExtraction = null;
     previousAndroidBackup = null;
     minoriRecovery = null;
     messenger.setMockMethodCallHandler(runtimeChannel, (call) async {
@@ -80,7 +85,7 @@ void main() {
         case 'exportDiagnostics':
           return exportDiagnostics?.call();
         case 'nativeSessions':
-          return ['onscripter', 'system3', 'xsystem35'];
+          return nativeSessions;
         case 'cacheUsage':
           return measureCache?.call() ?? 0;
         case 'clearRuntimeCache':
@@ -134,6 +139,7 @@ void main() {
             'requiresPassword': true,
           };
         case 'extractArchive':
+          if (archiveExtraction case final response?) return response;
           if (androidGameArchives == true) {
             return {
               'status': 0,
@@ -148,6 +154,10 @@ void main() {
           };
         case 'inspect':
           if (pendingInspect case final pending?) return pending;
+          if ((call.arguments as Map?)?['directFile']
+              case final String useFile) {
+            return {'title': useFile, 'runtime': 'xsystem4'};
+          }
           if ((call.arguments as Map?)?['path'] ==
               '/managed/archive-canonical') {
             return {'title': 'archive-canonical', 'runtime': 'kirikiri'};
@@ -229,14 +239,19 @@ void main() {
   });
 
   testWidgets(
-    'mobile opens and reimports a library entry with its known runtime',
+    'Apple, Android and Linux hosts open and reimport a library entry with its known runtime',
     (tester) async {
       if (defaultTargetPlatform == TargetPlatform.android) {
         legacyTextEncoding = 'GBK';
       }
       stored = jsonEncode({
         'games': [
-          {'path': path, 'title': 'Originally detected game', 'runtime': 'bgi'},
+          {
+            'path': path,
+            'title': 'Originally detected game',
+            'runtime': 'bgi',
+            'launchFile': 'data.arc',
+          },
         ],
       });
       pendingInspect = Future.value({'title': 'Game', 'runtime': 'bgi'});
@@ -261,14 +276,143 @@ void main() {
 
       await tester.tap(find.byKey(playButton));
       await tester.pump();
-      expect(
-        calls.singleWhere((call) => call.method == 'open').arguments,
-        containsPair('runtime', 'bgi'),
-      );
+      final launched = calls.singleWhere((call) => call.method == 'open');
+      expect(launched.arguments, containsPair('runtime', 'bgi'));
+      expect(launched.arguments, containsPair('launchFile', 'data.arc'));
+      expect(launched.arguments, containsPair('pluginLoadMode', 'krkrsdl3'));
     },
     variant: const TargetPlatformVariant({
       TargetPlatform.android,
       TargetPlatform.iOS,
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets(
+    'KiriKiri plugin load mode applies immediately, autosaves, and reaches open',
+    (tester) async {
+      if (defaultTargetPlatform == TargetPlatform.linux) {
+        nativeSessions = [...nativeSessions, 'kirikiri'];
+      }
+      final mobile =
+          defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.android;
+      await tester.binding.setSurfaceSize(
+        mobile ? const Size(402, 874) : const Size(1100, 720),
+      );
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      const game = GameEntry(
+        path: path,
+        title: 'KiriKiri game',
+        runtime: 'kirikiri',
+      );
+      stored = jsonEncode({
+        'games': [game.toJson()],
+      });
+      final dropdown = find.byKey(const Key('plugin-load-mode'));
+
+      Future<void> openCompatibility() async {
+        await tester.tap(find.byKey(const Key('nav-settings')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('settings-compatibility')));
+        await tester.pumpAndSettle();
+      }
+
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+      await openCompatibility();
+      expect(find.text('Core Compatibility'), findsOneWidget);
+      await tester.ensureVisible(dropdown);
+      final semantics = tester.ensureSemantics();
+      try {
+        final editor = find.bySemanticsIdentifier('kirikiri-plugin-load-mode');
+        expect(editor, findsOneWidget);
+        expect(tester.getSemantics(editor).rect.size, tester.getSize(dropdown));
+      } finally {
+        semantics.dispose();
+      }
+      await tester.tap(dropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Full Compatibility').last);
+      await tester.pump();
+      expect(
+        tester.widget<DropdownButton<KiriKiriPluginLoadMode>>(dropdown).value,
+        KiriKiriPluginLoadMode.full,
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(jsonDecode(stored!)['pluginLoadMode'], 'aether_all');
+
+      await tester.pumpWidget(const AetherPlayerApp(key: Key('reload-mode')));
+      await tester.pumpAndSettle();
+      await openCompatibility();
+      expect(find.text('Full Compatibility'), findsOneWidget);
+      if (mobile) {
+        await tester.tap(find.byKey(const Key('settings-back')));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.byKey(const Key('nav-games')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(playButton));
+      await tester.pump();
+      final launched = calls.singleWhere((call) => call.method == 'open');
+      expect(launched.arguments, containsPair('runtime', 'kirikiri'));
+      expect(launched.arguments, containsPair('pluginLoadMode', 'aether_all'));
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
+
+  test('malformed and unknown stored KiriKiri plugin modes use Core', () async {
+    for (final value in [null, 7, 'unknown']) {
+      stored = jsonEncode({'pluginLoadMode': value});
+      expect(
+        (await ShellData.load()).pluginLoadMode,
+        KiriKiriPluginLoadMode.core,
+      );
+    }
+  });
+
+  testWidgets(
+    'KiriKiri plugin load mode stays hidden on stock Linux and Windows',
+    (tester) async {
+      final linux = defaultTargetPlatform == TargetPlatform.linux;
+      if (!linux) nativeSessions = [...nativeSessions, 'kirikiri'];
+      await tester.binding.setSurfaceSize(const Size(1100, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await const ShellData(
+        games: [
+          GameEntry(path: path, title: 'KiriKiri game', runtime: 'kirikiri'),
+        ],
+        pluginLoadMode: KiriKiriPluginLoadMode.full,
+      ).save();
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('nav-settings')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('settings-compatibility')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('plugin-load-mode')), findsNothing);
+      await tester.tap(find.byKey(const Key('nav-games')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(playButton));
+      await tester.pump();
+      final launched = calls.singleWhere((call) => call.method == 'open');
+      expect(
+        launched.arguments,
+        linux
+            ? containsPair('pluginLoadMode', 'aether_all')
+            : isNot(contains('pluginLoadMode')),
+      );
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.linux,
+      TargetPlatform.windows,
     }),
   );
 
@@ -515,6 +659,7 @@ void main() {
             'bookmark': 'opaque-bookmark',
             'runtime': 'onscripter',
             'defaultGameScaling': 'linear',
+            'pluginLoadMode': 'krkrsdl3',
           },
       ],
     );
@@ -551,6 +696,200 @@ void main() {
     await tester.pumpAndSettle();
     expect((await ShellData.load()).games, isEmpty);
   });
+
+  testWidgets(
+    'Android system Back closes a runtime prompt before confirming game exit',
+    (tester) async {
+      await const ShellData(
+        games: [
+          GameEntry(path: path, title: 'ONS fixture', runtime: 'onscripter'),
+        ],
+      ).save();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final systemCalls = <String>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        systemCalls.add(call.method);
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      Future<void> send(String method, Object? arguments) =>
+          messenger.handlePlatformMessage(
+            runtimeChannel.name,
+            runtimeChannel.codec.encodeMethodCall(
+              MethodCall(method, arguments),
+            ),
+            (_) {},
+          );
+      Future<void> back() async {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(playButton));
+      await tester.pump();
+      await send('frameSize', {'width': 640, 'height': 480});
+      await tester.pumpAndSettle();
+      unawaited(
+        send('runtimeMessage', {
+          'session': 1,
+          'title': 'Engine notice',
+          'message': 'Already open',
+          'buttons': 0,
+        }),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Engine notice'), findsOneWidget);
+      await back();
+      final confirm = find.byKey(const Key('confirm-exit'));
+      expect(find.text('Engine notice'), findsNothing);
+      expect(confirm, findsNothing);
+
+      await back();
+      expect(confirm, findsOneWidget);
+      await back();
+      expect(confirm, findsNothing);
+      expect(find.byType(Texture), findsOneWidget);
+      expect(calls.where((call) => call.method == 'close'), isEmpty);
+
+      await back();
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(calls.where((call) => call.method == 'close'), hasLength(1));
+      expect(find.byKey(playButton), findsOneWidget);
+      expect(systemCalls, isNot(contains('SystemNavigator.pop')));
+
+      await tester.tap(find.byKey(playButton));
+      await tester.pump();
+      await send('frameSize', {'width': 640, 'height': 480});
+      await back();
+      expect(confirm, findsOneWidget);
+      await send('ended', {'session': 2, 'message': null});
+      await tester.pumpAndSettle();
+      expect(confirm, findsNothing);
+      expect(find.byKey(playButton), findsOneWidget);
+      expect(calls.where((call) => call.method == 'close'), hasLength(1));
+
+      await back();
+      expect(
+        systemCalls.where((call) => call == 'SystemNavigator.pop'),
+        hasLength(1),
+      );
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
+
+  testWidgets(
+    'Android system Back confirms a pending launch and dismisses on launch failure',
+    (tester) async {
+      await const ShellData(
+        games: [
+          GameEntry(path: path, title: 'ONS fixture', runtime: 'onscripter'),
+        ],
+      ).save();
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+      final confirm = find.byKey(const Key('confirm-exit'));
+
+      Future<Completer<Map<String, Object?>>> startAndBack() async {
+        final opening = Completer<Map<String, Object?>>();
+        pendingOpen = opening.future;
+        await tester.tap(find.byKey(playButton));
+        await tester.pump();
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(confirm, findsOneWidget);
+        return opening;
+      }
+
+      final cancelled = await startAndBack();
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(calls.where((call) => call.method == 'close'), hasLength(1));
+      cancelled.complete({'textureId': 7, 'session': 1});
+      await tester.pumpAndSettle();
+      expect(find.byKey(playButton), findsOneWidget);
+      expect(find.byType(Texture), findsNothing);
+
+      final rejected = await startAndBack();
+      rejected.completeError(
+        PlatformException(code: 'runtime_player', message: 'Could not start'),
+      );
+      await tester.pumpAndSettle();
+      expect(confirm, findsNothing);
+      expect(find.byKey(playButton), findsOneWidget);
+      expect(find.text('Could not start'), findsOneWidget);
+      expect(calls.where((call) => call.method == 'close'), hasLength(1));
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
+
+  testWidgets(
+    'Android system Back keeps a starting Siglus session blocked until exit is dismissed',
+    (tester) async {
+      final opening = Completer<Map<String, Object?>>();
+      pendingOpen = opening.future;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RuntimePlayerPage(
+            game: const GameEntry(
+              path: path,
+              title: 'Siglus',
+              runtime: 'siglus',
+            ),
+            onStarted: () {},
+            onFinished: (_) {},
+          ),
+        ),
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.byKey(const Key('confirm-exit')), findsOneWidget);
+      opening.complete({
+        'textureId': 7,
+        'session': 42,
+        'route': {'runtime': 'siglus'},
+        'requiresPlatformReady': true,
+      });
+      await tester.pump();
+
+      final controller = calls.indexWhere(
+        (call) => call.method == 'siglusControllerBlock',
+      );
+      final ready = calls.indexWhere(
+        (call) => call.method == 'runtimePlatformReady',
+      );
+      expect(controller, greaterThanOrEqualTo(0));
+      expect(ready, greaterThan(controller));
+      expect(calls[controller].arguments, {'session': 42, 'blocked': true});
+
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(
+            runtimeChannel.name,
+            runtimeChannel.codec.encodeMethodCall(
+              const MethodCall('frameSize', {'width': 640, 'height': 480}),
+            ),
+            (_) {},
+          );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('confirm-exit')), findsNothing);
+      expect(
+        calls
+            .lastWhere((call) => call.method == 'siglusControllerBlock')
+            .arguments,
+        {'session': 42, 'blocked': false},
+      );
+      expect(calls.where((call) => call.method == 'close'), isEmpty);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
 
   testWidgets(
     'tab slides retarget during a switch and respect reduced motion',
@@ -799,6 +1138,166 @@ void main() {
     expect(json, isNot(contains('private-game')));
     expect(json, isNot(contains('Private game title')));
   });
+
+  for (final failure in [
+    (
+      reason: 'unsupported_game',
+      runtime: 'kirikiri',
+      message:
+          'Could not identify this game’s engine. Check that the game files are complete and that Aether supports its engine.',
+    ),
+    (
+      reason: 'provider_missing',
+      runtime: 'artemis',
+      message: 'This build does not include the Artemis runtime.',
+    ),
+  ]) {
+    testWidgets('a launch reports ${failure.reason}', (tester) async {
+      final open = Completer<Map<String, Object?>>();
+      pendingOpen = open.future;
+      final messages = <String?>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RuntimePlayerPage(
+            game: const GameEntry(
+              path: path,
+              title: 'Old card',
+              runtime: 'kirikiri',
+            ),
+            onStarted: () {},
+            onFinished: messages.add,
+          ),
+        ),
+      );
+      await tester.pump();
+      open.completeError(
+        PlatformException(
+          code: 'runtime_player',
+          message: 'Native launch error',
+          details: {
+            'reason': failure.reason,
+            'runtime': failure.runtime,
+            'host': 'none',
+          },
+        ),
+      );
+      await tester.pump();
+      expect(messages, [failure.message]);
+    });
+  }
+
+  testWidgets('KiriKiri startup notices precede the original launch error', (
+    tester,
+  ) async {
+    final open = Completer<Map<String, Object?>>();
+    pendingOpen = open.future;
+    final messages = <String?>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: RuntimePlayerPage(
+          game: const GameEntry(
+            path: path,
+            title: 'KiriKiri',
+            runtime: 'kirikiri',
+          ),
+          onStarted: () {},
+          onFinished: messages.add,
+        ),
+      ),
+    );
+    open.completeError(
+      PlatformException(
+        code: 'runtime_player',
+        message: 'Native launch error',
+        details: {
+          'runtime': 'kirikiri',
+          'host': 'native',
+          'kirikiriAlerts': [
+            {'title': 'Script notice', 'message': 'Startup notice | 存档'},
+            {
+              'title': 'Fatal alert',
+              'message': 'Game source could not be read',
+            },
+          ],
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Startup notice | 存档'), findsOneWidget);
+    expect(find.text('Fatal alert'), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(messages, isEmpty);
+    await tester.tap(find.widgetWithText(FilledButton, 'OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('Startup notice | 存档'), findsNothing);
+    expect(find.text('Fatal alert'), findsOneWidget);
+    expect(messages, isEmpty);
+    await tester.tap(find.widgetWithText(FilledButton, 'OK'));
+    await tester.pumpAndSettle();
+    expect(messages, ['Native launch error']);
+  });
+
+  testWidgets(
+    'KiriKiri terminal notices follow the active prompt before exit',
+    (tester) async {
+      final messages = <String?>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RuntimePlayerPage(
+            game: const GameEntry(
+              path: path,
+              title: 'KiriKiri',
+              runtime: 'kirikiri',
+            ),
+            onStarted: () {},
+            onFinished: messages.add,
+          ),
+        ),
+      );
+      await tester.pump();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      Future<void> send(String method, Object? arguments) =>
+          messenger.handlePlatformMessage(
+            runtimeChannel.name,
+            runtimeChannel.codec.encodeMethodCall(
+              MethodCall(method, arguments),
+            ),
+            (_) {},
+          );
+      await send('frameSize', {'width': 640, 'height': 480});
+      unawaited(
+        send('runtimeMessage', {
+          'session': 1,
+          'title': 'Current notice',
+          'message': 'Already on screen',
+          'buttons': 0,
+        }),
+      );
+      await tester.pumpAndSettle();
+      final terminal = {
+        'message': null,
+        'keepKirikiriAlert': true,
+        'kirikiriAlerts': [
+          {'title': 'Last notice', 'message': 'The engine has exited'},
+        ],
+      };
+      await send('ended', {...terminal, 'session': 2});
+      unawaited(send('ended', {...terminal, 'session': 1}));
+      await tester.pumpAndSettle();
+      expect(find.text('Current notice'), findsOneWidget);
+      expect(find.text('Last notice'), findsNothing);
+      expect(messages, isEmpty);
+      await tester.tap(find.widgetWithText(FilledButton, 'OK'));
+      await tester.pumpAndSettle();
+      expect(find.text('Current notice'), findsNothing);
+      expect(find.text('Last notice'), findsOneWidget);
+      expect(messages, isEmpty);
+      await tester.tap(find.widgetWithText(FilledButton, 'OK'));
+      await tester.pumpAndSettle();
+      expect(messages, [null]);
+    },
+  );
 
   testWidgets('runtime controls use the shared key and Unicode events', (
     tester,
@@ -1268,12 +1767,13 @@ void main() {
   );
 
   testWidgets(
-    'Apple Siglus blocks physical controller input while Flutter owns a modal',
+    'Siglus blocks physical controller input while Flutter owns a modal',
     (tester) async {
+      final android = defaultTargetPlatform == TargetPlatform.android;
       pendingOpen = Future.value({
         'textureId': 1,
         'session': 42,
-        'siglusPad': true,
+        if (android) 'route': {'runtime': 'siglus'} else 'siglusPad': true,
       });
       await tester.pumpWidget(
         MaterialApp(
@@ -1317,6 +1817,10 @@ void main() {
       expect(blocks(), [blocked, unblocked]);
       calls.clear();
 
+      if (android) {
+        await send(const MethodCall('siglusWindow', {'session': 42}));
+        await tester.pumpAndSettle();
+      }
       await tester.tap(find.byTooltip('Show game controls'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Type text'));
@@ -1357,6 +1861,7 @@ void main() {
       expect(calls.last.method, 'close');
     },
     variant: const TargetPlatformVariant({
+      TargetPlatform.android,
       TargetPlatform.iOS,
       TargetPlatform.macOS,
     }),
@@ -1576,6 +2081,7 @@ void main() {
         'path': path,
         'runtime': 'onscripter',
         'defaultGameScaling': 'linear',
+        'pluginLoadMode': 'krkrsdl3',
       });
     },
     variant: const TargetPlatformVariant({TargetPlatform.iOS}),
@@ -1753,6 +2259,7 @@ void main() {
       'launchFile': 'Script.HCB',
       'runtime': 'rfvp',
       'defaultGameScaling': 'linear',
+      'pluginLoadMode': 'krkrsdl3',
     });
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -1970,6 +2477,58 @@ void main() {
       expect(changes.last['enabled'], isFalse);
       expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
       expect(find.byType(AlertDialog), findsNothing);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'iOS auto sync reloads after changing the launch entry',
+    (tester) async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final automatic = Completer<bool>();
+      final explicit = Completer<bool>();
+      messenger.setMockMethodCallHandler(saveSyncChannel, (call) {
+        expect(call.method, 'enabled');
+        final arguments = call.arguments as Map<Object?, Object?>;
+        return arguments['launchFile'] == 'data.xp3'
+            ? explicit.future
+            : automatic.future;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(saveSyncChannel, null),
+      );
+
+      Widget details(String? launchFile) => MaterialApp(
+        home: Scaffold(
+          body: GameSaveActions(
+            game: GameEntry(
+              path: path,
+              title: 'Mixed game',
+              runtime: 'kirikiri',
+              launchFile: launchFile,
+            ),
+            busy: false,
+            onBusyChanged: (_) {},
+            recordSaveBackup: (_) async => true,
+          ),
+        ),
+      );
+
+      final toggle = find.byKey(const Key('automatic-save-sync'));
+      await tester.pumpWidget(details(null));
+      await tester.pumpWidget(details('data.xp3'));
+      explicit.complete(true);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+
+      automatic.complete(false);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+
+      await tester.pumpWidget(details(null));
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
     },
     variant: const TargetPlatformVariant({TargetPlatform.iOS}),
   );
@@ -2343,6 +2902,111 @@ void main() {
   });
 
   testWidgets(
+    'merges an archive into a game directory and retains the direct card grant',
+    (tester) async {
+      const shared = '/managed/Shared System 4';
+      const alias = '$shared/archive.a';
+      final isAndroid = defaultTargetPlatform == TargetPlatform.android;
+      androidGameArchives = isAndroid;
+      archiveInspection = Completer<Map<String, Object?>>()
+        ..complete({
+          'status': 0,
+          'format': 'zip',
+          'entries': 1,
+          'canStrip': true,
+        });
+      archiveExtraction = {
+        'status': 0,
+        'gamePath': alias,
+        'directFile': 'archive.a',
+        if (!isAndroid) 'bookmark': 'verified-parent-grant',
+      };
+      await const ShellData(
+        games: [
+          GameEntry(
+            path: shared,
+            title: 'Shared install',
+            runtime: 'xsystem4',
+            bookmark: 'directory-grant',
+          ),
+        ],
+      ).save();
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(importButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Compressed archive'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Import location'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Shared install').last);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<SwitchListTile>(
+              find.widgetWithText(
+                SwitchListTile,
+                'Remove the archive’s outer folder',
+              ),
+            )
+            .value,
+        isTrue,
+      );
+
+      final policy = find.text('Keep both');
+      await tester.ensureVisible(policy);
+      await tester.tap(policy);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Replace existing files').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Extract and import'));
+      await tester.pumpAndSettle();
+      expect(find.text('Replace existing files?'), findsOneWidget);
+      expect(calls.where((call) => call.method == 'extractArchive'), isEmpty);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel').last);
+      await tester.pumpAndSettle();
+      expect(calls.where((call) => call.method == 'extractArchive'), isEmpty);
+      expect(find.text('Shared install').last, findsOneWidget);
+      await tester.tap(find.text('Extract and import'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Replace files'));
+      await tester.pumpAndSettle();
+      expect(
+        calls.singleWhere((call) => call.method == 'extractArchive').arguments,
+        containsPair('destinationPath', shared),
+      );
+      expect(
+        calls.singleWhere((call) => call.method == 'extractArchive').arguments,
+        allOf(
+          containsPair('destinationBookmark', 'directory-grant'),
+          defaultTargetPlatform == TargetPlatform.iOS
+              ? containsPair('destinationFromLibrary', 'true')
+              : isNot(contains('destinationFromLibrary')),
+          containsPair('layout', 'strip'),
+          containsPair('conflict', 'replace'),
+        ),
+      );
+      expect(calls.lastWhere((call) => call.method == 'inspect').arguments, {
+        'path': alias,
+        'directFile': 'archive.a',
+        if (!isAndroid) 'bookmark': 'verified-parent-grant',
+      });
+      final games = (await ShellData.load()).games;
+      expect(games.map((game) => game.path), unorderedEquals([shared, alias]));
+      final imported = games.singleWhere((game) => game.path == alias);
+      expect(imported.runtime, 'xsystem4');
+      expect(imported.directFile, 'archive.a');
+      expect(imported.launchFile, isNull);
+      expect(imported.bookmark, isAndroid ? null : 'verified-parent-grant');
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+      TargetPlatform.macOS,
+    }),
+  );
+
+  testWidgets(
     'Android archive import preserves the folder choice and one card per document',
     (tester) async {
       androidGameArchives = true;
@@ -2486,7 +3150,7 @@ void main() {
   );
 
   testWidgets(
-    'Android without archive support still imports from the folder picker directly',
+    'Android without archive support can import a folder or Godot game cards',
     (tester) async {
       androidGameArchives = false;
       await tester.pumpWidget(const AetherPlayerApp());
@@ -2494,6 +3158,9 @@ void main() {
       await tester.tap(find.byKey(importButton));
       await tester.pumpAndSettle();
       expect(find.text('Compressed archive'), findsNothing);
+      expect(find.text('Godot game cards'), findsOneWidget);
+      await tester.tap(find.text('Game folder'));
+      await tester.pumpAndSettle();
       expect(
         calls.where((call) => call.method == 'chooseFolder'),
         hasLength(1),

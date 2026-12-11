@@ -1,10 +1,14 @@
 #include "aether/native_host/save_archive.h"
+#include "aether/native_host/n2system_save_bank.h"
 
 #include "aether/game_detection.h"
+#include "aether/native_host/cmvs_save_bank.h"
+#include "aether/native_host/nexas_save_bank.h"
 #include "path_utils.h"
 #include "archive_publish.h"
 #include "save_archive_internal.h"
 #include "save_hash.h"
+#include "tyrano_save_storage.h"
 
 #include <archive.h>
 #include <archive_entry.h>
@@ -95,6 +99,11 @@ bool SafeRelative(std::string_view value) {
     }
 }
 
+std::string ArchiveMember(const std::string &key, const SaveBank &bank, const std::string &relative) {
+    if (bank.archive_directory.empty()) return ArchivePath(key + "/" + relative);
+    return ArchivePath(key + "/" + bank.archive_directory + "/" + relative);
+}
+
 bool Allowed(const SaveBank &bank, std::string_view relative) {
     constexpr std::string_view ignored[] = {
         ".DS_Store", "Thumbs.db", "desktop.ini", "krkr.console.log", ".aether-local-bank-v1",
@@ -104,7 +113,7 @@ bool Allowed(const SaveBank &bank, std::string_view relative) {
     for (const auto &part : fs::u8path(relative)) {
         if (part.u8string().compare(0, kStagingPrefix.size(), kStagingPrefix) == 0) return false;
     }
-    return SafeRelative(relative) && std::find(bank.exclude.begin(), bank.exclude.end(), first) == bank.exclude.end() &&
+    return SafeRelative(relative) && !bank.excludes(first) &&
            std::find(std::begin(ignored), std::end(ignored), file) == std::end(ignored) &&
            (bank.files.empty() || std::any_of(bank.files.begin(), bank.files.end(), [&](const auto &allowed) {
                return allowed == relative || ArchivePath(allowed) == relative;
@@ -135,42 +144,50 @@ struct SaveFile {
 struct ExportEntry {
     fs::path path;
     SaveFile content;
+    bool directory = false;
 };
 
 using ExportEntries = std::map<std::string, ExportEntry>;
 
-std::string Collect(const SaveBanks &banks, const SaveArchiveSource &source, const SaveArchiveFiles &overlay,
+std::string Collect(std::string_view engine, const SaveBanks &banks, const SaveArchiveFiles &overlay,
                     ExportEntries &entries, uint64_t &bytes) {
     std::set<std::string> names;
-    const auto add = [&](const fs::path &path, std::string name) -> std::string {
+    const auto add = [&](const fs::path &path, std::string name, bool directory = false) -> std::string {
         std::error_code error;
-        const auto size = fs::file_size(path, error);
+        const auto size = directory ? 0 : fs::file_size(path, error);
         if (error) return "read_failed";
         if (size > kMaxFile || size > kMaxTotal - bytes || entries.size() == kMaxFiles) return "too_large";
         if (name.empty() || !names.insert(game_detection::DiskFiles().Lower(name)).second) return "unsafe_path";
-        entries.emplace(std::move(name), ExportEntry{path, {size, {}}});
+        entries.emplace(std::move(name), ExportEntry{path, {size, {}}, directory});
         bytes += size;
         return {};
     };
     for (const auto &entry : banks) {
         const auto &key = entry.first;
         const auto &bank = entry.second;
-        if (!SafeRelative(key) || key.find('/') != key.npos || !bank.root.is_absolute()) return "unsafe_path";
+        if (!SafeRelative(key) || key.find('/') != key.npos || !bank.root.is_absolute() ||
+            (!bank.archive_directory.empty() && !SafeRelative(bank.archive_directory))) return "unsafe_path";
         std::error_code error;
         const auto state = fs::symlink_status(bank.root, error);
         if (error == std::errc::no_such_file_or_directory) continue;
         if (error || !fs::is_directory(state)) return fs::is_symlink(state) ? "unsafe_path" : "read_failed";
         if (!bank.files.empty()) {
             for (const auto &relative : bank.files) {
-                const std::string_view filename = key == source.bank && relative == source.member
-                    ? source.filename : std::string_view(relative);
+                if ((engine == "cmvs" && IsCmvsHostSaveFile(relative)) ||
+                    (engine == "n2system" && !bank.archive_directory.empty() && !IsN2SystemSaveFile(relative))) continue;
+                std::string_view filename = relative;
+                if (engine == "tyranoscript" && key == "main" && bank.files.size() == 1 &&
+                    relative == kTyranoStorage) {
+                    const auto committed = CommittedTyranoStorage(bank.root);
+                    if (!committed.empty()) filename = committed;
+                }
                 if (!Allowed(bank, relative) || !SafeTarget(bank.root, filename)) return "unsafe_path";
                 const auto path = bank.root / fs::u8path(filename);
                 const auto file = fs::status(path, error);
                 if (error == std::errc::no_such_file_or_directory) continue;
                 if (error) return "read_failed";
                 if (fs::is_regular_file(file)) {
-                    const auto failure = add(path, ArchivePath(key + "/" + relative));
+                    const auto failure = add(path, ArchiveMember(key, bank, relative));
                     if (!failure.empty()) return failure;
                 }
             }
@@ -180,13 +197,20 @@ std::string Collect(const SaveBanks &banks, const SaveArchiveSource &source, con
             const auto relative = it->path().lexically_relative(bank.root).generic_u8string();
             const auto status = it->symlink_status(error);
             if (error) return "read_failed";
-            if (!Allowed(bank, relative)) {
+            if ((engine == "cmvs" && IsCmvsHostSaveFile(relative)) || !Allowed(bank, relative)) {
                 if (fs::is_directory(status)) it.disable_recursion_pending();
                 continue;
             }
             if (fs::is_symlink(status)) return "unsafe_path";
-            if (fs::is_regular_file(status)) {
-                const auto failure = add(it->path(), ArchivePath(key + "/" + relative));
+            if (engine == "nexas" && IsNexasSlotLock(relative) && fs::is_directory(status)) {
+                if (!fs::is_empty(it->path(), error) || error) return "unsafe_path";
+                const auto failure = add(it->path(), ArchiveMember(key, bank, relative), true);
+                if (!failure.empty()) return failure;
+            } else if (fs::is_regular_file(status)) {
+                if (engine == "nexas" && IsNexasSlotLock(relative) && fs::file_size(it->path(), error) != 0)
+                    return "unsafe_path";
+                if (engine == "n2system" && !bank.archive_directory.empty() && !IsN2SystemSaveFile(relative)) continue;
+                const auto failure = add(it->path(), ArchiveMember(key, bank, relative));
                 if (!failure.empty()) return failure;
             }
         }
@@ -262,8 +286,12 @@ std::string DateUTC() {
 std::string WriteEntries(archive *zip, ExportEntries &entries) {
     std::array<char, kChunkSize> buffer;
     for (auto &[name, entry] : entries) {
-        std::ifstream source(entry.path, std::ios::binary);
-        if (!source || !StartEntry(zip, name, entry.content.size)) return "read_failed";
+        std::ifstream source;
+        if (!entry.directory) {
+            source.open(entry.path, std::ios::binary);
+            if (!source) return "read_failed";
+        }
+        if (!StartEntry(zip, name, entry.content.size)) return "write_failed";
         Sha256 hash;
         auto remaining = entry.content.size;
         while (remaining > 0) {
@@ -272,7 +300,7 @@ std::string WriteEntries(archive *zip, ExportEntries &entries) {
             if (archive_write_data(zip, buffer.data(), chunk) != static_cast<la_ssize_t>(chunk)) return "write_failed";
             remaining -= chunk;
         }
-        if (source.peek() != std::char_traits<char>::eof()) return "read_failed";
+        if (!entry.directory && source.peek() != std::char_traits<char>::eof()) return "read_failed";
         if (archive_write_finish_entry(zip) != ARCHIVE_OK) return "write_failed";
         entry.content.digest = hash.Finish();
         if (entry.content.digest.empty()) return "read_failed";
@@ -306,14 +334,13 @@ std::string CheckManifest(const std::string &manifest, std::string_view name, st
 }
 
 SaveArchiveResult ExportArchive(std::string_view name, std::string_view engine, const SaveBanks &banks,
-                                const fs::path &output, const SaveArchiveSource &source,
-                                const SaveArchiveFiles &overlay) {
+                                const fs::path &output, const SaveArchiveFiles &overlay) {
     name = Trim(name);
     if (name.empty()) return {"missing_name"};
     if (!output.is_absolute()) return {"write_failed"};
     ExportEntries entries;
     uint64_t bytes = 0;
-    const auto failure = Collect(banks, source, overlay, entries, bytes);
+    const auto failure = Collect(engine, banks, overlay, entries, bytes);
     if (!failure.empty()) return {failure};
     if (entries.empty()) return {"no_saves"};
 
@@ -357,19 +384,13 @@ SaveArchiveResult ExportArchive(std::string_view name, std::string_view engine, 
 
 SaveArchiveResult ExportSaveArchive(std::string_view name, std::string_view engine,
                                    const SaveBanks &banks, const fs::path &output) {
-    return ExportArchive(name, engine, banks, output, {}, {});
-}
-
-SaveArchiveResult ExportSaveArchiveWithSource(std::string_view name, std::string_view engine,
-                                             const SaveBanks &banks, const fs::path &output,
-                                             const SaveArchiveSource &source) {
-    return ExportArchive(name, engine, banks, output, source, {});
+    return ExportArchive(name, engine, banks, output, {});
 }
 
 SaveArchiveResult ExportSaveArchiveWithOverlay(std::string_view name, std::string_view engine,
                                               const SaveBanks &banks, const fs::path &output,
                                               const SaveArchiveFiles &overlay) {
-    return ExportArchive(name, engine, banks, output, {}, overlay);
+    return ExportArchive(name, engine, banks, output, overlay);
 }
 
 namespace {
@@ -378,6 +399,7 @@ struct RestoreEntry {
     fs::path source;
     fs::path root;
     std::string relative;
+    bool directory = false;
 };
 
 struct RestoreStage {
@@ -405,6 +427,8 @@ SaveArchiveResult ReadSaveArchive(std::string_view name, std::string_view engine
     std::set<std::string> seen;
     std::string manifest;
     uint64_t total = 0;
+    size_t ignored_files = 0;
+    uint64_t ignored_bytes = 0;
     archive_entry *entry = nullptr;
     int step;
     while ((step = archive_read_next_header(zip.get(), &entry)) == ARCHIVE_OK) {
@@ -433,13 +457,35 @@ SaveArchiveResult ReadSaveArchive(std::string_view name, std::string_view engine
             if (slash == relative.npos || bank == banks.end() || entries.size() == kMaxFiles) {
                 return {"invalid_archive"};
             }
-            const auto file = relative.substr(slash + 1);
-            if (!Allowed(bank->second, file) || !SafeTarget(bank->second.root, file)) return {"unsafe_path"};
-            if (staging) {
+            auto file = relative.substr(slash + 1);
+            if (!bank->second.archive_directory.empty()) {
+                const auto directory = ArchivePath(bank->second.archive_directory);
+                if (directory.empty() || file.size() <= directory.size() ||
+                    file.compare(0, directory.size(), directory) != 0 || file[directory.size()] != '/') {
+                    return {"unsafe_path"};
+                }
+                file.remove_prefix(directory.size() + 1);
+            }
+            if (engine == "n2system" && !bank->second.archive_directory.empty() && !IsN2SystemSaveFile(file)) {
+                return {"unsafe_path"};
+            }
+            const bool directory = engine == "nexas" && IsNexasSlotLock(file);
+            const auto descendant = file.find('/', std::string_view("retail-protected/").size());
+            if (engine == "nexas" && descendant != file.npos && IsNexasSlotLock(file.substr(0, descendant)))
+                return {"unsafe_path"};
+            if (directory && size != 0) return {"invalid_archive"};
+            const bool ignored = engine == "cmvs" && IsCmvsHostSaveFile(file);
+            if (!Allowed(bank->second, file) || (!ignored && !SafeTarget(bank->second.root, file))) return {"unsafe_path"};
+            if (ignored) {
+                // Older CMVS ZIPs included these files. Verify their manifest
+                // entries without replacing an active lock or import state.
+                ++ignored_files;
+                ignored_bytes += size;
+            } else if (staging) {
                 auto target = staging->files.File(std::to_string(staging->entries.size()));
                 output.open(target, std::ios::binary);
                 if (!output) return {"write_failed"};
-                staging->entries.push_back({std::move(target), bank->second.root, std::string(file)});
+                staging->entries.push_back({std::move(target), bank->second.root, std::string(file), directory});
             }
         }
 
@@ -453,13 +499,13 @@ SaveArchiveResult ReadSaveArchive(std::string_view name, std::string_view engine
                 manifest.append(buffer.data(), length_read);
             } else {
                 if (!hash.Update(buffer.data(), length_read)) return {"invalid_archive"};
-                if (staging && !output.write(buffer.data(), read)) return {"write_failed"};
+                if (output.is_open() && !output.write(buffer.data(), read)) return {"write_failed"};
             }
             remaining -= length_read;
         }
         if (read != 0 || remaining != 0) return {"invalid_archive"};
         if (!is_manifest) {
-            if (staging) {
+            if (output.is_open()) {
                 output.close();
                 if (!output) return {"write_failed"};
             }
@@ -473,7 +519,8 @@ SaveArchiveResult ReadSaveArchive(std::string_view name, std::string_view engine
     }
     const auto failure = CheckManifest(manifest, Trim(name), engine, entries);
     if (!failure.empty()) return {failure};
-    return {{}, entries.size(), total - manifest.size()};
+    if (engine == "cmvs" && entries.size() == ignored_files) return {"no_saves"};
+    return {{}, entries.size() - ignored_files, total - manifest.size() - ignored_bytes};
 }
 
 struct AppliedSave {
@@ -489,13 +536,15 @@ bool InstallSave(const RestoreEntry &write, std::vector<AppliedSave> &applied) {
     std::error_code error;
     fs::create_directories(target.parent_path(), error);
     if (error) return false;
-    auto staging = std::make_unique<SaveStaging>(target.parent_path());
-    if (!staging->Valid() ||
-        !fs::copy_file(write.source, staging->File("incoming"), fs::copy_options::none, error)) return false;
-
     const auto status = fs::symlink_status(target, error);
+    if (write.directory && fs::is_directory(status)) return fs::is_empty(target, error) && !error;
     const bool missing = error == std::errc::no_such_file_or_directory;
     if (!missing && (error || !fs::is_regular_file(status))) return false;
+    auto staging = std::make_unique<SaveStaging>(target.parent_path());
+    if (!staging->Valid()) return false;
+    const auto incoming = staging->File("incoming");
+    if (write.directory ? !fs::create_directory(incoming, error) :
+        !fs::copy_file(write.source, incoming, fs::copy_options::none, error)) return false;
     applied.push_back({target, std::move(staging)});
     auto &change = applied.back();
     if (!missing) {
@@ -504,6 +553,21 @@ bool InstallSave(const RestoreEntry &write, std::vector<AppliedSave> &applied) {
     }
     change.installed = Publish(change.stage->File("incoming"), target);
     return change.installed;
+}
+
+bool RetireTyranoSidecar(const fs::path &root, std::string_view filename, std::vector<AppliedSave> &applied) {
+    if (!SafeTarget(root, filename)) return false;
+    const auto target = root / filename;
+    std::error_code error;
+    const auto status = fs::symlink_status(target, error);
+    if (error == std::errc::no_such_file_or_directory) return true;
+    if (error || !fs::is_regular_file(status)) return false;
+    auto staging = std::make_unique<SaveStaging>(root);
+    if (!staging->Valid()) return false;
+    applied.push_back({target, std::move(staging)});
+    auto &change = applied.back();
+    change.moved_original = Publish(target, change.stage->File("original"));
+    return change.moved_original;
 }
 
 bool RollBack(std::vector<AppliedSave> &applied) {
@@ -529,7 +593,8 @@ SaveArchiveResult VerifySaveArchive(std::string_view name, std::string_view engi
 
 SaveArchiveResult RestorePreparedSaveArchive(std::string_view name, std::string_view engine,
                                             const SaveBanks &banks, const fs::path &input, const fs::path &backup,
-                                            const std::function<std::string()> &prepare, const fs::path &scratch_root) {
+                                            const std::function<std::string()> &prepare, const fs::path &scratch_root,
+                                            const SaveArchiveFiles &backup_overlay) {
     if (!backup.is_absolute()) return {"write_failed"};
     static std::mutex active_restore;
     const std::lock_guard<std::mutex> lock(active_restore);
@@ -542,6 +607,19 @@ SaveArchiveResult RestorePreparedSaveArchive(std::string_view name, std::string_
     RestoreStage captured{staging, {}};
     auto verified = ReadSaveArchive(name, engine, banks, input, &captured);
     if (!verified) return verified;
+    const bool tyrano = engine == "tyranoscript" && banks.size() == 1 && banks.begin()->first == "main" &&
+        banks.begin()->second.files.size() == 1 && banks.begin()->second.files.front() == kTyranoStorage;
+    if (tyrano) {
+        const auto &root = banks.begin()->second.root;
+        for (const auto filename : {kTyranoStorage, kTyranoStoragePending, kTyranoStorageBackup}) {
+            std::error_code status_error;
+            const auto file = fs::symlink_status(root / filename, status_error);
+            if (status_error != std::errc::no_such_file_or_directory &&
+                (status_error || !fs::is_regular_file(file))) {
+                return {"unsafe_path"};
+            }
+        }
+    }
     if (prepare) {
         const auto error = prepare();
         if (!error.empty()) return {error};
@@ -549,14 +627,19 @@ SaveArchiveResult RestorePreparedSaveArchive(std::string_view name, std::string_
 
     // Only after full staging and verification may an existing bank be read
     // for a backup or modified.
-    const auto saved = ExportSaveArchive(name, engine, banks, backup);
+    const auto saved = ExportSaveArchiveWithOverlay(name, engine, banks, backup, backup_overlay);
     if (!saved && saved.error != "no_saves") return saved;
     verified.backed_up = static_cast<bool>(saved);
     std::vector<AppliedSave> applied;
-    applied.reserve(captured.entries.size());
+    applied.reserve(captured.entries.size() + (tyrano ? 2 : 0));
     for (const auto &write : captured.entries) {
-        if (InstallSave(write, applied)) continue;
-        return {RollBack(applied) ? "write_failed" : "rollback_failed", 0, 0, verified.backed_up};
+        bool installed = InstallSave(write, applied);
+        if (installed && tyrano) {
+            // Android reads the committed backup before the primary file.
+            installed = RetireTyranoSidecar(write.root, kTyranoStoragePending, applied) &&
+                        RetireTyranoSidecar(write.root, kTyranoStorageBackup, applied);
+        }
+        if (!installed) return {RollBack(applied) ? "write_failed" : "rollback_failed", 0, 0, verified.backed_up};
     }
     return verified;
 }

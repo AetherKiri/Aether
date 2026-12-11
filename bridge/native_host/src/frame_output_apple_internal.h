@@ -16,6 +16,7 @@ public:
     void ConfigureEnhancement(const GameFrameEnhancementSettings &settings);
     bool HasEnhancement() const;
     bool EnhancementActive() const { return enhancement_active_; }
+    id<MTLDevice> Device() const { return queue_.device; }
 
 private:
     bool PresentTexture(id<MTLTexture> source, CVPixelBufferRef target, aether_frame_output_plan plan,

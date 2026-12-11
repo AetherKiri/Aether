@@ -7,6 +7,7 @@ namespace aether::native_host {
 
 constexpr std::string_view kTyranoStorage = "local_storage.json";
 constexpr std::string_view kTyranoStorageBackup = "local_storage.json.bak";
+constexpr std::string_view kTyranoStoragePending = "local_storage.json.new";
 
 static inline std::string_view CommittedTyranoStorage(const std::filesystem::path &bank) {
     const auto regular_file = [&](std::string_view name) {

@@ -33,6 +33,7 @@ class _GameSaveActionsState extends State<GameSaveActions> {
   bool? _autoSyncEnabled;
   bool _syncUpdating = false;
   String? _syncReadError;
+  int _syncRead = 0;
   late String? _previousSave = defaultTargetPlatform == TargetPlatform.android
       ? null
       : widget.game.lastSaveBackup;
@@ -59,6 +60,25 @@ class _GameSaveActionsState extends State<GameSaveActions> {
       unawaited(_recoverPreviousAndroidBackup());
     }
   }
+
+  @override
+  void didUpdateWidget(GameSaveActions oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (defaultTargetPlatform == TargetPlatform.iOS &&
+        _syncRoute(oldWidget.game) != _syncRoute(widget.game)) {
+      _autoSyncEnabled = null;
+      _syncReadError = null;
+      unawaited(_loadAutoSync());
+    }
+  }
+
+  static Object _syncRoute(GameEntry game) => (
+    game.path,
+    game.bookmark,
+    game.directFile,
+    game.launchFile,
+    game.runtime,
+  );
 
   Future<void> _recoverPreviousAndroidBackup() async {
     try {
@@ -94,12 +114,13 @@ class _GameSaveActionsState extends State<GameSaveActions> {
   }
 
   Future<void> _loadAutoSync() async {
+    final read = ++_syncRead;
     try {
       final enabled = await saveSyncChannel.invokeMethod<bool>(
         'enabled',
         _saveArguments,
       );
-      if (mounted) {
+      if (mounted && read == _syncRead) {
         setState(() {
           _autoSyncEnabled = enabled;
           _syncReadError = null;
@@ -108,7 +129,7 @@ class _GameSaveActionsState extends State<GameSaveActions> {
     } on MissingPluginException {
       // A build without an automatic sync host can still exchange ZIP backups.
     } on PlatformException catch (error) {
-      if (mounted) {
+      if (mounted && read == _syncRead) {
         _recordFailure('read_icloud_sync', error.code);
         setState(() => _syncReadError = error.code);
       }
@@ -117,6 +138,8 @@ class _GameSaveActionsState extends State<GameSaveActions> {
 
   Future<void> _setAutoSync(bool enabled) async {
     if (_saveActionsBusy) return;
+    final route = _syncRoute(widget.game);
+    final arguments = _saveArguments;
     if (enabled) {
       final confirmed = await showDialog<bool>(
         context: context,
@@ -143,23 +166,31 @@ class _GameSaveActionsState extends State<GameSaveActions> {
           ],
         ),
       );
-      if (!mounted || confirmed != true || _saveActionsBusy) return;
+      if (!mounted ||
+          confirmed != true ||
+          _saveActionsBusy ||
+          route != _syncRoute(widget.game)) {
+        return;
+      }
     }
+    _syncRead++;
     setState(() => _syncUpdating = true);
     try {
       final stored = await saveSyncChannel.invokeMethod<bool>('setEnabled', {
-        ..._saveArguments,
+        ...arguments,
         'enabled': enabled,
       });
       if (stored != enabled) throw PlatformException(code: 'save_sync_failed');
-      if (mounted) setState(() => _autoSyncEnabled = stored);
+      if (mounted && route == _syncRoute(widget.game)) {
+        setState(() => _autoSyncEnabled = stored);
+      }
     } on PlatformException catch (error) {
-      if (mounted) {
+      if (mounted && route == _syncRoute(widget.game)) {
         _recordFailure('configure_icloud_sync', error.code);
         _notice(_saveError(error));
       }
     } on MissingPluginException {
-      if (mounted) {
+      if (mounted && route == _syncRoute(widget.game)) {
         _recordFailure('configure_icloud_sync', 'host_unavailable');
         _notice(tr(context, 'Automatic sync is unavailable.', '当前无法使用自动同步。'));
       }
@@ -175,10 +206,9 @@ class _GameSaveActionsState extends State<GameSaveActions> {
   }
 
   Map<String, String> get _saveArguments => {
-    ...widget.game.folder,
+    ...widget.game.launchArguments,
     'title': widget.game.title,
     'runtime': widget.game.runtime,
-    'launchFile': ?widget.game.launchFile,
   };
 
   String get _missingGameMessage => tr(
@@ -221,6 +251,11 @@ class _GameSaveActionsState extends State<GameSaveActions> {
       context,
       'Launch and close this game once before restoring saves.',
       '请先启动游戏并退出一次，再恢复存档。',
+    ),
+    'ambiguous_save_location' => tr(
+      context,
+      'Could not identify which legacy saves belong to this game.',
+      '无法确定哪份旧存档属于此游戏。',
     ),
     'unsafe_path' ||
     'save_location_unavailable' ||

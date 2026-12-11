@@ -146,6 +146,8 @@ private final class SyncEvents: @unchecked Sendable {
 
         try verifyCommandResults()
         try verifyManagedGameSync(in: root)
+        try verifyArtemisBanks(in: root)
+        try verifyVisualArtsBanks(in: root)
         print("SAVE_SYNC_STORE_OK: upload, unchanged files, nested saves, deletions, replace, game isolation, invalid banks, recovery")
     }
 
@@ -225,6 +227,145 @@ private final class SyncEvents: @unchecked Sendable {
         try check(Data(contentsOf: firstUpload) == Data([5]))
         try check(Data(contentsOf: cloudSlot) == Data([4, 4, 4]))
         print("SAVE_SYNC_MANAGED_GAME_OK: config, rollback, cancellation, start, flush, stop and first upload")
+    }
+
+    static func verifyVisualArtsBanks(in root: URL) throws {
+        let fm = FileManager.default
+        let managed = root.appendingPathComponent("VisualArts/Games")
+        let game = managed.appendingPathComponent("Story")
+        let cloud = root.appendingPathComponent("VisualArts Cloud")
+        let cloudGame = cloud.appendingPathComponent("Documents/Games/Story")
+        let legacyLocal = game.appendingPathComponent("Save Sync Previous")
+        let legacyCloud = cloudGame.appendingPathComponent("savedata")
+        for bank in [legacyLocal, legacyCloud] {
+            try fm.createDirectory(at: bank, withIntermediateDirectories: true)
+            try Data([99]).write(to: bank.appendingPathComponent("control"))
+        }
+        let sync = AetherCloudSaveSync(identity: { "visualarts-test" as NSString }, cloudContainer: { cloud },
+                                       managedGames: managed)
+        let events = SyncEvents()
+        let banks = ["savedata_rs", "savedata_zh", "save_chs"]
+        for (index, bank) in banks.enumerated() {
+            let local = game.appendingPathComponent(bank)
+            let previous = game.appendingPathComponent("Save Sync Previous-\(bank)")
+            let remote = cloudGame.appendingPathComponent(bank)
+            let expected = Data([UInt8(index)])
+            try fm.createDirectory(at: previous, withIntermediateDirectories: true)
+            try expected.write(to: previous.appendingPathComponent("slot"))
+            // Interrupted downloads for neighboring banks are kept separate.
+            let interrupted = game.appendingPathComponent("Save Sync Incoming-\(banks[(index + 1) % banks.count])-\(UUID())")
+            try fm.createDirectory(at: interrupted, withIntermediateDirectories: true)
+            check(sync.begin(.start, path: local.path, game: "Story", bank: bank) { events.record($0) })
+            let uploaded = events.next()
+            check(uploaded.status == .ready && uploaded.downloaded == false)
+            try check(Data(contentsOf: remote.appendingPathComponent("slot")) == expected)
+            check(!fm.fileExists(atPath: previous.path))
+            check(fm.fileExists(atPath: interrupted.path))
+            check(sync.begin(.stop) { events.record($0) })
+            check(events.next().status == .stopped)
+            try fm.removeItem(at: local)
+            check(sync.begin(.start, path: local.path, game: "Story", bank: bank) { events.record($0) })
+            let downloaded = events.next()
+            check(downloaded.status == .ready && downloaded.downloaded == true)
+            try check(Data(contentsOf: local.appendingPathComponent("slot")) == expected)
+            check(sync.begin(.stop) { events.record($0) })
+            check(events.next().status == .stopped)
+            check(sync.begin(.start, path: local.path, game: "Story", bank: banks[(index + 1) % banks.count]) { events.record($0) })
+            check(events.next().status == .error)
+        }
+        for bank in [legacyLocal, legacyCloud] {
+            try check(Data(contentsOf: bank.appendingPathComponent("control")) == Data([99]))
+        }
+        print("SAVE_SYNC_VISUALARTS_BANKS_OK: isolated previous banks, upload, download, stop and mismatched bank rejection")
+    }
+
+    static func verifyArtemisBanks(in root: URL) throws {
+        let fm = FileManager.default
+        let managed = root.appendingPathComponent("Scoped/Games")
+        let game = managed.appendingPathComponent("Mixed Game")
+        let cloud = root.appendingPathComponent("Scoped Container")
+        let cloudGame = cloud.appendingPathComponent("Documents/Games/Mixed Game")
+        let legacy = cloudGame.appendingPathComponent("savedata")
+        let dedicated = cloudGame.appendingPathComponent("artemis-saves")
+        let local = game.appendingPathComponent("Save")
+        let previous = game.appendingPathComponent("Save Sync Previous")
+        func seed(_ directory: URL, _ name: String, _ bytes: [UInt8]) throws {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data(bytes).write(to: directory.appendingPathComponent(name))
+        }
+        func contents(_ directory: URL, _ name: String) throws -> Data {
+            try Data(contentsOf: directory.appendingPathComponent(name))
+        }
+
+        try seed(legacy, "slot", [1])
+        try seed(previous, "older", [2])
+        let dedicatedPrevious = game.appendingPathComponent("Save Sync Previous Artemis")
+        try seed(dedicatedPrevious, "slot", [3])
+        // A traversal of the legacy bank would fail even before changing any file.
+        let poison = legacy.appendingPathComponent("linked")
+        try fm.createSymbolicLink(at: poison, withDestinationURL: legacy.appendingPathComponent("absent"))
+        let sync = AetherCloudSaveSync(identity: { "scoped-test" as NSString }, cloudContainer: { cloud },
+                                       managedGames: managed)
+        let events = SyncEvents()
+        func start(_ dir: URL, bank: String = "artemis-saves", name: String = "Mixed Game") -> AetherCloudSaveSync.Event {
+            check(sync.begin(.start, path: dir.path, game: name, bank: bank) { events.record($0) })
+            return events.next()
+        }
+        func finish(_ action: AetherCloudSaveSync.Action) -> AetherCloudSaveSync.Event.Status {
+            check(sync.begin(action) { events.record($0) })
+            return events.next().status
+        }
+
+        let first = start(local)
+        check(first.status == .ready && first.downloaded == false)
+        try check(contents(dedicated, "slot") == Data([3]))
+        try check(contents(local, "slot") == Data([3]))
+        check(!fm.fileExists(atPath: dedicatedPrevious.path))
+        try check(contents(legacy, "slot") == Data([1]))
+        try check(contents(previous, "older") == Data([2]))
+        try seed(local, "changed", [4, 5])
+        try fm.removeItem(at: local.appendingPathComponent("slot"))
+        check(finish(.flush) == .flushed)
+        check(finish(.stop) == .stopped)
+        try check(contents(dedicated, "changed") == Data([4, 5]))
+        check(!fm.fileExists(atPath: dedicated.appendingPathComponent("slot").path))
+        try check(contents(legacy, "slot") == Data([1]))
+
+        // Another install of the same game uses a different native spelling.
+        let secondGame = managed.appendingPathComponent("Another Install/Mixed Game")
+        try fm.createDirectory(at: secondGame, withIntermediateDirectories: true)
+        let second = secondGame.appendingPathComponent("sAvEdAtA")
+        let downloaded = start(second)
+        check(downloaded.status == .ready && downloaded.downloaded == true)
+        try check(contents(second, "changed") == Data([4, 5]))
+        check(finish(.stop) == .stopped)
+        try fm.removeItem(at: poison)
+        let ordinary = game.appendingPathComponent("savedata")
+        try seed(ordinary, "local", [6])
+        check(start(ordinary, bank: "savedata").downloaded == true)
+        try check(contents(ordinary, "slot") == Data([1]))
+        try seed(ordinary, "slot", [7, 8])
+        check(finish(.stop) == .stopped)
+        try check(contents(legacy, "slot") == Data([7, 8]))
+        try check(contents(dedicated, "changed") == Data([4, 5]))
+
+        check(start(local, bank: "../savedata").status == .error)
+        check(start(local, bank: "savedata").status == .error)
+        check(start(ordinary).status == .error)
+        check(start(game.appendingPathComponent("other")).status == .error)
+        check(start(local, name: "Other Game").status == .error)
+        check(start(game.appendingPathComponent("nested/Save")).status == .error)
+        check(start(root.appendingPathComponent("Mixed Game/Save")).status == .error)
+        let alias = managed.appendingPathComponent("alias")
+        try fm.createSymbolicLink(at: alias, withDestinationURL: secondGame.deletingLastPathComponent())
+        check(start(alias.appendingPathComponent("Mixed Game/sAvEdAtA")).status == .error)
+        try fm.removeItem(at: local)
+        try fm.createSymbolicLink(at: local, withDestinationURL: game.appendingPathComponent("missing"))
+        check(start(local).status == .error)
+        check(!fm.fileExists(atPath: game.appendingPathComponent("missing").path))
+        try check(contents(legacy, "slot") == Data([7, 8]))
+        try check(contents(dedicated, "changed") == Data([4, 5]))
+        print("SAVE_SYNC_ARTEMIS_BANKS_OK: first upload, same-title remote isolation, native names, cold download, flush, recovery, invalid routes")
     }
 
     static func verifyCommandResults() throws {

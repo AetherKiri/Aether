@@ -199,7 +199,9 @@ class RuntimePlayer {
       }
       succeed(call, result);
     } else if (method == "open") {
-      open(call, path, string_value(field(args, "launchFile")));
+      open(call, path, string_value(field(args, "launchFile")),
+           string_value(field(args, "runtime")),
+           string_value(field(args, "pluginLoadMode")));
     } else if (method == "runtimePlatformReady") {
       if (uses_platform_ui_ && int_value(args) == generation_) platform_ready_ = true;
       succeed(call);
@@ -320,8 +322,9 @@ class RuntimePlayer {
       succeed(call, result);
       return;
     }
+    const auto& sessions = routing::RegisterProviders();
     const routing::LaunchCapabilities capabilities{
-        routing::RegisteredLaunchProviders(), routing::RegisterProviders(),
+        routing::RegisteredLaunchProviders(), sessions,
         renpy_ ? std::vector<std::string>{"renpy"} : std::vector<std::string>{}, true};
     const routing::LaunchEnvironment environment{files, capabilities, {}, {}, {}};
     if (method == "launchFileOptions") {
@@ -331,7 +334,8 @@ class RuntimePlayer {
       succeed(call, result);
       return;
     }
-    const auto info = routing::InspectGameImport(environment, path);
+    const auto info = routing::InspectGameImport(
+        environment, path, string_value(field(args, "previousRuntime")));
     if (!info) {
       succeed(call);
       return;
@@ -352,7 +356,8 @@ class RuntimePlayer {
     return detail && *detail ? detail : "Could not play the game.";
   }
 
-  void open(FlMethodCall* call, const char* path, const char* launch_file) {
+  void open(FlMethodCall* call, const char* path, const char* launch_file,
+            const char* previous_runtime, const char* plugin_load_mode) {
     close();
     if (!claim_linux_player(window_, this)) {
       fail(call, "runtime_player", "Another player is open.");
@@ -364,8 +369,10 @@ class RuntimePlayer {
       fail(call, "runtime_player", "Could not create the playback session.");
       return;
     }
-    const bool opened = aether_runtime_playback_open(
-        player_, path, launch_file, storage_.c_str(), font_.c_str());
+    aether_runtime_playback_set_kirikiri_plugin_load_mode(player_, plugin_load_mode);
+    const bool opened = aether_runtime_playback_open_library_game(
+        player_, path, launch_file, storage_.c_str(), font_.c_str(), nullptr,
+        previous_runtime);
     g_autoptr(FlValue) route = nullptr;
     aether_runtime_launch_info info{};
     if (aether_runtime_playback_launch_info(player_, &info)) {

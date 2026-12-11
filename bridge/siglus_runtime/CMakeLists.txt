@@ -6,7 +6,11 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(BuildSiglusRs)
 
 set(SIGLUS_RS_ROOT "${AETHERKIRI_SIGLUS_DIR}")
-if(NOT EXISTS "${SIGLUS_RS_ROOT}/crates/game_launcher/Cargo.toml")
+if(EXISTS "${SIGLUS_RS_ROOT}/crates/game_launcher/Cargo.toml")
+    set(SIGLUS_RUST_CRATE game_launcher)
+elseif(EXISTS "${SIGLUS_RS_ROOT}/crates/siglus_scene_vm/Cargo.toml")
+    set(SIGLUS_RUST_CRATE siglus_scene_vm)
+else()
     message(FATAL_ERROR
         "siglus_rs submodule is unavailable. Run "
         "`git submodule update --init packages/AetherSiglus`.")
@@ -46,20 +50,22 @@ add_library(aether_siglus_runtime STATIC
     src/siglus_audio_output.cpp
     src/siglus_media.cpp
     src/siglus_jpeg_decoder.cpp
-    src/visualarts_runtime_provider.cpp
 )
-if(APPLE AND BUILD_GODOT_EXTENSION)
+if(SIGLUS_RUST_CRATE STREQUAL "game_launcher")
+    target_sources(aether_siglus_runtime PRIVATE src/visualarts_runtime_provider.cpp)
+    target_compile_definitions(aether_siglus_runtime PUBLIC AETHERKIRI_WITH_VISUALARTS)
+endif()
+if(APPLE AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST))
     enable_language(OBJCXX)
     target_sources(aether_siglus_runtime PRIVATE src/siglus_shared_frame.mm)
     target_include_directories(aether_siglus_runtime PRIVATE "${CMAKE_SOURCE_DIR}/abi/include")
     target_link_libraries(aether_siglus_runtime PRIVATE "-framework CoreVideo" "-framework Metal")
+    if(NOT BUILD_GODOT_EXTENSION)
+        target_compile_definitions(aether_siglus_runtime PRIVATE AETHER_SIGLUS_STANDALONE_APPLE)
+    endif()
 else()
     target_sources(aether_siglus_runtime PRIVATE src/siglus_shared_frame.cpp)
-    if(APPLE AND NOT IOS)
-        target_link_libraries(aether_siglus_runtime PRIVATE "-framework Carbon")
-    endif()
 endif()
-
 target_compile_features(aether_siglus_runtime PUBLIC cxx_std_17)
 set_target_properties(aether_siglus_runtime PROPERTIES
     POSITION_INDEPENDENT_CODE ON)

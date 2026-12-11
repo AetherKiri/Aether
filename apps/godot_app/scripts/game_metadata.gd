@@ -40,6 +40,7 @@ static func inspect(path: String) -> Dictionary:
     var renpy_directory := renpy_game_directory(root)
     var unity_directory := UnityGame.directory(root, path)
     var hcb := hcb_launch_file(root, path)
+    var cmvs_marker := _cmvs_marker(root)
     var godot_pack := godot_pack_file(root, path)
     if not godot_pack.is_empty():
         result.engine = "godot"
@@ -71,9 +72,9 @@ static func inspect(path: String) -> Dictionary:
     elif (files.has("adisk.dat") or files.has("gdisk.dat") or files.has("agame.dat") or files.has("adisk.pat")) and (files.has("acg.dat") or files.has("gcg.dat")):
         result.engine = RUNTIME_SYSTEM3
         result.signals.append("system3-dat")
-    elif is_cmvs_directory(root):
+    elif not cmvs_marker.is_empty():
         result.engine = RUNTIME_CMVS
-        result.signals.append("cmvs-ps2a-cpz")
+        result.signals.append(cmvs_marker)
     elif files.has("exhibit.ini") and (_has_extension(files, "rld") or
             _has_extension(_file_names(root.path_join("rld")), "rld")):
         result.engine = RUNTIME_EXHIBIT
@@ -595,12 +596,18 @@ static func _has_suffix(files: PackedStringArray, suffix: String) -> bool:
     return false
 
 static func is_cmvs_directory(root: String) -> bool:
+    return not _cmvs_marker(root).is_empty()
+
+static func _cmvs_marker(root: String) -> String:
     var pack := root.path_join("data/pack")
     var archive := FileAccess.open(pack.path_join("script.cpz"), FileAccess.READ)
     if archive == null or archive.get_buffer(3).get_string_from_ascii() != "CPZ":
-        return false
+        return ""
     for name in ["start.ps3", "start.ps2"]:
         var script := FileAccess.open(pack.path_join(name), FileAccess.READ)
         if script != null and script.get_buffer(4).get_string_from_ascii() == "PS2A":
-            return true
-    return false
+            return "cmvs-ps2a-cpz"
+    var cvns := FileAccess.open(pack.path_join("start.pss"), FileAccess.READ)
+    if cvns != null and cvns.get_buffer(4).get_string_from_ascii() == "PSS0":
+        return "cmvs-pss0-cpz"
+    return ""

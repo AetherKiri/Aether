@@ -11,6 +11,12 @@ tab bar through the local iOS plugin. The plugin requires an iOS runner built
 with Xcode 26 so UIKit supplies the new material. The Flutter navigation bar
 also serves as the fallback for earlier iOS versions and the other platforms.
 
+NeXAS uses the pinned optional native provider. With access to that package,
+initialize `packages/AetherNeXAS` and set `AETHERKIRI_ENABLE_NEXAS=ON` when running
+`build_macos.sh`, `build_ios.sh` or `build_android.sh`. The library uses the existing
+provider probe and the player handles the provider's movie requests. The
+preview builds leave this option off by default.
+
 CatSystem2 is an optional Apple Silicon macOS provider. Initialize the pinned
 KiriKiri and AetherInternal packages, then prepare the SDK from the private
 package's bundled macOS archive.
@@ -259,6 +265,10 @@ notices under `lib/n2system-runtime`. Keep the matching FFmpeg notices in
 `share/licenses/ffmpeg` inside a custom prefix to include them in the bundle.
 Existing checkpoints remain in the game's `savedata/AetherN2System` directory.
 
+To test a local N2System revision, set `AETHERKIRI_N2SYSTEM_DIR` to its
+absolute path when running the macOS, iOS, Android or Linux build script. The
+scripts use the pinned `packages/AetherN2System` checkout by default.
+
 EntisGLS / Cotopha is opt-in. It uses the pinned provider's SDL3/OpenGL
 renderer and keeps its saves in the game's existing `savedata` directory.
 
@@ -365,6 +375,32 @@ AETHER_RENPY_SDK="$PWD/out/renpy-ios-simulator-sdk" apps/flutter_app/build_ios.s
 Use the `ios` SDK target for an iPhoneOS build. Use the prepared SDK
 matching the runner’s platform and architectures. The library still imports
 Ren’Py folders when the SDK is absent and reports playback as unavailable.
+
+#### Optional iOS Share Sheet Action
+
+The Flutter iOS preview accepts **Open In** from Files in its standard build.
+To add **Send to Aether Visual Novels** to the Share Sheet, stage the Action
+Extension in the checkout you plan to use for the signed build.
+
+```sh
+python3 tools/stage_ios_game_import.py \
+  --project apps/flutter_app/ios/Runner.xcodeproj \
+  --flutter-bundle-id org.example.aether \
+  --flutter-app-group group.org.example.aether.game-import
+apps/flutter_app/build_ios.sh --release
+```
+
+For a device build, use your Apple Developer team for both Runner and
+AetherGameImport. Register the host and extension App IDs
+(`org.example.aether` and `org.example.aether.GameImport` in the example)
+and grant both the same App Group. Use automatic signing or choose a
+provisioning profile for each target. If Runner already signs with an
+entitlements file for iCloud Documents, also pass
+`--flutter-host-entitlements` pointing to that file. Staging modifies the
+local Runner project and Info.plist and generates the extension files.
+
+After using the Action, open or return to Aether. The library processes
+the shared items through the same registration flow as Files handoffs.
 
 ### Android playback preview
 
@@ -601,7 +637,8 @@ Its **Save screenshot…** action writes the preview as a PNG through Android
 Files and keeps the sharing dialog open.
 The gamepad dialog edits 32 button bindings. Connected controllers and the
 on-screen gamepad send raw buttons and their configured keyboard bindings.
-Siglus fullscreen requests use Android's immersive display mode.
+Siglus fullscreen requests use Android's immersive display mode. HTTP and
+HTTPS links open in a browser when one is available.
 The default APK recognizes SiglusEngine folders and reports that playback
 is unavailable. Rust and native notices are bundled under
 `assets/licenses/siglus`.
@@ -793,8 +830,11 @@ installs the host shader tools and links Impacto into the native framework.
 The app lists MAGES. playback when its Metal device and engine data are available.
 
 The optional SiglusEngine player for macOS and iOS uses the pinned Siglus VM and its
-offscreen WGPU renderer. The engine keeps its existing game-local `savedata`
-or `save_chs` directory, which the library’s save transfer also uses.
+offscreen WGPU renderer. Apple hosts present completed IOSurface-backed Metal
+frames and read pixels back for captures or when Metal sharing is unavailable.
+Set `SIGLUS_SHARED_METAL=0` to use the raw-frame path. The engine keeps its
+existing game-local `savedata` or `save_chs` directory, which the library’s
+save transfer also uses.
 
 ```sh
 git submodule update --init packages/AetherSiglus packages/AetherKrkr
@@ -1251,11 +1291,19 @@ remembers an authorized backup folder and can upload or download the same
 
 On iOS, a device build with iCloud Documents can also enable **Automatic iCloud
 sync** under **Game details → Saves** for supported native games inside the app's
-`Documents/Games` folder. This uses the same `saves.icloud_auto_sync` game flag
-and `Documents/Games/<game-folder-name>/savedata` cloud directory as Godot.
-Before launch it downloads an existing cloud bank or initializes one from the
-local saves. During play it checks for changes, flushes on backgrounding and
-checks again after the native engine closes.
+`Documents/Games` folder. Godot and Flutter use the same automatic sync
+preferences and cloud directories. The legacy `savedata` bank still uses
+`saves.icloud_auto_sync` and `Documents/Games/<game-folder-name>/savedata`.
+When the actual launch selects Artemis with a game-local `Save` or
+case-preserved `SaveData` directory, automatic sync uses the locally configured
+directory and the separate `artemis-saves` cloud bank. Enable that bank once
+in game details. Its setting is stored under `saves.icloud_auto_sync_banks`,
+so a savedata setting cannot enable it and old cloud backups remain accessible
+with their original bank. An Artemis configuration that explicitly uses the
+original `savedata` spelling retains the legacy bank. Before launch, sync
+downloads an existing cloud bank or initializes one from local saves. During
+play it checks for changes, flushes on backgrounding and checks again after
+the native engine closes.
 
 For a signed test build, associate the preview App ID with the desired iCloud
 Documents container and use a provisioning profile that grants that container.

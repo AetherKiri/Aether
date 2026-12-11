@@ -82,6 +82,29 @@ void TestBlendModes(const TVPGodotGpuBridgeCallbacks &gpu) {
     gpu.release_texture(source);
 }
 
+void TestArtemisTriangles(const TVPGodotGpuBridgeCallbacks &gpu) {
+    const auto quad = MakeQuad(1, 1);
+    const auto surface = Upload(gpu, {40, 90, 130, 150});
+    const auto layer = Upload(gpu, {200, 80, 10, 128});
+    const auto native_layer = Upload(gpu, {100, 40, 5, 128});
+    constexpr auto alpha_d = TVP_GODOT_GPU_TRIANGLE_TVP_BLEND | TVP_GODOT_GPU_BLEND_ALPHA_D;
+    constexpr auto native_alpha_d = alpha_d | TVP_GODOT_GPU_TRIANGLE_SOURCE_PREMULTIPLIED;
+    Expect(gpu.draw_triangles(surface, layer, 2, &one, quad.data(), quad.data(), 0.5f, alpha_d),
+           "Artemis composites a translucent straight layer");
+    ExpectPixel(Read<1, 1>(gpu, surface)[0], {97, 86, 86, 177}, "Artemis straight alpha-D bytes");
+    const Pixel initial{40, 90, 130, 150};
+    Expect(gpu.update_rgba(surface, &initial, sizeof(initial), &one), "Reset composition surface");
+    Expect(gpu.draw_triangles(surface, native_layer, 2, &one, quad.data(), quad.data(), 0.5f, native_alpha_d),
+           "Artemis composites a translucent native layer");
+    ExpectPixel(Read<1, 1>(gpu, surface)[0], {97, 86, 86, 177}, "Native layer preserves straight colors");
+    Expect(gpu.copy_triangles && gpu.copy_triangles(surface, layer, 2, &one, quad.data(), quad.data()),
+           "Artemis triangle copy replaces existing color and alpha");
+    ExpectPixel(Read<1, 1>(gpu, surface)[0], {200, 80, 10, 128}, "Triangle copy overwrites translucent texel");
+    gpu.release_texture(native_layer);
+    gpu.release_texture(layer);
+    gpu.release_texture(surface);
+}
+
 void TestClipsAndSampling(const TVPGodotGpuBridgeCallbacks &gpu) {
     const std::array<Pixel, 4> colors{{{160, 30, 20, 255}, {20, 170, 30, 255},
                                        {30, 20, 180, 255}, {130, 130, 130, 255}}};
@@ -145,7 +168,7 @@ void TestClipsAndSampling(const TVPGodotGpuBridgeCallbacks &gpu) {
            !gpu.draw_triangles(target, source, 2, &one, unit.data(), uv.data(), 1,
                                TVP_GODOT_GPU_TRIANGLE_SOURCE_PREMULTIPLIED),
            "Invalid geometry and unsupported source modes are rejected");
-    Expect(!gpu.copy_triangles && !gpu.blend_rect && !gpu.blend_rect3,
+    Expect(gpu.copy_triangles && !gpu.blend_rect && !gpu.blend_rect3,
            "The table exposes only supported primitives");
 }
 
@@ -428,6 +451,7 @@ int main() {
         MetalProviderGpuCallbacks overlapping;
         Expect(!BeginMetalProviderGpu(overlapping), "A provider GPU session cannot displace another session");
         TestBlendModes(*callbacks.textures);
+        TestArtemisTriangles(*callbacks.textures);
         TestClipsAndSampling(*callbacks.textures);
         TestMasks(*callbacks.textures);
         TestImageFilters(*callbacks.textures, *callbacks.batches);

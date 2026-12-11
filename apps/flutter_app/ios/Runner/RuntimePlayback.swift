@@ -83,13 +83,13 @@ final class RuntimePlayback {
   private weak var registry: FlutterTextureRegistry?
   private let player = aether_runtime_playback_create()
   private var timer: DispatchSourceTimer?
-  private var scope: URL?
   private var texture: MediaTexture?
   private var textureID: Int64?
   // UIKit checks the generation without waiting on the runtime queue.
   private let generationLock = NSLock()
   private var generation: UInt64 = 0
   private var runtime: String?
+  private var pendingArtemisSelection = false
   private var platformIsReady = false
   private var lastGameTextInput: [String: Any]?
   private var softPalHttpTask: Task<Void, Never>?
@@ -119,6 +119,7 @@ final class RuntimePlayback {
   private var majiroFormActive = false
   private var majiroFormPreview: (slot: Int, requestID: Int)?
   private var lastFrame: engine_frame_desc_t?
+  private var lastFrameWasSiglusMetal = false
   private var lastOutputSize: aether_frame_output_size?
   private var outputViewport = aether_frame_output_size()
   private var outputRenderer: OpaquePointer?
@@ -129,14 +130,52 @@ final class RuntimePlayback {
   private var foreground: Bool
   private var userPaused = false
   private var observers: [NSObjectProtocol] = []
-  private var preparingSync: AppleSaveSyncCancellation?
-  private var trackingSync: AppleSaveSyncCancellation?
+  // One owner covers a native session or a dedicated view, even when its game
+  // has sync disabled. All state transitions run on the runtime queue.
+  private final class SaveSyncSession {
+    enum Stage { case reserved, untracked, preparing, tracking, cancelling, finishing }
+
+    let dedicated: UUID?
+    let cancellation = AppleSaveSyncCancellation()
+    var stage = Stage.reserved
+    var grant: AppleGameGrant?
+    var preparation: ((String?, String?) -> Void)?
+    var validateRoute: (() -> Bool)?
+
+    init(dedicated: UUID? = nil, grant: AppleGameGrant? = nil) {
+      self.dedicated = dedicated
+      self.grant = grant
+    }
+  }
+
+  final class DedicatedSaveSession {
+    fileprivate let id = UUID()
+    fileprivate var closed = false
+    private let playback: RuntimePlayback
+
+    fileprivate init(playback: RuntimePlayback) { self.playback = playback }
+
+    func reserve(_ completion: @escaping (String?) -> Void) {
+      playback.reserveDedicated(self, completion: completion)
+    }
+
+    func prepare(runtime: String, grant: AppleGameGrant, savedata: URL,
+                 allowAutomaticSync: Bool = true, onSyncing: (() -> Void)? = nil,
+                 completion: @escaping (String?) -> Void) {
+      playback.prepareDedicated(self, runtime: runtime, grant: grant, savedata: savedata,
+                                allowAutomaticSync: allowAutomaticSync, onSyncing: onSyncing,
+                                completion: completion)
+    }
+
+    func close() { playback.closeDedicated(self) }
+  }
+
+  private var saveSyncSession: SaveSyncSession?
   private var configuringSync: AppleSaveSyncGame?
   private var pendingSyncReads: [FlutterResult] = []
-  private var finishingSync = false
 
   private var canStartStorageWork: Bool {
-    timer == nil && preparingSync == nil && configuringSync == nil && !finishingSync
+    timer == nil && saveSyncSession == nil && configuringSync == nil
   }
 
   init(channel: FlutterMethodChannel, saveSyncChannel: FlutterMethodChannel,
@@ -170,9 +209,17 @@ final class RuntimePlayback {
     let player = self.player
     onRuntimeThread { aether_runtime_playback_destroy(player) }
     aether_frame_output_apple_renderer_destroy(outputRenderer)
-    preparingSync?.cancel()
-    if preparingSync != nil || trackingSync != nil { _ = AetherCloudSaveSync.shared.begin(.stop) { _ in } }
-    scope?.stopAccessingSecurityScopedResource()
+    if let session = saveSyncSession {
+      switch session.stage {
+      case .preparing, .cancelling:
+        session.cancellation.cancel()
+        _ = AetherCloudSaveSync.shared.begin(.disable) { _ in withExtendedLifetime(session) {} }
+      case .tracking:
+        _ = AetherCloudSaveSync.shared.begin(.stop) { _ in withExtendedLifetime(session) {} }
+      case .reserved, .untracked, .finishing:
+        break
+      }
+    }
     for file in runtimeFileScopes { file.stopAccessingSecurityScopedResource() }
     unregisterTexture()
   }
@@ -183,8 +230,8 @@ final class RuntimePlayback {
     }
   }
 
-  func open(resolveLocation: @escaping () throws -> URL?, selectedFile: String?, runtime: String?,
-            priorGamePath: String?, storage: URL, rendering: RenderPreferences,
+  func open(resolveLocation: @escaping () throws -> AppDelegate.GameLocation?, selectedFile: String?, runtime: String?,
+            priorGamePath: String?, storage: URL, pluginLoadMode: String?, rendering: RenderPreferences,
             result: @escaping FlutterResult) {
     queue.async {
       guard self.canStartStorageWork else {
@@ -196,15 +243,29 @@ final class RuntimePlayback {
           self.complete(result, self.error("The game location is unavailable. Import it again to renew access."))
           return
         }
-        if let game = self.syncGame(location, runtime: runtime), try game.enabled() {
-          self.prepareSync(game, location: location, selectedFile: selectedFile, runtime: runtime,
-                           priorGamePath: priorGamePath, storage: storage,
-                           rendering: rendering, result: result)
-          return
+        let grant = AppleGameGrant(location.scopeURL)
+        let game = self.syncGame(location, runtime: runtime, selectedFile: selectedFile)
+        let enabled = try game?.enabled() == true
+        let session = SaveSyncSession(grant: grant)
+        self.saveSyncSession = session
+        let open = { [weak self] in
+          guard let self else { return }
+          self.complete(result, self.openSession(location, selectedFile: selectedFile, previousRuntime: runtime,
+                                                priorGamePath: priorGamePath, storage: storage,
+                                                pluginLoadMode: pluginLoadMode, rendering: rendering))
         }
-        self.complete(result, self.openSession(location, selectedFile: selectedFile, previousRuntime: runtime,
-                                              priorGamePath: priorGamePath, storage: storage,
-                                              rendering: rendering))
+        if let game, enabled {
+          self.startSaveSync(session, game: game, onSyncing: { [channel = self.channel] in
+            channel.invokeMethod("saveSyncPreparing", arguments: nil)
+          }) { [weak self] code, message in
+            guard let self else { return }
+            if let code { self.complete(result, self.syncError(code, message)) }
+            else { open() }
+          }
+        } else {
+          session.stage = .untracked
+          open()
+        }
       } catch CocoaError.fileReadNoSuchFile {
         self.complete(result, self.error("Game folder not found. Import the game again to restore access."))
       } catch {
@@ -213,11 +274,12 @@ final class RuntimePlayback {
     }
   }
 
-  func automaticSaveSync(resolveLocation: @escaping () throws -> URL?, runtime: String?,
-                         enabled: Bool?, result: @escaping FlutterResult) {
+  func automaticSaveSync(resolveLocation: @escaping () throws -> AppDelegate.GameLocation?, runtime: String?,
+                         selectedFile: String?, enabled: Bool?, result: @escaping FlutterResult) {
     queue.async {
       do {
-        guard let location = try resolveLocation(), let game = self.syncGame(location, runtime: runtime) else {
+        guard let location = try resolveLocation(),
+              let game = self.syncGame(location, runtime: runtime, selectedFile: selectedFile, includeDedicated: true) else {
           self.complete(result, enabled == nil ? nil : self.syncError("save_sync_unavailable"))
           return
         }
@@ -226,13 +288,18 @@ final class RuntimePlayback {
             self.complete(result, self.syncError("save_sync_busy"))
             return
           }
-          if enabled, try !game.enabled() {
+          let grant = AppleGameGrant(location.scopeURL)
+          defer { withExtendedLifetime(grant) {} }
+          if enabled, try !game.enabled(validateBankPreferences: true) {
             self.configuringSync = game
             let started = AetherCloudSaveSync.shared.begin(.enable, path: game.saves.path, game: game.name,
+                                                           bank: game.bank,
                                                            commitEnable: { try game.setEnabled(true) }) { event in
               self.queue.async {
-                self.finishSyncConfiguration()
-                self.complete(result, event.status == .ready ? true : self.syncError("save_sync_failed", event.error))
+                withExtendedLifetime(grant) {
+                  self.finishSyncConfiguration()
+                  self.complete(result, event.status == .ready ? true : self.syncError("save_sync_failed", event.error))
+                }
               }
             }
             if !started {
@@ -243,7 +310,7 @@ final class RuntimePlayback {
           }
           if !enabled { try game.setEnabled(false) }
           self.complete(result, enabled)
-        } else if self.configuringSync?.directory == game.directory {
+        } else if self.configuringSync == game {
           self.pendingSyncReads.append(result)
         } else {
           self.complete(result, try game.enabled())
@@ -268,46 +335,143 @@ final class RuntimePlayback {
     for read in reads { complete(read, status) }
   }
 
-  private func syncGame(_ location: URL, runtime: String?) -> AppleSaveSyncGame? {
-    guard AetherCloudSaveSync.containerIdentifier != nil,
-          let runtime, Self.providers().contains(runtime) else { return nil }
-    return AppleSaveSyncGame(location, inside: AppDelegate.managedLibrary)
+  private func syncGame(_ location: AppDelegate.GameLocation, runtime: String?, selectedFile: String?,
+                        includeDedicated: Bool = false) -> AppleSaveSyncGame? {
+    guard AetherCloudSaveSync.containerIdentifier != nil, let runtime,
+          (includeDedicated && ["tyranoscript", "renpy"].contains(runtime)) || Self.providers().contains(runtime)
+    else { return nil }
+    return location.automaticSaveSyncGame(runtime: runtime, selectedFile: selectedFile,
+                                         inside: AppDelegate.managedLibrary)
   }
 
-  private func prepareSync(_ game: AppleSaveSyncGame, location: URL, selectedFile: String?, runtime: String?,
-                           priorGamePath: String?, storage: URL, rendering: RenderPreferences,
-                           result: @escaping FlutterResult) {
-    let request = AppleSaveSyncCancellation()
-    preparingSync = request
-    let started = AetherCloudSaveSync.shared.begin(.start, path: game.saves.path, game: game.name,
-                                                   cancellation: request) { [weak self] event in
-      guard let self else { return }
-      self.queue.async {
-        if event.status == .syncError {
-          if self.trackingSync === request { self.notifySyncFailure(event) }
+  func makeDedicatedSaveSession() -> DedicatedSaveSession { DedicatedSaveSession(playback: self) }
+
+  private func reserveDedicated(_ owner: DedicatedSaveSession, completion: @escaping (String?) -> Void) {
+    queue.async {
+      let code: String?
+      if owner.closed { code = "launch_cancelled" }
+      else if !self.canStartStorageWork { code = "save_sync_busy" }
+      else {
+        self.saveSyncSession = SaveSyncSession(dedicated: owner.id)
+        code = nil
+      }
+      DispatchQueue.main.async { completion(code) }
+    }
+  }
+
+  private func prepareDedicated(_ owner: DedicatedSaveSession, runtime: String, grant: AppleGameGrant,
+                                savedata: URL, allowAutomaticSync: Bool, onSyncing: (() -> Void)?,
+                                completion: @escaping (String?) -> Void) {
+    queue.async {
+      func reply(_ code: String?) { DispatchQueue.main.async { completion(code) } }
+      guard let session = self.saveSyncSession, session.dedicated == owner.id, session.stage == .reserved else {
+        reply("launch_cancelled")
+        return
+      }
+      session.grant = grant
+      let location = AppDelegate.GameLocation(scopeURL: grant.url)
+      do {
+        guard allowAutomaticSync,
+              let game = self.syncGame(location, runtime: runtime, selectedFile: nil, includeDedicated: true),
+              try game.enabled() else {
+          session.stage = .untracked
+          reply(nil)
           return
         }
-        guard self.preparingSync === request else { return }
-        self.preparingSync = nil
-        do { try request.check() } catch {
-          if event.status == .ready { _ = AetherCloudSaveSync.shared.begin(.disable) { _ in } }
-          self.complete(result, self.syncError("launch_cancelled"))
+        let prepared = savedata.standardizedFileURL.resolvingSymlinksInPath().path
+        guard prepared == game.saves.standardizedFileURL.resolvingSymlinksInPath().path else {
+          self.closeSaveSync(session)
+          reply("save_location_changed")
           return
         }
-        guard event.status == .ready else {
-          self.complete(result, self.syncError("save_sync_failed", event.error))
-          return
+        session.validateRoute = { [weak self] in
+          self?.syncGame(location, runtime: runtime, selectedFile: nil, includeDedicated: true) == game
         }
-        self.trackingSync = request
-        self.complete(result, self.openSession(location, selectedFile: selectedFile, previousRuntime: runtime,
-                                              priorGamePath: priorGamePath, storage: storage, rendering: rendering))
+        self.startSaveSync(session, game: game, onSyncing: onSyncing) { code, _ in reply(code) }
+      } catch {
+        self.closeSaveSync(session)
+        reply("save_sync_failed")
       }
     }
-    if started {
-      DispatchQueue.main.async { [channel] in channel.invokeMethod("saveSyncPreparing", arguments: nil) }
+  }
+
+  private func closeDedicated(_ owner: DedicatedSaveSession) {
+    queue.async {
+      owner.closed = true
+      guard let session = self.saveSyncSession, session.dedicated == owner.id else { return }
+      self.closeSaveSync(session)
+    }
+  }
+
+  private func startSaveSync(_ session: SaveSyncSession, game: AppleSaveSyncGame, onSyncing: (() -> Void)?,
+                             completion: @escaping (String?, String?) -> Void) {
+    session.stage = .preparing
+    session.preparation = completion
+    let started = AetherCloudSaveSync.shared.begin(.start, path: game.saves.path, game: game.name,
+                                                   bank: game.bank, cancellation: session.cancellation) { [weak self] event in
+      guard let self else { return }
+      self.queue.async { self.saveSyncEvent(event, session: session) }
+    }
+    if !started {
+      session.preparation = nil
+      session.stage = .reserved
+      closeSaveSync(session)
+      completion("save_sync_busy", nil)
+    } else if let onSyncing {
+      DispatchQueue.main.async(execute: onSyncing)
+    }
+  }
+
+  private func saveSyncEvent(_ event: AetherCloudSaveSync.Event, session: SaveSyncSession) {
+    guard saveSyncSession === session else { return }
+    if event.status == .syncError {
+      if session.stage == .tracking { notifySyncFailure(event) }
+      return
+    }
+    guard let completion = session.preparation else { return }
+    session.preparation = nil
+    let validateRoute = session.validateRoute
+    session.validateRoute = nil
+    if session.stage == .cancelling {
+      if event.status == .ready { finishSaveSync(session, action: .disable) }
+      else { saveSyncSession = nil }
+      completion("launch_cancelled", nil)
+    } else if event.status != .ready {
+      saveSyncSession = nil
+      completion("save_sync_failed", event.error)
+    } else if validateRoute?() == false {
+      finishSaveSync(session, action: .disable)
+      completion("save_location_changed", nil)
     } else {
-      preparingSync = nil
-      complete(result, syncError("save_sync_busy"))
+      session.stage = .tracking
+      completion(nil, nil)
+    }
+  }
+
+  private func closeSaveSync(_ session: SaveSyncSession) {
+    switch session.stage {
+    case .reserved, .untracked:
+      saveSyncSession = nil
+    case .preparing:
+      session.stage = .cancelling
+      session.cancellation.cancel()
+    case .tracking:
+      finishSaveSync(session, action: .stop)
+    case .cancelling, .finishing:
+      break
+    }
+  }
+
+  private func finishSaveSync(_ session: SaveSyncSession, action: AetherCloudSaveSync.Action) {
+    session.stage = .finishing
+    // The callback holds the session grant until the final cloud command completes.
+    _ = AetherCloudSaveSync.shared.begin(action) { [weak self] event in
+      guard let self else { return }
+      self.queue.async {
+        guard self.saveSyncSession === session else { return }
+        self.saveSyncSession = nil
+        self.notifySyncFailure(event)
+      }
     }
   }
 
@@ -357,7 +521,6 @@ final class RuntimePlayback {
 
   func close(_ result: @escaping FlutterResult) {
     queue.async {
-      self.preparingSync?.cancel()
       self.closeSession()
       DispatchQueue.main.async { result(nil) }
     }
@@ -417,9 +580,17 @@ final class RuntimePlayback {
   }
 
   private var needsPlatformReady: Bool {
-    runtime == "softpal" || runtime == "kaguya" || runtime == "systemc" || runtime == "escude" ||
+    pendingArtemisSelection || runtime == "softpal" || runtime == "kaguya" || runtime == "systemc" || runtime == "escude" ||
       runtime == "yuris" || runtime == "catsystem2" || runtime == "artemis" || runtime == "advhd" ||
-      runtime == "majiro" || runtime == "exhibit" || runtime == "siglus" || runtime == "xsystem4"
+      runtime == "majiro" || runtime == "exhibit" || runtime == "siglus" || runtime == "xsystem4" || isVisualArtsLegacy
+  }
+
+  private var isVisualArtsLegacy: Bool {
+    supportsVisualArtsTextInput || runtime == "uk2"
+  }
+
+  private var supportsVisualArtsTextInput: Bool {
+    runtime == "avg32" || runtime == "reallive"
   }
 
   func platformReady(_ session: UInt64?) {
@@ -499,7 +670,9 @@ final class RuntimePlayback {
     }
     queue.async {
       var snapshot: [String: Any]?
-      if self.generation == session.uint64Value, self.runtime == "kirikiri", self.foreground, !self.userPaused {
+      if self.generation == session.uint64Value,
+         self.runtime == "kirikiri" || self.supportsVisualArtsTextInput || self.runtime == "nexas",
+         self.foreground, !self.userPaused {
         snapshot = self.onRuntimeThread {
           replacement.utf8CString.withUnsafeBufferPointer { text in
             var edit = aether_runtime_text_edit()
@@ -549,11 +722,17 @@ final class RuntimePlayback {
 
   private func setForeground(_ active: Bool) {
     queue.async {
+      let enteringBackground = self.foreground && !active
       self.foreground = active
       if !active { self.releaseSiglusInput() }
       _ = self.updatePause()
-      if !active && self.trackingSync != nil {
-        _ = AetherCloudSaveSync.shared.begin(.flush) { [weak self] event in self?.notifySyncFailure(event) }
+      if enteringBackground, let session = self.saveSyncSession, session.stage == .tracking {
+        _ = AetherCloudSaveSync.shared.begin(.flush) { [weak self] event in
+          guard let self else { return }
+          self.queue.async {
+            if self.saveSyncSession === session, session.stage == .tracking { self.notifySyncFailure(event) }
+          }
+        }
       }
     }
   }
@@ -573,22 +752,26 @@ final class RuntimePlayback {
     return onRuntimeThread { aether_runtime_playback_set_paused(self.player, paused) }
   }
 
-  private func openSession(_ location: URL, selectedFile: String?, previousRuntime: String?,
-                           priorGamePath: String?, storage: URL, rendering: RenderPreferences) -> Any {
+  private func openSession(_ location: AppDelegate.GameLocation, selectedFile: String?, previousRuntime: String?,
+                           priorGamePath: String?, storage: URL, pluginLoadMode: String?,
+                           rendering: RenderPreferences) -> Any {
     guard let registry, let player else {
       closeSession()
       return error("Could not create the game session.")
     }
-    if location.startAccessingSecurityScopedResource() { scope = location }
+    let scopeURL = location.scopeURL
     let font = Bundle.main.path(forResource: "aetherkiri-runtime-cjk", ofType: "otf")
     var started = false
     var route: [String: String]?
     var gameFileScaling: String?
     var coordinationError: NSError?
-    NSFileCoordinator().coordinate(readingItemAt: location, options: [], error: &coordinationError) { readable in
+    NSFileCoordinator().coordinate(readingItemAt: scopeURL, options: [], error: &coordinationError) { root in
+      guard let readable = location.item(in: root) else { return }
       started = onRuntimeThread {
-        let opened = aether_runtime_playback_open_ios_game(player, readable.path, selectedFile ?? "",
-          storage.path, font ?? "", AppDelegate.managedLibrary.path, previousRuntime ?? "", priorGamePath ?? "")
+        aether_runtime_playback_set_kirikiri_plugin_load_mode(player, pluginLoadMode)
+        let opened = aether_runtime_playback_open_ios_game(player, readable.path,
+          location.directFile == nil ? (selectedFile ?? "") : "", storage.path, font ?? "",
+          AppDelegate.managedLibrary.path, previousRuntime ?? "", location.priorRoot(priorGamePath) ?? "")
         if opened {
           aether_runtime_playback_set_output_sampling(player, rendering.scalingOverride, rendering.defaultScaling)
           aether_runtime_playback_set_output_resolution(player, rendering.resolutionOverride, rendering.defaultResolution)
@@ -624,8 +807,13 @@ final class RuntimePlayback {
       return failure
     }
     self.runtime = route?["runtime"]
+    // A mixed directory can open Artemis asynchronously behind a KiriKiri library card.
+    // Request the UI handshake now so even the boot script can show a modal.
+    pendingArtemisSelection = runtime == "kirikiri" && location.directFile == nil &&
+      (selectedFile ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+      Self.providers().contains("artemis")
     if runtime == "exhibit" {
-      exhibitAspectKey = "exhibit.aspect." + (priorGamePath ?? location.standardizedFileURL.path)
+      exhibitAspectKey = "exhibit.aspect." + (priorGamePath ?? location.scopeURL.standardizedFileURL.path)
     }
     guard onRuntimeThread({ aether_runtime_playback_set_paused(player, !self.foreground) }) else {
       let failure = error(route: route)
@@ -670,6 +858,7 @@ final class RuntimePlayback {
       }
     }
     platformIsReady = false
+    pendingArtemisSelection = false
     lastGameTextInput = nil
     majiroGameRoot = nil
     if majiroManualPending {
@@ -690,25 +879,14 @@ final class RuntimePlayback {
     // Majiro commits open text exports during native close.
     onRuntimeThread { aether_runtime_playback_close(self.player) }
     runtime = nil
-    if trackingSync != nil {
-      trackingSync = nil
-      finishingSync = true
-      _ = AetherCloudSaveSync.shared.begin(.stop) { [weak self] event in
-        guard let self else { return }
-        self.queue.async {
-          self.finishingSync = false
-          self.notifySyncFailure(event)
-        }
-      }
-    }
-    scope?.stopAccessingSecurityScopedResource()
-    scope = nil
+    if let session = saveSyncSession, session.dedicated == nil { closeSaveSync(session) }
     for file in runtimeFileScopes { file.stopAccessingSecurityScopedResource() }
     runtimeFileScopes.removeAll()
     unregisterTexture()
     textureID = nil
     texture = nil
     lastFrame = nil
+    lastFrameWasSiglusMetal = false
     lastOutputSize = nil
     outputViewport = aether_frame_output_size()
     aether_frame_output_apple_renderer_destroy(outputRenderer)
@@ -736,12 +914,17 @@ final class RuntimePlayback {
     case AETHER_RUNTIME_FAILED, AETHER_RUNTIME_FINISHED:
       endSession(state == AETHER_RUNTIME_FAILED ? error().message : nil)
     case AETHER_RUNTIME_PLAYING:
+      if pendingArtemisSelection {
+        pendingArtemisSelection = false
+        if onRuntimeThread({ aether_runtime_playback_uses_artemis(self.player) }) { runtime = "artemis" }
+      }
       switch runtime {
       case "kirikiri":
         if foreground, !userPaused { publishGameTextInput() }
       case "xsystem4", "entisgls", "minori", "exhibit", "majiro", "siglus", "softpal", "kaguya", "systemc",
-           "systemnnn", "escude", "yuris", "catsystem2", "artemis", "advhd":
+           "systemnnn", "escude", "yuris", "catsystem2", "artemis", "advhd", "avg32", "reallive", "uk2", "nexas":
         if needsPlatformReady, !platformIsReady { break }
+        if supportsVisualArtsTextInput || runtime == "nexas", foreground, !userPaused { publishGameTextInput() }
         if pollRuntimeRequests() {
           endSession(nil)
           return
@@ -778,6 +961,8 @@ final class RuntimePlayback {
         continue
       }
       switch name {
+      case "runtime_cursor_visible" where isVisualArtsLegacy || runtime == "nexas":
+        sendRuntimeEvent("cursorVisibility", arguments: ["visible": form != "visible=0"])
       case "runtime_popup_menu" where runtime == "kaguya":
         guard let entries = (try? JSONSerialization.jsonObject(with: Data(form.utf8))) as? [[String: Any]],
               !entries.isEmpty else {
@@ -812,7 +997,8 @@ final class RuntimePlayback {
         requestRuntimePrompt("runtimeDialog", operation: name, arguments: ["argument": form]) {
           ($0 as? Bool) == true ? "result=1&text=" : "result=0&text="
         }
-      case "runtime_form" where runtime == "exhibit" || runtime == "catsystem2" || runtime == "majiro":
+      case "runtime_form" where runtime == "exhibit" || runtime == "catsystem2" ||
+        runtime == "majiro" || runtime == "systemc":
         majiroFormActive = runtime == "majiro"
         majiroFormPreview = nil
         requestRuntimePrompt("runtimeForm", operation: name, arguments: ["argument": form]) {
@@ -1541,11 +1727,12 @@ final class RuntimePlayback {
     guard let texture, let id = textureID else { return }
     var frame = engine_frame_desc_t()
     var metalFrame: CVPixelBuffer?
+    var siglusMetalFrame = false
     var frameEnhancementActive = false
     var plan = aether_frame_output_plan()
     let bytes = onRuntimeThread { () -> UnsafePointer<UInt8>? in
       func read(_ serial: UnsafePointer<UInt64>?) -> UnsafePointer<UInt8>? {
-        if self.runtime == "kirikiri" {
+        if self.runtime == "kirikiri" || self.runtime == "artemis" {
           metalFrame = aether_runtime_playback_copy_metal_frame(self.player, serial, &frame)
           if metalFrame != nil {
             frameEnhancementActive = self.frameEnhancementRequested &&
@@ -1553,7 +1740,20 @@ final class RuntimePlayback {
             return nil
           }
         }
-        let bytes = aether_runtime_playback_read_frame(self.player, serial, &frame)
+        if self.runtime == "siglus" {
+          self.ensureOutputRenderer(self.player)
+          var status = AETHER_SIGLUS_METAL_UNAVAILABLE
+          metalFrame = aether_runtime_playback_copy_siglus_metal_frame(
+              self.player, self.lastFrameWasSiglusMetal ? serial : nil, &frame, self.outputRenderer, &status)
+          if metalFrame != nil {
+            siglusMetalFrame = true
+            frameEnhancementActive = self.frameEnhancementRequested &&
+                aether_frame_output_apple_enhancement_active(self.outputRenderer)
+            return nil
+          }
+          if status != AETHER_SIGLUS_METAL_UNAVAILABLE { return nil }
+        }
+        let bytes = aether_runtime_playback_read_frame(self.player, self.lastFrameWasSiglusMetal ? nil : serial, &frame)
         if bytes != nil {
           let size = aether_frame_output_size(width: frame.width, height: frame.height)
           plan = aether_runtime_playback_output_plan(self.player, size)
@@ -1597,6 +1797,7 @@ final class RuntimePlayback {
                   lastOutputSize?.width != output.width || lastOutputSize?.height != output.height
     refreshFrame = false
     lastFrame = frame
+    lastFrameWasSiglusMetal = siglusMetalFrame
     lastOutputSize = output
     let enhancementChanged = frameEnhancementRequested && lastFrameEnhancementActive != frameEnhancementActive
     let enhancementStatus = frameEnhancementActive ? "active" : "fallback"

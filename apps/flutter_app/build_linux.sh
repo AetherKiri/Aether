@@ -78,6 +78,7 @@ case "${flash^^}" in
   ''|0|FALSE|OFF|NO|N|IGNORE|NOTFOUND|*-NOTFOUND) flash=OFF ;;
   *) flash=ON; targets+=(aether_flash_session) ;;
 esac
+softpal=${AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:-OFF}
 renpy=OFF
 renpy_sdk=
 if [[ -n "${AETHER_RENPY_SDK:-}" ]]; then
@@ -98,7 +99,12 @@ for enabled in "$wa2" "$minori" "$bgi"; do
   esac
 done
 movies=$systemnnn
-if [[ "$provider_media" == ON ]]; then movies=ON; fi
+for enabled in "$provider_media" "$softpal"; do
+  case "${enabled^^}" in
+    0|FALSE|OFF|NO|N|IGNORE|NOTFOUND|*-NOTFOUND) ;;
+    *) movies=ON; break ;;
+  esac
+done
 env "${cmake_env[@]}" cmake -S "$root" -B "$native" -G Ninja \
   "-DCMAKE_BUILD_TYPE=$configuration" \
   '-DCMAKE_INSTALL_RPATH=$ORIGIN' -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
@@ -111,6 +117,8 @@ env "${cmake_env[@]}" cmake -S "$root" -B "$native" -G Ninja \
   "-DAETHERKIRI_ENABLE_WA2=$wa2" "-DAETHERKIRI_ENABLE_MINORI=$minori" \
   "-DAETHERKIRI_ENABLE_BGI=$bgi" \
   "-DAETHERKIRI_ENABLE_SYSTEMNNN=$systemnnn" \
+  "-DAETHERKIRI_ENABLE_SOFTPAL_RUNTIME=$softpal" \
+  "-DAETHERKIRI_SOFTPAL_DIR=${AETHERKIRI_SOFTPAL_DIR:-$root/packages/AetherSoftPal}" \
   "-DAETHERKIRI_ENABLE_RFVP=${AETHERKIRI_ENABLE_RFVP:-OFF}" \
   "-DAETHERKIRI_ENABLE_CMVS=${AETHERKIRI_ENABLE_CMVS:-OFF}" \
   "-DAETHERKIRI_ENABLE_N2SYSTEM=${AETHERKIRI_ENABLE_N2SYSTEM:-OFF}" \

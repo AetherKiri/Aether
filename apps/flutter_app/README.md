@@ -244,6 +244,20 @@ AETHERKIRI_ENABLE_MINORI=ON apps/flutter_app/build_linux.sh --debug --native-onl
   integration_test/minori_playback_test.dart)
 ```
 
+SoftPal is opt-in on Linux x86-64 with access to the pinned SoftPal package.
+The player uses the distribution SDL2_mixer, FFmpeg and OpenAL libraries,
+the shared name and stand editors, and GTK file dialogs. Saves stay under
+`savedata/softpal` in the game folder. Script HTTP uses the distribution's
+libcurl. Pointer warping is available on X11.
+
+```sh
+sudo apt install libboost-locale-dev libfreetype-dev libpng-dev libbz2-dev \
+  libzstd-dev zlib1g-dev libssl-dev libcurl4-openssl-dev libavcodec-dev \
+  libavformat-dev libavutil-dev libswresample-dev libswscale-dev libopenal-dev
+git submodule update --init packages/AetherSoftPal
+AETHERKIRI_ENABLE_SOFTPAL_RUNTIME=ON apps/flutter_app/build_linux.sh
+```
+
 SystemNNN is opt-in. It uses SDL for game rendering and the shared FFmpeg
 and OpenAL movie host. The PC player reuses the game's existing `sav` directory,
 including case variants such as `SaV`.

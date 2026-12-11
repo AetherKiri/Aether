@@ -76,13 +76,12 @@ static void my_application_activate(GApplication* application) {
 
   gtk_widget_realize(GTK_WIDGET(view));
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
-  FlEngine* engine = fl_view_get_engine(view);
   bool renpy = false;
 #ifdef AETHER_FLUTTER_LINUX_RENPY
-  renpy = register_renpy_player(window, GTK_OVERLAY(overlay), engine);
+  renpy = register_renpy_player(window, GTK_OVERLAY(overlay), fl_view_get_engine(view));
 #endif
-  register_runtime_player(window, engine, renpy);
-  register_flash_library(window, engine);
+  register_runtime_player(window, view, renpy);
+  register_flash_library(window, fl_view_get_engine(view));
 
   gtk_widget_show(GTK_WIDGET(window));
   gtk_widget_grab_focus(GTK_WIDGET(view));

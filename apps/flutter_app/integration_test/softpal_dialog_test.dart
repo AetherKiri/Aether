@@ -20,10 +20,14 @@ void main() {
   const media = String.fromEnvironment('AETHER_SOFTPAL_MEDIA_FIXTURE');
   const httpPort = int.fromEnvironment('AETHER_SOFTPAL_HTTP_PORT');
   const disabled = String.fromEnvironment('AETHER_SOFTPAL_TEST_OFF_FIXTURE');
-  final supported = Platform.isMacOS || Platform.isIOS || Platform.isAndroid;
+  final supported =
+      Platform.isMacOS ||
+      Platform.isIOS ||
+      Platform.isAndroid ||
+      Platform.isLinux;
 
   testWidgets(
-    'Disabled mobile SoftPal keeps the existing file-only fallback',
+    'Disabled standalone SoftPal keeps the existing file-only fallback',
     (tester) async {
       final game = await Directory.systemTemp.createTemp('aether-softpal-off-');
       addTearDown(() => game.delete(recursive: true));
@@ -57,7 +61,9 @@ void main() {
       expect(await file.readAsBytes(), archive);
       expect(await Directory('${game.path}/savedata').exists(), false);
     },
-    skip: !(Platform.isIOS || Platform.isAndroid) || disabled.isEmpty,
+    skip:
+        !(Platform.isIOS || Platform.isAndroid || Platform.isLinux) ||
+        disabled.isEmpty,
   );
 
   testWidgets(

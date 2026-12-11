@@ -15,6 +15,6 @@ void update_runtime_pixel_texture(FlTexture* texture, uint32_t width, uint32_t h
 bool claim_linux_player(GtkWindow* window, gpointer player);
 void release_linux_player(GtkWindow* window, gpointer player);
 
-void register_runtime_player(GtkWindow* window, FlEngine* engine, bool renpy);
+void register_runtime_player(GtkWindow* window, FlView* view, bool renpy);
 
 #endif

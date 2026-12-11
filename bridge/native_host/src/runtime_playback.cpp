@@ -24,7 +24,7 @@
 #if defined(AETHER_NATIVE_HOST_WITH_WEB_KIRIKIRI)
 #include "web_kirikiri_project.h"
 #endif
-#if defined(AETHER_NATIVE_HOST_WITH_SOFTPAL) && (defined(__ANDROID__) || defined(AETHER_NATIVE_HOST_FLUTTER_IOS))
+#if defined(AETHER_NATIVE_HOST_WITH_SOFTPAL) && (defined(__ANDROID__) || defined(AETHER_NATIVE_HOST_FLUTTER_IOS) || defined(__linux__))
 #include <SDL_mixer.h>
 #define AETHER_NATIVE_HOST_SOFTPAL_MIXER_PAUSE
 #endif

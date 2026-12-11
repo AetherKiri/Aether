@@ -4,6 +4,15 @@
 #include "aether/native_host/runtime_playback.h"
 #include "aether/native_host/runtime_session.h"
 
+#if defined(AETHER_FLUTTER_LINUX_SOFTPAL)
+#include "softpal_http.h"
+#if defined(GDK_WINDOWING_X11)
+#include <gdk/gdkx.h>
+#endif
+#include <algorithm>
+#include <cmath>
+#endif
+
 #include <cstring>
 #include <exception>
 #include <filesystem>
@@ -122,9 +131,58 @@ void fail(FlMethodCall* call, const char* code, const char* message,
   fl_method_call_respond_error(call, code, message, details, nullptr);
 }
 
+#if defined(AETHER_FLUTTER_LINUX_SOFTPAL)
+const char* form_value(GHashTable* fields, const char* name) {
+  const auto* value = static_cast<const char*>(g_hash_table_lookup(fields, name));
+  return value && g_utf8_validate(value, -1, nullptr) ? value : "";
+}
+
+FlValue* softpal_fields(GHashTable* fields) {
+  FlValue* values = fl_value_new_map();
+  GHashTableIter iterator;
+  g_hash_table_iter_init(&iterator, fields);
+  gpointer key;
+  while (g_hash_table_iter_next(&iterator, &key, nullptr)) {
+    const auto* name = static_cast<const char*>(key);
+    if (g_utf8_validate(name, -1, nullptr)) set_string(values, name, form_value(fields, name));
+  }
+  return values;
+}
+
+const char* special_folder(int64_t folder) {
+  GUserDirectory directory;
+  switch (folder) {
+    case 0x00:
+    case 0x10: directory = G_USER_DIRECTORY_DESKTOP; break;
+    case 0x05: directory = G_USER_DIRECTORY_DOCUMENTS; break;
+    case 0x0d: directory = G_USER_DIRECTORY_MUSIC; break;
+    case 0x0e: directory = G_USER_DIRECTORY_VIDEOS; break;
+    case 0x27: directory = G_USER_DIRECTORY_PICTURES; break;
+    case 0x1a:
+    case 0x1c:
+    case 0x23: return g_get_user_data_dir();
+    default: return g_get_home_dir();
+  }
+  const char* path = g_get_user_special_dir(directory);
+  return path ? path : g_get_home_dir();
+}
+
+#if defined(GDK_WINDOWING_X11)
+std::optional<double> form_coordinate(GHashTable* fields, const char* name) {
+  const char* text = form_value(fields, name);
+  char* end = nullptr;
+  const double value = g_ascii_strtod(text, &end);
+  if (end == text || *end || !std::isfinite(value)) return std::nullopt;
+  return value;
+}
+#endif
+#endif
+
 class RuntimePlayer {
  public:
-  RuntimePlayer(GtkWindow* window, FlEngine* engine, bool renpy) : window_(window), renpy_(renpy) {
+  RuntimePlayer(GtkWindow* window, FlView* view, bool renpy)
+      : window_(window), view_(view), renpy_(renpy) {
+    auto* engine = fl_view_get_engine(view_);
     registrar_ = FL_TEXTURE_REGISTRAR(
         g_object_ref(fl_engine_get_texture_registrar(engine)));
     g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
@@ -211,6 +269,13 @@ class RuntimePlayer {
     } else if (method == "runtimePlatformReady") {
       if (uses_platform_ui_ && int_value(args) == generation_) platform_ready_ = true;
       succeed(call);
+#if defined(AETHER_FLUTTER_LINUX_SOFTPAL)
+    } else if (method == "softPalNameChanged") {
+      if (softpal_ && platform_ready_ && int_value(field(args, "session")) == generation_) {
+        respond("softpal_name_editor", string_value(field(args, "argument")));
+      }
+      succeed(call);
+#endif
     } else if (method == "close") {
       close();
       succeed(call);
@@ -292,6 +357,10 @@ class RuntimePlayer {
     }
     chooser_call_ = FL_METHOD_CALL(g_object_ref(call));
     chooser_kind_ = kind;
+    show_chooser();
+  }
+
+  void show_chooser() {
     g_signal_connect(chooser_, "response", G_CALLBACK(+[](GtkNativeDialog*, gint response,
                                                           gpointer data) {
       static_cast<RuntimePlayer*>(data)->finish_chooser(response);
@@ -302,6 +371,18 @@ class RuntimePlayer {
 
   void finish_chooser(gint response) {
     if (!chooser_) return;
+#if defined(AETHER_FLUTTER_LINUX_SOFTPAL)
+    if (!chooser_call_) {
+      g_autofree char* path = response == GTK_RESPONSE_ACCEPT
+          ? gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(chooser_)) : nullptr;
+      g_autofree char* utf8 = path ? g_filename_to_utf8(path, -1, nullptr, nullptr, nullptr) : nullptr;
+      g_autofree char* encoded = utf8 ? g_uri_escape_string(utf8, nullptr, FALSE) : nullptr;
+      g_autofree char* form = encoded ? g_strconcat("accepted=1&path=", encoded, nullptr) : nullptr;
+      if (softpal_) respond("softpal_file_dialog", form ? form : "accepted=0&path=");
+      hide_chooser();
+      return;
+    }
+#endif
     g_autoptr(FlValue) result = nullptr;
     if (response == GTK_RESPONSE_ACCEPT) {
       g_autofree char* path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(chooser_));
@@ -324,10 +405,14 @@ class RuntimePlayer {
     } else {
       succeed(chooser_call_);
     }
+    hide_chooser();
+    g_clear_object(&chooser_call_);
+  }
+
+  void hide_chooser() {
     g_signal_handlers_disconnect_by_data(chooser_, this);
     gtk_native_dialog_hide(GTK_NATIVE_DIALOG(chooser_));
     g_clear_object(&chooser_);
-    g_clear_object(&chooser_call_);
   }
 
   void inspect(FlMethodCall* call, const std::string& method, FlValue* args,
@@ -402,8 +487,11 @@ class RuntimePlayer {
     if (aether_runtime_playback_launch_info(player_, &info)) {
       route = fl_value_new_map();
       runtime_ = info.runtime;
+#if defined(AETHER_FLUTTER_LINUX_SOFTPAL)
+      softpal_ = runtime_ == "softpal";
+#endif
       uses_platform_ui_ = runtime_ == "minori" || runtime_ == "systemnnn" ||
-                          runtime_ == "xsystem4" || runtime_ == "entisgls";
+                          runtime_ == "xsystem4" || runtime_ == "entisgls" || softpal_;
       set_string(route, "runtime", info.runtime);
       set_string(route, "host", info.host);
       set_string(route, "reason", info.reason);
@@ -413,7 +501,7 @@ class RuntimePlayer {
       close();
       return;
     }
-    if (runtime_ == "systemnnn" || runtime_ == "entisgls") {
+    if (runtime_ == "systemnnn" || runtime_ == "entisgls" || softpal_) {
       if (auto* surface = gtk_widget_get_window(GTK_WIDGET(window_))) {
         original_fullscreen_ = (gdk_window_get_state(surface) & GDK_WINDOW_STATE_FULLSCREEN) != 0;
       }
@@ -444,6 +532,14 @@ class RuntimePlayer {
   }
 
   void close() {
+#if defined(AETHER_FLUTTER_LINUX_SOFTPAL)
+    if (chooser_ && !chooser_call_) finish_chooser(GTK_RESPONSE_CANCEL);
+    if (const auto title = std::exchange(original_title_, std::nullopt);
+        title && !gtk_widget_in_destruction(GTK_WIDGET(window_))) {
+      gtk_window_set_title(window_, title->c_str());
+    }
+#endif
+    softpal_ = false;
     if (auto* prompt = std::exchange(pending_prompt_, nullptr)) {
       prompt->owner = nullptr;
       g_cancellable_cancel(prompt->cancellable);
@@ -478,7 +574,7 @@ class RuntimePlayer {
     if (state == AETHER_RUNTIME_FINISHED) return finish(nullptr);
     if (state == AETHER_RUNTIME_PLAYING) {
       publish_frame();
-      if (platform_ready_ && !pending_prompt_) return poll_platform_request();
+      if (platform_ready_ && !pending_prompt_ && !(softpal_ && chooser_)) return poll_platform_request();
     }
     return G_SOURCE_CONTINUE;
   }
@@ -497,6 +593,9 @@ class RuntimePlayer {
       return G_SOURCE_CONTINUE;
     }
     const std::string operation = request.operation;
+#if defined(AETHER_FLUTTER_LINUX_SOFTPAL)
+    if (softpal_ && handle_softpal_request(operation, request.argument)) return G_SOURCE_CONTINUE;
+#endif
     if (operation == "dialog") {
       g_autoptr(FlValue) payload = fl_value_new_map();
       set_string(payload, "argument", request.argument);
@@ -554,6 +653,241 @@ class RuntimePlayer {
     return G_SOURCE_CONTINUE;
   }
 
+#if defined(AETHER_FLUTTER_LINUX_SOFTPAL)
+  void respond(const char* operation, const char* response) {
+    aether_runtime_playback_submit_platform_response(player_, operation, response);
+  }
+
+  void send_display_event(const char* method, FlValue* payload) {
+    set_int(payload, "session", generation_);
+    fl_method_channel_invoke_method(channel_, method, payload, nullptr, nullptr, nullptr);
+  }
+
+  bool handle_softpal_request(const std::string& operation, const char* argument) {
+    if (operation == "dialog") {
+      g_autoptr(FlValue) payload = fl_value_new_map();
+      set_string(payload, "argument", argument);
+      request_prompt("runtimePlatformDialog", operation, payload);
+      return true;
+    }
+    if (operation == "softpal_window_geometry") {
+      softpal_window_geometry();
+      return true;
+    }
+    if (operation == "softpal_aspect_mode") {
+      constexpr const char* modes[] = {"stretch", "contain", "native", "cover"};
+      const auto mode = std::clamp<gint64>(g_ascii_strtoll(argument, nullptr, 10), 0, 3);
+      g_autoptr(FlValue) payload = fl_value_new_map();
+      set_string(payload, "mode", modes[mode]);
+      send_display_event("runtimeAspectMode", payload);
+      return true;
+    }
+    if (operation.rfind("softpal_", 0) != 0) return false;
+
+    g_autoptr(GHashTable) fields = g_uri_parse_params(argument, -1, "&", G_URI_PARAMS_WWW_FORM, nullptr);
+    if (!fields) {
+      if (operation == "softpal_file_dialog") respond(operation.c_str(), "accepted=0&path=");
+      if (operation == "softpal_http_get") respond(operation.c_str(), "ok=0");
+      if (operation == "softpal_stand_dialog") respond(operation.c_str(), "accepted=0");
+      return true;
+    }
+    if (operation == "softpal_name_editor" || operation == "softpal_stand_dialog") {
+      g_autoptr(FlValue) payload = fl_value_new_map();
+      fl_value_set_string_take(payload, "fields", softpal_fields(fields));
+      if (operation == "softpal_stand_dialog") {
+        request_prompt("softPalStandDialog", operation, payload);
+      } else {
+        send_display_event("softPalNameEditor", payload);
+      }
+    } else if (operation == "softpal_file_dialog") {
+      choose_softpal_file(fields);
+    } else if (operation == "softpal_http_get") {
+      request_softpal_http(form_value(fields, "url"));
+    } else if (operation == "softpal_open_target") {
+      open_softpal_target(form_value(fields, "target"));
+    } else if (operation == "softpal_window_title") {
+      if (!original_title_) {
+        const auto* title = gtk_window_get_title(window_);
+        original_title_ = title ? title : "";
+      }
+      gtk_window_set_title(window_, form_value(fields, "title"));
+    } else if (operation == "softpal_window_size") {
+      auto* surface = gtk_widget_get_window(GTK_WIDGET(window_));
+      if (surface && !(gdk_window_get_state(surface) & GDK_WINDOW_STATE_FULLSCREEN)) {
+        const auto size = [&](const char* key) {
+          return static_cast<int>(std::clamp<gint64>(
+              g_ascii_strtoll(form_value(fields, key), nullptr, 10), 1, 16384));
+        };
+        gtk_window_resize(window_, size("width"), size("height"));
+      }
+    } else if (operation == "softpal_cursor_visible") {
+      g_autoptr(FlValue) payload = fl_value_new_map();
+      fl_value_set_string_take(payload, "visible",
+          fl_value_new_bool(g_strcmp0(form_value(fields, "visible"), "0") != 0));
+      send_display_event("cursorVisibility", payload);
+    } else if (operation == "softpal_cursor_warp") {
+      request_softpal_cursor_warp(fields);
+    }
+    return true;
+  }
+
+  void choose_softpal_file(GHashTable* fields) {
+    if (chooser_) {
+      respond("softpal_file_dialog", "accepted=0&path=");
+      return;
+    }
+    const bool saving = g_strcmp0(form_value(fields, "save"), "1") == 0;
+    const char* title = form_value(fields, "title");
+    chooser_ = gtk_file_chooser_native_new(
+        *title ? title : saving ? "Save file" : "Open file", window_,
+        saving ? GTK_FILE_CHOOSER_ACTION_SAVE : GTK_FILE_CHOOSER_ACTION_OPEN, nullptr, nullptr);
+    auto* chooser = GTK_FILE_CHOOSER(chooser_);
+    gtk_file_chooser_set_local_only(chooser, TRUE);
+    if (saving) gtk_file_chooser_set_do_overwrite_confirmation(chooser, TRUE);
+
+    std::string initial = form_value(fields, "initial");
+    std::replace(initial.begin(), initial.end(), '\\', '/');
+    g_autofree char* initial_path = initial.empty() ? nullptr
+        : g_filename_from_utf8(initial.c_str(), -1, nullptr, nullptr, nullptr);
+    const bool absolute = initial_path && g_path_is_absolute(initial_path);
+    const bool directory = absolute && g_file_test(initial_path, G_FILE_TEST_IS_DIR);
+    g_autofree char* initial_folder = absolute ? g_path_get_dirname(initial_path) : nullptr;
+    const char* folder = directory ? initial_path : absolute ? initial_folder
+        : special_folder(g_ascii_strtoll(form_value(fields, "folder"), nullptr, 10) & 0xff);
+    if (!gtk_file_chooser_set_current_folder(chooser, folder)) {
+      folder = g_get_home_dir();
+      gtk_file_chooser_set_current_folder(chooser, folder);
+    }
+    if (initial_path && !directory) {
+      g_autofree char* name = g_path_get_basename(initial.c_str());
+      if (saving) {
+        gtk_file_chooser_set_current_name(chooser, name);
+      } else {
+        g_autofree char* native_name = g_path_get_basename(initial_path);
+        g_autofree char* file = g_build_filename(folder, native_name, nullptr);
+        gtk_file_chooser_set_filename(chooser, file);
+      }
+    }
+
+    std::string extension = form_value(fields, "extension");
+    if (!extension.empty() && extension.front() == '.') extension.erase(0, 1);
+    if (!extension.empty() && std::all_of(extension.begin(), extension.end(), [](char c) {
+          return g_ascii_isalnum(c) || c == '.' || c == '_' || c == '-';
+        })) {
+      auto* filter = gtk_file_filter_new();
+      gtk_file_filter_set_name(filter, (extension + " files").c_str());
+      gtk_file_filter_add_pattern(filter, ("*." + extension).c_str());
+      gtk_file_chooser_add_filter(chooser, filter);
+    }
+    auto* all_files = gtk_file_filter_new();
+    gtk_file_filter_set_name(all_files, "All files");
+    gtk_file_filter_add_pattern(all_files, "*");
+    gtk_file_chooser_add_filter(chooser, all_files);
+    show_chooser();
+  }
+
+  void request_softpal_http(const char* url) {
+    pending_prompt_ = new PromptReply{this, "softpal_http_get"};
+    g_autoptr(GTask) task = g_task_new(nullptr, pending_prompt_->cancellable,
+        +[](GObject*, GAsyncResult* result, gpointer data) {
+          std::unique_ptr<PromptReply> prompt(static_cast<PromptReply*>(data));
+          if (!prompt->owner) return;
+          auto& owner = *prompt->owner;
+          owner.pending_prompt_ = nullptr;
+          g_autofree char* response = static_cast<char*>(g_task_propagate_pointer(G_TASK(result), nullptr));
+          owner.respond(prompt->operation.c_str(), response ? response : "ok=0");
+        }, pending_prompt_);
+    g_task_set_task_data(task, g_strdup(url), g_free);
+    g_task_run_in_thread(task, +[](GTask* work, gpointer, gpointer data, GCancellable* cancellable) {
+      g_task_return_pointer(work, softpal_http_get(static_cast<const char*>(data), cancellable), g_free);
+    });
+  }
+
+  void open_softpal_target(const char* target) {
+    if (g_path_is_absolute(target)) {
+      g_autofree char* path = g_filename_from_utf8(target, -1, nullptr, nullptr, nullptr);
+      if (!path) return;
+      if (!g_file_test(path, G_FILE_TEST_IS_DIR)) {
+        if (!g_file_test(path, G_FILE_TEST_IS_REGULAR) ||
+            g_file_test(path, G_FILE_TEST_IS_EXECUTABLE)) return;
+        g_autofree char* lowercase = g_ascii_strdown(path, -1);
+        if (g_str_has_suffix(lowercase, ".desktop")) return;
+      }
+      g_autofree char* uri = g_filename_to_uri(path, nullptr, nullptr);
+      if (uri) gtk_show_uri_on_window(window_, uri, GDK_CURRENT_TIME, nullptr);
+      return;
+    }
+    g_autoptr(GUri) uri = g_uri_parse(target, G_URI_FLAGS_NONE, nullptr);
+    if (!uri) return;
+    const char* scheme = g_uri_get_scheme(uri);
+    const char* host = g_uri_get_host(uri);
+    if (g_strcmp0(scheme, "mailto") == 0 ||
+        (host && *host && (g_strcmp0(scheme, "http") == 0 || g_strcmp0(scheme, "https") == 0))) {
+      gtk_show_uri_on_window(window_, target, GDK_CURRENT_TIME, nullptr);
+    }
+  }
+
+  void softpal_window_geometry() {
+    auto* widget = GTK_WIDGET(window_);
+    auto* display = gtk_widget_get_display(widget);
+    auto* surface = gtk_widget_get_window(widget);
+    auto* monitor = surface ? gdk_display_get_monitor_at_window(display, surface) : nullptr;
+    if (!monitor) monitor = gdk_display_get_primary_monitor(display);
+    GdkRectangle bounds{};
+    if (monitor) gdk_monitor_get_geometry(monitor, &bounds);
+    gint x = 0, y = 0;
+    gtk_window_get_position(window_, &x, &y);
+    g_autofree char* response = g_strdup_printf(
+        "monitor_width=%d&monitor_height=%d&window_x=%d&window_y=%d&monitor_x=%d&monitor_y=%d",
+        bounds.width, bounds.height, x, y, bounds.x, bounds.y);
+    respond("softpal_window_geometry", response);
+  }
+
+  void request_softpal_cursor_warp(GHashTable* fields) {
+#if defined(GDK_WINDOWING_X11)
+    if (!GDK_IS_X11_DISPLAY(gtk_widget_get_display(GTK_WIDGET(window_))) || !gtk_window_is_active(window_)) return;
+    const auto x = form_coordinate(fields, "x");
+    const auto y = form_coordinate(fields, "y");
+    const auto width = form_coordinate(fields, "width");
+    const auto height = form_coordinate(fields, "height");
+    if (!x || !y || !width || !height || *x < 0 || *y < 0 || *x >= *width || *y >= *height) return;
+    g_autoptr(FlValue) payload = fl_value_new_map();
+    fl_value_set_string_take(payload, "u", fl_value_new_float(*x / *width));
+    fl_value_set_string_take(payload, "v", fl_value_new_float(*y / *height));
+    request_prompt("runtimeCursorWarp", "softpal_cursor_warp", payload);
+#else
+    (void)fields;
+#endif
+  }
+
+  void warp_softpal_cursor(FlValue* value) {
+#if defined(GDK_WINDOWING_X11)
+    if (!value || !gtk_window_is_active(window_)) return;
+    auto* view = GTK_WIDGET(view_);
+    auto* window = GTK_WIDGET(window_);
+    const auto x = coordinate(field(value, "x"));
+    const auto y = coordinate(field(value, "y"));
+    const auto width = gtk_widget_get_allocated_width(view);
+    const auto height = gtk_widget_get_allocated_height(view);
+    if (!std::isfinite(x) || !std::isfinite(y) || x < 0 || y < 0 || x >= width || y >= height ||
+        std::abs(coordinate(field(value, "viewWidth")) - width) > 1 ||
+        std::abs(coordinate(field(value, "viewHeight")) - height) > 1) return;
+    auto* surface = gtk_widget_get_window(window);
+    if (!surface) return;
+    auto* seat = gdk_display_get_default_seat(gdk_window_get_display(surface));
+    auto* pointer = seat ? gdk_seat_get_pointer(seat) : nullptr;
+    gint left = 0, top = 0;
+    gint view_x = 0, view_y = 0;
+    if (!pointer || !gtk_widget_translate_coordinates(view, window, 0, 0, &view_x, &view_y)) return;
+    gdk_window_get_origin(surface, &left, &top);
+    gdk_device_warp(pointer, gdk_window_get_screen(surface),
+                    left + view_x + static_cast<int>(x), top + view_y + static_cast<int>(y));
+#else
+    (void)value;
+#endif
+  }
+#endif
+
   void set_fullscreen(bool fullscreen) {
     if (fullscreen) gtk_window_fullscreen(window_);
     else gtk_window_unfullscreen(window_);
@@ -575,7 +909,18 @@ class RuntimePlayer {
           const auto& operation = prompt->operation;
           std::string response;
           if (operation == "dialog") {
-            response = bool_value(value) ? "result=1&text=" : "result=0&text=";
+            response = owner.softpal_
+                ? string_value(value)
+                : bool_value(value) ? "result=1&text=" : "result=0&text=";
+            if (response.empty()) response = "result=0&text=";
+#if defined(AETHER_FLUTTER_LINUX_SOFTPAL)
+          } else if (operation == "softpal_stand_dialog") {
+            response = string_value(value);
+            if (response.empty()) response = "accepted=0";
+          } else if (operation == "softpal_cursor_warp") {
+            owner.warp_softpal_cursor(value);
+            return;
+#endif
           } else if (operation == "text_input") {
             response = value && fl_value_get_type(value) == FL_VALUE_TYPE_STRING
                            ? std::string("result=ok\t") + fl_value_get_string(value)
@@ -638,6 +983,7 @@ class RuntimePlayer {
   }
 
   GtkWindow* const window_;
+  FlView* const view_;
   const bool renpy_;
   FlTextureRegistrar* registrar_ = nullptr;
   FlMethodChannel* channel_ = nullptr;
@@ -647,7 +993,11 @@ class RuntimePlayer {
   aether_runtime_playback* player_ = nullptr;
   bool uses_platform_ui_ = false;
   bool platform_ready_ = false;
+  bool softpal_ = false;
   std::optional<bool> original_fullscreen_;
+#if defined(AETHER_FLUTTER_LINUX_SOFTPAL)
+  std::optional<std::string> original_title_;
+#endif
   bool window_mode_requested_ = false;
   PromptReply* pending_prompt_ = nullptr;
   FlTexture* texture_ = nullptr;
@@ -690,8 +1040,8 @@ void release_linux_player(GtkWindow* window, gpointer player) {
   }
 }
 
-void register_runtime_player(GtkWindow* window, FlEngine* engine, bool renpy) {
+void register_runtime_player(GtkWindow* window, FlView* view, bool renpy) {
   g_signal_connect(window, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer data) {
     delete static_cast<RuntimePlayer*>(data);
-  }), new RuntimePlayer(window, engine, renpy));
+  }), new RuntimePlayer(window, view, renpy));
 }

@@ -532,12 +532,24 @@ endif()
 
 set(_standalone_softpal OFF)
 if(BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION AND AETHERKIRI_ENABLE_SOFTPAL_RUNTIME AND
-   ((APPLE AND (NOT IOS OR BUILD_FLUTTER_IOS_HOST)) OR BUILD_FLUTTER_ANDROID_HOST))
+   ((APPLE AND (NOT IOS OR BUILD_FLUTTER_IOS_HOST)) OR BUILD_FLUTTER_ANDROID_HOST OR
+    (LINUX AND AETHERKIRI_LINUX_SYSTEM_DEPENDENCIES AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")))
     set(_standalone_softpal ON)
+endif()
+if(_standalone_softpal AND LINUX AND AETHERKIRI_LINUX_SYSTEM_DEPENDENCIES)
+    find_package(Freetype CONFIG QUIET)
+    if(NOT TARGET Freetype::Freetype)
+        # The pinned provider asks for CONFIG mode. Distributions may expose
+        # FreeType through CMake's FindFreetype module instead.
+        set(Freetype_DIR "${CMAKE_CURRENT_BINARY_DIR}/softpal-freetype")
+        file(CONFIGURE OUTPUT "${Freetype_DIR}/FreetypeConfig.cmake"
+            CONTENT "include(\"@CMAKE_ROOT@/Modules/FindFreetype.cmake\")\n" @ONLY)
+    endif()
 endif()
 set(_softpal_movie_host OFF)
 if(_standalone_softpal AND BUILD_NATIVE_HOST_MOVIES AND
-   (BUILD_FLUTTER_IOS_HOST OR BUILD_FLUTTER_ANDROID_HOST))
+   (BUILD_FLUTTER_IOS_HOST OR BUILD_FLUTTER_ANDROID_HOST OR
+    (LINUX AND AETHERKIRI_LINUX_SYSTEM_DEPENDENCIES)))
     set(_softpal_movie_host ON)
 endif()
 if(_flutter_exhibit OR (IOS AND AETHERKIRI_ENABLE_ENTISGLS) OR _standalone_softpal OR _flutter_ios_kaguya OR

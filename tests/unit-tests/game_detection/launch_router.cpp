@@ -461,11 +461,17 @@ TEST_CASE("Direct and probe routing preserve virtual and Windows paths") {
 
     fixture.detected = "kirikiri";
     fixture.capabilities.providers.clear();
+    const auto executable = fixture.Resolve();
+    CHECK(executable.entry == "C:/games/Example/Game.EXE");
+    CHECK(executable.reason == LaunchReason::UnsupportedGame);
+
     fixture.files.files = {"C:/games/Example/Game.XP3"};
     fixture.request.path = "C:\\games\\Example\\Game.XP3";
-    CHECK(fixture.Resolve().entry == "C:/games/Example/Game.XP3");
-    CHECK(fixture.Resolve().provider == ProviderStatus::Deferred);
-    CHECK(fixture.Resolve().reason == LaunchReason::UnsupportedGame);
+    const auto archive = fixture.Resolve();
+    CHECK(archive.entry == "C:/games/Example/Game.XP3");
+    CHECK(archive.provider == ProviderStatus::Deferred);
+    CHECK(archive.host == LaunchHost::Legacy);
+    CHECK(archive.reason == LaunchReason::NativeUnavailable);
 }
 
 TEST_CASE("Directory archives keep a file identity and open the detected game directory") {

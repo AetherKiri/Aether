@@ -6,6 +6,20 @@ root="$(cd "$app_dir/../.." && pwd)"
 flutter_bin="${FLUTTER_BIN:-flutter}"
 export VCPKG_ROOT="${VCPKG_ROOT:-$root/.devtools/vcpkg}"
 
+if [[ -n "${AETHER_IOS_GAME_IMPORT_GROUP:-}" ]]; then
+    import_options=(--flutter-app-group "$AETHER_IOS_GAME_IMPORT_GROUP")
+    if [[ -n "${AETHER_IOS_GAME_IMPORT_BUNDLE_ID:-}" ]]; then
+        import_options+=(--flutter-bundle-id "$AETHER_IOS_GAME_IMPORT_BUNDLE_ID")
+    fi
+    if [[ -n "${AETHER_IOS_GAME_IMPORT_HOST_ENTITLEMENTS:-}" ]]; then
+        import_options+=(--flutter-host-entitlements "$AETHER_IOS_GAME_IMPORT_HOST_ENTITLEMENTS")
+    fi
+    python3 "$root/tools/stage_ios_game_import.py" --project "$app_dir/ios/Runner.xcodeproj" "${import_options[@]}"
+elif [[ -n "${AETHER_IOS_GAME_IMPORT_BUNDLE_ID:-}${AETHER_IOS_GAME_IMPORT_HOST_ENTITLEMENTS:-}" ]]; then
+    echo "Set AETHER_IOS_GAME_IMPORT_GROUP when supplying game import signing settings." >&2
+    exit 2
+fi
+
 sdk=iphoneos
 configuration=""
 architectures=(arm64)
@@ -272,6 +286,7 @@ for arch in "${architectures[@]}"; do
         "-DAETHERKIRI_ENABLE_MAGES=$mages" \
         "-DAETHERKIRI_ENABLE_MAJIRO=${AETHERKIRI_ENABLE_MAJIRO:-OFF}" \
         "-DAETHERKIRI_ENABLE_KRKR2=$kirikiri" \
+        "-DAETHERKIRI_KRKR_DIR=${AETHERKIRI_KRKR_DIR:-$root/packages/AetherKrkr}" \
         "-DAETHERKIRI_ENABLE_CATSYSTEM2=$catsystem2_slice" \
         "-DAETHERKIRI_ENABLE_ARTEMIS_RUNTIME=$artemis" \
         "-DAETHERKIRI_ENABLE_BGI=$bgi" "-DAETHERKIRI_ENABLE_KAGUYA=$kaguya" \

@@ -66,8 +66,14 @@ int main(int argc, char **argv) {
     }
     try {
         Scratch scratch;
-        const auto game = scratch.path / "game";
-        fs::create_directory(game);
+        auto game = scratch.path / "game";
+#if !defined(_WIN32)
+        // Exercise game and save paths longer than the original ONS path buffer.
+        while (game.native().size() <= 256) {
+            game /= "nested library and game resource directory";
+        }
+#endif
+        fs::create_directories(game);
         fs::copy_file(argv[1], game / "0.txt");
         const auto save = game / "savedata" / "save1.dat";
         const auto game_path = game.u8string();

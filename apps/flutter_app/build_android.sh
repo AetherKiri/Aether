@@ -34,7 +34,7 @@ export VCPKG_ROOT="${VCPKG_ROOT:-$root/.devtools/vcpkg}"
 export ORG_GRADLE_PROJECT_aetherAndroidAbi="$abi"
 
 build_dir="$root/out/flutter-native/android/$abi/$mode"
-stage_dir="$app_dir/build/aether_android/$mode"
+stage_dir="$app_dir/build/aether_android/$abi/$mode"
 configuration="Release"
 if [[ "$mode" == debug ]]; then configuration="Debug"; fi
 features=""
@@ -193,14 +193,12 @@ if [[ "$AETHERKIRI_ENABLE_MAGES" == ON ]]; then
     apk_checks+=(--mages)
     runtime_options+=(
         "-DAETHERKIRI_MAGES_DIR=${AETHERKIRI_MAGES_DIR:-$root/packages/AetherMAGES}"
-        "-DAETHERKIRI_KRKR_DIR=${AETHERKIRI_KRKR_DIR:-$root/packages/AetherKrkr}"
     )
 fi
 if [[ "$AETHERKIRI_ENABLE_SIGLUS" == ON ]]; then
     apk_checks+=(--siglus)
     runtime_options+=(
         "-DAETHERKIRI_SIGLUS_DIR=${AETHERKIRI_SIGLUS_DIR:-$root/packages/AetherSiglus}"
-        "-DAETHERKIRI_KRKR_DIR=${AETHERKIRI_KRKR_DIR:-$root/packages/AetherKrkr}"
         "-DAETHERKIRI_SIGLUS_ANDROID_CARGO_TARGET_DIR=${AETHERKIRI_SIGLUS_ANDROID_CARGO_TARGET_DIR:-}"
     )
 fi
@@ -253,6 +251,7 @@ cmake -S "$root" -B "$build_dir" -G Ninja \
     "-DVCPKG_MANIFEST_DIR=$app_dir/native/android" "-DVCPKG_MANIFEST_FEATURES=$features" \
     "-DVCPKG_OVERLAY_PORTS=$root/vcpkg/ports" "-DVCPKG_OVERLAY_TRIPLETS=$root/vcpkg/triplets" \
     -DAETHERKIRI_RUNTIMES_DEFAULT=OFF "${runtime_options[@]}" \
+    "-DAETHERKIRI_KRKR_DIR=${AETHERKIRI_KRKR_DIR:-$root/packages/AetherKrkr}" \
     "-DAETHERKIRI_ONSCRIPTERYURI_DIR=${AETHERKIRI_ONSCRIPTERYURI_DIR:-$root/packages/AetherONScripterYuri}" \
     -DAETHERKIRI_ENABLE_INTERNAL=OFF -DBUILD_GODOT_EXTENSION=OFF -DBUILD_GPU_BRIDGE=OFF \
     -DBUILD_NATIVE_HOST=ON -DBUILD_NATIVE_HOST_SHARED=ON -DBUILD_FLUTTER_ANDROID_HOST=ON \
@@ -348,4 +347,8 @@ if ! $native_only; then
     cd "$app_dir"
     "$flutter_bin" build apk "--$mode" --target-platform "$platform" "$@"
     python3 native/android/verify_apk.py "${apk_checks[@]}"
+    if [[ "${AETHERKIRI_ENABLE_NEXAS:-OFF}" == ON ]]; then
+        python3 "$root/.github/scripts/verify-nexas-release.py" --flutter --android-abi "$abi" \
+            "build/app/outputs/flutter-apk/app-$mode.apk"
+    fi
 fi

@@ -17,6 +17,11 @@ initialize `packages/AetherNeXAS` and set `AETHERKIRI_ENABLE_NEXAS=ON` when runn
 provider probe and the player handles the provider's movie requests. The
 preview builds leave this option off by default.
 
+The Android build verifies the linked provider in the final APK when NeXAS is
+enabled. To check a macOS application or an iPhoneOS IPA, run
+`python3 .github/scripts/verify-nexas-release.py --flutter <package>` from the
+repository root.
+
 CatSystem2 is an optional Apple Silicon macOS provider. Initialize the pinned
 KiriKiri and AetherInternal packages, then prepare the SDK from the private
 package's bundled macOS archive.
@@ -379,25 +384,24 @@ Ren’Py folders when the SDK is absent and reports playback as unavailable.
 #### Optional iOS Share Sheet Action
 
 The Flutter iOS preview accepts **Open In** from Files in its standard build.
-To add **Send to Aether Visual Novels** to the Share Sheet, stage the Action
-Extension in the checkout you plan to use for the signed build.
+To add **Send to Aether Visual Novels** to the Share Sheet, set the registered
+App Group when running the standard build in a signing-specific checkout:
 
 ```sh
-python3 tools/stage_ios_game_import.py \
-  --project apps/flutter_app/ios/Runner.xcodeproj \
-  --flutter-bundle-id org.example.aether \
-  --flutter-app-group group.org.example.aether.game-import
+AETHER_IOS_GAME_IMPORT_GROUP=group.org.example.aether.game-import \
+AETHER_IOS_GAME_IMPORT_BUNDLE_ID=org.example.aether \
 apps/flutter_app/build_ios.sh --release
 ```
 
-For a device build, use your Apple Developer team for both Runner and
-AetherGameImport. Register the host and extension App IDs
-(`org.example.aether` and `org.example.aether.GameImport` in the example)
-and grant both the same App Group. Use automatic signing or choose a
-provisioning profile for each target. If Runner already signs with an
-entitlements file for iCloud Documents, also pass
-`--flutter-host-entitlements` pointing to that file. Staging modifies the
-local Runner project and Info.plist and generates the extension files.
+The bundle ID override is optional. For a device build, register the host and
+extension App IDs (`org.example.aether` and `org.example.aether.GameImport`
+in the example) with the same Apple Developer team and App Group. Use
+automatic signing or choose a provisioning profile for each target. To
+include host entitlements supplied through an xcconfig, such as iCloud
+Documents, set `AETHER_IOS_GAME_IMPORT_HOST_ENTITLEMENTS` to the entitlements
+file. The build stages the extension into the local Runner project and
+updates its Info.plist, so subsequent Xcode builds in that checkout also
+include the extension.
 
 After using the Action, open or return to Aether. The library processes
 the shared items through the same registration flow as Files handoffs.
@@ -419,7 +423,11 @@ apps/flutter_app/build_android.sh --debug --no-pub
 
 Set `ANDROID_HOME` to the SDK directory. The build stages one ABI per APK,
 `arm64-v8a` by default. Set `AETHER_ANDROID_ABI=x86_64` to target an x86-64
-emulator. The Android Flutter preview runs ONScripterYuri, AliceSoft System 1–3
+emulator. Native libraries and assets are staged together under
+`build/aether_android/<abi>/<mode>` in the Flutter app. For a direct Flutter
+build after `--native-only`, match the staged ABI and mode, for example
+`flutter build apk --release --target-platform android-x64` for an x86-64
+Release stage. The Android Flutter preview runs ONScripterYuri, AliceSoft System 1–3
 and System 3.5/3.9 via the shared native session. Its provider list comes from
 the libraries packaged in the APK. Set `AETHERKIRI_ENABLE_ONSCRIPTER`,
 `AETHERKIRI_ENABLE_SYSTEM3`, or `AETHERKIRI_ENABLE_XSYSTEM35` to `OFF` to omit
@@ -801,10 +809,10 @@ open 'apps/flutter_app/build/macos/Build/Products/Debug/Aether Flutter Preview.a
 
 Set `FLUTTER_BIN` and `VCPKG_ROOT` if they are outside the default locations.
 Set `VCPKG_INSTALLED_DIR` to reuse a macOS arm64 vcpkg installation. Choose a
-writable game folder with **Import**, then select it in **Games**. The preview
+writable game folder or archive with **Import**, then select it in **Games**. The preview
 keeps its own library along with the Cards/List view and recent play history.
 **Settings → Interface** saves the theme, background effects and language
-preference. System 1–3 uses the same game-local
+preference. Both AliceSoft providers use the same game-local
 `savedata` root as Godot. ONS prefers its game-local saves and can fall back
 to the preview app's sandbox. N2System bundles its NativeAOT runtime and
 media libraries and uses the same game-local save path as Godot,
@@ -1227,13 +1235,16 @@ flutter test integration_test/entisgls_playback_test.dart -d macos \
   --dart-define=AETHER_EXPECT_ENTISGLS=true
 ```
 
-The [Flutter Host workflow](../../.github/workflows/flutter-host.yml) analyzes
-the Dart code, runs widget tests, builds the native libraries and the app, and
-runs the macOS integration test. The test uses asset-free fixtures to exercise
+The Flutter Host workflow uploads a macOS arm64 preview, an unsigned iPhoneOS
+IPA and an Android arm64 debug APK. It also checks the iOS simulator build and
+the optional Share Sheet extension. The macOS job runs analysis, widget tests
+and native integration tests. The fixtures exercise
 library import, frame delivery, pause, resume, exit and reopening. The optional
 Minori fixture also covers dialogue, choices, canceling a save, confirming a
-Unicode save name and resuming the saved story after reopening. To run the
-base checks locally after building the app:
+Unicode save name and resuming the saved story after reopening.
+[Flutter Host workflow](../../.github/workflows/flutter-host.yml)
+
+To run the base checks locally after building the app:
 
 ```sh
 cd apps/flutter_app

@@ -149,11 +149,11 @@ void main() {
           selection: TextSelection.collapsed(offset: text.length),
         ),
       );
-      type('${marker}😀');
+      type('$marker😀');
       await tester.pump();
       type(marker); // Delete the pending scalar.
       type(''); // Delete once more against the marker.
-      type('${marker}語');
+      type('$marker語');
       expect(events, ['😀']);
       first.complete(direct);
       await tester.pumpAndSettle();

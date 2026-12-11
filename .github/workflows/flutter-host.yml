@@ -14,8 +14,8 @@ on:
       - 'abi/**'
       - 'bridge/game_detection/**'
       - 'bridge/archive_import/**'
-      - 'bridge/ios_game_import/GameImportHost.swift'
-      - 'bridge/ios_game_import/GameImportStore.swift'
+      - 'bridge/ios_game_import/**'
+      - 'tools/stage_ios_game_import.py'
       - 'bridge/game_hooks/**'
       - 'bridge/native_host/**'
       - 'bridge/godot_extension/src/apple_save_sync_bridge.swift'
@@ -71,8 +71,8 @@ on:
       - 'abi/**'
       - 'bridge/game_detection/**'
       - 'bridge/archive_import/**'
-      - 'bridge/ios_game_import/GameImportHost.swift'
-      - 'bridge/ios_game_import/GameImportStore.swift'
+      - 'bridge/ios_game_import/**'
+      - 'tools/stage_ios_game_import.py'
       - 'bridge/game_hooks/**'
       - 'bridge/native_host/**'
       - 'bridge/godot_extension/src/apple_save_sync_bridge.swift'
@@ -277,7 +277,16 @@ jobs:
             tests/ios/SaveSyncStoreTests.swift -o "$RUNNER_TEMP/auto-save-sync-contract"
           "$RUNNER_TEMP/auto-save-sync-contract"
 
+      - name: Archive the macOS preview
+        working-directory: apps/flutter_app
+        run: |
+          ditto -c -k --keepParent \
+            'build/macos/Build/Products/Debug/Aether Flutter Preview.app' \
+            "$RUNNER_TEMP/Aether-Flutter-Preview-macOS-arm64.zip"
+
       - name: Exercise the real Flutter texture and native sessions
+        env:
+          SDL_AUDIODRIVER: dummy
         working-directory: apps/flutter_app
         run: |
           minori_fixture="$RUNNER_TEMP/flutter-minori-fixture.json"

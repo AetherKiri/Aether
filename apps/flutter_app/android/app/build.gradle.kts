@@ -13,7 +13,7 @@ val flutterPlatform = providers.gradleProperty("target-platform").orNull
 val defaultAetherAbi = if (flutterPlatform == "android-x64") "x86_64" else "arm64-v8a"
 val aetherAbi = providers.gradleProperty("aetherAndroidAbi").orElse(defaultAetherAbi).get()
 require(aetherAbi in setOf("arm64-v8a", "x86_64")) { "Unsupported Aether Android ABI: $aetherAbi" }
-val aetherStage = rootProject.layout.projectDirectory.dir("../build/aether_android")
+val aetherStage = rootProject.layout.projectDirectory.dir("../build/aether_android/$aetherAbi")
 val tyranoSources = rootProject.layout.projectDirectory.dir("../../../bridge/tyrano_runtime/android/src/main/java")
 
 android {

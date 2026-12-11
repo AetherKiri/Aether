@@ -51,6 +51,23 @@ if(ANDROID)
     # auto-discover the host's libstdc++ modules when targeting Android.
     set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 endif()
+if(mages_standalone_android OR
+   (mages_standalone_apple AND (BUILD_FLUTTER_MACOS_HOST OR BUILD_FLUTTER_IOS_HOST)))
+    # FetchContent uses the first declaration. Pin the decoder verified in
+    # Flutter releases before Impacto declares its moving master branch.
+    include(FetchContent)
+    set(_libatrac9_patches "${MAGES_HOST_SOURCE}/vendor/patches/LibAtrac9")
+    FetchContent_Declare(libatrac9
+        GIT_REPOSITORY "https://github.com/Thealexbarney/LibAtrac9.git"
+        GIT_TAG "efca2e3af35562a09a9bb6deed90e45b4b824dc4"
+        PATCH_COMMAND "${CMAKE_COMMAND}" -E copy
+            "${_libatrac9_patches}/CMakeLists.txt" <SOURCE_DIR>/CMakeLists.txt
+        COMMAND "${CMAKE_COMMAND}" -E copy
+            "${_libatrac9_patches}/libatrac9.h" <SOURCE_DIR>/C/src/libatrac9.h
+        SYSTEM
+        EXCLUDE_FROM_ALL
+    )
+endif()
 add_subdirectory("${MAGES_HOST_SOURCE}" "${CMAKE_BINARY_DIR}/aethermages-impacto")
 
 # Existing FetchContent trees may still contain the earlier codec patch.

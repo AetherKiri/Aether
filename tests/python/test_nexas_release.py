@@ -49,6 +49,30 @@ class ReleaseImages(unittest.TestCase):
             archive.addfile(item, io.BytesIO(data))
         VERIFY(path)
 
+    def test_flutter_uses_the_native_host_for_each_package(self):
+        for suffix, host, runner, magic in (
+            ("apk", "lib/x86_64/libaether_native_host.so",
+             "lib/x86_64/libaether_flutter_android.so", CHECKER["ELF"]),
+            ("ipa", "Payload/Game.app/" + CHECKER["FLUTTER_IOS_LIBRARY"],
+             "Payload/Game.app/Runner", CHECKER["MACHO"]),
+            ("zip", "Game.app/" + CHECKER["FLUTTER_MAC_LIBRARY"],
+             "Game.app/Contents/MacOS/Runner", CHECKER["MACHO"]),
+        ):
+            path = self.root / ("flutter-release." + suffix)
+            for included in (True, False):
+                with self.subTest(suffix=suffix, included=included):
+                    with zipfile.ZipFile(path, "w") as archive:
+                        if suffix == "ipa":
+                            archive.writestr("Payload/Game.app/Info.plist",
+                                             plistlib.dumps({"CFBundleExecutable": "Runner"}))
+                        archive.writestr(runner, magic + MARKERS)
+                        archive.writestr(host, magic + (MARKERS if included else b""))
+                    if included:
+                        VERIFY(path, flutter=True, android_abi="x86_64")
+                    else:
+                        with self.assertRaisesRegex(ValueError, "missing NeXAS"):
+                            VERIFY(path, flutter=True, android_abi="x86_64")
+
     def test_rejects_non_native_file_or_incomplete_image(self):
         for data in (MARKERS, CHECKER["MACHO"] + CHECKER["REQUIRED_MARKERS"][0]):
             with self.assertRaises(ValueError):

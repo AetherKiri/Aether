@@ -24,6 +24,91 @@ void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.benchmarkLive;
 
+  const rfvpScript = String.fromEnvironment('AETHER_RFVP_SMOKE_HCB');
+  testWidgets(
+    'RFVP imports an HCB, receives input and saves to the game directory',
+    (tester) async {
+      final game = await Directory.systemTemp.createTemp('aether-rfvp-');
+      addTearDown(() async {
+        try {
+          await runtimeChannel.invokeMethod<void>('close');
+        } finally {
+          await game.delete(recursive: true);
+        }
+      });
+      await File(
+        '${game.path}/input.hcb',
+      ).writeAsBytes(base64Decode(rfvpScript));
+      final savedShell = await ShellData.load();
+      addTearDown(savedShell.save);
+      await const ShellData(
+        appearance: (dark: false, backgroundEffects: false, language: 'en'),
+      ).save();
+      await tester.pumpWidget(
+        AetherPlayerApp(chooseFolder: () async => game.path),
+      );
+      final importGame = find
+          .byWidgetPredicate(
+            (widget) =>
+                widget is AstryxButton &&
+                widget.key == const Key('import-game') &&
+                widget.onPressed != null,
+          )
+          .hitTestable();
+      await _waitFor(tester, importGame);
+      await tester.tap(importGame);
+      final play = find.byKey(ValueKey('play-${game.path}')).hitTestable();
+      await _waitFor(tester, play);
+      final entry = (await ShellData.load()).games.single;
+      expect(entry.runtime, 'rfvp');
+      expect(entry.launchFile, 'input.hcb');
+
+      final texture = find.byType(Texture);
+      Future<void> start() async {
+        await tester.tap(play);
+        await _waitFor(tester, texture);
+        expect(tester.getSize(texture).aspectRatio, closeTo(1024 / 640, 0.001));
+      }
+
+      await start();
+      final rect = tester.getRect(texture);
+      await tester.tapAt(
+        rect.topLeft + Offset(rect.width * 200 / 1024, rect.height * 200 / 640),
+      );
+      final saveKey = await tester.sendKeyDownEvent(LogicalKeyboardKey.f5);
+      expect(saveKey, isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.f5);
+      final bank = Directory('${game.path}/savedata/rfvp');
+      final deadline = Stopwatch()..start();
+      var slots = <File>[];
+      while (deadline.elapsed < const Duration(seconds: 5) && slots.isEmpty) {
+        if (await bank.exists()) {
+          slots = await bank
+              .list(recursive: true)
+              .where(
+                (path) => path is File && path.path.endsWith('/rfvp_s000.bin'),
+              )
+              .cast<File>()
+              .toList();
+        }
+        if (slots.isEmpty) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+      }
+      expect(slots, hasLength(1));
+      expect(await slots.single.length(), greaterThan(16000));
+
+      await tester.tap(find.byKey(const Key('exit-game')));
+      final exit = find.byKey(const Key('confirm-exit')).hitTestable();
+      await _waitFor(tester, exit);
+      await tester.tap(exit);
+      await _waitFor(tester, play);
+      await start();
+    },
+    skip: rfvpScript.isEmpty,
+  );
+
   testWidgets(
     'SystemNNN plays its startup movie and reloads a PC save',
     exerciseSystemNnnPlayback,
@@ -288,6 +373,7 @@ void main() {
       expect(imported.launchFile, 'Script.HCB');
       expect(imported.metadataSignals, contains('fvp-hcb'));
 
+      if (providers?.contains('rfvp') == true) return;
       await tester.tap(unavailable);
       await _waitFor(tester, find.textContaining('provider_missing'));
       expect(find.byType(Texture), findsNothing);

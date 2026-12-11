@@ -5,6 +5,12 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val flutterPlatform = providers.gradleProperty("target-platform").orNull
+val defaultAetherAbi = if (flutterPlatform == "android-x64") "x86_64" else "arm64-v8a"
+val aetherAbi = providers.gradleProperty("aetherAndroidAbi").orElse(defaultAetherAbi).get()
+require(aetherAbi in setOf("arm64-v8a", "x86_64")) { "Unsupported Aether Android ABI: $aetherAbi" }
+val aetherStage = rootProject.layout.projectDirectory.dir("../build/aether_android")
+
 android {
     namespace = "org.github.krkr2.aether.flutter.preview"
     compileSdk = flutter.compileSdkVersion
@@ -25,7 +31,30 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        ndk.abiFilters += aetherAbi
     }
+
+    for (mode in listOf("debug", "profile", "release")) {
+        sourceSets.maybeCreate(mode).apply {
+            jniLibs.srcDir(aetherStage.dir("$mode/jni"))
+            assets.srcDir(aetherStage.dir("$mode/assets"))
+        }
+    }
+}
+
+for (mode in listOf("debug", "profile", "release")) {
+    val variant = mode.replaceFirstChar { it.uppercaseChar() }
+    val verifyNativeStage = tasks.register("verify${variant}AetherNativeStage") {
+        doLast {
+            val stage = aetherStage.dir(mode)
+            val libraries = listOf("libaether_flutter_android.so", "libaether_native_host.so", "libengine_api.so", "libc++_shared.so")
+            val missing = libraries.filterNot { stage.file("jni/$aetherAbi/$it").asFile.isFile }
+            check(missing.isEmpty() && stage.file("assets/aetherkiri-runtime-cjk.otf").asFile.isFile) {
+                "Stage the Aether native host and font for $mode/$aetherAbi with build_android.sh --$mode --native-only."
+            }
+        }
+    }
+    tasks.matching { it.name == "pre${variant}Build" }.configureEach { dependsOn(verifyNativeStage) }
 }
 
 flutter {

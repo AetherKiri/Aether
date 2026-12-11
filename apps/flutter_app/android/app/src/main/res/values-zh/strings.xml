@@ -1,4 +1,7 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="import_unavailable">Android 界面预览暂不支持游戏导入和播放。</string>
+    <string name="archive_import_unavailable">此 Android 版本支持导入游戏目录。</string>
+    <string name="runtime_unavailable">无法加载 Android 游戏运行时。</string>
+    <string name="import_busy">请等待当前游戏导入完成。</string>
+    <string name="folder_picker_unavailable">无法打开 Android 文件选择器。</string>
+    <string name="folder_import_failed">无法复制选定的游戏目录。</string>
 </resources>

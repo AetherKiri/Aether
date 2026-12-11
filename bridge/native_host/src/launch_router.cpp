@@ -196,7 +196,9 @@ LaunchRoute DedicatedRoute(const LaunchEnvironment &environment, LaunchRoute rou
             return route;
         }
     }
-    if (!Includes(environment.capabilities.dedicated_players, route.player)) {
+    if (!Includes(environment.capabilities.dedicated_players, route.player) ||
+        (route.player == "tyranoscript" && !environment.capabilities.tyrano_asar &&
+         Extension(route.entry) == "asar")) {
         route.reason = LaunchReason::PlayerUnavailable;
     } else {
         route.host = LaunchHost::Dedicated;
@@ -209,7 +211,7 @@ LaunchFileOptions GameLaunchFileOptions(const LaunchEnvironment &environment, co
     if (!environment.files.DirectoryExists(root)) return {};
     const auto runtime = Inspect(environment, root).engine;
     if (runtime == "onscripter" || runtime == "n2system" || runtime == "xsystem4" ||
-        runtime == "xsystem35" || runtime == "system3") {
+        runtime == "xsystem35" || runtime == "system3" || runtime == "tyranoscript") {
         return {};
     }
     if (runtime == "rfvp") return {true, detection::HcbEntries(environment.files, root)};

@@ -39,7 +39,7 @@ Future<void> exerciseGameText() async {
   );
 
   final inputFont = await rootBundle.load(
-    '../godot_app/assets/fonts/Figtree-Regular.ttf',
+    'assets/godot/fonts/Figtree-Regular.ttf',
   );
   final source = await File('${root.path}/Game font.ttf').writeAsBytes(
     inputFont.buffer.asUint8List(

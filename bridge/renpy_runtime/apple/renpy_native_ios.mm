@@ -1,4 +1,4 @@
-#include "renpy_native.h"
+#include "../renpy_native.h"
 #import <UIKit/UIKit.h>
 #include <dlfcn.h>
 #include <cstdlib>
@@ -153,7 +153,7 @@ extern "C" void aether_renpy_native_pause(void *handle, bool paused) {
 extern "C" bool aether_renpy_native_is_embedded(void *handle) {
     __block bool result = false;
     AetherRenpyNativeHost *host = (__bridge AetherRenpyNativeHost *)handle;
-    OnUI(^{ result = host.view && host.view.window == host.godot.window && host.controller.parentViewController != nil; });
+    OnUI(^{ result = host.view.window && host.view.window == host.godot.window && host.controller.parentViewController != nil; });
     return result;
 }
 extern "C" void aether_renpy_native_rect(void *handle, double x, double y, double width, double height) {

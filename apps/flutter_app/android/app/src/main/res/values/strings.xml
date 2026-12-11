@@ -1,4 +1,7 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="import_unavailable">Game import and playback are not available in the Android interface preview yet.</string>
+    <string name="archive_import_unavailable">This Android build imports game folders.</string>
+    <string name="runtime_unavailable">The Android game runtime could not be loaded.</string>
+    <string name="import_busy">Wait for the current game import to finish.</string>
+    <string name="folder_picker_unavailable">No Android file picker is available.</string>
+    <string name="folder_import_failed">Could not copy the selected game folder.</string>
 </resources>

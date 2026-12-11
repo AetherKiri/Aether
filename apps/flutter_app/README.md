@@ -50,6 +50,56 @@ AETHERKIRI_ENABLE_N2SYSTEM=ON apps/flutter_app/build_ios.sh --release
 
 N2System uses the existing game-local `savedata/AetherN2System` directory.
 
+The optional Ren’Py player uses the prepared SDK for the target. To stage
+Ren’Py for an arm64 simulator, run:
+
+```sh
+python3 tools/prepare_renpy_runtime.py ios-simulator --output "$PWD/out/renpy-ios-simulator-sdk"
+AETHER_RENPY_SDK="$PWD/out/renpy-ios-simulator-sdk" apps/flutter_app/build_ios.sh --simulator --debug
+```
+
+Use the `ios` SDK target for an iPhoneOS build. Use the prepared SDK
+matching the runner’s platform and architectures. The library still imports
+Ren’Py folders when the SDK is absent and reports playback as unavailable.
+
+### Android playback preview
+
+Use Flutter 3.41.6, Java 17 or newer, CMake, Ninja and the Android SDK with
+platform 36 and NDK `28.2.13676358`. Run these commands from the repository root.
+
+```sh
+python3 .github/scripts/bootstrap-ci-vcpkg.py .devtools/vcpkg
+git submodule update --init packages/AetherONScripterYuri
+git submodule update --init --recursive packages/AetherSystem3
+git submodule update --init packages/AetherSystem35
+(cd apps/flutter_app && flutter pub get --enforce-lockfile)
+apps/flutter_app/build_android.sh --debug --no-pub
+```
+
+Set `ANDROID_HOME` to the SDK directory. The build stages one ABI per APK,
+`arm64-v8a` by default. Set `AETHER_ANDROID_ABI=x86_64` to target an x86-64
+emulator. The Android Flutter preview runs ONScripterYuri, AliceSoft System 1–3
+and System 3.5/3.9 via the shared native session. Its provider list comes from
+the libraries packaged in the APK. Set `AETHERKIRI_ENABLE_ONSCRIPTER`,
+`AETHERKIRI_ENABLE_SYSTEM3`, or `AETHERKIRI_ENABLE_XSYSTEM35` to `OFF` to omit
+that provider. The shared detector still recognizes game folders and reports
+missing providers.
+
+**Import** opens Android's folder picker and copies the selected tree into the
+app's private library. Games reopen from this copy after a restart. ONS saves
+use `savedata` inside the copy. AliceSoft uses the `savedata/system3` and
+`savedata/xsystem35` banks. Selecting the same source again keeps its existing
+local files and saves.
+
+The playback integration suite uses the repository's interactive ONS and AliceSoft fixtures.
+
+```sh
+apps/flutter_app/build_android.sh --debug --native-only
+cd apps/flutter_app
+flutter -d emulator-5554 test integration_test/android_playback_test.dart \
+  "--dart-define=AETHER_ONS_INTERACTIVE=$(base64 < ../../tests/fixtures/onscripter_smoke/interactive/0.txt | tr -d '\n')"
+```
+
 ### macOS playback preview
 
 Install Flutter 3.41.6, Xcode, CocoaPods, CMake, Ninja, vcpkg, current stable
@@ -81,6 +131,22 @@ directory, including existing case variants. On both Apple platforms the
 fixture exercises its startup movie, pause and resume, and PC quicksave
 and quickload. Use a game copy for compatibility testing.
 
+The optional macOS Ren’Py player embeds the existing SDL and Python host.
+Stage the pinned SDK with Python 3.12 or newer and pass its output
+directory to the Flutter build.
+
+```sh
+python3 tools/prepare_renpy_runtime.py macos --output "$PWD/out/renpy-macos-sdk"
+AETHER_RENPY_SDK="$PWD/out/renpy-macos-sdk" apps/flutter_app/build_macos.sh
+```
+
+Both Apple runners use the shared save-bank layout, including the game’s
+`savedata` directory.
+
+Run `flutter test -d macos --dart-define=AETHER_EXPECT_RENPY=true
+integration_test/renpy_playback_test.dart` from `apps/flutter_app` after
+staging the SDK. Omit the define to check a build without the SDK.
+
 The optional WA2 provider uses the same game-directory save slots and
 `savedata/wa2` system flags as Godot. The shared media adapters play its
 music, sound effects, voices and movies. With access to AetherLeafTtt, run:
@@ -109,6 +175,26 @@ AIN script and its INI. Saves use the existing
 `savedata/xsystem4/<script-identity>` bank.
 The same option enables System 4 when running `build_ios.sh`. The iOS build
 installs the provider's additional vcpkg dependencies for each target.
+
+For the optional macOS ExHIBIT preview, initialize `packages/AetherExHIBIT` and
+set `AETHERKIRI_ENABLE_EXHIBIT=ON` when running `build_macos.sh`. The native
+session handles RLD games, using the provider's software frames and save layout.
+
+For the optional EntisGLS / Cotopha preview, initialize
+`packages/AetherEntisGLS`, put Bison 3.8.2 or newer on `PATH`, and set
+`AETHERKIRI_ENABLE_ENTISGLS=ON` when running `build_macos.sh` or `build_ios.sh`.
+The iOS build installs the provider and Lua hook dependencies for each target
+and embeds `AetherEntisGLS.framework`. Import a directory with its original EntisGLS
+launcher and resources, or with its `entis-launcher.xml` or `cotopha.xml`.
+EntisGLS uses the existing game-local `savedata` directory and preserves
+`aether.lua` resource overrides. With the opt-in build, run the asset-free
+rendering and lifecycle smoke from `apps/flutter_app`. Use `-d macos` or the
+iOS simulator ID.
+
+```sh
+flutter test integration_test/entisgls_playback_test.dart -d macos \
+  --dart-define=AETHER_EXPECT_ENTISGLS=true
+```
 
 The [Flutter Host workflow](../../.github/workflows/flutter-host.yml) analyzes
 the Dart code, runs widget tests, builds the native libraries and the app, and

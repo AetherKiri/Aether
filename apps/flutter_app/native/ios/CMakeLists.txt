@@ -36,9 +36,18 @@ if(BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
     foreach(symbol IN ITEMS aether_archive_job_create aether_archive_job_destroy
             aether_archive_job_progress aether_archive_job_cancel aether_archive_job_inspect
             aether_archive_job_extract aether_archive_free_result
-            aether_save_exchange aether_save_exchange_free)
+            aether_save_exchange aether_save_exchange_free
+            aether_tyrano_prepare_launch aether_tyrano_prepare_launch_with_job aether_tyrano_launch_job_create
+            aether_tyrano_launch_job_destroy aether_tyrano_launch_job_cancel aether_tyrano_launch_job_progress
+            aether_tyrano_open_in_view aether_tyrano_close
+            aether_tyrano_pause aether_tyrano_poll aether_tyrano_free_string
+            aether_renpy_flutter_available aether_renpy_prepare_launch
+            aether_renpy_native_open aether_renpy_native_step aether_renpy_native_input
+            aether_renpy_native_close aether_renpy_native_pause
+            aether_renpy_native_is_embedded aether_renpy_native_rect)
         target_link_options(AetherFlutterNative PRIVATE "LINKER:-u,_${symbol}" "LINKER:-exported_symbol,_${symbol}")
     endforeach()
+    target_compile_definitions(AetherFlutterNative PRIVATE AETHER_FLUTTER_HAS_TYRANO=1 AETHER_FLUTTER_HAS_RENPY=1)
 endif()
 if(BUILD_NATIVE_HOST_MOVIES)
     foreach(symbol IN ITEMS aether_video_session_create aether_video_session_destroy

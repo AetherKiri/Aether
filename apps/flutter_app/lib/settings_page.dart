@@ -431,23 +431,29 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           _row(
             _t('Imported files', '导入文件'),
-            _t(
-              'The app opens imported folders in place and extracts archives to its Games folder.',
-              '目录导入会使用原文件夹，压缩包会解压到应用的 Games 文件夹。',
-            ),
+            Platform.isAndroid
+                ? _t(
+                    'Imported folders and new saves are stored in the app’s private game library.',
+                    '导入的目录和新存档会保存在应用的专用游戏库。',
+                  )
+                : _t(
+                    'The app opens imported folders in place and extracts archives to its Games folder.',
+                    '目录导入会使用原文件夹，压缩包会解压到应用的 Games 文件夹。',
+                  ),
           ),
-          _row(
-            _t('Save backups', '存档备份'),
-            _t(
-              'Open a game’s details to export or restore its saves, including from iCloud Drive.',
-              '在游戏详情中导出或恢复存档，也可以使用 iCloud Drive。',
+          if (!Platform.isAndroid)
+            _row(
+              _t('Save backups', '存档备份'),
+              _t(
+                'Open a game’s details to export or restore its saves, including from iCloud Drive.',
+                '在游戏详情中导出或恢复存档，也可以使用 iCloud Drive。',
+              ),
+              action: TextButton(
+                key: const Key('settings-open-library'),
+                onPressed: widget.showLibrary,
+                child: Text(_t('Open library', '打开游戏库')),
+              ),
             ),
-            action: TextButton(
-              key: const Key('settings-open-library'),
-              onPressed: widget.showLibrary,
-              child: Text(_t('Open library', '打开游戏库')),
-            ),
-          ),
         ],
         _Section.diagnostics => _diagnostics(),
         _Section.about => [

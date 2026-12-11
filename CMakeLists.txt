@@ -199,6 +199,7 @@ if(AETHERKIRI_BUILD_QLIE_TESTS AND NOT COMMAND aethereliq_add_tests)
 endif()
 
 option(BUILD_NATIVE_HOST_ARCHIVE_IMPORT "include archive import in the standalone native host" OFF)
+option(BUILD_FLUTTER_ANDROID_HOST "build the standalone JNI host for Flutter on Android" OFF)
 option(BUILD_FLUTTER_IOS_HOST "build the standalone native framework for Flutter on iOS" OFF)
 option(BUILD_GPU_BRIDGE "build legacy external GPU bridge renderer" OFF)
 option(AETHERKIRI_ENABLE_CODE_OBFUSCATION
@@ -395,8 +396,10 @@ if(IOS AND AETHERKIRI_ENABLE_ENTISGLS)
     # imported target; separate copies produce duplicate iOS link inputs.
     find_package(ZLIB REQUIRED)
 endif()
-if(BUILD_FLUTTER_IOS_HOST AND NOT BUILD_GODOT_EXTENSION AND NOT AETHERKIRI_ENABLE_KRKR2)
-    # The standalone Flutter framework can reuse text settings without the
+if((BUILD_FLUTTER_IOS_HOST OR BUILD_FLUTTER_ANDROID_HOST) AND
+   NOT BUILD_GODOT_EXTENSION AND NOT AETHERKIRI_ENABLE_KRKR2 AND
+   NOT (BUILD_FLUTTER_IOS_HOST AND AETHERKIRI_ENABLE_ENTISGLS))
+    # The standalone Flutter hosts can reuse text settings without the
     # Lua hooks and resource cache linked by the Godot/KiriKiri build.
     add_subdirectory(bridge/game_hooks/text_settings)
 else()
@@ -515,7 +518,8 @@ if(AETHERKIRI_ENABLE_MINORI AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST) AND
     (LINUX OR APPLE OR ANDROID OR EMSCRIPTEN))
     add_subdirectory(${AETHERKIRI_MINORI_DIR})
 endif()
-if(AETHERKIRI_ENABLE_EXHIBIT AND (BUILD_GODOT_EXTENSION OR ENABLE_TESTS))
+if(AETHERKIRI_ENABLE_EXHIBIT AND
+   (BUILD_GODOT_EXTENSION OR ENABLE_TESTS OR (BUILD_NATIVE_HOST AND APPLE AND NOT IOS)))
     if(EXISTS "${AETHERKIRI_EXHIBIT_DIR}/integrations/aether/CMakeLists.txt")
         add_subdirectory("${AETHERKIRI_EXHIBIT_DIR}" packages/exhibit-core)
         add_subdirectory("${AETHERKIRI_EXHIBIT_DIR}/integrations/aether" bridge/exhibit)
@@ -523,7 +527,9 @@ if(AETHERKIRI_ENABLE_EXHIBIT AND (BUILD_GODOT_EXTENSION OR ENABLE_TESTS))
         message(STATUS "ExHIBIT package unavailable in this checkout")
     endif()
 endif()
-if(AETHERKIRI_ENABLE_ENTISGLS AND (BUILD_GODOT_EXTENSION OR ENABLE_TESTS) AND
+if(AETHERKIRI_ENABLE_ENTISGLS AND
+   (BUILD_GODOT_EXTENSION OR ENABLE_TESTS OR
+    (BUILD_NATIVE_HOST AND APPLE AND (NOT IOS OR BUILD_FLUTTER_IOS_HOST))) AND
    NOT (WEB OR EMSCRIPTEN))
     option(AETHERKIRI_BUILD_ENTISGLS_TESTS "Build asset-free EntisGLS regression tests" ${ENABLE_TESTS})
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/entisgls_runtime)
@@ -578,8 +584,22 @@ if(BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
     endif()
     add_subdirectory(bridge/archive_import)
 endif()
+if(APPLE AND ((BUILD_GODOT_EXTENSION AND AETHERKIRI_ENABLE_TYRANO) OR
+              (BUILD_NATIVE_HOST AND BUILD_NATIVE_HOST_ARCHIVE_IMPORT)))
+    add_subdirectory(bridge/tyrano_runtime)
+endif()
+if(APPLE AND ((BUILD_GODOT_EXTENSION AND AETHERKIRI_ENABLE_RENPY) OR
+              (BUILD_NATIVE_HOST AND BUILD_NATIVE_HOST_ARCHIVE_IMPORT)))
+    add_subdirectory(bridge/renpy_runtime)
+endif()
 if(TARGET aether_game_detection)
     add_subdirectory(bridge/native_host)
+endif()
+if(BUILD_FLUTTER_ANDROID_HOST)
+    if(NOT ANDROID OR NOT BUILD_NATIVE_HOST OR NOT BUILD_NATIVE_HOST_SHARED OR BUILD_GODOT_EXTENSION)
+        message(FATAL_ERROR "BUILD_FLUTTER_ANDROID_HOST requires standalone shared Android native host libraries")
+    endif()
+    add_subdirectory(apps/flutter_app/native/android)
 endif()
 if(BUILD_FLUTTER_IOS_HOST)
     if(NOT IOS OR NOT TARGET aether_native_host)

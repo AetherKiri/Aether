@@ -1,5 +1,10 @@
 #include "AetherResourceCache.h"
+#if defined(AETHER_GAME_HOOKS_COMMON_CRYPTO)
+#include <CommonCrypto/CommonDigest.h>
+#include <limits>
+#else
 #include <openssl/evp.h>
+#endif
 #include <array>
 #include <algorithm>
 #include <atomic>
@@ -9,13 +14,26 @@
 
 namespace aether::cache {
 std::string Digest(const std::vector<uint8_t>& bytes) {
+#if defined(AETHER_GAME_HOOKS_COMMON_CRYPTO)
+    std::array<unsigned char, CC_SHA256_DIGEST_LENGTH> digest{};
+    CC_SHA256_CTX context;
+    CC_SHA256_Init(&context);
+    for (size_t offset = 0; offset < bytes.size();) {
+        const auto length = std::min(bytes.size() - offset, size_t{std::numeric_limits<CC_LONG>::max()});
+        CC_SHA256_Update(&context, bytes.data() + offset, static_cast<CC_LONG>(length));
+        offset += length;
+    }
+    CC_SHA256_Final(digest.data(), &context);
+    const auto length = digest.size();
+#else
     std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
     unsigned length = 0;
     if (EVP_Digest(bytes.data(), bytes.size(), digest.data(), &length, EVP_sha256(), nullptr) != 1)
         throw std::runtime_error("cannot hash resource cache");
+#endif
     constexpr char hex[] = "0123456789abcdef";
     std::string result;
-    for (unsigned i = 0; i < length; ++i) {
+    for (size_t i = 0; i < length; ++i) {
         result += hex[digest[i] >> 4]; result += hex[digest[i] & 15];
     }
     return result;

@@ -379,6 +379,9 @@ def input_event(event):
         set_controls_frame(event)
         return
     pygame = _pygame()
+    if kind == "text":
+        pygame.event.post(pygame.event.Event(pygame.TEXTINPUT, text=event.get("text", "")))
+        return
     if kind == "composition":
         pygame.event.post(pygame.event.Event(pygame.TEXTEDITING, text=event.get("text", ""),
             start=int(event.get("start", 0)), length=int(event.get("length", 0))))

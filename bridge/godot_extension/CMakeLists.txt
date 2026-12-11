@@ -150,9 +150,7 @@ if(APPLE)
     if(IOS)
         target_link_libraries(aether_kiri_godot PRIVATE "-framework PhotosUI" "-framework Photos")
         if(AETHERKIRI_ENABLE_RENPY)
-            target_sources(aether_kiri_godot PRIVATE src/renpy_native_ios.mm)
-            set_source_files_properties(src/renpy_native_ios.mm
-                PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
+            target_link_libraries(aether_kiri_godot PRIVATE aether_renpy_uikit)
         endif()
         target_sources(aether_kiri_godot PRIVATE
             src/mobile_window_ios.mm
@@ -163,28 +161,11 @@ if(APPLE)
             "-framework AVKit" "-framework AVFoundation" "-framework CoreMedia"
             "-framework CoreVideo" "-framework QuartzCore")
     elseif(AETHERKIRI_ENABLE_RENPY)
-        add_library(aether_renpy_sdl_hook SHARED "${CMAKE_SOURCE_DIR}/bridge/renpy_runtime/sdl_dynamic_hook.cpp")
-        add_custom_command(TARGET aether_renpy_sdl_hook POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E make_directory
-                "${CMAKE_SOURCE_DIR}/apps/godot_app/bin/macos/$<LOWER_CASE:$<CONFIG>>"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:aether_renpy_sdl_hook>"
-                "${CMAKE_SOURCE_DIR}/apps/godot_app/bin/macos/$<LOWER_CASE:$<CONFIG>>/libaether_renpy_sdl_hook.dylib")
+        target_link_libraries(aether_kiri_godot PRIVATE aether_renpy_appkit)
         add_dependencies(aether_kiri_godot aether_renpy_sdl_hook)
-        target_sources(aether_kiri_godot PRIVATE src/renpy_native_macos.mm)
-        set_source_files_properties(src/renpy_native_macos.mm
-            PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
     endif()
     if(AETHERKIRI_ENABLE_TYRANO)
-    file(READ "${CMAKE_SOURCE_DIR}/bridge/tyrano_runtime/host.js" AETHER_TYRANO_HOST_JS)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-        "${CMAKE_SOURCE_DIR}/bridge/tyrano_runtime/host.js")
-    configure_file("${CMAKE_SOURCE_DIR}/bridge/tyrano_runtime/host_script.h.in"
-        "${CMAKE_CURRENT_BINARY_DIR}/tyrano_host_script.h" @ONLY)
-    target_include_directories(aether_kiri_godot PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-    target_sources(aether_kiri_godot PRIVATE src/tyrano_webview.mm)
-    set_source_files_properties(src/tyrano_webview.mm
-        PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
-    target_link_libraries(aether_kiri_godot PRIVATE "-framework WebKit" "-framework CoreGraphics")
+        target_link_libraries(aether_kiri_godot PRIVATE aether_tyrano_apple)
     endif()
     find_package(lz4 CONFIG REQUIRED)
     find_package(LibLZMA REQUIRED)
@@ -668,7 +649,7 @@ if(APPLE AND NOT IOS AND TARGET engine_api)
             "${_aetherkiri_macos_godot_bin}/libengine_api.dylib"
         VERBATIM
     )
-    if(TARGET aether_renpy_sdl_hook)
+    if(AETHERKIRI_ENABLE_RENPY AND TARGET aether_renpy_sdl_hook)
         add_custom_command(TARGET aether_kiri_godot POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "$<TARGET_FILE:aether_renpy_sdl_hook>"

@@ -107,7 +107,9 @@ private:
 
 routing::LaunchCapabilities GameLaunchCapabilities() {
     const auto &sessions = routing::RegisterProviders();
-    return {routing::RegisteredLaunchProviders(), sessions, {}, true};
+    routing::LaunchCapabilities capabilities{routing::RegisteredLaunchProviders(), sessions, {"tyranoscript"}, true};
+    if (aether_renpy_flutter_available()) capabilities.dedicated_players.emplace_back("renpy");
+    return capabilities;
 }
 
 routing::LaunchRoute ResolveGame(NSURL *location, NSDictionary *arguments) {
@@ -142,7 +144,8 @@ NSDictionary *InspectGame(NSURL *location) {
         @"title": title.length ? title : @"Game",
         @"runtime": [NSString stringWithUTF8String:info->metadata.engine.c_str()] ?: @"",
         @"metadataSignals": signals,
-        @"canPlay": @(info->route.host == routing::LaunchHost::Native),
+        @"canPlay": @(info->route.host == routing::LaunchHost::Native ||
+                      info->route.host == routing::LaunchHost::Dedicated),
         @"routeReason": [NSString stringWithUTF8String:routing::LaunchReasonName(info->route.reason)] ?: @"",
     } mutableCopy];
     if (!info->launch_file.empty()) {
@@ -269,8 +272,9 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
     __weak NSObject<FlutterTextureRegistry> *_textures;
     FlutterMethodChannel *_channel;
     int64_t _textureId;
+    BOOL _terminating;
 
-    // The serial queue owns the engine, clock, pool, and input dispatch.
+    // The serial queue owns playback state. EntisGLS needs AppKit's thread for SDL3.
     dispatch_queue_t _queue;
     dispatch_queue_t _coverQueue;
     dispatch_queue_t _shellQueue;
@@ -303,6 +307,10 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
 }
 
 + (void)registerWithRegistrar:(NSObject<FlutterPluginRegistrar> *)registrar {
+    [self registerPlayerWithRegistrar:registrar];
+}
+
++ (instancetype)registerPlayerWithRegistrar:(NSObject<FlutterPluginRegistrar> *)registrar {
     AetherNativePlayer *player = [[AetherNativePlayer alloc] init];
     NSObject<FlutterTextureRegistry> *textures = registrar.textures;
     player->_textures = textures;
@@ -320,8 +328,7 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
                            name:NSApplicationDidBecomeActiveNotification object:NSApp];
     [notifications addObserver:player selector:@selector(activityChanged:)
                            name:NSApplicationDidResignActiveNotification object:NSApp];
-    [notifications addObserver:player selector:@selector(terminate:)
-                           name:NSApplicationWillTerminateNotification object:NSApp];
+    return player;
 }
 
 - (CVPixelBufferRef)copyPixelBuffer {
@@ -656,6 +663,10 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
         result(nil);
     } else if ([call.method isEqualToString:@"open"] &&
                [call.arguments isKindOfClass:NSDictionary.class]) {
+        if (_terminating) {
+            result(PlayerError(@"The app is closing."));
+            return;
+        }
         NSDictionary *arguments = call.arguments;
         if (_textureId == 0) {
             _textureId = [_textures registerTexture:self];
@@ -890,6 +901,8 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
     if (engine_set_option(engine, &runtime) != ENGINE_RESULT_OK ||
         engine_set_option(engine, &defaultFont) != ENGINE_RESULT_OK ||
         (!wa2Flags.empty() && engine_set_option(engine, &flags) != ENGINE_RESULT_OK) ||
+        (route.runtime == "rfvp" && routing::ConfigureRfvpLaunch(engine,
+            disk.DirectoryExists(location.fileSystemRepresentation) ? location.fileSystemRepresentation : route.root.c_str()) != ENGINE_RESULT_OK) ||
         engine_open_game_async(engine, route.entry.c_str(),
                                route.startup_script.empty() ? nullptr : route.startup_script.c_str()) != ENGINE_RESULT_OK) {
         FlutterError *failure = [FlutterError errorWithCode:@"runtime_player"
@@ -915,7 +928,15 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
     dispatch_resume(_timer);
 }
 
+- (BOOL)needsMainThread {
+    return _runtime == "entisgls" && !NSThread.isMainThread;
+}
+
 - (void)closeSession {
+    if ([self needsMainThread]) {
+        dispatch_sync(dispatch_get_main_queue(), ^{ [self closeSession]; });
+        return;
+    }
     ++_sessionGeneration;
     if (_timer) {
         dispatch_source_cancel(_timer);
@@ -957,6 +978,11 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
 }
 
 - (BOOL)updatePauseFrom:(BOOL)wasPaused {
+    if ([self needsMainThread]) {
+        __block BOOL updated;
+        dispatch_sync(dispatch_get_main_queue(), ^{ updated = [self updatePauseFrom:wasPaused]; });
+        return updated;
+    }
     if (!_started || wasPaused == [self isPaused]) {
         return YES;
     }
@@ -978,14 +1004,25 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
     });
 }
 
-- (void)terminate:(NSNotification *)notification {
-    dispatch_sync(_queue, ^{ [self closeSession]; });
-    if (_textureId != 0) {
-        [_textures unregisterTexture:_textureId];
-    }
+- (void)finishPlayback:(void (^)(void))completed {
+    _terminating = YES;
+    dispatch_async(_queue, ^{
+        [self closeSession];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self->_textureId != 0) {
+                [self->_textures unregisterTexture:self->_textureId];
+                self->_textureId = 0;
+            }
+            completed();
+        });
+    });
 }
 
 - (void)sendInput:(NSDictionary *)input {
+    if ([self needsMainThread]) {
+        dispatch_sync(dispatch_get_main_queue(), ^{ [self sendInput:input]; });
+        return;
+    }
     if (!_started) {
         return;
     }
@@ -1112,19 +1149,25 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
         NSString *scheme = url.scheme.lowercaseString;
         if (!url.host.length || !([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"])) return;
         dispatch_async(dispatch_get_main_queue(), ^{ [NSWorkspace.sharedWorkspace openURL:url]; });
-    } else if (request.operation == "runtime_window_mode") {
-        const BOOL fullscreen = request.argument == "fullscreen";
-        if (!fullscreen && request.argument != "windowed") return;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            NSWindow *window = NSApp.keyWindow;
-            if (window && bool(window.styleMask & NSWindowStyleMaskFullScreen) != fullscreen) {
-                [window toggleFullScreen:nil];
-            }
-        });
     }
 }
 
+- (void)requestWindowMode:(const std::string &)mode {
+    const BOOL fullscreen = mode == "fullscreen";
+    if (!fullscreen && mode != "windowed") return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSWindow *window = NSApp.keyWindow;
+        if (window && bool(window.styleMask & NSWindowStyleMaskFullScreen) != fullscreen) {
+            [window toggleFullScreen:nil];
+        }
+    });
+}
+
 - (void)tick {
+    if ([self needsMainThread]) {
+        dispatch_sync(dispatch_get_main_queue(), ^{ [self tick]; });
+        return;
+    }
     auto engine = _session.handle();
     if (engine == nullptr) {
         return;
@@ -1163,7 +1206,8 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
         return;
     }
     const bool systemNnn = _runtime == "systemnnn";
-    if (_audio || _movies || _presentation || systemNnn || _runtime == "xsystem4") {
+    const bool entisGls = _runtime == "entisgls";
+    if (_audio || _movies || _presentation || systemNnn || entisGls || _runtime == "xsystem4") {
         routing::PlatformRequest request;
         for (size_t count = 0; count < 256 && routing::PollPlatformRequest(engine, request); ++count) {
             if (_audio && _audio->Handle(request)) continue;
@@ -1173,6 +1217,18 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
             if (request.operation == "text_input") [self requestTextInput:request.argument];
             if (_presentation && request.operation == "minori_select") [self requestMinoriChoice:request.argument];
             if (systemNnn) [self handleSystemNnnRequest:request];
+            if ((systemNnn || entisGls) && request.operation == "runtime_window_mode") {
+                [self requestWindowMode:request.argument];
+            }
+            if (entisGls && request.operation == "runtime_end") {
+                [self failSession:nil];
+                return;
+            }
+            if (entisGls && request.operation == "runtime_cursor_visible") {
+                [_channel invokeMethod:@"cursorVisibility" arguments:@{
+                    @"session": @(_sessionGeneration), @"visible": @(request.argument != "visible=0"),
+                }];
+            }
         }
     }
     if (_audio) _audio->Tick(delta);
@@ -1185,8 +1241,8 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
 }
 
 - (void)readFrame:(engine_handle_t)engine {
-    if (_runtime == "xsystem4" && _rgba.empty()) {
-        // An AIN can wait on a platform dialog before initializing graphics.
+    if ((_runtime == "xsystem4" || _runtime == "entisgls") && _rgba.empty()) {
+        // These providers expose placeholders before initializing graphics.
         uint32_t rendered = 0;
         if (engine_get_frame_rendered_flag(engine, &rendered) == ENGINE_RESULT_OK && !rendered) return;
     }

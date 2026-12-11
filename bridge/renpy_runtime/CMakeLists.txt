@@ -1,0 +1,17 @@
+if(IOS)
+    add_library(aether_renpy_uikit OBJECT apple/renpy_native_ios.mm)
+    set_source_files_properties(apple/renpy_native_ios.mm
+        PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
+    target_compile_features(aether_renpy_uikit PRIVATE cxx_std_17)
+    target_link_libraries(aether_renpy_uikit PUBLIC "-framework UIKit")
+    set_property(TARGET aether_renpy_uikit PROPERTY POSITION_INDEPENDENT_CODE ON)
+else()
+    add_library(aether_renpy_sdl_hook SHARED sdl_dynamic_hook.cpp)
+    add_library(aether_renpy_appkit OBJECT apple/renpy_native_macos.mm)
+    set_source_files_properties(apple/renpy_native_macos.mm
+        PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
+    target_compile_features(aether_renpy_appkit PRIVATE cxx_std_17)
+    target_link_libraries(aether_renpy_appkit PUBLIC "-framework AppKit" "-framework OpenGL")
+    set_property(TARGET aether_renpy_appkit PROPERTY POSITION_INDEPENDENT_CODE ON)
+    add_dependencies(aether_renpy_appkit aether_renpy_sdl_hook)
+endif()

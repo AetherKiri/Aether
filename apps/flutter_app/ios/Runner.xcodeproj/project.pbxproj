@@ -15,6 +15,8 @@
 		A37E12010000000000000047 /* MediaLibraryPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000046 /* MediaLibraryPlugin.swift */; };
 		A37E12010000000000000049 /* VideoPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000048 /* VideoPlayback.swift */; };
 		A37E1201000000000000004B /* FlashPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E1201000000000000004A /* FlashPlayback.swift */; };
+		A37E12010000000000000077 /* TyranoPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000076 /* TyranoPlayback.swift */; };
+		A37E12010000000000000079 /* RenpyPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000078 /* RenpyPlayback.swift */; };
 		A37E1201000000000000004D /* aetherkiri-runtime-cjk.otf in Resources */ = {isa = PBXBuildFile; fileRef = A37E1201000000000000004C /* aetherkiri-runtime-cjk.otf */; };
 		A37E1201000000000000004F /* RuntimePlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E1201000000000000004E /* RuntimePlayback.swift */; };
 		A37E12010000000000000051 /* AppleSaveSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000050 /* AppleSaveSync.swift */; };
@@ -66,6 +68,8 @@
 		A37E12010000000000000046 /* MediaLibraryPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/MediaLibraryPlugin.swift; sourceTree = SOURCE_ROOT; };
 		A37E12010000000000000048 /* VideoPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/VideoPlayback.swift; sourceTree = SOURCE_ROOT; };
 		A37E1201000000000000004A /* FlashPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/FlashPlayback.swift; sourceTree = SOURCE_ROOT; };
+		A37E12010000000000000076 /* TyranoPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/TyranoPlayback.swift; sourceTree = SOURCE_ROOT; };
+		A37E12010000000000000078 /* RenpyPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/RenpyPlayback.swift; sourceTree = SOURCE_ROOT; };
 		A37E1201000000000000004C /* aetherkiri-runtime-cjk.otf */ = {isa = PBXFileReference; lastKnownFileType = file; path = ../../godot_app/assets/fonts/aetherkiri-runtime-cjk.otf; sourceTree = SOURCE_ROOT; };
 		A37E1201000000000000004E /* RuntimePlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimePlayback.swift; sourceTree = "<group>"; };
 		A37E12010000000000000050 /* AppleSaveSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/native_host/apple/AppleSaveSync.swift; sourceTree = SOURCE_ROOT; };
@@ -170,6 +174,8 @@
 				A37E12010000000000000046 /* MediaLibraryPlugin.swift */,
 				A37E12010000000000000048 /* VideoPlayback.swift */,
 				A37E1201000000000000004A /* FlashPlayback.swift */,
+				A37E12010000000000000076 /* TyranoPlayback.swift */,
+				A37E12010000000000000078 /* RenpyPlayback.swift */,
 				A37E1201000000000000004C /* aetherkiri-runtime-cjk.otf */,
 				A37E1201000000000000004E /* RuntimePlayback.swift */,
 				A37E12010000000000000050 /* AppleSaveSync.swift */,
@@ -308,7 +314,13 @@
 			files = (
 			);
 			inputPaths = (
+				"$(SRCROOT)/embed_native.sh",
 				"$(AETHER_FLUTTER_NATIVE_DIR)/AetherFlutterNative.framework/AetherFlutterNative",
+				"$(AETHER_FLUTTER_NATIVE_DIR)/renpy-runtime-publish.txt",
+				"$(SRCROOT)/../../godot_app/renpy_runtime/embedded.py",
+				"$(SRCROOT)/../../godot_app/renpy_runtime/host.py",
+				"$(SRCROOT)/../../godot_app/renpy_runtime/overlay.rpy",
+				"$(AETHER_FLUTTER_NATIVE_DIR)/entisgls-runtime.txt",
 			);
 			name = "Embed Aether Native Framework";
 			outputPaths = (
@@ -430,6 +442,8 @@
 				A37E12010000000000000047 /* MediaLibraryPlugin.swift in Sources */,
 				A37E12010000000000000049 /* VideoPlayback.swift in Sources */,
 				A37E1201000000000000004B /* FlashPlayback.swift in Sources */,
+				A37E12010000000000000077 /* TyranoPlayback.swift in Sources */,
+				A37E12010000000000000079 /* RenpyPlayback.swift in Sources */,
 				A37E1201000000000000004F /* RuntimePlayback.swift in Sources */,
 				A37E12010000000000000051 /* AppleSaveSync.swift in Sources */,
 				A37E12010000000000000053 /* AppleSaveSyncStore.swift in Sources */,

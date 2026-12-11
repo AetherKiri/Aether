@@ -18,7 +18,10 @@ cmake -S "$root" -B "$build_dir" -G Ninja \
     -DVCPKG_TARGET_TRIPLET=arm64-osx -DENABLE_TESTS=OFF -DBUILD_TOOLS=OFF \
     -DAETHERKIRI_RUNTIMES_DEFAULT=OFF -DAETHERKIRI_ENABLE_ONSCRIPTER=ON -DAETHERKIRI_ENABLE_SYSTEM3=ON \
     -DAETHERKIRI_ENABLE_XSYSTEM35=ON -DAETHERKIRI_ENABLE_N2SYSTEM=ON -DAETHERKIRI_ENABLE_SYSTEMNNN=ON \
+    "-DAETHERKIRI_ENABLE_ENTISGLS=${AETHERKIRI_ENABLE_ENTISGLS:-OFF}" \
+    "-DAETHERKIRI_ENABLE_EXHIBIT=${AETHERKIRI_ENABLE_EXHIBIT:-OFF}" \
     "-DAETHERKIRI_ENABLE_XSYSTEM4=${AETHERKIRI_ENABLE_XSYSTEM4:-OFF}" \
+    "-DAETHERKIRI_ENABLE_RFVP=${AETHERKIRI_ENABLE_RFVP:-OFF}" \
     "-DAETHERKIRI_ENABLE_MINORI=${AETHERKIRI_ENABLE_MINORI:-OFF}" \
     "-DAETHERKIRI_ENABLE_WA2=${AETHERKIRI_ENABLE_WA2:-OFF}" \
     "-DAETHERKIRI_LEAFTTT_DIR=${AETHERKIRI_LEAFTTT_DIR:-$root/packages/AetherLeafTtt}" \
@@ -34,6 +37,17 @@ cp "$build_dir/bridge/native_host/libaether_native_host.dylib" "$stage_dir/"
 cp "$build_dir/bridge/native_host/libaether_flash_session.dylib" "$stage_dir/"
 cp "$build_dir/abi/libengine_api.dylib" "$stage_dir/"
 cp "$build_dir/n2system-runtime-publish.txt" "$stage_dir/"
+entisgls_runtime="$(cat "$build_dir/entisgls-runtime-path.txt")"
+if [[ -n "$entisgls_runtime" ]]; then
+    cp "$entisgls_runtime" "$stage_dir/"
+fi
+printf '%s\n' "${entisgls_runtime##*/}" > "$stage_dir/entisgls-runtime.txt"
+cp "$build_dir/bridge/renpy_runtime/libaether_renpy_sdl_hook.dylib" "$stage_dir/"
+if [[ -n "${AETHER_RENPY_SDK:-}" ]]; then
+    (cd "$AETHER_RENPY_SDK" && pwd) > "$stage_dir/renpy-runtime-publish.txt"
+else
+    : > "$stage_dir/renpy-runtime-publish.txt"
+fi
 
 cd "$app_dir"
 "$flutter_bin" build macos --debug "$@"

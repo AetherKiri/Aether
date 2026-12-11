@@ -39,6 +39,7 @@ struct LaunchCapabilities {
     std::vector<std::string> native_sessions;
     std::vector<std::string> dedicated_players;
     bool common_player = false;
+    bool tyrano_asar = true;
 };
 
 // Adapter hooks for a legacy detector or a virtual filesystem. With no

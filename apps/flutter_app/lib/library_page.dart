@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 
 import 'astryx.dart';
@@ -458,11 +460,13 @@ class _LibraryPageState extends State<LibraryPage> {
     }
     return _empty(
       tr(context, 'No games added yet', '尚未添加任何游戏'),
-      tr(
-        context,
-        'Use Import to add a game folder or archive.',
-        '可通过「导入」添加游戏目录或压缩包。',
-      ),
+      Platform.isAndroid
+          ? tr(context, 'Use Import to add a game folder.', '可通过「导入」添加游戏目录。')
+          : tr(
+              context,
+              'Use Import to add a game folder or archive.',
+              '可通过「导入」添加游戏目录或压缩包。',
+            ),
       'library',
     );
   }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:aether_ios_tab_bar/aether_ios_tab_bar.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
@@ -16,6 +17,7 @@ import 'runtime_player.dart';
 import 'settings_page.dart';
 import 'shell_model.dart';
 import 'media_library_page.dart';
+import 'dedicated_player_page.dart';
 
 void main() => runApp(const AetherPlayerApp());
 
@@ -44,6 +46,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
   int _gamePlaybackRevision = 0;
   ShellData _data = const ShellData();
   List<String> _nativeSessions = const [];
+  final _availableDedicatedPlayers = <String>{};
   String? _appVersion;
   RuntimeCacheStatus _runtimeCache = emptyCacheStatus;
   ShellPreferences _preferences = const ShellData().preferences;
@@ -91,6 +94,9 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     );
     unawaited(_load());
     unawaited(_loadNativeSessions());
+    for (final player in dedicatedPlayers.entries) {
+      unawaited(_loadDedicatedPlayer(player.key, player.value.viewType));
+    }
     unawaited(_loadAppVersion());
     unawaited(_loadTabImages());
   }
@@ -176,6 +182,21 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       // Native sessions are introduced independently on each platform.
     } on PlatformException catch (error) {
       debugPrint('Could not read the available game sessions: ${error.code}');
+    }
+  }
+
+  Future<void> _loadDedicatedPlayer(String runtime, String viewType) async {
+    try {
+      final available = await MethodChannel(viewType).invokeMethod<bool>(
+        'available',
+      );
+      if (mounted && available == true) {
+        setState(() => _availableDedicatedPlayers.add(runtime));
+      }
+    } on MissingPluginException {
+      // The dedicated player is registered by the Apple runners.
+    } on PlatformException catch (error) {
+      debugPrint('Could not read $runtime capability: ${error.code}');
     }
   }
 
@@ -299,22 +320,24 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         final path = await choose();
         folder = path == null ? null : {'path': path};
       } else {
-        final archive = await showDialog<bool>(
-          context: context,
-          builder: (context) => SimpleDialog(
-            title: Text(tr(context, 'Import game', '导入游戏')),
-            children: [
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(context, false),
-                child: Text(tr(context, 'Game folder', '游戏目录')),
-              ),
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(context, true),
-                child: Text(tr(context, 'Compressed archive', '压缩包')),
-              ),
-            ],
-          ),
-        );
+        final archive = Platform.isAndroid
+            ? false
+            : await showDialog<bool>(
+                context: context,
+                builder: (context) => SimpleDialog(
+                  title: Text(tr(context, 'Import game', '导入游戏')),
+                  children: [
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: Text(tr(context, 'Game folder', '游戏目录')),
+                    ),
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(context, true),
+                      child: Text(tr(context, 'Compressed archive', '压缩包')),
+                    ),
+                  ],
+                ),
+              );
         if (archive == null || !mounted) return;
         folder = await runtimeChannel.invokeMapMethod<String, String>(
           archive ? 'chooseArchive' : 'chooseFolder',
@@ -533,9 +556,25 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     );
   }
 
-  void _playGame(GameEntry game) {
+  void _playGame(BuildContext context, GameEntry game) {
+    if (dedicatedPlayers.containsKey(game.runtime) &&
+        !_availableDedicatedPlayers.contains(game.runtime)) {
+      _notify(
+        tr(
+          context,
+          'This ${game.engineLabel} project is unavailable in this build.',
+          '当前构建无法运行此 ${game.engineLabel} 项目。',
+        ),
+      );
+      return;
+    }
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _playing = game);
+  }
+
+  void _finishGame(String? message) {
+    setState(() => _playing = null);
+    if (message != null) _notify(message);
   }
 
   void _showGameDetails(BuildContext context, GameEntry game) {
@@ -553,10 +592,11 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                 changePlayback: (value) =>
                     _changeGamePlayback(game.path, value),
                 backgroundEffects: _preferences.appearance.backgroundEffects,
-                startGame: _nativeSessions.contains(game.runtime)
+                startGame: (_availableDedicatedPlayers.contains(game.runtime) ||
+                        _nativeSessions.contains(game.runtime))
                     ? (selected) {
                         Navigator.of(context).pop();
-                        _playGame(selected);
+                        _playGame(context, selected);
                       }
                     : null,
                 removeGame: () => _remove(context, game),
@@ -789,7 +829,17 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                   child: _shell(context, appearance),
                 ),
               ),
-              if (game != null)
+              if (game != null && dedicatedPlayers.containsKey(game.runtime))
+                DedicatedPlayerPage(
+                  key: ValueKey(game.path),
+                  game: game,
+                  diagnostics: _diagnostics,
+                  onStarted: () => unawaited(_recordPlay(game)),
+                  savePlayTime: (seconds) => _recordPlayTime(game, seconds),
+                  onPlayTimeSaveFailure: _reportPlayTimeFailure,
+                  onFinished: _finishGame,
+                )
+              else if (game != null)
                 RuntimePlayerPage(
                   key: ValueKey(game.path),
                   game: game,
@@ -800,10 +850,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                   onStarted: () => unawaited(_recordPlay(game)),
                   savePlayTime: (seconds) => _recordPlayTime(game, seconds),
                   onPlayTimeSaveFailure: _reportPlayTimeFailure,
-                  onFinished: (message) {
-                    setState(() => _playing = null);
-                    if (message != null) _notify(message);
-                  },
+                  onFinished: _finishGame,
                 ),
             ],
           );
@@ -837,7 +884,10 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
           unawaited(_runCacheOperation(operation)),
       notify: _notify,
       games: _data.games.length,
-      nativeSessions: _nativeSessions,
+      nativeSessions: [
+        ..._nativeSessions,
+        ..._availableDedicatedPlayers,
+      ],
       bottomInset: bottomInset,
     ),
     ShellPage.videos || ShellPage.flash => MediaLibraryPage(
@@ -857,7 +907,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       retryLoad: _loadFailed ? _retryLoad : null,
       importGame: () => unawaited(_import(context)),
       changeDisplay: _changeDisplay,
-      play: _playGame,
+      play: (game) => _playGame(context, game),
       details: (game) => _showGameDetails(context, game),
       coverRevision: (game) => _coverRevisions[game.path] ?? 0,
       remove: (game) => unawaited(_remove(context, game)),
@@ -1075,7 +1125,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
           child: Row(
             children: [
               Image.asset(
-                '../godot_app/assets/icons/astryx/${palette.dark ? 'dark/' : ''}icon_80x80.png',
+                'assets/godot/icons/astryx/${palette.dark ? 'dark/' : ''}icon_80x80.png',
                 width: logoSize,
                 height: logoSize,
               ),

@@ -34,6 +34,10 @@ SaveLocations ResolveSaveLocations(const SaveLocationRequest &request);
 std::filesystem::path PrepareWa2SystemFlags(const std::filesystem::path &game_root,
                                             const std::filesystem::path &user_root);
 
+// Prepares TyranoScript's game-local bank and returns its storage file.
+std::filesystem::path PrepareTyranoStorage(const std::filesystem::path &game_root,
+                                           const std::filesystem::path &user_root);
+
 SaveArchiveResult ExportGameSaveArchive(std::string_view title, const SaveLocationRequest &request,
                                        const std::filesystem::path &output);
 

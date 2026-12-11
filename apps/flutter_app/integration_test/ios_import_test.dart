@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:aether_player/main.dart';
 import 'package:aether_player/shell_model.dart';
@@ -15,37 +14,11 @@ import 'alice_fixture.dart';
 import 'archive_fixture.dart';
 import 'cover_fixture.dart';
 import 'launch_file_fixture.dart';
+import 'runtime_frame_fixture.dart';
 import 'save_transfer_fixture.dart';
 import 'system4_fixture.dart';
 import 'systemnnn_fixture.dart';
 import 'text_settings_fixture.dart';
-
-Future<(int, int, int) Function(Offset)> _sampleScreen(
-  IntegrationTestWidgetsFlutterBinding binding,
-  WidgetTester tester,
-  String name,
-) async {
-  await tester.pump();
-  final screenshot = await binding.takeScreenshot(name);
-  final codec = await ui.instantiateImageCodec(Uint8List.fromList(screenshot));
-  final image = (await codec.getNextFrame()).image;
-  final bytes = (await image.toByteData())!;
-  final width = image.width;
-  final dpr = tester.view.devicePixelRatio;
-  final scaleX = dpr * width / tester.view.physicalSize.width;
-  final scaleY = dpr * image.height / tester.view.physicalSize.height;
-  image.dispose();
-  codec.dispose();
-  return (point) {
-    final index =
-        ((point.dy * scaleY).round() * width + (point.dx * scaleX).round()) * 4;
-    return (
-      bytes.getUint8(index),
-      bytes.getUint8(index + 1),
-      bytes.getUint8(index + 2),
-    );
-  };
-}
 
 Future<void> _openRuntimeGame(
   WidgetTester tester,
@@ -70,27 +43,6 @@ Future<void> _exitRuntimeGame(WidgetTester tester, Finder play) async {
   await tester.tap(find.byKey(const Key('confirm-exit')));
   await tester.pumpAndSettle();
   expect(play, findsOneWidget);
-}
-
-Future<void> _expectRuntimeFrameColor(
-  IntegrationTestWidgetsFlutterBinding binding,
-  WidgetTester tester,
-  String name,
-  (int, int, int) expected,
-) async {
-  final deadline = DateTime.now().add(const Duration(seconds: 5));
-  late (int, int, int) rgb;
-  do {
-    await Future<void>.delayed(const Duration(milliseconds: 120));
-    final sample = await _sampleScreen(binding, tester, name);
-    rgb = sample(tester.getCenter(find.byType(Texture)));
-    if ((rgb.$1 - expected.$1).abs() < 25 &&
-        (rgb.$2 - expected.$2).abs() < 25 &&
-        (rgb.$3 - expected.$3).abs() < 25) {
-      return;
-    }
-  } while (DateTime.now().isBefore(deadline));
-  fail('$name expected RGB $expected, got $rgb.');
 }
 
 void main() {
@@ -202,7 +154,7 @@ void main() {
         (int, int, int)? rgb;
         do {
           await Future<void>.delayed(const Duration(milliseconds: 100));
-          final sample = await _sampleScreen(
+          final sample = await sampleScreen(
             binding,
             tester,
             green ? 'flash-button-pressed' : 'flash-button-ready',
@@ -271,7 +223,7 @@ void main() {
       // move the final letters into this previously blank part of the stage.
       Future<int> inkInTextField(String name) async {
         final stage = tester.getRect(find.byType(Texture));
-        final sample = await _sampleScreen(binding, tester, name);
+        final sample = await sampleScreen(binding, tester, name);
         var ink = 0;
         for (var y = 2; y < 18; y++) {
           for (var x = 151; x < 162; x++) {
@@ -734,7 +686,7 @@ void main() {
       final texture = find.byType(Texture);
 
       await _openRuntimeGame(tester, play, 640 / 480);
-      await _expectRuntimeFrameColor(binding, tester, 'ons-initial', (
+      await expectRuntimeFrameColor(binding, tester, 'ons-initial', (
         255,
         255,
         255,
@@ -763,7 +715,7 @@ void main() {
       await tester.tap(find.byTooltip('Show game controls'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Enter'));
-      await _expectRuntimeFrameColor(binding, tester, 'ons-after-input', (
+      await expectRuntimeFrameColor(binding, tester, 'ons-after-input', (
         255,
         0,
         0,
@@ -772,7 +724,7 @@ void main() {
       await _exitRuntimeGame(tester, play);
 
       await _openRuntimeGame(tester, play, 640 / 480);
-      await _expectRuntimeFrameColor(binding, tester, 'ons-after-reopen', (
+      await expectRuntimeFrameColor(binding, tester, 'ons-after-reopen', (
         255,
         0,
         0,
@@ -822,7 +774,7 @@ void main() {
         final deadline = DateTime.now().add(const Duration(seconds: 5));
         do {
           await Future<void>.delayed(const Duration(milliseconds: 120));
-          final sample = await _sampleScreen(binding, tester, name);
+          final sample = await sampleScreen(binding, tester, name);
           var ink = 0;
           for (var y = 25; y < 400; y += 2) {
             for (var x = 0; x < 640; x += 2) {
@@ -920,7 +872,7 @@ void main() {
       await tester.tap(find.byKey(const Key('import-game')));
       await tester.pumpAndSettle();
       await _openRuntimeGame(tester, play, 640 / 480);
-      await _expectRuntimeFrameColor(binding, tester, 'system35-initial', (
+      await expectRuntimeFrameColor(binding, tester, 'system35-initial', (
         0,
         255,
         0,
@@ -933,7 +885,7 @@ void main() {
       );
       await Future<void>.delayed(const Duration(milliseconds: 100));
       await key.up();
-      await _expectRuntimeFrameColor(binding, tester, 'system35-after-input', (
+      await expectRuntimeFrameColor(binding, tester, 'system35-after-input', (
         255,
         0,
         0,
@@ -944,7 +896,7 @@ void main() {
       await _exitRuntimeGame(tester, play);
 
       await _openRuntimeGame(tester, play, 640 / 480);
-      await _expectRuntimeFrameColor(binding, tester, 'system35-loaded', (
+      await expectRuntimeFrameColor(binding, tester, 'system35-loaded', (
         255,
         0,
         0,
@@ -997,7 +949,7 @@ void main() {
       await tester.tap(find.byKey(const Key('import-game')));
       await tester.pumpAndSettle();
       await _openRuntimeGame(tester, play, 320 / 180);
-      await _expectRuntimeFrameColor(binding, tester, 'n2system-initial', (
+      await expectRuntimeFrameColor(binding, tester, 'n2system-initial', (
         0,
         0,
         255,
@@ -1014,13 +966,13 @@ void main() {
       }
 
       await pressEnter();
-      await _expectRuntimeFrameColor(binding, tester, 'n2system-after-input', (
+      await expectRuntimeFrameColor(binding, tester, 'n2system-after-input', (
         255,
         0,
         0,
       ));
       await pressEnter();
-      await _expectRuntimeFrameColor(binding, tester, 'n2system-before-exit', (
+      await expectRuntimeFrameColor(binding, tester, 'n2system-before-exit', (
         0,
         128,
         0,
@@ -1044,7 +996,7 @@ void main() {
       );
 
       await _openRuntimeGame(tester, play, 320 / 180);
-      await _expectRuntimeFrameColor(binding, tester, 'n2system-reopened', (
+      await expectRuntimeFrameColor(binding, tester, 'n2system-reopened', (
         0,
         0,
         255,

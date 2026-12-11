@@ -49,7 +49,7 @@ final class RuntimePlayback {
   deinit {
     for observer in observers { NotificationCenter.default.removeObserver(observer) }
     timer?.cancel()
-    aether_runtime_playback_destroy(player)
+    onRuntimeThread { aether_runtime_playback_destroy(player) }
     preparingSync?.cancel()
     if preparingSync != nil || trackingSync != nil { _ = AetherCloudSaveSync.shared.begin(.stop) { _ in } }
     scope?.stopAccessingSecurityScopedResource()
@@ -238,7 +238,7 @@ final class RuntimePlayback {
       if values["cancelled"]?.boolValue == true {
         event.modifiers = Int32(ENGINE_INPUT_MODIFIER_POINTER_CANCEL.rawValue)
       }
-      aether_runtime_playback_input(self.player, &event)
+      self.onRuntimeThread { aether_runtime_playback_input(self.player, &event) }
     }
   }
 
@@ -252,9 +252,17 @@ final class RuntimePlayback {
     }
   }
 
+  private func onRuntimeThread<T>(_ work: () -> T) -> T {
+    // EntisGLS pumps SDL3 and EAGL on UIKit's thread. The worker still owns the session.
+    if runtime == "entisgls" && !Thread.isMainThread {
+      return DispatchQueue.main.sync(execute: work)
+    }
+    return work()
+  }
+
   private func updatePause() -> Bool {
     guard timer != nil else { return true }
-    return aether_runtime_playback_set_paused(player, userPaused || !foreground)
+    return onRuntimeThread { aether_runtime_playback_set_paused(player, userPaused || !foreground) }
   }
 
   private func openSession(_ location: URL, selectedFile: String?, storage: URL) -> Any {
@@ -285,7 +293,8 @@ final class RuntimePlayback {
       closeSession()
       return failure
     }
-    guard aether_runtime_playback_set_paused(player, !foreground) else {
+    runtime = route?["runtime"]
+    guard onRuntimeThread({ aether_runtime_playback_set_paused(player, !foreground) }) else {
       let failure = error(route: route)
       closeSession()
       return failure
@@ -299,7 +308,6 @@ final class RuntimePlayback {
     timer.setEventHandler { [weak self] in self?.tick() }
     self.timer = timer
     timer.activate()
-    runtime = route?["runtime"]
     var reply: [String: Any] = ["textureId": id, "session": generation]
     if let route { reply["route"] = route }
     return reply
@@ -307,10 +315,10 @@ final class RuntimePlayback {
 
   private func closeSession() {
     generation &+= 1
-    runtime = nil
     timer?.cancel()
     timer = nil
-    aether_runtime_playback_close(player)
+    onRuntimeThread { aether_runtime_playback_close(player) }
+    runtime = nil
     if trackingSync != nil {
       trackingSync = nil
       finishingSync = true
@@ -337,27 +345,35 @@ final class RuntimePlayback {
     }
   }
 
+  private func endSession(_ message: String?) {
+    closeSession()
+    DispatchQueue.main.async { [channel] in channel.invokeMethod("ended", arguments: message) }
+  }
+
   private func tick() {
-    let state = aether_runtime_playback_tick(player)
+    let state = onRuntimeThread { aether_runtime_playback_tick(player) }
     switch state {
     case AETHER_RUNTIME_FAILED, AETHER_RUNTIME_FINISHED:
-      let message = state == AETHER_RUNTIME_FAILED ? error().message : nil
-      closeSession()
-      DispatchQueue.main.async { [channel] in channel.invokeMethod("ended", arguments: message) }
+      endSession(state == AETHER_RUNTIME_FAILED ? error().message : nil)
     case AETHER_RUNTIME_PLAYING:
-      if runtime == "xsystem4" { pollRuntimeDialogs() }
-      publishFrame()
+      if (runtime == "xsystem4" || runtime == "entisgls") && pollRuntimeRequests() {
+        endSession(nil)
+      } else {
+        publishFrame()
+      }
     default:
       break
     }
   }
 
-  private func pollRuntimeDialogs() {
+  private func pollRuntimeRequests() -> Bool {
     for _ in 0..<256 {
       var request = aether_runtime_platform_request()
       guard aether_runtime_playback_poll_platform_request(player, &request) else { break }
-      guard let operation = request.operation, String(cString: operation) == "dialog",
-            let argument = request.argument else { continue }
+      guard let operation = request.operation else { continue }
+      let name = String(cString: operation)
+      if runtime == "entisgls" && name == "runtime_end" { return true }
+      guard name == "dialog", let argument = request.argument else { continue }
       let form = String(cString: argument)
       let session = generation
       DispatchQueue.main.async { [weak self] in
@@ -371,16 +387,17 @@ final class RuntimePlayback {
         }
       }
     }
+    return false
   }
 
   private func publishFrame() {
     guard let texture, let id = textureID else { return }
     var frame = engine_frame_desc_t()
-    let bytes: UnsafePointer<UInt8>?
-    if var serial = lastFrame?.frame_serial {
-      bytes = aether_runtime_playback_read_frame(player, &serial, &frame)
-    } else {
-      bytes = aether_runtime_playback_read_frame(player, nil, &frame)
+    let bytes = onRuntimeThread {
+      if var serial = lastFrame?.frame_serial {
+        return aether_runtime_playback_read_frame(player, &serial, &frame)
+      }
+      return aether_runtime_playback_read_frame(player, nil, &frame)
     }
     guard let bytes,
           texture.update(bytes, width: frame.width, height: frame.height, stride: frame.stride_bytes) else { return }

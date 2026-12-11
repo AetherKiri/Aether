@@ -355,9 +355,13 @@ jobs:
           if-no-files-found: error
 
   android:
-    name: Build Flutter Host (Android)
+    name: Build Flutter Host (Android arm64)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
+    env:
+      FLUTTER_BIN: ${{ github.workspace }}/.devtools/flutter-sdk/bin/flutter
+      VCPKG_ROOT: ${{ github.workspace }}/.devtools/vcpkg
+      VCPKG_MAX_CONCURRENCY: '3'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -377,12 +381,18 @@ jobs:
           persist-credentials: false
 
       - name: Build the Android preview APK
-        working-directory: apps/flutter_app
         run: |
           sdkmanager_bin=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort | tail -1)
           "$sdkmanager_bin" --install 'ndk;28.2.13676358'
-          "$FLUTTER_BIN" pub get --enforce-lockfile
-          "$FLUTTER_BIN" build apk --debug --no-pub
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config autoconf automake libtool
+          git submodule update --init --recursive --depth 1 \
+            packages/AetherUnzip packages/AetherSystem3 packages/AetherSystem35
+          git submodule update --init --depth 1 packages/AetherONScripterYuri
+          "$FLUTTER_BIN" precache --android
+          (cd apps/flutter_app && "$FLUTTER_BIN" pub get --enforce-lockfile)
+          python3 .github/scripts/bootstrap-ci-vcpkg.py "$VCPKG_ROOT"
+          JOBS=3 apps/flutter_app/build_android.sh --debug --no-pub
 
       - uses: actions/upload-artifact@v7
         with:

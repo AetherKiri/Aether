@@ -1,4 +1,5 @@
 #include "aether/game_detection.h"
+#include "aether/tyrano_asar.h"
 #include "path_utils.h"
 
 #include "engine_runtime_provider.h"
@@ -156,6 +157,8 @@ constexpr std::array kTyranoMarkers = {
 
 struct AsarIndex {
     uint64_t available;
+    uint64_t payload;
+    std::vector<TyranoAsarMember> *layout;
     uint64_t total = 0;
     size_t members = 0;
     std::array<bool, kTyranoMarkers.size()> markers{};
@@ -182,7 +185,7 @@ struct AsarIndex {
                 }
                 continue;
             }
-            if (++members > 100000 || !ReadFile(*it)) {
+            if (++members > 100000 || !ReadFile(relative, *it)) {
                 return false;
             }
             const auto marker = std::find(kTyranoMarkers.begin(), kTyranoMarkers.end(), relative);
@@ -193,18 +196,22 @@ struct AsarIndex {
         return true;
     }
 
-    bool ReadFile(const Json &entry) {
+    bool ReadFile(const std::string &relative, const Json &entry) {
         const auto size = AsarInteger(entry.value("size", Json{}));
         if (!size || *size > kMaxAsarBytes - total) {
             return false;
         }
-        if (entry.value("unpacked", Json{}) != Json(true)) {
+        const bool unpacked = entry.value("unpacked", Json{}) == Json(true);
+        uint64_t absolute = 0;
+        if (!unpacked) {
             const auto offset = AsarInteger(entry.value("offset", Json{}));
             if (!offset || *offset > available || *size > available - *offset) {
                 return false;
             }
+            absolute = payload + *offset;
         }
         total += *size;
+        if (layout) layout->push_back({relative, *size, absolute, unpacked});
         return true;
     }
 };
@@ -224,19 +231,25 @@ bool HasOnlyVirtualXp3Files(const Files &files, const std::string &root) {
 
 bool IsTyranoArchive(const Files &files, const std::string &path) {
     auto file = files.Open(path);
-    if (!file || file->Size() < 16 || UnsignedLE(*file, 0, 4) != 4) {
+    return file && ReadTyranoAsarIndex(*file);
+}
+
+bool ParseTyranoAsarIndex(File &file, std::vector<TyranoAsarMember> *members) {
+    if (file.Size() < 16 || UnsignedLE(file, 0, 4) != 4) {
         return false;
     }
-    const uint64_t header = UnsignedLE(*file, 4, 4).value_or(0);
-    const uint32_t pickle = UnsignedLE(*file, 8, 4).value_or(0);
-    const uint32_t json_size = UnsignedLE(*file, 12, 4).value_or(0);
+    const uint64_t header = UnsignedLE(file, 4, 4).value_or(0);
+    const uint32_t pickle = UnsignedLE(file, 8, 4).value_or(0);
+    const uint32_t json_size = UnsignedLE(file, 12, 4).value_or(0);
     if (header < 8 || header > 16 * kMaxText || header % 4 != 0 ||
-        8 + header > file->Size() || pickle != header - 4 ||
+        8 + header > file.Size() || pickle != header - 4 ||
         json_size < 2 || json_size > header - 8 || header - 8 - json_size > 3) {
         return false;
     }
-    AsarIndex index{file->Size() - 8 - header};
-    return index.ReadDirectory(ParseLegacyJson(file->Read(16, json_size)), "", 0) &&
+    AsarIndex index{file.Size() - 8 - header, 8 + header, members};
+    const auto bytes = file.Read(16, json_size);
+    return bytes.size() == json_size &&
+           index.ReadDirectory(ParseLegacyJson(bytes), "", 0) &&
            std::all_of(index.markers.begin(), index.markers.end(), [](bool present) { return present; });
 }
 
@@ -513,6 +526,14 @@ std::string UnityDirectory(const Files &files, const std::string &root, const st
         }
     }
     return candidates.size() == 1 ? candidates.front() : std::string{};
+}
+
+bool ReadTyranoAsarIndex(File &file, std::vector<TyranoAsarMember> *members) {
+    if (!members) return ParseTyranoAsarIndex(file, nullptr);
+    members->clear();
+    if (ParseTyranoAsarIndex(file, members)) return true;
+    members->clear();
+    return false;
 }
 
 std::string Files::Lower(std::string_view text) const {

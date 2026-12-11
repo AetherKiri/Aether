@@ -13,6 +13,7 @@ const std::vector<std::string> &RegisterProviders();
 bool SupportsRuntime(std::string_view runtime);
 bool UseNativeSession(std::string_view runtime, std::string_view selection, bool prerelease);
 bool RuntimeRequestedExit(std::string_view message);
+engine_result_t ConfigureRfvpLaunch(engine_handle_t engine, const char *config_root);
 
 // Owns an engine ABI handle. One native host session may be active in the
 // process at a time. The caller serializes operations on this session, and

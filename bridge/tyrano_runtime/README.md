@@ -9,11 +9,15 @@ and its distribution terms.
 
 ## Current support
 
-The prototype is enabled on **macOS, iOS/iPadOS, and Android**. Linux, Windows,
+The Godot player is enabled on **macOS, iOS/iPadOS, and Android**. Linux, Windows,
 and Web builds recognize the project and report that this prototype is unavailable.
 The UIKit host has iPhone and iPad Simulator integration tests. Android has SDK/NDK
 compilation and resource/staging tests; physical mobile devices and arbitrary
 third-party games still need validation.
+
+The macOS and iOS Flutter runners embed the same WKWebView host. The game
+library plays unpacked browser projects and both packed and unpacked Electron
+exports.
 
 Import the game directory into the visual-novel library. Detection requires
 `index.html`, `tyrano/tyrano.js`, `tyrano/plugins/kag/kag.js`, and
@@ -21,7 +25,15 @@ Import the game directory into the visual-novel library. Detection requires
 `app/` directory is also detected. The game title comes from `System.title`.
 An ordinary HTML page is not claimed as a TyranoScript game.
 
-Packed Electron exports with `resources/app.asar` or `app.asar` are recognized by the same engine files inside the archive. On launch, Aether streams the archive and any declared `app.asar.unpacked` resources into its own cache on a worker thread, leaving the original game unchanged. The cache is reused when the archive and external resource contents match; incomplete caches are rebuilt. Returning to the library cancels preparation. Unsafe paths, archive links, invalid offsets, missing external resources, and archives exceeding the index or extraction limits are rejected. Saves retain the original game identity across cache rebuilds.
+Packed Electron exports with `resources/app.asar` or `app.asar` are recognized
+by the same engine files inside the archive. On launch, Apple Flutter and
+Godot stream the archive and any declared `app.asar.unpacked` resources into
+each host's game cache on a worker thread. The cache is reused when the archive
+and external resource contents match. Incomplete caches are rebuilt. Returning
+to the library cancels preparation. Unsafe paths, archive links, invalid
+offsets, missing external resources, and archives exceeding the index or
+extraction limits are rejected. Saves retain the original game identity across
+cache rebuilds.
 
 On iOS, put the complete project in `Games/<game>/` in Aether's Documents folder;
 the normal visual-novel library scan discovers it. Android uses the existing
@@ -34,13 +46,15 @@ the host cannot run TyranoScript.
 
 The host supports browser-compatible projects, their DOM/CSS rendering, direct
 mouse/keyboard input, on-screen keys, standard browser media, and Tyrano's own
-menus and save/load logic. The game fills the safe viewport without a header.
+menus and save/load logic. In Godot, the game fills the safe viewport without a header.
 The right-edge button, dragging, Keyboard / Control Pad menu and virtual inputs
 reuse [`game_virtual_controls.gd`](../../apps/godot_app/scripts/game_virtual_controls.gd),
 the same component as KiriKiri. A transparent SubViewport renders the component;
 the shared Apple native compositor or Android image layer presents its pixels
 above the game and routes pointer input back to the original Godot controls.
 The browser does not implement its own buttons or menu actions.
+The Flutter player uses a toolbar with pause, resume, and exit controls. The
+game receives pointer and keyboard input through its native view.
 
 Encrypted resources, Node/Electron/NW.js APIs, native plugins,
 external page navigation, and games that require desktop file-based saves are
@@ -59,9 +73,11 @@ URL access and intercepts HTTPS resource reads. Its HTML response inserts the
 host before game scripts without modifying the original `index.html` on disk.
 Remote resources are unavailable in the Android prototype.
 
-Each game has a separate Storage adapter under
-`user://tyrano_saves/<game-identity>/local_storage.json`. Original game files
-are not changed. Storage writes cross a private native prompt boundary
+Each game uses `savedata/tyranoscript/local_storage.json` under the original
+library directory. Older app-local `tyrano_saves/<game-identity>/` banks can
+migrate from the player's authorized application data directory. The game
+folder grant stays active while the Flutter player reads resources and writes
+saves. Storage writes cross a private native prompt boundary
 (WKUIDelegate or WebChromeClient) without showing UI, finish atomically before JavaScript returns, and propagate
 failures as exceptions. Document creation reads the latest snapshot, including
 when the game calls `location.reload()`. Corrupt existing storage is preserved
@@ -125,3 +141,19 @@ targeting, save thumbnails, reload/recreation, background/resume, byte ranges,
 resource-root isolation and viewport sizing. This validates the UIKit host, not
 a complete Godot iOS export or a physical device. Upstream test assets remain
 only in ignored local test output and are never included in the Aether product.
+
+With the Flutter native host staged for your target, run the asset-free
+library and WebKit integration fixture:
+
+```sh
+cd apps/flutter_app
+flutter test -d macos integration_test/tyrano_playback_test.dart
+flutter test -d <simulator-udid> integration_test/tyrano_playback_test.dart
+```
+
+The fixture excludes ordinary HTML and Electron apps from TyranoScript
+detection. It launches nested HTML and ASAR projects, checks pause and resume,
+and verifies that localStorage persists across player recreation. The ASAR
+fixture also verifies that a same-size update in `app.asar.unpacked` reaches
+the next session. Both formats exercise the Flutter exit control and an
+in-game `window.close()`.

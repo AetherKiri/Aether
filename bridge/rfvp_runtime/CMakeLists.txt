@@ -22,7 +22,8 @@ if(APPLE AND CMAKE_OSX_ARCHITECTURES)
         message(FATAL_ERROR "Build rfvp once per architecture before combining universal libraries")
     endif()
     if(IOS)
-        if(CMAKE_OSX_SYSROOT STREQUAL "iphonesimulator")
+        string(TOLOWER "${CMAKE_OSX_SYSROOT}" rfvp_apple_sdk)
+        if(rfvp_apple_sdk MATCHES "iphonesimulator")
             if(CMAKE_OSX_ARCHITECTURES STREQUAL "arm64")
                 set(AETHERKIRI_RFVP_RUST_TARGET "aarch64-apple-ios-sim")
             elseif(CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64")
@@ -43,6 +44,10 @@ aetherkiri_prepare_rfvp("${AETHERKIRI_RFVP_PROJECT_ROOT}" "${AETHERKIRI_RFVP_DIR
 set(rfvp_features "soft-render-core,audio,native-video,random,image-formats,zlib-flate2")
 set(rfvp_profile debug)
 set(rfvp_profile_args)
+set(rfvp_env "RUSTC=${RFVP_RUSTC}")
+if(IOS AND CMAKE_OSX_DEPLOYMENT_TARGET)
+    list(APPEND rfvp_env "IPHONEOS_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+endif()
 if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(rfvp_profile release)
     set(rfvp_profile_args --release)
@@ -64,7 +69,7 @@ list(APPEND rfvp_inputs "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.lock"
     "${AETHERKIRI_RFVP_PROJECT_ROOT}/apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${rfvp_inputs})
 add_custom_command(OUTPUT "${rfvp_library}"
-    COMMAND "${CMAKE_COMMAND}" -E env "RUSTC=${RFVP_RUSTC}"
+    COMMAND "${CMAKE_COMMAND}" -E env ${rfvp_env}
         "${RFVP_CARGO}" build --locked --manifest-path "${rfvp_prepared}/Cargo.toml"
         -p rfvp --lib --no-default-features --features "${rfvp_features}"
         --target "${AETHERKIRI_RFVP_RUST_TARGET}" ${rfvp_profile_args}

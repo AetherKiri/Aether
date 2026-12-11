@@ -149,4 +149,7 @@ endif()
 
 if(ANDROID)
     target_link_libraries(aether_onscripter_runtime PUBLIC log)
+    if(BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION)
+        target_compile_definitions(aether_onscripter_runtime PRIVATE AETHERKIRI_ANDROID_STANDALONE_HOST)
+    endif()
 endif()

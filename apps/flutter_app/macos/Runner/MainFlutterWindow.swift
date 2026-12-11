@@ -3,9 +3,19 @@ import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
   private var flashLibrary: MediaLibraryPlugin?
+  private var nativePlayer: AetherNativePlayer?
+  private var renpyPlayback: RenpyPlayback?
 
-  func finishFlash(_ completed: @escaping () -> Void) -> Bool {
-    flashLibrary?.finishFlash(completed) ?? false
+  func finishPlayback(_ completed: @escaping () -> Void) -> Bool {
+    renpyPlayback?.finish()
+    let finishFlash = { [flashLibrary] in
+      if flashLibrary?.finishFlash(completed) != true { completed() }
+    }
+    if let nativePlayer {
+      nativePlayer.finishPlayback(finishFlash)
+      return true
+    }
+    return flashLibrary?.finishFlash(completed) ?? false
   }
 
   override func awakeFromNib() {
@@ -15,7 +25,8 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
-    AetherNativePlayer.register(with: flutterViewController.registrar(forPlugin: "AetherNativePlayer"))
+    nativePlayer = AetherNativePlayer.registerPlayer(
+      with: flutterViewController.registrar(forPlugin: "AetherNativePlayer"))
     let mediaRegistrar = flutterViewController.registrar(forPlugin: "AetherMediaLibrary")
     for kind in MediaLibraryPlugin.Kind.allCases {
       let library = MediaLibraryPlugin(kind: kind, registry: mediaRegistrar.textures)
@@ -23,6 +34,14 @@ class MainFlutterWindow: NSWindow {
       if kind == .flash { flashLibrary = library }
       library.register(flutterViewController.engine.binaryMessenger)
     }
+    let tyranoRegistrar = flutterViewController.registrar(forPlugin: "AetherTyranoPlayback")
+    tyranoRegistrar.register(TyranoPlayback(messenger: tyranoRegistrar.messenger,
+                                            resolveLocation: AppleGameGrant.macLocation),
+                             withId: TyranoPlayback.channelName)
+    let renpyRegistrar = flutterViewController.registrar(forPlugin: "AetherRenpyPlayback")
+    let renpy = RenpyPlayback(messenger: renpyRegistrar.messenger, resolveLocation: AppleGameGrant.macLocation)
+    renpyPlayback = renpy
+    renpyRegistrar.register(renpy, withId: RenpyPlayback.channelName)
 
     super.awakeFromNib()
   }

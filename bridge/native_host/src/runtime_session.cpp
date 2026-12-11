@@ -1,6 +1,10 @@
 #include "aether/native_host/runtime_session.h"
 #include "aether/native_host/launch_router.h"
 
+#if defined(AETHER_NATIVE_HOST_WITH_ANDROID_SDL2)
+#include <SDL.h>
+#endif
+
 #if defined(AETHER_NATIVE_HOST_WITH_ONSCRIPTER)
 #include "onscripter_runtime.h"
 #endif
@@ -13,6 +17,16 @@
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_XSYSTEM4)
 #include "xsystem4_runtime_provider.h"
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_RFVP)
+#include "rfvp_runtime_provider.h"
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_EXHIBIT)
+#include "exhibit_runtime_provider.h"
+#endif
+
+#if defined(AETHER_NATIVE_HOST_WITH_ENTISGLS)
+#include "entisgls/provider.h"
 #endif
 
 #if defined(AETHER_NATIVE_HOST_WITH_N2SYSTEM)
@@ -79,6 +93,15 @@ const std::vector<std::string> &RegisterProviders() {
 #if defined(AETHER_NATIVE_HOST_WITH_XSYSTEM4)
         add("xsystem4", aetherkiri_xsystem4_register_runtime_provider);
 #endif
+#if defined(AETHER_NATIVE_HOST_WITH_RFVP)
+        add("rfvp", aetherkiri::rfvp::RegisterRuntimeProvider);
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_EXHIBIT)
+        add("exhibit", aetherkiri::exhibit::RegisterRuntimeProvider);
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_ENTISGLS)
+        add("entisgls", [] { engine_register_runtime_provider(AetherEntisGLSProvider()); });
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_N2SYSTEM)
         add("n2system", aetherkiri::n2system::RegisterRuntimeProvider);
 #endif
@@ -113,6 +136,14 @@ bool RuntimeRequestedExit(std::string_view message) {
            lower.find("runtime has been terminated") != std::string::npos;
 }
 
+engine_result_t ConfigureRfvpLaunch(engine_handle_t engine, const char *config_root) {
+    const engine_option_t config{"rfvp_config_root", config_root};
+    const auto result = engine_set_option(engine, &config);
+    if (result != ENGINE_RESULT_OK) return result;
+    const engine_option_t saves{"aether.game_local_saves", "1"};
+    return engine_set_option(engine, &saves);
+}
+
 RuntimeSession::~RuntimeSession() {
     Close();
 }
@@ -122,6 +153,12 @@ engine_result_t RuntimeSession::Create(const engine_create_desc_t &description) 
         return ENGINE_RESULT_INVALID_STATE;
     }
 
+#if defined(AETHER_NATIVE_HOST_WITH_ANDROID_SDL2)
+    // Flutter owns the Android activity, so SDL has no SDLActivity entry point
+    // or Java audio bridge. AliceSoft can open its own native audio device.
+    SDL_SetMainReady();
+    SDL_SetHintWithPriority(SDL_HINT_AUDIODRIVER, "openslES", SDL_HINT_OVERRIDE);
+#endif
     RegisterProviders();
     const auto result = engine_create(&description, &handle_);
     if (result != ENGINE_RESULT_OK) {

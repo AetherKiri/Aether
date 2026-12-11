@@ -215,19 +215,21 @@ static void TyranoOnUI(dispatch_block_t action) {
 }
 @end
 
-extern "C" void *aether_tyrano_open(uint64_t nativeWindow, const char *entryPath, const char *storagePath, char **outError) {
-    if (!NSThread.isMainThread) {
-        __block void *result = nullptr;
-        TyranoOnUI(^{ result = aether_tyrano_open(nativeWindow, entryPath, storagePath, outError); });
-        return result;
-    }
+#if TARGET_OS_IPHONE
+using TyranoParentView = UIView;
+#else
+using TyranoParentView = NSView;
+#endif
+
+static void *TyranoOpen(TyranoParentView *parent, const char *entryPath, const char *storagePath,
+                        char **outError, bool fillView) {
     @autoreleasepool {
         if (outError) *outError = nullptr;
         auto fail = [&](NSString *message) -> void * {
             if (outError) *outError = strdup(message.UTF8String ?: "TyranoScript initialization failed");
             return nullptr;
         };
-        if (!NSThread.isMainThread || !nativeWindow || !entryPath || !storagePath) return fail(@"A native UI-thread window and game path are required");
+        if (!parent || !entryPath || !storagePath) return fail(@"A native view and game path are required");
         NSURL *requestedEntry = [NSURL fileURLWithPath:@(entryPath)];
         NSURL *root = requestedEntry.URLByDeletingLastPathComponent.URLByResolvingSymlinksInPath;
         NSURL *entry = requestedEntry.URLByResolvingSymlinksInPath;
@@ -237,12 +239,19 @@ extern "C" void *aether_tyrano_open(uint64_t nativeWindow, const char *entryPath
         NSError *error = nil;
         if (![NSFileManager.defaultManager createDirectoryAtURL:storage.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:&error]) return fail(error.localizedDescription);
         NSDictionary *values = @{};
-        if ([NSFileManager.defaultManager fileExistsAtPath:storage.path]) {
+        NSDictionary *storageAttributes = [NSFileManager.defaultManager attributesOfItemAtPath:storage.path error:&error];
+        if (storageAttributes) {
+            if (![storageAttributes.fileType isEqualToString:NSFileTypeRegular])
+                return fail(@"Game storage must be a regular file");
+            if (storageAttributes.fileSize > 64 * 1024 * 1024) return fail(@"Game storage is too large");
             NSData *data = [NSData dataWithContentsOfURL:storage options:0 error:&error];
             if (!data || data.length > 64 * 1024 * 1024) return fail(error.localizedDescription ?: @"Game storage is too large");
             values = [NSJSONSerialization JSONObjectWithData:data options:0 error:&error];
             if (![values isKindOfClass:NSDictionary.class] || values.count > 1024) return fail(@"Game storage is invalid; the original file was preserved");
             for (id key in values) if (![values[key] isKindOfClass:NSString.class]) return fail(@"Game storage contains invalid values; the original file was preserved");
+        } else if (error && !([error.domain isEqualToString:NSCocoaErrorDomain] &&
+                              (error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError))) {
+            return fail(error.localizedDescription);
         }
         NSData *json = [NSJSONSerialization dataWithJSONObject:values options:NSJSONWritingFragmentsAllowed error:&error];
         NSString *initial = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
@@ -258,10 +267,10 @@ extern "C" void *aether_tyrano_open(uint64_t nativeWindow, const char *entryPath
         AetherTyranoWebHost *host = [AetherTyranoWebHost new]; host.storage = storage; host.storageJSON = initial; host.events = [NSMutableArray new];
         [configuration.userContentController addUserScript:[[WKUserScript alloc] initWithSource:script injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
         [configuration.userContentController addScriptMessageHandler:host name:@"aetherTyrano"];
-        host.web = [[WKWebView alloc] initWithFrame:CGRectZero configuration:configuration];
+        host.web = [[WKWebView alloc] initWithFrame:fillView ? parent.bounds : CGRectZero configuration:configuration];
         host.web.navigationDelegate = host; host.web.UIDelegate = host;
 #if TARGET_OS_IPHONE
-        UIView *parent = (__bridge UIView *)(reinterpret_cast<void *>(nativeWindow));
+        if (fillView) host.web.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         host.web.underPageBackgroundColor = UIColor.blackColor;
         host.web.scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
         host.web.scrollView.bounces = NO;
@@ -278,15 +287,34 @@ extern "C" void *aether_tyrano_open(uint64_t nativeWindow, const char *entryPath
             [host.observers addObject:observer];
         }
 #else
-        NSView *parent = ((__bridge NSWindow *)(reinterpret_cast<void *>(nativeWindow))).contentView;
+        if (fillView) host.web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         host.web.underPageBackgroundColor = NSColor.blackColor;
 #endif
-        if (!parent) { [host detach]; return fail(@"The application window is unavailable"); }
         [parent addSubview:host.web];
         NSString *escaped = [entry.lastPathComponent stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLPathAllowedCharacterSet];
         [host.web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:[@"aether-tyrano://game/" stringByAppendingString:escaped]]]];
         return (__bridge_retained void *)host;
     }
+}
+extern "C" void *aether_tyrano_open(uint64_t nativeWindow, const char *entryPath, const char *storagePath, char **outError) {
+    __block void *result = nullptr;
+    TyranoOnUI(^{
+#if TARGET_OS_IPHONE
+        UIView *parent = (__bridge UIView *)(reinterpret_cast<void *>(nativeWindow));
+#else
+        NSView *parent = ((__bridge NSWindow *)(reinterpret_cast<void *>(nativeWindow))).contentView;
+#endif
+        result = TyranoOpen(parent, entryPath, storagePath, outError, false);
+    });
+    return result;
+}
+extern "C" void *aether_tyrano_open_in_view(uint64_t nativeView, const char *entryPath, const char *storagePath, char **outError) {
+    __block void *result = nullptr;
+    TyranoOnUI(^{
+        TyranoParentView *parent = (__bridge TyranoParentView *)(reinterpret_cast<void *>(nativeView));
+        result = TyranoOpen(parent, entryPath, storagePath, outError, true);
+    });
+    return result;
 }
 extern "C" void aether_tyrano_close(void *handle) {
     if (!handle) return;

@@ -1,7 +1,20 @@
 diff --git a/src/core/android/SDL_android.c b/src/core/android/SDL_android.c
 --- a/src/core/android/SDL_android.c
 +++ b/src/core/android/SDL_android.c
-@@ -1478,7 +1478,17 @@ static jobject captureBuffer = NULL;
+@@ -1448,5 +1448,12 @@ void Android_JNI_MinimizeWindow(void)
+ SDL_bool Android_JNI_ShouldMinimizeOnFocusLoss(void)
+ {
++    /* An embedded dummy window has no SDLActivity to minimize. */
++    if (!mJavaVM || !mActivityClass || !midShouldMinimizeOnFocusLoss) {
++        return SDL_FALSE;
++    }
+     JNIEnv *env = Android_JNI_GetEnv();
++    if (!env) {
++        return SDL_FALSE;
++    }
+     return (*env)->CallStaticBooleanMethod(env, mActivityClass, midShouldMinimizeOnFocusLoss);
+ }
+@@ -1478,7 +1485,17 @@ static jobject captureBuffer = NULL;
 
  static void Android_JNI_GetAudioDevices(int *devices, int *length, int max_len, int is_input)
  {
@@ -19,7 +32,7 @@ diff --git a/src/core/android/SDL_android.c b/src/core/android/SDL_android.c
      jintArray result;
 
      if (is_input) {
-@@ -1827,7 +1837,14 @@ void Android_JNI_CloseAudioDevice(const int iscapture)
+@@ -1827,7 +1844,14 @@ void Android_JNI_CloseAudioDevice(const int iscapture)
 
  void Android_JNI_AudioSetThreadPriority(int iscapture, int device_id)
  {
@@ -34,7 +47,7 @@ diff --git a/src/core/android/SDL_android.c b/src/core/android/SDL_android.c
      (*env)->CallStaticVoidMethod(env, mAudioManagerClass, midAudioSetThreadPriority, iscapture, device_id);
  }
 
-@@ -2161,7 +2178,14 @@ void Android_JNI_InitTouch(void)
+@@ -2161,7 +2185,14 @@ void Android_JNI_InitTouch(void)
 
  void Android_JNI_PollInputDevices(void)
  {
@@ -49,7 +62,7 @@ diff --git a/src/core/android/SDL_android.c b/src/core/android/SDL_android.c
      (*env)->CallStaticVoidMethod(env, mControllerManagerClass, midPollInputDevices);
  }
 
-@@ -2605,6 +2629,13 @@ SDL_bool Android_JNI_SetRelativeMouseEnabled(SDL_bool enabled)
+@@ -2605,6 +2636,13 @@ SDL_bool Android_JNI_SetRelativeMouseEnabled(SDL_bool enabled)
 
  SDL_bool Android_JNI_RequestPermission(const char *permission)
  {
@@ -63,3 +76,16 @@ diff --git a/src/core/android/SDL_android.c b/src/core/android/SDL_android.c
 +    }
      jstring jpermission;
      const int requestCode = 1;
+@@ -2640,7 +2678,12 @@
+ int Android_JNI_GetLocale(char *buf, size_t buflen)
+ {
+     AConfiguration *cfg;
++
++    /* Embedded SDL has no Activity from which to read the configuration. */
++    if (!mJavaVM || !mActivityClass || !midGetContext || !Android_JNI_GetEnv()) {
++        return -1;
++    }
+
+     SDL_assert(buflen > 6);
+
+     /* Need to re-create the asset manager if locale has changed (SDL_LOCALECHANGED) */

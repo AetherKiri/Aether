@@ -134,6 +134,23 @@ TEST_CASE("Game import retains detection and entry hints without a playable host
     CHECK_FALSE(InspectGameImport(fixture.environment, "user://missing"));
 }
 
+TEST_CASE("Dedicated TyranoScript capability can require an unpacked project") {
+    RouteFixture fixture;
+    fixture.detected = "tyranoscript";
+    CHECK(fixture.Resolve().host == LaunchHost::Dedicated);
+
+    fixture.capabilities.tyrano_asar = false;
+    const auto archive = fixture.Resolve();
+    CHECK(archive.runtime == "tyranoscript");
+    CHECK(archive.entry == "resources/app.asar");
+    CHECK(archive.host == LaunchHost::None);
+    CHECK(archive.reason == LaunchReason::PlayerUnavailable);
+
+    fixture.environment.special_entry = [](const auto &, const auto &) { return "resources/app/index.html"; };
+    CHECK(fixture.Resolve().host == LaunchHost::Dedicated);
+    CHECK(fixture.Resolve().entry == "resources/app/index.html");
+}
+
 TEST_CASE("Game import distinguishes directory hints and explicit file entries") {
     RouteFixture fixture;
     fixture.files.files = {"user://a game /Disc.XP3"};
@@ -182,7 +199,7 @@ TEST_CASE("Shared local writable paths match the Godot provider layout") {
 TEST_CASE("Library launch file options follow the Godot runtime and directory rules") {
     RouteFixture fixture;
     CHECK(GameLaunchFileOptions(fixture.environment, fixture.request.path).can_select);
-    for (const auto *runtime : {"onscripter", "n2system", "xsystem4", "xsystem35", "system3"}) {
+    for (const auto *runtime : {"onscripter", "n2system", "xsystem4", "xsystem35", "system3", "tyranoscript"}) {
         CAPTURE(runtime);
         fixture.detected = runtime;
         CHECK_FALSE(GameLaunchFileOptions(fixture.environment, fixture.request.path).can_select);

@@ -9,7 +9,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 String tr(BuildContext context, String en, String zh) =>
     Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
 
-const _iconDir = '../godot_app/assets/ui/astryx/';
+const _iconDir = 'assets/godot/ui/astryx/';
 
 class AstryxPalette {
   const AstryxPalette(this.dark);

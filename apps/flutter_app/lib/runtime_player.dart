@@ -76,8 +76,6 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     LogicalKeyboardKey.arrowDown: 0x28,
     LogicalKeyboardKey.insert: 0x2D,
     LogicalKeyboardKey.delete: 0x2E,
-    LogicalKeyboardKey.f5: 0x74,
-    LogicalKeyboardKey.f9: 0x78,
   };
 
   final _gameFocus = FocusNode();
@@ -88,6 +86,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   late final AppLifecycleListener _lifecycle;
   bool _foreground = false;
   bool _closing = false;
+  bool _cursorVisible = true;
 
   int? _textureId;
   int? _session;
@@ -230,6 +229,11 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         final request = call.arguments as Map<Object?, Object?>;
         if (_session != null && request['session'] == _session && !_closing) {
           return _requestChoice((request['options'] as List).cast<String>());
+        }
+      case 'cursorVisibility':
+        final request = call.arguments as Map<Object?, Object?>;
+        if (_session != null && request['session'] == _session && !_closing) {
+          setState(() => _cursorVisible = request['visible'] != false);
         }
       case 'runtimeOverlay':
         final overlay = call.arguments as Map<Object?, Object?>;
@@ -602,6 +606,10 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   int? _virtualKey(LogicalKeyboardKey key) {
     final virtualKey = _virtualKeys[key];
     if (virtualKey != null) return virtualKey;
+    if (key.keyId >= LogicalKeyboardKey.f1.keyId &&
+        key.keyId <= LogicalKeyboardKey.f24.keyId) {
+      return 0x70 + key.keyId - LogicalKeyboardKey.f1.keyId;
+    }
 
     final label = key.keyLabel.toUpperCase();
     if (label.length != 1) return null;
@@ -687,9 +695,14 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  Texture(
-                    textureId: _textureId!,
-                    filterQuality: widget.preferences.scaling.filter,
+                  MouseRegion(
+                    cursor: _cursorVisible || _paused
+                        ? MouseCursor.defer
+                        : SystemMouseCursors.none,
+                    child: Texture(
+                      textureId: _textureId!,
+                      filterQuality: widget.preferences.scaling.filter,
+                    ),
                   ),
                   if (_overlay case final overlay?)
                     RuntimeOverlayView(overlay: overlay),

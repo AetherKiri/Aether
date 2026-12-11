@@ -136,6 +136,8 @@ extern "C" bool aether_runtime_playback_open_with_library(
         font.value_utf8 = default_font;
         if (engine_set_option(engine, &runtime) != ENGINE_RESULT_OK ||
             engine_set_option(engine, &font) != ENGINE_RESULT_OK ||
+            (route.runtime == "rfvp" && routing::ConfigureRfvpLaunch(engine,
+                disk.DirectoryExists(path) ? path : route.root.c_str()) != ENGINE_RESULT_OK) ||
             engine_open_game_async(engine, route.entry.c_str(),
                 route.startup_script.empty() ? nullptr : route.startup_script.c_str()) != ENGINE_RESULT_OK) {
             return player->fail_engine();
@@ -231,7 +233,8 @@ extern "C" const uint8_t *aether_runtime_playback_read_frame(aether_runtime_play
     engine_frame_desc_t next{};
     next.struct_size = sizeof(next);
     const auto engine = player->session.handle();
-    if (player->launch_runtime == "xsystem4" && player->pixels.empty()) {
+    if ((player->launch_runtime == "xsystem4" || player->launch_runtime == "entisgls") &&
+        player->pixels.empty()) {
         uint32_t rendered = 0;
         if (engine_get_frame_rendered_flag(engine, &rendered) == ENGINE_RESULT_OK && !rendered) return nullptr;
     }

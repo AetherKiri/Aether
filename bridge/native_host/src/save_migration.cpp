@@ -120,6 +120,16 @@ fs::path PrepareWa2SystemFlags(const fs::path &game_root, const fs::path &user_r
     return bank->second.root;
 }
 
+fs::path PrepareTyranoStorage(const fs::path &game_root, const fs::path &user_root) {
+    const auto locations = ResolveSaveLocations({game_root, user_root, "tyranoscript"});
+    if (!locations.restore_error.empty()) return {};
+    const auto bank = locations.for_restore.find("main");
+    const auto source = locations.migration_sources.find("main");
+    if (bank == locations.for_restore.end() || source == locations.migration_sources.end() ||
+        !BringBankForward(source->second, bank->second, "tyranoscript")) return {};
+    return bank->second.root / "local_storage.json";
+}
+
 SaveArchiveResult ExportGameSaveArchive(std::string_view title, const SaveLocationRequest &request,
                                        const fs::path &output) {
     const auto locations = ResolveSaveLocations(request);

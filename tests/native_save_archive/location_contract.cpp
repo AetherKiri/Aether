@@ -145,6 +145,20 @@ void ExerciseMigration() {
           Read(tyrano_snapshot / "local_storage.json") == "last committed revision" &&
           !fs::exists(tyrano_snapshot / "local_storage.json.new"),
           "archive the AtomicFile committed value as the pre-restore backup");
+
+    const auto tyrano_launch = fixture.root / "tyrano-launch";
+    fs::create_directory(tyrano_launch);
+    const auto tyrano_launch_old =
+        ResolveSaveLocations({tyrano_launch, user, "tyranoscript"}).migration_sources.at("main");
+    Put(tyrano_launch_old / "local_storage.json", R"({"slot":"uncommitted"})");
+    Put(tyrano_launch_old / "local_storage.json.bak", R"({"slot":"committed"})");
+    const auto storage = PrepareTyranoStorage(tyrano_launch, user);
+    Check(storage == tyrano_launch / "savedata/tyranoscript/local_storage.json" &&
+          Read(storage) == R"({"slot":"committed"})",
+          "launch Tyrano with the committed game-local WebView data");
+    Put(storage, R"({"slot":"newer"})");
+    Check(PrepareTyranoStorage(tyrano_launch, user) == storage && Read(storage) == R"({"slot":"newer"})",
+          "reopen Tyrano without overwriting newer local WebView data");
 }
 } // namespace
 

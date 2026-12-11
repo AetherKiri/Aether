@@ -1,0 +1,372 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'astryx.dart';
+import 'game_play_time.dart';
+import 'runtime_diagnostics.dart';
+import 'shell_model.dart';
+
+const dedicatedPlayers = {
+  'tyranoscript': (viewType: 'aether/tyrano_player', key: 'tyrano'),
+  'renpy': (viewType: 'aether/renpy_player', key: 'renpy'),
+};
+
+class DedicatedPlayerPage extends StatefulWidget {
+  const DedicatedPlayerPage({
+    super.key,
+    required this.game,
+    required this.onStarted,
+    required this.onFinished,
+    required this.savePlayTime,
+    required this.onPlayTimeSaveFailure,
+    this.diagnostics,
+  });
+
+  final GameEntry game;
+  final VoidCallback onStarted;
+  final ValueChanged<String?> onFinished;
+  final Future<bool> Function(int seconds) savePlayTime;
+  final void Function(VoidCallback retry) onPlayTimeSaveFailure;
+  final RuntimeDiagnostics? diagnostics;
+
+  @override
+  State<DedicatedPlayerPage> createState() => _DedicatedPlayerPageState();
+}
+
+class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
+  String get _runtime => widget.game.runtime;
+  String get _engine => widget.game.engineLabel;
+  String get _viewType => dedicatedPlayers[_runtime]!.viewType;
+  String get _key => dedicatedPlayers[_runtime]!.key;
+
+  late final _playTime = GamePlayTime(
+    save: widget.savePlayTime,
+    onFailure: widget.onPlayTimeSaveFailure,
+  );
+  late final AppLifecycleListener _lifecycle;
+  final _launchTime = Stopwatch();
+  MethodChannel? _view;
+  Timer? _pollTimer;
+  Timer? _playCheckpoint;
+  Duration? _documentLoadStart;
+  int? _preparationProgress;
+  bool _foreground = false;
+  bool _requestingState = false;
+  bool _ready = false;
+  bool _paused = false;
+  bool _confirmingExit = false;
+  bool _closing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final state = WidgetsBinding.instance.lifecycleState;
+    _foreground = state == null || state == AppLifecycleState.resumed;
+    if (_foreground) _launchTime.start();
+    _lifecycle = AppLifecycleListener(
+      onStateChange: (state) {
+        _foreground = state == AppLifecycleState.resumed;
+        if (!_ready) {
+          if (_foreground) {
+            _launchTime.start();
+          } else {
+            _launchTime.stop();
+          }
+        }
+        _updatePause();
+      },
+    );
+    _record('launch_requested');
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _pollTimer?.cancel();
+    _playCheckpoint?.cancel();
+    _playTime.pause();
+    if (!_closing) unawaited(_closeNativeView());
+    super.dispose();
+  }
+
+  void _record(String event, {String? code}) => widget.diagnostics?.record(
+    'playback',
+    event,
+    failed: code != null,
+    data: {
+      'requestedRuntime': _runtime,
+      'host': 'dedicated',
+      'player': _runtime,
+      'code': ?code,
+      if (event == 'first_frame') 'elapsedMs': _launchTime.elapsedMilliseconds,
+    },
+  );
+
+  void _onViewCreated(int id) {
+    if (!mounted || _closing) return;
+    _view = MethodChannel('$_viewType/$id');
+    _updatePause();
+    _pollTimer = Timer.periodic(
+      const Duration(milliseconds: 100),
+      (_) => unawaited(_pollState()),
+    );
+    unawaited(_pollState());
+  }
+
+  Future<void> _pollState() async {
+    if (!mounted || _closing || _confirmingExit || _requestingState) return;
+    _requestingState = true;
+    try {
+      final state = await _view?.invokeMapMethod<String, Object?>('state');
+      if (!mounted || _closing) return;
+      switch (state?['phase']) {
+        case 'preparing':
+          final progress = state?['progress'] as int?;
+          if (_preparationProgress != progress) {
+            setState(() => _preparationProgress = progress);
+          }
+        case 'loading':
+          final start = _documentLoadStart ??= _launchTime.elapsed;
+          if (_preparationProgress != null) {
+            setState(() => _preparationProgress = null);
+          }
+          if (_launchTime.elapsed - start > const Duration(seconds: 45)) {
+            await _finish(code: 'startup_timeout');
+          }
+        case 'ready':
+          if (_ready) return;
+          _launchTime.stop();
+          setState(() => _ready = true);
+          _record('first_frame');
+          widget.onStarted();
+          _updatePlayClock();
+          _playCheckpoint = Timer.periodic(
+            const Duration(seconds: 30),
+            (_) => _playTime.checkpoint(),
+          );
+        case 'closed':
+          await _finish();
+        case 'error':
+          await _finish(code: state?['error'] as String? ?? 'invalid_project');
+      }
+    } on PlatformException catch (error) {
+      if (mounted) await _finish(code: error.code);
+    } on MissingPluginException {
+      if (mounted) await _finish(code: 'player_unavailable');
+    } finally {
+      _requestingState = false;
+    }
+  }
+
+  void _updatePause() {
+    _updatePlayClock();
+    unawaited(_sendPause());
+  }
+
+  void _updatePlayClock() {
+    if (_foreground && _ready && !_paused && !_confirmingExit && !_closing) {
+      _playTime.resume();
+    } else {
+      _playTime.pause();
+    }
+  }
+
+  Future<void> _sendPause() async {
+    try {
+      await _view?.invokeMethod<void>(
+        'setPaused',
+        !_foreground || _paused || _confirmingExit,
+      );
+    } on PlatformException catch (error) {
+      if (mounted) await _finish(code: error.code);
+    } on MissingPluginException {
+      if (mounted) await _finish(code: 'player_unavailable');
+    }
+  }
+
+  Future<void> _closeNativeView() async {
+    try {
+      await _view?.invokeMethod<void>('close');
+    } on PlatformException catch (error) {
+      if (mounted) _record('close_failed', code: error.code);
+    } on MissingPluginException {
+      // The platform view may have been disposed with the route.
+    }
+  }
+
+  String _message(String code) => switch (code) {
+    'player_unavailable' => tr(
+      context,
+      'This $_engine project is unavailable in this build.',
+      '当前构建无法运行此 $_engine 项目。',
+    ),
+    'invalid_project' => tr(
+      context,
+      'The $_engine project could not be opened. Import its folder again to renew access.',
+      '无法打开 $_engine 项目。请重新导入游戏目录以恢复访问权限。',
+    ),
+    'storage_unavailable' => tr(
+      context,
+      'Could not prepare the $_engine save folder.',
+      '无法准备 $_engine 存档目录。',
+    ),
+    'asar_preparation_failed' => tr(
+      context,
+      'Could not prepare the TyranoScript archive. Check its game files and available space.',
+      '无法准备 TyranoScript 归档。请检查游戏文件和可用空间。',
+    ),
+    'startup_timeout' => tr(
+      context,
+      '$_engine did not finish starting.',
+      '$_engine 启动超时。',
+    ),
+    'session_unavailable' => tr(
+      context,
+      'Could not start the $_engine player.',
+      '无法启动 $_engine 播放器。',
+    ),
+    _ => code,
+  };
+
+  Future<void> _finish({String? code}) async {
+    if (!mounted || _closing) return;
+    _closing = true;
+    _pollTimer?.cancel();
+    _playCheckpoint?.cancel();
+    _updatePlayClock();
+    _record(
+      code == null ? 'exited' : (_ready ? 'session_failed' : 'launch_failed'),
+      code: code,
+    );
+    final message = code == null ? null : _message(code);
+    await _closeNativeView();
+    if (mounted) widget.onFinished(message);
+  }
+
+  Future<void> _requestExit() async {
+    if (_closing || _confirmingExit) return;
+    if (!_ready) {
+      await _finish();
+      return;
+    }
+    setState(() => _confirmingExit = true);
+    _updatePause();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr(context, 'Exit game?', '退出游戏？')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr(context, 'Cancel', '取消')),
+          ),
+          FilledButton(
+            key: Key('confirm-$_key-exit'),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr(context, 'Exit', '退出')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (confirmed == true) {
+      await _finish();
+    } else {
+      setState(() => _confirmingExit = false);
+      _updatePause();
+    }
+  }
+
+  Widget _nativeView() => switch (defaultTargetPlatform) {
+    TargetPlatform.iOS => UiKitView(
+      viewType: _viewType,
+      creationParams: widget.game.folder,
+      creationParamsCodec: const StandardMessageCodec(),
+      onPlatformViewCreated: _onViewCreated,
+      gestureRecognizers: {
+        Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new),
+      },
+    ),
+    TargetPlatform.macOS => AppKitView(
+      viewType: _viewType,
+      creationParams: widget.game.folder,
+      creationParamsCodec: const StandardMessageCodec(),
+      onPlatformViewCreated: _onViewCreated,
+    ),
+    _ => const SizedBox.shrink(),
+  };
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: false,
+    onPopInvokedWithResult: (popped, _) {
+      if (!popped) unawaited(_requestExit());
+    },
+    child: Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Row(
+              children: [
+                IconButton(
+                  key: Key('exit-$_key-game'),
+                  onPressed: _requestExit,
+                  tooltip: tr(context, 'Exit game', '退出游戏'),
+                  icon: const Icon(Icons.close, color: Colors.white),
+                ),
+                Expanded(
+                  child: Text(
+                    widget.game.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                ),
+                IconButton(
+                  onPressed: !_ready || _confirmingExit
+                      ? null
+                      : () {
+                          setState(() => _paused = !_paused);
+                          _updatePause();
+                        },
+                  color: Colors.white,
+                  tooltip: _paused
+                      ? tr(context, 'Resume', '继续')
+                      : tr(context, 'Pause', '暂停'),
+                  icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
+                ),
+              ],
+            ),
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Offstage(offstage: _confirmingExit, child: _nativeView()),
+                  if (!_ready)
+                    Center(
+                      child: CircularProgressIndicator(
+                        key: Key('$_key-loading'),
+                        value: _preparationProgress == null
+                            ? null
+                            : _preparationProgress! / 100,
+                        semanticsLabel: tr(
+                          context,
+                          'Preparing $_engine',
+                          '正在准备 $_engine',
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}

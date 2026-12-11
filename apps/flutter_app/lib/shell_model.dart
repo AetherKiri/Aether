@@ -90,6 +90,8 @@ String runtimeDisplayName(String runtime) => switch (runtime) {
   'onscripter' => 'ONScripterYuri',
   'system3' => 'AliceSoft System 1–3',
   'xsystem35' => 'AliceSoft System 3.5/3.9',
+  'tyranoscript' => 'TyranoScript',
+  'renpy' => 'Ren’Py',
   _ => runtime,
 };
 

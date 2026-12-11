@@ -20,6 +20,10 @@ import UniformTypeIdentifiers
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let registrar = engineBridge.applicationRegistrar
+    registrar.register(TyranoPlayback(messenger: registrar.messenger(), resolveLocation: Self.gameLocation),
+                       withId: TyranoPlayback.channelName)
+    registrar.register(RenpyPlayback(messenger: registrar.messenger(), resolveLocation: Self.gameLocation),
+                       withId: RenpyPlayback.channelName)
     for kind in MediaLibraryPlugin.Kind.allCases {
       let library = MediaLibraryPlugin(kind: kind, registry: registrar.textures())
       library.presenter = { [weak self] in self?.filePresenter() }

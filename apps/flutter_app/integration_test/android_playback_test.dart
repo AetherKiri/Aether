@@ -1,0 +1,341 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data' show Endian;
+import 'dart:ui' as ui;
+
+import 'package:aether_player/astryx.dart';
+import 'package:aether_player/main.dart';
+import 'package:aether_player/shell_model.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+
+import 'alice_fixture.dart';
+
+void main() {
+  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.benchmarkLive;
+
+  testWidgets(
+    'Android Flutter renders ONS and reloads the game save',
+    (tester) async {
+      const encodedScript = String.fromEnvironment('AETHER_ONS_INTERACTIVE');
+      expect(
+        encodedScript,
+        isNotEmpty,
+        reason: 'Pass the ONS interactive fixture',
+      );
+      final scratch = await Directory.systemTemp.createTemp('aether-android-');
+      addTearDown(() => scratch.delete(recursive: true));
+      final game = await Directory('${scratch.path}/ONS').create();
+      await File(
+        '${game.path}/0.txt',
+      ).writeAsBytes(base64Decode(encodedScript));
+      await File('${game.path}/ons_args').writeAsString('--enc:utf8\n');
+      final unavailable = await Directory('${scratch.path}/RFVP').create();
+      final hcb = ByteData(24)
+        ..setUint32(0, 8, Endian.little)
+        ..setUint32(8, 4, Endian.little)
+        ..setUint8(18, 1);
+      await File(
+        '${unavailable.path}/Script.HCB',
+      ).writeAsBytes(hcb.buffer.asUint8List());
+
+      expect(
+        await runtimeChannel.invokeListMethod<String>('nativeSessions'),
+        contains('onscripter'),
+      );
+      final availableRoute = await runtimeChannel
+          .invokeMapMethod<String, Object?>('inspect', {'path': game.path});
+      expect(availableRoute, containsPair('canPlay', true));
+      final unavailableRoute = await runtimeChannel
+          .invokeMapMethod<String, Object?>('inspect', {
+            'path': unavailable.path,
+          });
+      expect(unavailableRoute, containsPair('runtime', 'rfvp'));
+      expect(unavailableRoute, containsPair('canPlay', false));
+      expect(unavailableRoute, containsPair('routeReason', 'provider_missing'));
+      await expectLater(
+        runtimeChannel.invokeMethod<Object?>('open', {
+          'path': unavailable.path,
+        }),
+        throwsA(
+          isA<PlatformException>().having(
+            (error) => error.details,
+            'route',
+            containsPair('reason', 'provider_missing'),
+          ),
+        ),
+      );
+
+      final play = await _importGame(tester, game);
+      final texture = await _playGame(tester, play, 640 / 480);
+      await binding.convertFlutterSurfaceToImage();
+      await _expectGameColor(tester, binding, 'ons-first-frame', (r, g, b) {
+        return r > 240 && g > 240 && b > 240;
+      });
+
+      final pause = find.byKey(const Key('pause-game'));
+      await tester.tap(pause);
+      await _waitFor(
+        tester,
+        find.descendant(of: pause, matching: find.byIcon(Icons.play_arrow)),
+      );
+      final save = File('${game.path}/savedata/save1.dat');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(await save.exists(), isFalse);
+      await tester.tap(pause);
+      await _waitFor(
+        tester,
+        find.descendant(of: pause, matching: find.byIcon(Icons.pause)),
+      );
+      await tester.tap(texture);
+      final watch = Stopwatch()..start();
+      while (!await save.exists() &&
+          watch.elapsed < const Duration(seconds: 10)) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(await save.length(), greaterThan(0));
+      bool isRed(int r, int g, int b) => r > 240 && g < 20 && b < 20;
+      await _expectGameColor(tester, binding, 'ons-after-touch', isRed);
+
+      await _exit(tester);
+      await _playGame(tester, play, 640 / 480);
+      await _expectGameColor(tester, binding, 'ons-reopened-save', isRed);
+      await _exit(tester);
+    },
+    skip: !Platform.isAndroid,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  testWidgets(
+    'Android System 1–3 displays dialogue and reloads its save',
+    (tester) async {
+      final game = await Directory.systemTemp.createTemp('System 3 - 中文 - ');
+      addTearDown(() => game.delete(recursive: true));
+      await writeSystem3Fixture(game);
+      await _expectRoute(game, 'system3', 'system3-dat');
+
+      final play = await _importGame(tester, game);
+      final texture = await _playGame(tester, play, 640 / 400);
+      await binding.convertFlutterSurfaceToImage();
+      await _expectGameColor(
+        tester,
+        binding,
+        'system3-initial',
+        _green,
+        ink: 15,
+      );
+
+      final touch = await tester.startGesture(tester.getCenter(texture));
+      await tester.pump(const Duration(milliseconds: 100));
+      await touch.up();
+      await _expectGameColor(
+        tester,
+        binding,
+        'system3-after-touch',
+        _red,
+        ink: 15,
+      );
+      final saves = Directory('${game.path}/savedata/system3');
+      final slot = await _savedSlot(
+        saves,
+        (file) => file.path.endsWith('/ASLEEP_A.DAT'),
+      );
+      expect(await slot.length(), 9510);
+      expect(await File('${game.path}/ASLEEP_A.DAT').exists(), isFalse);
+      await _exit(tester);
+
+      await _playGame(tester, play, 640 / 400);
+      await _expectGameColor(
+        tester,
+        binding,
+        'system3-reopened',
+        _red,
+        ink: 15,
+      );
+      expect(
+        (await _savedSlot(
+          saves,
+          (file) => file.path.endsWith('/ASLEEP_A.DAT'),
+        )).path,
+        slot.path,
+      );
+      await _exit(tester);
+    },
+    skip: !Platform.isAndroid,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  testWidgets(
+    'Android System 3.5/3.9 displays a frame and reloads its save',
+    (tester) async {
+      final game = await Directory.systemTemp.createTemp('System 3.5 - ');
+      addTearDown(() => game.delete(recursive: true));
+      await writeSystem35Fixture(game);
+      await _expectRoute(game, 'xsystem35', 'system35-scenario-ald');
+
+      final play = await _importGame(tester, game);
+      await _playGame(tester, play, 640 / 480);
+      await binding.convertFlutterSurfaceToImage();
+      await _expectGameColor(tester, binding, 'system35-initial', _green);
+
+      await tester.tap(find.byTooltip('Show game controls'));
+      final enter = find.byTooltip('Enter');
+      await _waitFor(tester, enter.hitTestable());
+      final key = await tester.startGesture(tester.getCenter(enter));
+      await tester.pump(const Duration(milliseconds: 100));
+      await key.up();
+      await _expectGameColor(tester, binding, 'system35-after-key', _red);
+      final saves = Directory('${game.path}/savedata/xsystem35');
+      final slot = await _savedSlot(
+        saves,
+        (file) => file.path.toLowerCase().endsWith('.asd'),
+      );
+      final savedBytes = await slot.readAsBytes();
+      expect(savedBytes, isNotEmpty);
+      await _exit(tester);
+
+      await _playGame(tester, play, 640 / 480);
+      await _expectGameColor(tester, binding, 'system35-reopened', _red);
+      expect(await slot.readAsBytes(), savedBytes);
+      await _exit(tester);
+    },
+    skip: !Platform.isAndroid,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+}
+
+Future<void> _expectRoute(Directory game, String runtime, String signal) async {
+  expect(
+    await runtimeChannel.invokeListMethod<String>('nativeSessions'),
+    contains(runtime),
+  );
+  final route = await runtimeChannel.invokeMapMethod<String, Object?>(
+    'inspect',
+    {'path': game.path},
+  );
+  expect(route, containsPair('runtime', runtime));
+  expect(route, containsPair('canPlay', true));
+  expect(route, containsPair('metadataSignals', [signal]));
+}
+
+Future<Finder> _importGame(WidgetTester tester, Directory game) async {
+  final savedShell = await ShellData.load();
+  addTearDown(savedShell.save);
+  addTearDown(() => runtimeChannel.invokeMethod<void>('close'));
+  await const ShellData(
+    appearance: (dark: false, backgroundEffects: false, language: 'en'),
+  ).save();
+  await tester.pumpWidget(AetherPlayerApp(chooseFolder: () async => game.path));
+  final import = find.byWidgetPredicate(
+    (widget) =>
+        widget is AstryxButton &&
+        widget.key == const Key('import-game') &&
+        widget.onPressed != null,
+  );
+  await _waitFor(tester, import.hitTestable());
+  await tester.tap(import);
+  return find.byKey(ValueKey('play-${game.path}'));
+}
+
+Future<Finder> _playGame(WidgetTester tester, Finder play, double ratio) async {
+  await _waitFor(tester, play.hitTestable());
+  await tester.tap(play);
+  final texture = find.byType(Texture);
+  await _waitFor(tester, texture);
+  expect(tester.getSize(texture).aspectRatio, closeTo(ratio, 0.001));
+  return texture;
+}
+
+Future<File> _savedSlot(Directory root, bool Function(File) matches) async {
+  final slots = await root
+      .list(recursive: true)
+      .where((file) => file is File && matches(file))
+      .cast<File>()
+      .toList();
+  return slots.single;
+}
+
+bool _red(int r, int g, int b) => r > 160 && g < 60 && b < 60;
+bool _green(int r, int g, int b) => r < 60 && g > 160 && b < 60;
+
+Future<void> _exit(WidgetTester tester) async {
+  await tester.tap(find.byKey(const Key('exit-game')));
+  final confirm = find.byKey(const Key('confirm-exit'));
+  await _waitFor(tester, confirm.hitTestable());
+  await tester.tap(confirm);
+  final watch = Stopwatch()..start();
+  while (find.byType(Texture).evaluate().isNotEmpty &&
+      watch.elapsed < const Duration(seconds: 15)) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+  expect(find.byType(Texture), findsNothing);
+}
+
+Future<void> _waitFor(WidgetTester tester, Finder finder) async {
+  final watch = Stopwatch()..start();
+  while (finder.evaluate().isEmpty &&
+      watch.elapsed < const Duration(seconds: 35)) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+  expect(finder, findsOneWidget);
+}
+
+Future<void> _expectGameColor(
+  WidgetTester tester,
+  IntegrationTestWidgetsFlutterBinding binding,
+  String name,
+  bool Function(int, int, int) matches, {
+  int? ink,
+}) async {
+  final watch = Stopwatch()..start();
+  List<int> color = [];
+  while (watch.elapsed < const Duration(seconds: 5)) {
+    await tester.pump(const Duration(milliseconds: 50));
+    final screenshot = await binding.takeScreenshot(name);
+    final codec = await ui.instantiateImageCodec(
+      Uint8List.fromList(screenshot),
+    );
+    final image = (await codec.getNextFrame()).image;
+    codec.dispose();
+    final pixels = (await image.toByteData())!;
+    final center = (image.height ~/ 2 * image.width + image.width ~/ 2) * 4;
+    final area = tester.getRect(find.byType(Texture));
+    final logicalSize = tester.view.physicalSize / tester.view.devicePixelRatio;
+    final scaleX = image.width / logicalSize.width;
+    final scaleY = image.height / logicalSize.height;
+    final width = image.width;
+    image.dispose();
+    color = List.generate(3, (index) => pixels.getUint8(center + index));
+    if (ink == null) {
+      if (matches(color[0], color[1], color[2])) return;
+      continue;
+    }
+    var colored = 0;
+    for (
+      var y = (area.top * scaleY).ceil();
+      y < (area.bottom * scaleY).floor();
+      y += 2
+    ) {
+      for (
+        var x = (area.left * scaleX).ceil();
+        x < (area.right * scaleX).floor();
+        x += 2
+      ) {
+        final at = (y * width + x) * 4;
+        if (matches(
+              pixels.getUint8(at),
+              pixels.getUint8(at + 1),
+              pixels.getUint8(at + 2),
+            ) &&
+            ++colored >= ink) {
+          return;
+        }
+      }
+    }
+  }
+  fail('$name rendered RGB $color');
+}

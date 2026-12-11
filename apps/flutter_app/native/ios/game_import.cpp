@@ -4,6 +4,7 @@
 #include "aether/native_host/apple_game_text.h"
 #include "aether/native_host/launch_router.h"
 #include "aether/native_host/runtime_session.h"
+#include "aether/native_host/renpy_launch.h"
 
 #include <nlohmann/json.hpp>
 
@@ -15,8 +16,17 @@ char *aether_ios_inspect_game(const char *path) {
     namespace routing = aether::native_host;
     try {
         const auto &sessions = routing::RegisterProviders();
-        const routing::LaunchCapabilities capabilities{
-            routing::RegisteredLaunchProviders(), sessions, {}, true};
+        routing::LaunchCapabilities capabilities{
+            routing::RegisteredLaunchProviders(), sessions,
+#ifdef AETHER_FLUTTER_HAS_TYRANO
+            {"tyranoscript"},
+#else
+            {},
+#endif
+            true, true};
+#ifdef AETHER_FLUTTER_HAS_RENPY
+        if (aether_renpy_flutter_available()) capabilities.dedicated_players.emplace_back("renpy");
+#endif
         const routing::LaunchEnvironment environment{
             aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
         const auto info = routing::InspectGameImport(environment, path);
@@ -26,7 +36,8 @@ char *aether_ios_inspect_game(const char *path) {
             {"title", info->title.empty() ? "Game" : info->title},
             {"runtime", info->metadata.engine},
             {"metadataSignals", info->metadata.signals},
-            {"canPlay", info->route.host == routing::LaunchHost::Native},
+            {"canPlay", info->route.host == routing::LaunchHost::Native ||
+                        info->route.host == routing::LaunchHost::Dedicated},
             {"routeReason", routing::LaunchReasonName(info->route.reason)},
         };
         if (!info->launch_file.empty()) result["launchFile"] = info->launch_file;

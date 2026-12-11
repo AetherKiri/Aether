@@ -6,7 +6,7 @@ class AppDelegate: FlutterAppDelegate {
   override func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     let reply = super.applicationShouldTerminate(sender)
     guard reply == .terminateNow else { return reply }
-    let finishing = (mainFlutterWindow as? MainFlutterWindow)?.finishFlash {
+    let finishing = (mainFlutterWindow as? MainFlutterWindow)?.finishPlayback {
       sender.reply(toApplicationShouldTerminate: true)
     } ?? false
     return finishing ? .terminateLater : .terminateNow

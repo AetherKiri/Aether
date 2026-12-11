@@ -1467,6 +1467,13 @@ struct Runtime::Impl final : EmbeddedMovieHost {
         // same ABI-visible storage.
         if (ons != nullptr) {
             g_translation_ons.store(nullptr, std::memory_order_release);
+#if defined(AETHERKIRI_ANDROID_STANDALONE_HOST)
+            // The host's private quit event unwinds directly to this thread.
+            // Finish the initialized ONS session before recreating its SDL window.
+            if (startup.load() == StartupState::Succeeded && SDL_WasInit(SDL_INIT_VIDEO) != 0) {
+                ons->quit();
+            }
+#endif
             ons->~ONScripter();
             ons = nullptr;
         }

@@ -1,4 +1,4 @@
-#include "renpy_native.h"
+#include "renpy_appkit.h"
 // The SDL host still restores Ren'Py's OpenGL context around each step.
 #define GL_SILENCE_DEPRECATION
 #import <AppKit/AppKit.h>
@@ -20,7 +20,36 @@ static NSString *Literal(id value) {
     return [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:value options:NSJSONWritingWithoutEscapingSlashes error:nil] encoding:NSUTF8StringEncoding];
 }
 
-// Keep the adopted SDK view visual-only. Godot owns input and the toolbar;
+static NSString *HookPath() {
+    Dl_info own{};
+    if (!dladdr(reinterpret_cast<void *>(&aether_renpy_native_open), &own) || !own.dli_fname) return nil;
+    return [[@(own.dli_fname) stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"libaether_renpy_sdl_hook.dylib"];
+}
+
+extern "C" bool aether_renpy_appkit_available(const char *sdkPath) {
+    if (!sdkPath || !*sdkPath) return false;
+    NSString *sdk = @(sdkPath);
+    NSFileManager *files = NSFileManager.defaultManager;
+    for (NSString *relative in @[@"AETHER_NATIVE_SDK.txt", @"renpy.py",
+                                  @"lib/py3-mac-universal/librenpython.dylib",
+                                  @"lib/python3.12/encodings",
+                                  @"lib/python3.12/site-packages/greenlet/__init__.py"]) {
+        if (![files isReadableFileAtPath:[sdk stringByAppendingPathComponent:relative]]) return false;
+    }
+    NSString *greenlet = [sdk stringByAppendingPathComponent:@"lib/python3.12/site-packages/greenlet"];
+    BOOL found = NO;
+    for (NSString *file in [files contentsOfDirectoryAtPath:greenlet error:nil]) {
+        if ([file hasPrefix:@"_greenlet."] && [file hasSuffix:@".so"] &&
+            [files isReadableFileAtPath:[greenlet stringByAppendingPathComponent:file]]) {
+            found = YES;
+            break;
+        }
+    }
+    NSString *hook = HookPath();
+    return found && hook && [files isReadableFileAtPath:hook];
+}
+
+// Keep the adopted SDK view visual-only. The frontend owns input and the toolbar;
 // forwarding through its event stream also works with touch and virtual keys.
 @interface AetherRenpyContainer : NSView
 @end
@@ -55,8 +84,8 @@ static void Adopt(void *window) {
     [active.parent addSubview:active.view];
 }
 
-extern "C" void *aether_renpy_native_open(uint64_t native, const char *sdkPath, const char *manifestPath,
-    const char *bootstrapPath, const char *greenletPath, char **outError) {
+static void *Open(uint64_t native, bool embedInView, const char *sdkPath, const char *manifestPath,
+                  const char *bootstrapPath, const char *greenletPath, char **outError) {
     __block void *result = nullptr;
     OnUI(^{
         if (outError) *outError = nullptr;
@@ -68,20 +97,22 @@ extern "C" void *aether_renpy_native_open(uint64_t native, const char *sdkPath, 
         if (runtime_error) { fail([runtime_error stringByAppendingString:@"; restart Aether before retrying"]); return; }
         NSString *sdk = @(sdkPath);
         if (runtime_path && ![runtime_path isEqualToString:sdk]) { fail(@"Restart Aether before selecting another Ren'Py runtime"); return; }
-        NSWindow *window = (__bridge NSWindow *)(reinterpret_cast<void *>(native));
-        if (!window.contentView) { fail(@"The Aether window is unavailable"); return; }
+        NSView *content = nil;
+        if (embedInView) content = (__bridge NSView *)(reinterpret_cast<void *>(native));
+        else content = ((__bridge NSWindow *)(reinterpret_cast<void *>(native))).contentView;
+        NSWindow *window = content.window;
+        if (!window) { fail(@"The Aether window is unavailable"); return; }
         AetherRenpyNativeHost *host = [AetherRenpyNativeHost new];
         host.window = window; host.previousResponder = window.firstResponder;
-        host.parent = [[AetherRenpyContainer alloc] initWithFrame:window.contentView.bounds];
+        host.parent = [[AetherRenpyContainer alloc] initWithFrame:content.bounds];
+        if (embedInView) host.parent.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         host.input = [NSMutableArray new];
-        [window.contentView addSubview:host.parent];
+        [content addSubview:host.parent];
         active = host;
         if (!runtime) {
             NSString *library = [sdk stringByAppendingPathComponent:@"lib/py3-mac-universal/librenpython.dylib"];
-            Dl_info own;
-            dladdr(reinterpret_cast<void *>(&aether_renpy_native_open), &own);
-            NSString *hook = [[@(own.dli_fname) stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"libaether_renpy_sdl_hook.dylib"];
-            if (![NSFileManager.defaultManager fileExistsAtPath:hook]) { fail(@"The native Ren'Py SDL adapter is missing"); active = nil; [host.parent removeFromSuperview]; return; }
+            NSString *hook = HookPath();
+            if (!hook || ![NSFileManager.defaultManager fileExistsAtPath:hook]) { fail(@"The native Ren'Py SDL adapter is missing"); active = nil; [host.parent removeFromSuperview]; return; }
             NSString *previous = getenv("SDL_DYNAMIC_API") ? @(getenv("SDL_DYNAMIC_API")) : nil;
             struct RestoreEnvironment {
                 NSString *value;
@@ -131,12 +162,26 @@ extern "C" void *aether_renpy_native_open(uint64_t native, const char *sdkPath, 
             init(); set_path(paths.data()); program(executable.data()); initialize();
             runtime_path = sdk;
         }
+        if (embedInView) {
+            // SDL owns only its helper view. Flutter still owns process signals.
+            auto set_hint = reinterpret_cast<int (*)(const char *, const char *)>(dlsym(runtime, "SDL_SetHint"));
+            if (set_hint) set_hint("SDL_NO_SIGNAL_HANDLERS", "1");
+        }
         NSString *script = [NSString stringWithFormat:@"import sys;sys.path[:0]=%@;__import__('embedded').open_session(%@[0])",
             Literal(@[sdk, @(greenletPath), [@(bootstrapPath) stringByDeletingLastPathComponent]]), Literal(@[@(manifestPath)])];
         if (python_run(script.UTF8String)) { fail(@"Could not initialize the cooperative Ren'Py host"); active = nil; [host.parent removeFromSuperview]; return; }
+        if (embedInView && set_bounds) set_bounds(content.bounds.size.width, content.bounds.size.height);
         result = (__bridge_retained void *)host;
     });
     return result;
+}
+extern "C" void *aether_renpy_native_open(uint64_t window, const char *sdk, const char *manifest,
+    const char *bootstrap, const char *greenlet, char **error) {
+    return Open(window, false, sdk, manifest, bootstrap, greenlet, error);
+}
+extern "C" void *aether_renpy_appkit_open(uint64_t view, const char *sdk, const char *manifest,
+    const char *bootstrap, const char *greenlet, char **error) {
+    return Open(view, true, sdk, manifest, bootstrap, greenlet, error);
 }
 extern "C" bool aether_renpy_native_step(void *handle) {
     __block bool success = false;

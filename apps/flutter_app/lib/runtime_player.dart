@@ -46,12 +46,20 @@ class RuntimePlayerPage extends StatefulWidget {
     this.savePlayTime,
     this.onPlayTimeSaveFailure,
     this.preferences = defaultPlaybackPreferences,
+    this.scalingOverride,
+    this.outputResolutionOverride,
+    this.frameEnhancementOverride,
+    this.appFrameEnhancement = FrameEnhancementSettings.off,
     this.controlLayout = GameControlLayout.standard,
   });
 
   final GameEntry game;
   final RuntimeDiagnostics? diagnostics;
   final PlaybackPreferences preferences;
+  final GameScaling? scalingOverride;
+  final GameOutputResolution? outputResolutionOverride;
+  final FrameEnhancementSettings? frameEnhancementOverride;
+  final FrameEnhancementSettings appFrameEnhancement;
   final GameControlLayout controlLayout;
   final VoidCallback onStarted;
   final ValueChanged<String?> onFinished;
@@ -64,6 +72,11 @@ class RuntimePlayerPage extends StatefulWidget {
 
 class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   static const _platform = runtimeChannel;
+  GameScaling? _gameFileScaling;
+
+  GameScaling get _scaling =>
+      (widget.scalingOverride ?? _gameFileScaling ?? widget.preferences.scaling)
+          .availableMode;
   // The native engines reserve this range for direct-touch contacts.
   static const _touchPointerIdBase = 100000;
   // Match Godot's virtual mouse without sharing a direct-touch contact ID.
@@ -198,6 +211,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
   int? _textureId;
   int? _session;
+  (int, String)? _pendingFrameEnhancementStatus;
   (int, RuntimeTextInputState)? _pendingGameText;
   RuntimeTextInputState? _gameText;
   Timer? _reopenKeyboard;
@@ -220,6 +234,10 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   FocusNode? _softPalFocus;
   bool _updatingSoftPalName = false;
   Size? _frameSize;
+  Size? _presentedSize;
+  ({int session, int width, int height})? _requestedViewport;
+  ({int session, int width, int height})? _sentViewport;
+  bool _viewportUpdateScheduled = false;
   _RuntimeAspectMode? _aspectMode;
   Size? _siglusWindowSize;
   bool _siglusPad = false;
@@ -248,6 +266,12 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     name,
     failed: failed,
     data: {'requestedRuntime': widget.game.runtime, ..._route, ...data},
+  );
+
+  void _recordFrameEnhancementStatus(String status) => _record(
+    status == 'active'
+        ? 'frame_enhancement_active'
+        : 'frame_enhancement_fallback',
   );
 
   @override
@@ -311,6 +335,18 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
           _record('sync_preparing');
           setState(() => _preparingSync = true);
         }
+      case 'frameEnhancementStatus':
+        if (call.arguments
+            case {'session': final int session, 'status': final String status}
+            when !_closing &&
+                !_cancellingLaunch &&
+                (status == 'active' || status == 'fallback')) {
+          if (session == _session) {
+            _recordFrameEnhancementStatus(status);
+          } else if (_session == null && _busy) {
+            _pendingFrameEnhancementStatus = (session, status);
+          }
+        }
       case 'frameSize':
         if (_cancellingLaunch) return null;
         final firstFrame = _frameSize == null;
@@ -319,11 +355,19 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
           (size['width'] as num).toDouble(),
           (size['height'] as num).toDouble(),
         );
-        if (frameSize != _frameSize) {
-          _resetPointerGestures();
-        }
-        setState(() => _frameSize = frameSize);
-        if (_platformRoute == null &&
+        final presented = Size(
+          (size['outputWidth'] as num?)?.toDouble() ?? frameSize.width,
+          (size['outputHeight'] as num?)?.toDouble() ?? frameSize.height,
+        );
+        final sourceChanged = frameSize != _frameSize;
+        if (!sourceChanged && presented == _presentedSize) return null;
+        if (sourceChanged) _resetPointerGestures();
+        setState(() {
+          _frameSize = frameSize;
+          _presentedSize = presented;
+        });
+        if (sourceChanged &&
+            _platformRoute == null &&
             _softPalEditor == null &&
             !_gameEditorActive) {
           _gameFocus.requestFocus();
@@ -333,10 +377,20 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
           _firstFrameMs = _launchClock.elapsedMilliseconds;
         }
         _record(
-          firstFrame ? 'first_frame' : 'frame_resized',
+          firstFrame
+              ? 'first_frame'
+              : sourceChanged
+              ? 'frame_resized'
+              : 'output_resized',
           data: {
             'width': size['width'],
             'height': size['height'],
+            if (size['outputWidth'] case final num width
+                when width != size['width'])
+              'outputWidth': width,
+            if (size['outputHeight'] case final num height
+                when height != size['height'])
+              'outputHeight': height,
             if (firstFrame) 'elapsedMs': _firstFrameMs,
           },
         );
@@ -1433,12 +1487,27 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       'launch_requested',
       data: {
         'manualEntry': widget.game.launchFile?.isNotEmpty == true,
-        'scaling': widget.preferences.scaling.name,
+        'scaling': widget.preferences.scaling.id,
       },
     );
     try {
       final result = await _platform.invokeMapMethod<String, Object?>('open', {
         ...widget.game.launchArguments,
+        if (widget.scalingOverride case final scaling?)
+          'gameScalingOverride': scaling.availableMode.id,
+        'defaultGameScaling': widget.preferences.scaling.availableMode.id,
+        if (supportsNativeGameOutputResolution)
+          if (widget.outputResolutionOverride case final resolution?)
+            'gameOutputResolutionOverride': resolution.id
+          else if (widget.preferences.outputResolution !=
+              GameOutputResolution.original)
+            'defaultGameOutputResolution':
+                widget.preferences.outputResolution.id,
+        if (supportsNativeGameOutputResolution) ...{
+          'frameEnhancement': ?widget.frameEnhancementOverride?.toJson(),
+          if (widget.appFrameEnhancement != FrameEnhancementSettings.off)
+            'appFrameEnhancement': widget.appFrameEnhancement.toJson(),
+        },
         if (kIsWeb ||
             defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS)
@@ -1456,7 +1525,11 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         widget.onFinished(_text('Could not open the game.', '无法打开游戏。'));
         return;
       }
-      _record(_route.isEmpty ? 'session_opened' : 'route_resolved');
+      _gameFileScaling = GameScaling.fromId(result?['gameFileScaling']);
+      _record(
+        _route.isEmpty ? 'session_opened' : 'route_resolved',
+        data: {'scaling': _scaling.id},
+      );
       if (result?['overlayFontPath'] case final String path) {
         unawaited(RuntimeOverlayView.loadFont(path));
       }
@@ -1473,6 +1546,12 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       if (_pendingGameText case (final session, final state)) {
         _pendingGameText = null;
         if (session == _session) _setGameText(state);
+      }
+      if (_pendingFrameEnhancementStatus case (final session, final status)) {
+        _pendingFrameEnhancementStatus = null;
+        if (session == _session) {
+          _recordFrameEnhancementStatus(status);
+        }
       }
       if (result?['requiresPlatformReady'] == true) {
         await _platform.invokeMethod<void>('runtimePlatformReady', _session);
@@ -2210,8 +2289,61 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     return id;
   }
 
+  FilterQuality _textureFilter(BuildContext context, Size draw) {
+    final scaling = _scaling;
+    if (!scaling.usesViewport || draw.isEmpty || !draw.isFinite) {
+      return scaling.filter;
+    }
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    final width = (draw.width * ratio).ceil();
+    final height = (draw.height * ratio).ceil();
+    if (_session case final session? when width > 0 && height > 0) {
+      _requestOutputViewport((session: session, width: width, height: height));
+    }
+    return _presentedSize == Size(width.toDouble(), height.toDouble())
+        ? FilterQuality.none
+        : scaling.filter;
+  }
+
+  void _requestOutputViewport(({int session, int width, int height}) viewport) {
+    if (_requestedViewport == viewport) return;
+    _requestedViewport = viewport;
+    if (_viewportUpdateScheduled) return;
+    _viewportUpdateScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _viewportUpdateScheduled = false;
+      final latest = _requestedViewport;
+      if (!mounted ||
+          _closing ||
+          latest == null ||
+          latest.session != _session ||
+          latest == _sentViewport) {
+        return;
+      }
+      _sentViewport = latest;
+      unawaited(
+        _setOutputViewport(latest.session, latest.width, latest.height),
+      );
+    });
+  }
+
+  Future<void> _setOutputViewport(int session, int width, int height) async {
+    try {
+      await _platform.invokeMethod<bool>('setOutputViewport', {
+        'session': session,
+        'width': width,
+        'height': height,
+      });
+    } on MissingPluginException {
+      // Earlier preview hosts keep their regular presentation size.
+    } on PlatformException {
+      // A viewport can arrive as the game closes.
+    }
+  }
+
   Widget _buildGameSurface(Size size, {Rect? visible}) => LayoutBuilder(
     builder: (context, constraints) {
+      final filter = _textureFilter(context, constraints.biggest);
       final runtime = _route['runtime'] ?? widget.game.runtime;
       final cursorOnlyTouch = runtime == 'bgi';
       final cancelDraggedTouch = runtime == 'catsystem2';
@@ -2463,10 +2595,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
                 onExit: _majiroCursor == null
                     ? null
                     : (event) => _majiroCursor?.leave(event.device),
-                child: runtimeSurface(
-                  _textureId!,
-                  widget.preferences.scaling.filter,
-                ),
+                child: runtimeSurface(_textureId!, filter),
               ),
               if (_overlay case final overlay?)
                 RuntimeOverlayView(

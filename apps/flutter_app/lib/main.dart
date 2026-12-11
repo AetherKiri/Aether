@@ -50,6 +50,8 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
   int _gamePlaybackRevision = 0;
   ShellData _data = const ShellData();
   List<String> _nativeSessions = const [];
+  FrameEnhancementCapabilities _frameEnhancementCapabilities =
+      const FrameEnhancementCapabilities();
   final _availableDedicatedPlayers = <String>{};
   String? _appVersion;
   RuntimeCacheStatus _runtimeCache = emptyCacheStatus;
@@ -104,6 +106,9 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     );
     unawaited(_load());
     unawaited(_loadNativeSessions());
+    if (supportsNativeGameOutputResolution) {
+      unawaited(_loadFrameEnhancementCapabilities());
+    }
     for (final player in dedicatedPlayers.entries) {
       unawaited(_loadDedicatedPlayer(player.key, player.value.viewType));
     }
@@ -197,6 +202,24 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       // Native sessions are introduced independently on each platform.
     } on PlatformException catch (error) {
       debugPrint('Could not read the available game sessions: ${error.code}');
+    }
+  }
+
+  Future<void> _loadFrameEnhancementCapabilities() async {
+    try {
+      final data = await runtimeChannel.invokeMapMethod<Object?, Object?>(
+        'frameEnhancementCapabilities',
+      );
+      if (!mounted) return;
+      setState(() {
+        _frameEnhancementCapabilities = FrameEnhancementCapabilities.fromJson(
+          data,
+        );
+      });
+    } on MissingPluginException {
+      // A host predating frame enhancement has no selectable effects.
+    } on PlatformException catch (error) {
+      debugPrint('Could not read frame enhancement capability: ${error.code}');
     }
   }
 
@@ -674,6 +697,10 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                 ),
                 diagnostics: _diagnostics,
                 appPlayback: _preferences.playback,
+                frameEnhancementCapabilities:
+                    dedicatedPlayers.containsKey(game.runtime)
+                    ? const FrameEnhancementCapabilities()
+                    : _frameEnhancementCapabilities,
                 changePlayback: (value) =>
                     _changeGamePlayback(game.path, value),
                 backgroundEffects: _preferences.appearance.backgroundEffects,
@@ -823,6 +850,8 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     bool? backgroundEffects,
     String? language,
     GameScaling? scaling,
+    GameOutputResolution? outputResolution,
+    FrameEnhancementSettings? frameEnhancement,
     bool? touchControls,
     double? keyboardOpacity,
   }) {
@@ -835,6 +864,8 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       ),
       playback: (
         scaling: scaling ?? playback.scaling,
+        outputResolution: outputResolution ?? playback.outputResolution,
+        frameEnhancement: frameEnhancement ?? playback.frameEnhancement,
         touchControls: touchControls ?? playback.touchControls,
         keyboardOpacity: keyboardOpacity ?? playback.keyboardOpacity,
       ),
@@ -935,6 +966,10 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                   game: game,
                   diagnostics: _diagnostics,
                   preferences: gamePlayback?.resolve(playback) ?? playback,
+                  scalingOverride: gamePlayback?.scaling,
+                  outputResolutionOverride: gamePlayback?.outputResolution,
+                  frameEnhancementOverride: gamePlayback?.frameEnhancement,
+                  appFrameEnhancement: playback.frameEnhancement,
                   controlLayout:
                       gamePlayback?.controlLayout ?? GameControlLayout.standard,
                   onStarted: () => unawaited(_recordPlay(game)),
@@ -962,6 +997,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       value: appearance,
       changed: _loading || _loadFailed ? null : _changeSettings,
       playback: _preferences.playback,
+      frameEnhancementCapabilities: _frameEnhancementCapabilities,
       loading: _loading,
       retryLoad: _loadFailed ? _retryLoad : null,
       retrySave: _settingsSaveFailed ? _flushSettings : null,

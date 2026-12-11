@@ -7,6 +7,9 @@ import 'package:flutter/services.dart';
 
 import 'astryx.dart';
 import 'game_controls.dart';
+import 'game_frame_enhancement_editor.dart';
+import 'game_playback_settings.dart'
+    show gameOutputResolutionLabel, gameScalingLabel;
 import 'runtime_cache.dart';
 import 'runtime_diagnostics.dart';
 import 'runtime_diagnostics_page.dart';
@@ -77,6 +80,7 @@ class SettingsPage extends StatefulWidget {
     required this.games,
     required this.nativeSessions,
     required this.bottomInset,
+    this.frameEnhancementCapabilities = const FrameEnhancementCapabilities(),
   });
 
   final bool active;
@@ -89,6 +93,8 @@ class SettingsPage extends StatefulWidget {
     bool? backgroundEffects,
     String? language,
     GameScaling? scaling,
+    GameOutputResolution? outputResolution,
+    FrameEnhancementSettings? frameEnhancement,
     bool? touchControls,
     double? keyboardOpacity,
   })?
@@ -106,6 +112,7 @@ class SettingsPage extends StatefulWidget {
   final int games;
   final List<String> nativeSessions;
   final double bottomInset;
+  final FrameEnhancementCapabilities frameEnhancementCapabilities;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -629,8 +636,36 @@ class _SettingsPageState extends State<SettingsPage> {
 
   List<Widget> _display() {
     final changed = widget.changed;
+    final scaling = widget.playback.scaling;
+    final enhancement = widget.playback.frameEnhancement;
     return [
       _heading(_t('Graphics & rendering', '画面与渲染')),
+      if (supportsNativeGameOutputResolution)
+        _row(
+          _t('Output resolution', '输出分辨率'),
+          _t(
+            'Default for games without their own resolution setting.',
+            '用于未指定输出分辨率的游戏。',
+          ),
+          editor: Semantics(
+            label: _t('Output resolution', '输出分辨率'),
+            child: DropdownButton<GameOutputResolution>(
+              key: const Key('default-game-output-resolution'),
+              isExpanded: true,
+              value: widget.playback.outputResolution,
+              items: [
+                for (final mode in GameOutputResolution.values)
+                  DropdownMenuItem(
+                    value: mode,
+                    child: Text(gameOutputResolutionLabel(context, mode)),
+                  ),
+              ],
+              onChanged: changed == null
+                  ? null
+                  : (mode) => changed(outputResolution: mode),
+            ),
+          ),
+        ),
       _row(
         _t('Game scaling', '游戏画面缩放算法'),
         _t(
@@ -640,16 +675,36 @@ class _SettingsPageState extends State<SettingsPage> {
         editor: astryxChoice(
           context,
           keyPrefix: 'game-scaling',
-          value: widget.playback.scaling.name,
+          value: scaling.settingsChoice.id,
           options: [
-            (GameScaling.linear.name, Text(_t('Linear', '线性'))),
-            (GameScaling.nearest.name, Text(_t('Nearest', '最近邻'))),
+            for (final mode in GameScaling.values)
+              if (mode.isOffered(scaling))
+                (mode.id, Text(gameScalingLabel(context, mode))),
           ],
           onChanged: changed == null
               ? null
-              : (mode) => changed(scaling: GameScaling.values.byName(mode)),
+              : (mode) => changed(scaling: GameScaling.fromId(mode)),
         ),
       ),
+      if (showsFrameEnhancement(
+        widget.frameEnhancementCapabilities,
+        enhancement,
+      ))
+        _row(
+          _t('Frame enhancement', '画面增强'),
+          _t(
+            'Default for games that inherit this setting.',
+            '用于跟随应用画面增强设置的游戏。',
+          ),
+          editor: GameFrameEnhancementEditor(
+            keyPrefix: 'default-frame-enhancement',
+            value: enhancement,
+            capabilities: widget.frameEnhancementCapabilities,
+            onChanged: changed == null
+                ? null
+                : (value) => changed(frameEnhancement: value),
+          ),
+        ),
       _row(
         _t('Rendering backend', '渲染后端'),
         _t('Native frame · Flutter texture', '原生帧 · Flutter 纹理'),

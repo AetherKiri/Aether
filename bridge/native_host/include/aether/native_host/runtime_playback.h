@@ -2,6 +2,7 @@
 
 #include <stdbool.h>
 #include "engine_api.h"
+#include "frame_output.h"
 #include "runtime_text_input.h"
 
 #ifdef __cplusplus
@@ -28,6 +29,26 @@ typedef struct aether_runtime_launch_info {
 
 bool aether_runtime_playback_launch_info(const aether_runtime_playback *player,
                                          aether_runtime_launch_info *info);
+
+// Returns the static portable sampling filter selected when the session opened, or NULL.
+const char *aether_runtime_playback_game_scaling(const aether_runtime_playback *player);
+// The config directory or entry selected when the session opened. Borrowed until close or reopen.
+const char *aether_runtime_playback_game_render_config_root(const aether_runtime_playback *player);
+
+// Resolve the Flutter preferences against the portable game filter once after open.
+void aether_runtime_playback_set_output_sampling(aether_runtime_playback *player,
+                                                const char *override_mode, const char *default_mode);
+uint32_t aether_runtime_playback_output_sampling(const aether_runtime_playback *player);
+// Resolve the portable preset and Flutter preferences after open, before reading frames.
+void aether_runtime_playback_set_output_resolution(aether_runtime_playback *player,
+                                                   const char *override_mode, const char *default_mode);
+// The Flutter draw rectangle in physical pixels, or zero before layout.
+void aether_runtime_playback_set_output_viewport(aether_runtime_playback *player, aether_frame_output_size viewport);
+// The presentation plan never changes the source frame descriptor or engine coordinates.
+aether_frame_output_plan aether_runtime_playback_output_plan(const aether_runtime_playback *player,
+                                                            aether_frame_output_size source);
+aether_frame_output_size aether_runtime_playback_output_size(const aether_runtime_playback *player,
+                                                           aether_frame_output_size source);
 
 size_t aether_runtime_playback_provider_count(void);
 const char *aether_runtime_playback_provider_at(size_t index);

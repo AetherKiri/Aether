@@ -23,6 +23,9 @@ void main() {
   final calls = <MethodCall>[];
   String? stored;
   String? pickedLaunchFile;
+  String? gameRenderScaling;
+  String? gameFileOutputResolution;
+  String? legacyTextEncoding;
   Uint8List? cover;
   var photoPicked = false;
   var externalLinkOpens = true;
@@ -50,6 +53,9 @@ void main() {
     calls.clear();
     stored = null;
     pickedLaunchFile = null;
+    gameRenderScaling = null;
+    gameFileOutputResolution = null;
+    legacyTextEncoding = null;
     cover = null;
     photoPicked = false;
     externalLinkOpens = true;
@@ -90,7 +96,11 @@ void main() {
           stored = call.arguments as String;
           return null;
         case 'chooseFolder':
-          return {'path': path, 'bookmark': 'opaque-bookmark'};
+          return {
+            'path': path,
+            'bookmark': 'opaque-bookmark',
+            'legacyTextEncoding': ?legacyTextEncoding,
+          };
         case 'openExternalUrl':
           return externalLinkOpens;
         case 'gameArchivesAvailable':
@@ -143,6 +153,13 @@ void main() {
             return {'title': 'archive-canonical', 'runtime': 'kirikiri'};
           }
           return {'title': 'ONS fixture', 'runtime': 'onscripter'};
+        case 'gameRenderScaling':
+          return gameRenderScaling;
+        case 'gameRenderSettings':
+          return {
+            'scaling': ?gameRenderScaling,
+            'outputResolution': ?gameFileOutputResolution,
+          };
         case 'launchFileOptions':
           return {
             'canSelect': true,
@@ -214,6 +231,9 @@ void main() {
   testWidgets(
     'mobile opens and reimports a library entry with its known runtime',
     (tester) async {
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        legacyTextEncoding = 'GBK';
+      }
       stored = jsonEncode({
         'games': [
           {'path': path, 'title': 'Originally detected game', 'runtime': 'bgi'},
@@ -229,10 +249,14 @@ void main() {
         await tester.tap(chooseFolder);
         await tester.pumpAndSettle();
       }
-      expect(
-        calls.singleWhere((call) => call.method == 'inspect').arguments,
-        containsPair('previousRuntime', 'bgi'),
-      );
+      final inspected = calls
+          .singleWhere((call) => call.method == 'inspect')
+          .arguments;
+      expect(inspected, containsPair('previousRuntime', 'bgi'));
+      if (legacyTextEncoding case final encoding?) {
+        expect(inspected, containsPair('legacyTextEncoding', encoding));
+        expect(stored, isNot(contains('legacyTextEncoding')));
+      }
       expect((await ShellData.load()).games.single.runtime, 'bgi');
 
       await tester.tap(find.byKey(playButton));
@@ -485,8 +509,13 @@ void main() {
           .where((call) => call.method == 'open')
           .map((call) => call.arguments),
       [
-        {'path': path, 'bookmark': 'opaque-bookmark', 'runtime': 'onscripter'},
-        {'path': path, 'bookmark': 'opaque-bookmark', 'runtime': 'onscripter'},
+        for (var attempt = 0; attempt < 2; attempt++)
+          {
+            'path': path,
+            'bookmark': 'opaque-bookmark',
+            'runtime': 'onscripter',
+            'defaultGameScaling': 'linear',
+          },
       ],
     );
     expect(calls.where((call) => call.method == 'close').length, 2);
@@ -1546,6 +1575,7 @@ void main() {
       expect(calls.lastWhere((call) => call.method == 'open').arguments, {
         'path': path,
         'runtime': 'onscripter',
+        'defaultGameScaling': 'linear',
       });
     },
     variant: const TargetPlatformVariant({TargetPlatform.iOS}),
@@ -1554,9 +1584,13 @@ void main() {
   testWidgets(
     'game detail preferences persist and override the app during native playback',
     (tester) async {
+      gameRenderScaling = 'linear';
+      gameFileOutputResolution = '2k';
       await const ShellData(
         playback: (
           scaling: GameScaling.linear,
+          outputResolution: GameOutputResolution.fourK,
+          frameEnhancement: FrameEnhancementSettings.off,
           touchControls: false,
           keyboardOpacity: 1,
         ),
@@ -1588,7 +1622,26 @@ void main() {
       }
 
       await tapVisible(find.text('Graphics & rendering'));
-      await choose('game-scaling-filter', 'Nearest');
+      expect(find.text('Game file (Linear)'), findsOneWidget);
+      expect(find.text('Game file (2K)'), findsOneWidget);
+      expect(
+        calls
+            .singleWhere((call) => call.method == 'gameRenderSettings')
+            .arguments,
+        {'path': path},
+      );
+      await choose('game-output-resolution', 'Original');
+      await choose('game-output-resolution', 'Game file (2K)');
+      expect(
+        tester
+            .widget<DropdownButton<String>>(
+              find.byKey(const Key('game-output-resolution')),
+            )
+            .value,
+        '',
+      );
+      await choose('game-output-resolution', '1080p');
+      await choose('game-scaling-filter', 'MetalFX Spatial');
       await tapVisible(find.text('Game controls'));
       await choose('game-touch-controls', 'Show');
       await choose('game-control-layout', 'Action keys');
@@ -1600,7 +1653,9 @@ void main() {
       await tester.pumpAndSettle();
       final library = await ShellData.load();
       expect(library.games.first.playback, (
-        scaling: GameScaling.nearest,
+        scaling: GameScaling.metalFxSpatial,
+        outputResolution: GameOutputResolution.fullHd,
+        frameEnhancement: null,
         touchControls: true,
         keyboardOpacity: 0.55,
         controlLayout: GameControlLayout.actions,
@@ -1631,6 +1686,13 @@ void main() {
         library.games.first.playback.resolve(library.playback),
       );
       expect(player.controlLayout, GameControlLayout.actions);
+      expect(player.scalingOverride, GameScaling.metalFxSpatial);
+      expect(player.outputResolutionOverride, GameOutputResolution.fullHd);
+      final arguments =
+          calls.lastWhere((call) => call.method == 'open').arguments as Map;
+      expect(arguments['gameScalingOverride'], 'metalfx_spatial');
+      expect(arguments['gameOutputResolutionOverride'], '1080p');
+      expect(arguments.containsKey('defaultGameOutputResolution'), isFalse);
     },
     variant: const TargetPlatformVariant({TargetPlatform.iOS}),
   );
@@ -1690,6 +1752,7 @@ void main() {
       'bookmark': 'opaque-bookmark',
       'launchFile': 'Script.HCB',
       'runtime': 'rfvp',
+      'defaultGameScaling': 'linear',
     });
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -2814,6 +2877,76 @@ void main() {
   );
 
   testWidgets(
+    'offers MetalFX on Apple and preserves an explicit Android selection',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(402, 874));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final apple = defaultTargetPlatform != TargetPlatform.android;
+      const metalFx = Key('game-scaling-metalfx_spatial');
+      final metalFxChoice = find.byKey(metalFx);
+      const game = GameEntry(path: path, title: 'ONS', runtime: 'onscripter');
+
+      Future<void> openSettings() async {
+        await tester.pumpWidget(const AetherPlayerApp());
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('nav-settings')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('settings-display')));
+        await tester.pumpAndSettle();
+      }
+
+      await const ShellData(games: [game]).save();
+      await openSettings();
+      if (apple) {
+        expect(metalFxChoice, findsOneWidget);
+        await tester.ensureVisible(metalFxChoice);
+        await tester.tap(metalFxChoice);
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pumpAndSettle();
+      } else {
+        expect(metalFxChoice, findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+        stored = jsonEncode({
+          'gameScaling': 'metalfx_spatial',
+          'games': [game.toJson()],
+        });
+        await openSettings();
+        expect(metalFxChoice, findsOneWidget);
+        // Saving an unrelated preference retains the imported mode.
+        final resolution = find.byKey(
+          const Key('default-game-output-resolution'),
+        );
+        await tester.ensureVisible(resolution);
+        tester
+            .widget<DropdownButton<GameOutputResolution>>(resolution)
+            .onChanged!(GameOutputResolution.fullHd);
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pumpAndSettle();
+      }
+      expect(
+        (await ShellData.load()).playback.scaling,
+        GameScaling.metalFxSpatial,
+      );
+      expect(jsonDecode(stored!)['gameScaling'], 'metalfx_spatial');
+      await tester.tap(find.byKey(const Key('settings-back')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('nav-games')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(playButton));
+      await tester.pump();
+      final arguments =
+          calls.lastWhere((call) => call.method == 'open').arguments as Map;
+      expect(arguments['defaultGameScaling'], 'metalfx_spatial');
+      expect(arguments.containsKey('gameScalingOverride'), isFalse);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+      TargetPlatform.macOS,
+    }),
+  );
+
+  testWidgets(
     'applies saved scaling and touch control preferences to gameplay',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(402, 874));
@@ -2830,6 +2963,18 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('game-scaling-nearest')));
       await tester.pumpAndSettle();
+      final resolution = find.byKey(
+        const Key('default-game-output-resolution'),
+      );
+      await tester.ensureVisible(resolution);
+      await tester.tap(resolution);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('4K').last);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<DropdownButton<GameOutputResolution>>(resolution).value,
+        GameOutputResolution.fourK,
+      );
       await tester.tap(find.byKey(const Key('settings-back')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('settings-appearance')));
@@ -2855,6 +3000,8 @@ void main() {
       expect(tester.widget<Slider>(opacity).value, 0.55);
       expect((await ShellData.load()).playback, (
         scaling: GameScaling.nearest,
+        outputResolution: GameOutputResolution.fourK,
+        frameEnhancement: FrameEnhancementSettings.off,
         touchControls: true,
         keyboardOpacity: 0.55,
       ));
@@ -2865,6 +3012,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(playButton));
       await tester.pump();
+      final arguments =
+          calls.lastWhere((call) => call.method == 'open').arguments as Map;
+      expect(arguments['defaultGameOutputResolution'], '4k');
+      expect(arguments.containsKey('gameOutputResolutionOverride'), isFalse);
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       await messenger.handlePlatformMessage(

@@ -41,6 +41,15 @@ internal class AndroidRuntimePlayback(
     private val openMajiroManual: (AndroidMajiroManual.Staged) -> Boolean,
     private val openRuntimeUrl: (String) -> Unit,
 ) {
+    class RenderPreferences(
+        val scalingOverride: String?,
+        val defaultScaling: String?,
+        val resolutionOverride: String?,
+        val defaultResolution: String?,
+        val frameEnhancement: Map<*, *>?,
+        val appFrameEnhancement: Map<*, *>?,
+    )
+
     private companion object {
         // Native engine state can outlive an Activity. Recreated Activities
         // must close and reopen their sessions on the same native thread.
@@ -66,6 +75,7 @@ internal class AndroidRuntimePlayback(
     private class Session(val texture: TextureRegistry.SurfaceProducer) {
         // Texture registry and callbacks belong to the Flutter platform thread.
         var surfaceAvailable = true
+        @Volatile var surfaceGeneration = 0L
         @Volatile var closing = false
         var fullscreen = false
         var hasRuntimeCaption = false
@@ -98,7 +108,10 @@ internal class AndroidRuntimePlayback(
         }
         var frameInFlight = false
         var lastSize = 0L
+        var lastOutputSize = 0L
+        var viewportSize = 0L
         var renderFailures = 0
+        var lastEnhancementStatus = 0
     }
 
     private val application = context.applicationContext
@@ -126,13 +139,41 @@ internal class AndroidRuntimePlayback(
     }
 
     fun inspect(path: String, previousRuntime: String?, tyranoAvailable: Boolean, renpyAvailable: Boolean,
-                result: MethodChannel.Result) {
+                result: MethodChannel.Result, legacyTextEncoding: String? = null) {
         owner.post {
             NativeRuntime.prepareMagesData(application)
             val inspected = NativeRuntime.inspect(path.toByteArray(), tyranoAvailable, renpyAvailable,
                 previousRuntime?.toByteArray())
                 ?.let { JSONObject(it).values() }
+            val runtime = inspected?.get("runtime") as? String
+            if (legacyTextEncoding != null && runtime != null && runtime in setOf("rfvp", "systemc", "yuris")) {
+                runCatching {
+                    val game = AndroidGameText.managedGame(library, path)
+                    if (game.isDirectory) {
+                        NativeRuntime.gameText(game.path.toByteArray(), runtime.toByteArray(),
+                            "importLegacyEncoding".toByteArray(), legacyTextEncoding.toByteArray())
+                    }
+                }
+            }
             main.post { result.success(inspected) }
+        }
+    }
+
+    fun frameEnhancementCapabilities(result: MethodChannel.Result) {
+        owner.post {
+            val capabilities = JSONObject(NativeRuntime.frameEnhancementCapabilities()).values()
+            main.post { result.success(capabilities) }
+        }
+    }
+
+    fun gameRenderSettings(path: String?, scalingOnly: Boolean, result: MethodChannel.Result) {
+        owner.post {
+            val settings = runCatching {
+                val game = AndroidGameText.managedGame(library, path).path.toByteArray()
+                if (scalingOnly) NativeRuntime.gameRenderScaling(game)
+                else NativeRuntime.gameRenderSettings(game)?.let { JSONObject(it).values() }
+            }.getOrNull()
+            main.post { result.success(settings) }
         }
     }
 
@@ -162,7 +203,8 @@ internal class AndroidRuntimePlayback(
         }
     }
 
-    fun open(path: String, selected: String?, previousRuntime: String?, result: MethodChannel.Result) {
+    fun open(path: String, selected: String?, previousRuntime: String?,
+             rendering: RenderPreferences, result: MethodChannel.Result) {
         if (currentTexture != null) {
             result.error("runtime_player", "A game is already open.", null)
             return
@@ -179,6 +221,10 @@ internal class AndroidRuntimePlayback(
 
             override fun onSurfaceCleanup() {
                 next.surfaceAvailable = false
+                next.surfaceGeneration++
+                owner.post {
+                    if (session === next) NativeRuntime.releaseFrameSurface(next.handle)
+                }
             }
         })
         owner.post {
@@ -190,10 +236,12 @@ internal class AndroidRuntimePlayback(
                 return@post
             }
             val reply = try {
-                JSONObject(NativeRuntime.open(
+                JSONObject(NativeRuntime.openWithEnhancement(
                     next.handle, path.toByteArray(), selected?.toByteArray(),
                     application.filesDir.absolutePath.toByteArray(), fontPath,
                     library.absolutePath.toByteArray(), previousRuntime?.toByteArray(),
+                    rendering.frameEnhancement?.let { JSONObject(it).toString().toByteArray() },
+                    rendering.appFrameEnhancement?.let { JSONObject(it).toString().toByteArray() },
                 ))
             } catch (error: IOException) {
                 openFailed(next, result, error.localizedMessage ?: "Could not read the runtime font.")
@@ -204,6 +252,10 @@ internal class AndroidRuntimePlayback(
                 openFailed(next, result, reply.stringOrNull("message") ?: "Could not open the game.", route)
                 return@post
             }
+            NativeRuntime.setOutputSampling(next.handle,
+                rendering.scalingOverride?.toByteArray(), rendering.defaultScaling?.toByteArray())
+            NativeRuntime.setOutputResolution(next.handle,
+                rendering.resolutionOverride?.toByteArray(), rendering.defaultResolution?.toByteArray())
             if (!NativeRuntime.setPaused(next.handle, !foreground)) {
                 openFailed(next, result, error(next), route)
                 return@post
@@ -242,12 +294,14 @@ internal class AndroidRuntimePlayback(
                 runtime == "systemc" || runtime == "advhd" || next.isEntisGls || next.isMajiro || next.exhibitGame != null ||
                 next.isEscude || next.isYuris || next.isCatSystem2 || next.isArtemis || next.isSiglus
             next.platformReady = !requiresPlatformReady
+            val gameFileScaling = reply.stringOrNull("gameFileScaling")
             main.post {
                 result.success(buildMap {
                     put("textureId", next.texture.id())
                     put("session", next.texture.id())
                     put("route", route)
                     put("requiresPlatformReady", requiresPlatformReady)
+                    if (gameFileScaling != null) put("gameFileScaling", gameFileScaling)
                     if (runtime == "minori") put("overlayFontPath", fontPath.decodeToString())
                 })
             }
@@ -317,6 +371,20 @@ internal class AndroidRuntimePlayback(
                 NativeRuntime.invalidateFrame(playing.handle)
             }
         }
+    }
+
+    fun setOutputViewport(sessionId: Number?, width: Number?, height: Number?): Boolean {
+        val playing = currentTexture ?: return false
+        if (playing.closing || sessionId?.toLong() != playing.texture.id()) return false
+        val w = width?.toLong()?.takeIf { it in 1..Int.MAX_VALUE.toLong() } ?: return false
+        val h = height?.toLong()?.takeIf { it in 1..Int.MAX_VALUE.toLong() } ?: return false
+        val size = (w shl 32) or h
+        owner.post {
+            if (session !== playing || playing.closing || size == playing.viewportSize) return@post
+            playing.viewportSize = size
+            NativeRuntime.setOutputViewport(playing.handle, w.toInt(), h.toInt())
+        }
+        return true
     }
 
     fun setPaused(paused: Boolean, result: MethodChannel.Result) {
@@ -535,30 +603,50 @@ internal class AndroidRuntimePlayback(
     private fun present(playing: Session, size: Long) {
         val width = (size ushr 32).toInt()
         val height = size.toInt()
+        val viewport = playing.viewportSize
+        val output = NativeRuntime.outputSize(playing.handle)
+        val outputWidth = (output ushr 32).toInt()
+        val outputHeight = output.toInt()
         playing.frameInFlight = true
         main.post {
             val surface = if (currentTexture === playing && playing.surfaceAvailable && !playing.closing) {
                 runCatching {
-                    if (playing.texture.width != width || playing.texture.height != height) {
-                        playing.texture.setSize(width, height)
+                    if (playing.texture.width != outputWidth || playing.texture.height != outputHeight) {
+                        playing.texture.setSize(outputWidth, outputHeight)
                     }
                     playing.texture.surface
                 }.getOrNull()
             } else null
+            val generation = playing.surfaceGeneration
             owner.post draw@{
                 if (session !== playing) return@draw
                 playing.frameInFlight = false
-                if (surface == null || !foreground) return@draw
-                if (!NativeRuntime.drawFrame(playing.handle, surface)) {
+                // The surface was obtained for the previous plan if layout changed while main was working.
+                // Its cached source stays pending and the next tick selects the new geometry.
+                if (surface == null || !foreground || viewport != playing.viewportSize ||
+                    generation != playing.surfaceGeneration) return@draw
+                val status = NativeRuntime.drawFrameStatus(playing.handle, surface)
+                if (generation != playing.surfaceGeneration) return@draw
+                if (status == 0) {
+                    if (NativeRuntime.waitingForSurface(playing.handle)) return@draw
                     if (++playing.renderFailures >= 120) finish(playing, "Could not present the game's video frame.")
                     return@draw
                 }
                 playing.renderFailures = 0
-                if (size != playing.lastSize) {
+                if (status >= 2 && status != playing.lastEnhancementStatus) {
+                    playing.lastEnhancementStatus = status
+                    sendPlatformEvent(playing, "frameEnhancementStatus",
+                        mapOf("status" to if (status == 2) "active" else "fallback"))
+                }
+                if (size != playing.lastSize || output != playing.lastOutputSize) {
                     playing.lastSize = size
+                    playing.lastOutputSize = output
                     main.post {
                         if (currentTexture === playing && !playing.closing) {
-                            channel.invokeMethod("frameSize", mapOf("width" to width, "height" to height))
+                            channel.invokeMethod("frameSize", mapOf(
+                                "width" to width, "height" to height,
+                                "outputWidth" to outputWidth, "outputHeight" to outputHeight,
+                            ))
                         }
                     }
                 }

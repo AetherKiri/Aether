@@ -43,6 +43,12 @@ internal object NativeRuntime {
     }
 
     external fun providers(): String
+    external fun gameRenderScaling(game: ByteArray): String?
+    external fun frameEnhancementCapabilities(): String
+    external fun gameRenderSettings(game: ByteArray): String?
+    external fun gameText(game: ByteArray, runtime: ByteArray, method: ByteArray, value: ByteArray): String
+    external fun gameTextInLibrary(game: ByteArray, runtime: ByteArray, method: ByteArray, value: ByteArray,
+                                   storage: ByteArray): String
     external fun xsystemModsAvailable(game: ByteArray, runtime: ByteArray): Boolean
     external fun runXsystemMods(game: ByteArray, runtime: ByteArray, operation: ByteArray, argument: ByteArray): String
     external fun saveArchivesLinked(): Boolean
@@ -73,7 +79,9 @@ internal object NativeRuntime {
     external fun manageCache(storage: ByteArray, path: ByteArray?, library: ByteArray, clear: Boolean): Long
     external fun create(): Long
     external fun destroy(handle: Long)
-    external fun open(
+    external fun open(handle: Long, path: ByteArray, selected: ByteArray?, storage: ByteArray,
+                      font: ByteArray, library: ByteArray, previousRuntime: ByteArray?): String
+    external fun openWithEnhancement(
         handle: Long,
         path: ByteArray,
         selected: ByteArray?,
@@ -81,7 +89,14 @@ internal object NativeRuntime {
         font: ByteArray,
         library: ByteArray,
         previousRuntime: ByteArray?,
+        frameEnhancement: ByteArray?,
+        appFrameEnhancement: ByteArray?,
     ): String
+
+    external fun setOutputSampling(handle: Long, scalingOverride: ByteArray?, defaultScaling: ByteArray?)
+    external fun setOutputResolution(handle: Long, resolutionOverride: ByteArray?, defaultResolution: ByteArray?)
+
+    external fun setOutputViewport(handle: Long, width: Int, height: Int)
 
     external fun tick(handle: Long): Int
     external fun error(handle: Long): String
@@ -114,8 +129,12 @@ internal object NativeRuntime {
     external fun copyFrame(handle: Long): ByteArray?
     external fun captureFrame(handle: Long, size: IntArray): ByteArray?
     external fun readFrame(handle: Long): Long
+    external fun outputSize(handle: Long): Long
     external fun invalidateFrame(handle: Long)
+    external fun releaseFrameSurface(handle: Long)
+    external fun drawFrameStatus(handle: Long, surface: Surface): Int
     external fun drawFrame(handle: Long, surface: Surface): Boolean
+    external fun waitingForSurface(handle: Long): Boolean
 }
 
 internal class MagesDataPreparation {

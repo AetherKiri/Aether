@@ -39,13 +39,12 @@ layout(std140, set = 0, binding = 8) uniform AetherParameters { vec4 parameters[
 )GLSL" + source;
 }
 
-std::vector<uint32_t> CompileSpirv(const std::string &source) {
+std::vector<uint32_t> CompileSpirv(const char *source, EShLanguage stage) {
     static const bool initialized = glslang::InitializeProcess();
     if (!initialized) return {};
-    glslang::TShader shader(EShLangFragment);
-    auto *code = source.c_str();
-    shader.setStrings(&code, 1);
-    shader.setEnvInput(glslang::EShSourceGlsl, EShLangFragment, glslang::EShClientVulkan, 100);
+    glslang::TShader shader(stage);
+    shader.setStrings(&source, 1);
+    shader.setEnvInput(glslang::EShSourceGlsl, stage, glslang::EShClientVulkan, 100);
     shader.setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
     shader.setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_0);
     constexpr auto rules = static_cast<EShMessages>(EShMsgSpvRules | EShMsgVulkanRules);
@@ -54,7 +53,7 @@ std::vector<uint32_t> CompileSpirv(const std::string &source) {
     program.addShader(&shader);
     if (!program.link(rules)) return {};
     std::vector<uint32_t> spirv;
-    glslang::GlslangToSpv(*program.getIntermediate(EShLangFragment), spirv);
+    glslang::GlslangToSpv(*program.getIntermediate(stage), spirv);
     return spirv;
 }
 
@@ -111,7 +110,7 @@ bool BindFragmentUniforms(spirv_cross::CompilerMSL &compiler, const spirv_cross:
 } // namespace
 
 std::optional<MetalProviderFragment> TranslateMetalProviderFragment(std::string source) {
-    auto spirv = CompileSpirv(WrapFragment(std::move(source)));
+    auto spirv = CompileSpirv(WrapFragment(std::move(source)).c_str(), EShLangFragment);
     if (spirv.empty()) return std::nullopt;
 
     try {
@@ -131,6 +130,55 @@ std::optional<MetalProviderFragment> TranslateMetalProviderFragment(std::string 
         return std::nullopt;
     }
 }
+
+#if defined(AETHER_NATIVE_HOST_WITH_FRAME_EFFECTS)
+std::optional<std::string> TranslateMetalFrameEffect(const char *source, uint32_t input_count,
+                                                     uint32_t output_binding, uint32_t sampled_inputs) {
+    if (!source || !input_count || input_count > 16 || output_binding > input_count ||
+        sampled_inputs >= (1u << (input_count + 1)) || (sampled_inputs & (1u << output_binding)))
+        return std::nullopt;
+    auto spirv = CompileSpirv(source, EShLangCompute);
+    if (spirv.empty()) return std::nullopt;
+
+    try {
+        spirv_cross::CompilerMSL compiler(std::move(spirv));
+        ConfigureMetalCompiler(compiler);
+        const auto resources = compiler.get_shader_resources();
+        if (resources.storage_images.size() + resources.sampled_images.size() != input_count + 1 ||
+            !resources.storage_buffers.empty() || !resources.uniform_buffers.empty() ||
+            !resources.push_constant_buffers.empty() || !resources.separate_images.empty() ||
+            !resources.separate_samplers.empty() || !resources.subpass_inputs.empty()) return std::nullopt;
+        uint32_t binding_mask = 0;
+        const auto bind = [&](const spirv_cross::Resource &image, bool sampled) {
+            const auto index = compiler.get_decoration(image.id, spv::DecorationBinding);
+            const auto &type = compiler.get_type(image.type_id);
+            if (compiler.get_decoration(image.id, spv::DecorationDescriptorSet) != 0 || index > input_count ||
+                ((sampled_inputs & (1u << index)) != 0) != sampled ||
+                !type.array.empty() || type.image.dim != spv::Dim2D || type.image.arrayed || type.image.ms)
+                return false;
+            spirv_cross::MSLResourceBinding binding;
+            binding.stage = spv::ExecutionModelGLCompute;
+            binding.binding = index;
+            binding.msl_texture = index;
+            if (sampled) binding.msl_sampler = index;
+            compiler.add_msl_resource_binding(binding);
+            binding_mask |= 1u << index;
+            return true;
+        };
+        for (const auto &image : resources.storage_images) {
+            if (!bind(image, false)) return std::nullopt;
+        }
+        for (const auto &image : resources.sampled_images) {
+            if (!bind(image, true)) return std::nullopt;
+        }
+        if (binding_mask != (1u << (input_count + 1)) - 1) return std::nullopt;
+        compiler.rename_entry_point("main", "aether_frame_effect", spv::ExecutionModelGLCompute);
+        return compiler.compile();
+    } catch (const spirv_cross::CompilerError &) {
+        return std::nullopt;
+    }
+}
+#endif
 
 #if defined(AETHER_NATIVE_HOST_WITH_METAL_ARTEMIS_FRAGMENTS)
 std::optional<MetalArtemisFragment> TranslateMetalArtemisFragment(std::string source) {
@@ -178,7 +226,7 @@ layout(location = 0) out vec4 aether_color;
         wrapped += "layout(std140, set = 0, binding = " + std::to_string(kMetalArtemisSamplerCount) +
             ") uniform ArtemisParameters {\n" + declarations + "};\n";
     }
-    auto spirv = CompileSpirv(wrapped + body);
+    auto spirv = CompileSpirv((wrapped + body).c_str(), EShLangFragment);
     if (spirv.empty()) return std::nullopt;
     try {
         spirv_cross::CompilerMSL compiler(std::move(spirv));

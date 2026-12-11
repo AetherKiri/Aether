@@ -10,6 +10,8 @@
 
 #include "aether/native_host/apple_game_cover.h"
 #include "aether/native_host/apple_game_text.h"
+#include "aether/native_host/frame_output_apple.h"
+#include "aether/native_host/game_render_settings.h"
 #include "aether/native_host/apple_save_transfer.h"
 #include "aether/native_host/archive_import.h"
 #include "aether/native_host/kirikiri_metal.h"
@@ -20,6 +22,7 @@
 #include "aether/native_host/runtime_movies.h"
 #include "aether/native_host/runtime_session.h"
 #include "aether/native_host/runtime_text_input.h"
+#include "aether/native_host/runtime_tick_pacer.h"
 #include "aether/native_host/save_exchange.h"
 #include "aether/native_host/save_locations.h"
 #include "aether/native_host/xsystem_modifier.h"
@@ -563,23 +566,29 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
         details:LaunchDetails(route)];
 }
 
-bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame,
-                          CVPixelBufferRef pixels) {
-    if (CVPixelBufferLockBaseAddress(pixels, 0) != kCVReturnSuccess) return false;
-    auto *destination = static_cast<uint8_t *>(CVPixelBufferGetBaseAddress(pixels));
-    const size_t destinationStride = CVPixelBufferGetBytesPerRow(pixels);
-    for (uint32_t y = 0; y < frame.height; ++y) {
-        const uint8_t *src = rgba + static_cast<size_t>(y) * frame.stride_bytes;
-        uint8_t *dst = destination + static_cast<size_t>(y) * destinationStride;
-        for (uint32_t x = 0; x < frame.width; ++x, src += 4, dst += 4) {
-            dst[0] = src[2];
-            dst[1] = src[1];
-            dst[2] = src[0];
-            dst[3] = 255;
-        }
+id DecodeRenderSettings(const char *json) {
+    if (!json) return nil;
+    auto *data = [NSData dataWithBytes:json length:std::strlen(json)];
+    return [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+}
+
+NSString *EncodeRenderPreference(id value) {
+    if (![value isKindOfClass:NSDictionary.class] || ![NSJSONSerialization isValidJSONObject:value]) return nil;
+    auto *data = [NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
+    return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+}
+
+struct FrameOutputRendererDeleter {
+    void operator()(aether_frame_output_apple_renderer *renderer) const {
+        aether_frame_output_apple_renderer_destroy(renderer);
     }
-    CVPixelBufferUnlockBaseAddress(pixels, 0);
-    return true;
+};
+
+NSNumber *ViewportInteger(id value) {
+    if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID())
+        return nil;
+    const char *type = [value objCType];
+    return type[0] && !type[1] && std::strchr("cCsSiIlLqQ", type[0]) ? value : nil;
 }
 
 struct YurisWindowChrome {
@@ -700,6 +709,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     // The playback owner keeps the adopted installation available for asset reads.
     std::filesystem::path _majiroCursorRoot;
     routing::RuntimeSession _session;
+    std::optional<routing::ArtemisRuntimeTicks> _artemisTicks;
     routing::XSystemModifier _xsystemModifier;
     std::filesystem::path _rfvpSaveStage;
     routing::RuntimeTextInput _textInput;
@@ -726,6 +736,15 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
 
     uint32_t _width;
     uint32_t _height;
+    aether_frame_output_size _poolSize;
+    aether_frame_output_size _presentedOutputSize;
+    aether_frame_output_size _outputViewport;
+    bool _refreshOutputFrame;
+    const char *_outputResolution;
+    uint32_t _outputSampling;
+    std::unique_ptr<aether_frame_output_apple_renderer, FrameOutputRendererDeleter> _outputRenderer;
+    bool _frameEnhancementRequested;
+    std::optional<bool> _lastFrameEnhancementActive;
     CVPixelBufferPoolRef _pool;
     std::vector<uint8_t> _rgba;
 
@@ -904,11 +923,13 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
                [call.method isEqualToString:@"chooseLaunchFile"] ||
                [call.method isEqualToString:@"chooseCover"] ||
                [call.method isEqualToString:@"chooseGameFont"] ||
+               [call.method isEqualToString:@"chooseGameTextTransfer"] ||
                [call.method isEqualToString:@"chooseSaveArchive"]) {
         const BOOL archive = [call.method isEqualToString:@"chooseArchive"];
         const BOOL launchFile = [call.method isEqualToString:@"chooseLaunchFile"];
         const BOOL cover = [call.method isEqualToString:@"chooseCover"];
         const BOOL font = [call.method isEqualToString:@"chooseGameFont"];
+        const BOOL textTransfer = [call.method isEqualToString:@"chooseGameTextTransfer"];
         const BOOL save = [call.method isEqualToString:@"chooseSaveArchive"];
         NSDictionary *arguments = [call.arguments isKindOfClass:NSDictionary.class] ? call.arguments : @{};
         auto folder = std::make_shared<GameLocation>(arguments);
@@ -916,11 +937,15 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         panel.title = launchFile ? NSLocalizedString(@"Choose Launch File", nil) : NSLocalizedString(@"Import", nil);
         if (cover) panel.title = NSLocalizedString(@"Choose Cover", nil);
         if (font) panel.title = NSLocalizedString(@"Choose Game Font", nil);
+        if (textTransfer) {
+            panel.title = NSLocalizedString(@"Import Legacy Encoding", nil);
+            panel.allowedContentTypes = @[UTTypeJSON];
+        }
         if (save) {
             panel.title = NSLocalizedString(@"Choose Save Backup", nil);
             panel.allowedContentTypes = @[UTTypeZIP];
         }
-        panel.canChooseDirectories = !archive && !launchFile && !cover && !font && !save;
+        panel.canChooseDirectories = !archive && !launchFile && !cover && !font && !save && !textTransfer;
         panel.canChooseFiles = !panel.canChooseDirectories;
         if (launchFile) {
             panel.directoryURL = folder->location();
@@ -974,6 +999,8 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
                 [call.method isEqualToString:@"setGameEncoding"] ||
                 [call.method isEqualToString:@"importGameFont"] ||
                 [call.method isEqualToString:@"resetGameFont"] ||
+                [call.method isEqualToString:@"importGameTextTransfer"] ||
+                [call.method isEqualToString:@"clearGameTextTransfer"] ||
                 [call.method isEqualToString:@"gameFontPreview"]) &&
                [call.arguments isKindOfClass:NSDictionary.class]) {
         NSDictionary *arguments = call.arguments;
@@ -986,14 +1013,20 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
             });
             NSURL *root = game.location();
             NSString *encoding = arguments[@"encoding"];
-            const char *value = [method isEqualToString:@"importGameFont"]
+            const BOOL usesFile = [method isEqualToString:@"importGameFont"] ||
+                                  [method isEqualToString:@"importGameTextTransfer"];
+            const char *value = usesFile
                 ? font.location().fileSystemRepresentation
                 : ([encoding isKindOfClass:NSString.class] ? encoding.UTF8String : nullptr);
             if (!root) {
                 Complete(result, [FlutterError errorWithCode:@"text_file_access" message:nil details:nil]);
                 return;
             }
-            const auto json = routing::AppleGameText(root.fileSystemRepresentation, method.UTF8String, value ?: "");
+            NSString *runtime = arguments[@"runtime"];
+            const char *engine = [runtime isKindOfClass:NSString.class] ? runtime.UTF8String : "onscripter";
+            const auto json = routing::AppleGameTextInLibrary(
+                root.fileSystemRepresentation, engine, method.UTF8String, value ?: "",
+                AppStorage().fileSystemRepresentation);
             NSData *data = [NSData dataWithBytes:json.data() length:json.size()];
             NSDictionary *reply = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
             if (!reply || reply[@"error"]) {
@@ -1064,6 +1097,28 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
                 Complete(result, [FlutterError errorWithCode:code message:nil details:nil]);
             }
         });
+    } else if (([call.method isEqualToString:@"gameRenderScaling"] ||
+                [call.method isEqualToString:@"gameRenderSettings"]) &&
+               [call.arguments isKindOfClass:NSDictionary.class]) {
+        NSDictionary *arguments = call.arguments;
+        const BOOL scalingOnly = [call.method isEqualToString:@"gameRenderScaling"];
+        dispatch_async(_coverQueue, ^{
+            GameLocation selection(arguments);
+            const char *path = selection.location().fileSystemRepresentation;
+            if (scalingOnly) {
+                const char *scaling = aether_game_render_scaling(path);
+                Complete(result, scaling ? [NSString stringWithUTF8String:scaling] : nil);
+                return;
+            }
+            char *json = aether_game_render_read_settings_json(path);
+            id values = DecodeRenderSettings(json);
+            aether_game_render_free_json(json);
+            Complete(result, values ?: @{});
+        });
+    } else if ([call.method isEqualToString:@"frameEnhancementCapabilities"]) {
+        dispatch_async(_coverQueue, ^{
+            Complete(result, DecodeRenderSettings(aether_frame_output_apple_enhancement_capabilities_json()));
+        });
     } else if (([call.method isEqualToString:@"launchFileOptions"] ||
                 [call.method isEqualToString:@"validateLaunchFile"]) &&
                [call.arguments isKindOfClass:NSDictionary.class]) {
@@ -1133,6 +1188,22 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
             }
         }
         PostPlaybackWork(_ownerThread.get(), _queue, ^{ [self open:arguments result:result]; });
+    } else if ([call.method isEqualToString:@"setOutputViewport"]) {
+        NSDictionary *fields = [call.arguments isKindOfClass:NSDictionary.class] ? call.arguments : nil;
+        NSNumber *session = ViewportInteger(fields[@"session"]);
+        NSNumber *width = ViewportInteger(fields[@"width"]);
+        NSNumber *height = ViewportInteger(fields[@"height"]);
+        if (!session || session.longLongValue < 0 || session.unsignedLongLongValue != _sessionGeneration ||
+            width.longLongValue <= 0 || width.unsignedLongLongValue > INT32_MAX ||
+            height.longLongValue <= 0 || height.unsignedLongLongValue > INT32_MAX) {
+            result(@NO);
+            return;
+        }
+        const auto generation = session.unsignedLongLongValue;
+        const aether_frame_output_size viewport{width.unsignedIntValue, height.unsignedIntValue};
+        PostPlaybackWork(_ownerThread.get(), _queue, ^{
+            [self setOutputViewport:viewport session:generation result:result];
+        });
     } else if ([call.method isEqualToString:@"runtimePlatformReady"] &&
                [call.arguments isKindOfClass:NSNumber.class]) {
         const auto generation = [call.arguments unsignedLongLongValue];
@@ -1616,8 +1687,15 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         (wa2Flags.empty() || engine_set_option(engine, &flags) == ENGINE_RESULT_OK) &&
         routing::ConfigureStandaloneRuntime(engine, route.runtime, configRoot,
                                             appStorage.fileSystemRepresentation) == ENGINE_RESULT_OK;
-    if (configured && route.runtime == "kirikiri") {
-        _kirikiriMetal = routing::BeginKirikiriMetalPresentation(engine);
+    if (configured) {
+        if (route.runtime == "kirikiri") {
+            _kirikiriMetal = routing::BeginKirikiriMetalPresentation(engine);
+        }
+        _outputRenderer.reset(aether_frame_output_apple_renderer_create());
+        NSString *frameEnhancement = EncodeRenderPreference(arguments[@"frameEnhancement"]);
+        NSString *appFrameEnhancement = EncodeRenderPreference(arguments[@"appFrameEnhancement"]);
+        _frameEnhancementRequested = routing::ConfigureAppleFrameEnhancement(_outputRenderer.get(), _kirikiriMetal,
+            configRoot, frameEnhancement.UTF8String, appFrameEnhancement.UTF8String);
     }
     if (!configured ||
         engine_open_game_async(engine, route.entry.c_str(),
@@ -1667,6 +1745,19 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     NSMutableDictionary *opened = [@{
         @"textureId": @(_textureId), @"route": LaunchDetails(route), @"session": @(_sessionGeneration.load()),
     } mutableCopy];
+    const auto settings = aether_game_render_read_settings(configRoot);
+    const auto preference = [&](NSString *key) -> const char * {
+        NSString *value = arguments[key];
+        return [value isKindOfClass:NSString.class] ? value.UTF8String : nullptr;
+    };
+    _outputSampling = aether_game_render_sampling_flags(
+        preference(@"gameScalingOverride"), settings.scaling, preference(@"defaultGameScaling"));
+    _outputResolution = aether_game_render_resolve_output_resolution(
+        preference(@"gameOutputResolutionOverride"), settings.output_resolution,
+        preference(@"defaultGameOutputResolution"));
+    if (settings.scaling) {
+        opened[@"gameFileScaling"] = [NSString stringWithUTF8String:settings.scaling];
+    }
     if (_runtime == "minori") opened[@"overlayFontPath"] = font;
     // Majiro can queue the initial cursor before the first frame.
     _waitingForPlatformReady = _runtime == "artemis" || _runtime == "xsystem4" || _runtime == "majiro";
@@ -1678,6 +1769,25 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
 
 - (BOOL)needsMainThread {
     return _runtime == "entisgls" && !NSThread.isMainThread;
+}
+
+- (void)setOutputViewport:(aether_frame_output_size)viewport session:(uint64_t)generation
+                   result:(FlutterResult)result {
+    if ([self needsMainThread]) {
+        dispatch_sync(dispatch_get_main_queue(), ^{ [self setOutputViewport:viewport session:generation result:result]; });
+        return;
+    }
+    const auto engine = _session.handle();
+    if (!engine || _sessionGeneration != generation) {
+        Complete(result, @NO);
+        return;
+    }
+    if (_outputViewport.width != viewport.width || _outputViewport.height != viewport.height) {
+        _outputViewport = viewport;
+        _refreshOutputFrame = true;
+        if (_started && _width && _height) [self readFrame:engine];
+    }
+    Complete(result, @YES);
 }
 
 - (void)clearRfvpSaveStage {
@@ -1785,6 +1895,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     }
     _rgba = std::vector<uint8_t>();
     _runtime.clear();
+    _artemisTicks.reset();
     _started = NO;
     _waitingForPlatformReady = NO;
     _presentingMovie = NO;
@@ -1793,6 +1904,15 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     _serial = 0;
     _width = 0;
     _height = 0;
+    _poolSize = {};
+    _presentedOutputSize = {};
+    _outputViewport = {};
+    _refreshOutputFrame = false;
+    _outputResolution = nullptr;
+    _outputSampling = 0;
+    _outputRenderer.reset();
+    _frameEnhancementRequested = false;
+    _lastFrameEnhancementActive.reset();
 }
 
 - (void)failSession:(NSString *)message {
@@ -1817,6 +1937,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         return YES;
     }
     _lastTick = Clock::now();
+    if (_artemisTicks) _artemisTicks->Reset();
     const auto engine = _session.handle();
     const BOOL paused = [self isPaused];
     if (paused) [_siglusKeys releaseAll];
@@ -3222,6 +3343,10 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         }
         [self clearRfvpSaveStage];
         _started = YES;
+        if (routing::RuntimeUsesArtemis(engine, _runtime)) {
+            _artemisTicks.emplace();
+            _lastTick = Clock::now();
+        }
         if (_runtime == "wa2" || _runtime == "minori" || _runtime == "bgi" || _runtime == "kaguya" ||
             _runtime == "escude" || _runtime == "yuris" || _runtime == "systemc" || _runtime == "advhd") {
             _audio = routing::RuntimeAudio::Create(engine, _runtime);
@@ -3231,15 +3356,19 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         [self updatePauseFrom:NO];
     }
     if ([self isPaused]) {
+        if (_refreshOutputFrame && _width && _height) [self readFrame:engine];
         return;
     }
 
     const auto now = Clock::now();
-    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - _lastTick).count();
+    const auto elapsed = now - _lastTick;
     _lastTick = now;
-    const auto delta = static_cast<uint32_t>(std::clamp<int64_t>(elapsed, 0, 100));
+    auto step = std::optional<uint32_t>{static_cast<uint32_t>(std::clamp<int64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(), 0, 100))};
+    if (_artemisTicks) step = _artemisTicks->Advance(std::chrono::duration<double>(elapsed).count());
+    const auto delta = step.value_or(0);
     _majiroOutputNeedsTick = false;
-    if (engine_tick(engine, delta) != ENGINE_RESULT_OK) {
+    if (step && engine_tick(engine, delta) != ENGINE_RESULT_OK) {
         const char *error = engine_get_last_error(engine);
         [self failSession:(_runtime == "advhd" && error && routing::RuntimeRequestedExit(error)) ? nil : EngineError(engine)];
         return;
@@ -3408,19 +3537,24 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         : 0;
     const BOOL presentingKirikiriTexture = kirikiriTexture != 0;
     const auto flashRevision = _yurisFlash && !presentingMovie ? _yurisFlash->Revision() : 0;
-    if (_serial && _serial == frame.frame_serial && _presentingMovie == presentingMovie &&
+    if (!_refreshOutputFrame && _serial && _serial == frame.frame_serial && _presentingMovie == presentingMovie &&
         _presentingKirikiriTexture == presentingKirikiriTexture &&
         _presentedYurisFlashRevision == flashRevision) return;
 
-    const BOOL resized = frame.width != _width || frame.height != _height;
-    if (resized || _pool == nullptr) {
+    const auto plan = aether_frame_output_make_plan({frame.width, frame.height}, _outputResolution,
+                                                   _outputViewport, _outputSampling);
+    const auto output = plan.output;
+    if (!output.width || !output.height) return;
+    const bool resized = frame.width != _width || frame.height != _height ||
+        output.width != _presentedOutputSize.width || output.height != _presentedOutputSize.height;
+    if (output.width != _poolSize.width || output.height != _poolSize.height || !_pool) {
         if (_pool) {
             CVPixelBufferPoolRelease(_pool);
             _pool = nullptr;
         }
         NSDictionary *attributes = @{
-            (__bridge NSString *)kCVPixelBufferWidthKey: @(frame.width),
-            (__bridge NSString *)kCVPixelBufferHeightKey: @(frame.height),
+            (__bridge NSString *)kCVPixelBufferWidthKey: @(output.width),
+            (__bridge NSString *)kCVPixelBufferHeightKey: @(output.height),
             (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
             (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{},
             (__bridge NSString *)kCVPixelBufferMetalCompatibilityKey: @YES,
@@ -3430,6 +3564,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
             [self failSession:@"Could not create the game frame buffer pool."];
             return;
         }
+        _poolSize = output;
     }
 
     CVPixelBufferRef pixels = nullptr;
@@ -3438,7 +3573,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
             nullptr, _pool, (__bridge CFDictionaryRef)limit, &pixels) != kCVReturnSuccess) {
         return;
     }
-    const bool gpuPresented = kirikiriTexture && routing::PresentKirikiriMetalFrame(kirikiriTexture, pixels);
+    const bool gpuPresented = kirikiriTexture && routing::PresentKirikiriMetalFrame(kirikiriTexture, pixels, plan);
     if (!gpuPresented) {
         if (!presentingMovie) {
             _rgba.resize(static_cast<size_t>(frame.stride_bytes) * frame.height);
@@ -3452,7 +3587,9 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
             if (_yurisFlash) _yurisFlash->Composite(_rgba.data(), frame);
             rgba = _rgba.data();
         }
-        if (!CopyRgbaToPixelBuffer(rgba, frame, pixels)) {
+        const aether_frame_output_source source{rgba, static_cast<size_t>(frame.stride_bytes) * frame.height,
+            frame.stride_bytes, {frame.width, frame.height}};
+        if (!aether_frame_output_apple_render(_outputRenderer.get(), &source, pixels, plan, true)) {
             CVPixelBufferRelease(pixels);
             return;
         }
@@ -3462,16 +3599,31 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
 
     _width = frame.width;
     _height = frame.height;
+    _presentedOutputSize = output;
+    _refreshOutputFrame = false;
     _serial = frame.frame_serial;
     _presentingMovie = presentingMovie;
     _presentingKirikiriTexture = presentingKirikiriTexture;
     _presentedYurisFlashRevision = flashRevision;
     [self publishFrame:pixels];
+    const bool enhancementActive = _frameEnhancementRequested && (gpuPresented
+        ? routing::KirikiriMetalFrameEnhancementActive()
+        : aether_frame_output_apple_enhancement_active(_outputRenderer.get()));
+    const bool enhancementChanged = _frameEnhancementRequested && _lastFrameEnhancementActive != enhancementActive;
+    if (enhancementChanged) _lastFrameEnhancementActive = enhancementActive;
+    const auto session = _sessionGeneration.load();
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_sessionGeneration != session) return;
         [self->_textures textureFrameAvailable:self->_textureId];
         if (resized) {
             [self->_channel invokeMethod:@"frameSize" arguments:@{
                 @"width": @(frame.width), @"height": @(frame.height),
+                @"outputWidth": @(output.width), @"outputHeight": @(output.height),
+            }];
+        }
+        if (enhancementChanged) {
+            [self->_channel invokeMethod:@"frameEnhancementStatus" arguments:@{
+                @"session": @(session), @"status": enhancementActive ? @"active" : @"fallback",
             }];
         }
     });

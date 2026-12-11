@@ -19,6 +19,11 @@ struct MetalProviderFragment {
 
 std::optional<MetalProviderFragment> TranslateMetalProviderFragment(std::string source);
 
+#if defined(AETHER_NATIVE_HOST_WITH_FRAME_EFFECTS)
+std::optional<std::string> TranslateMetalFrameEffect(const char *source, uint32_t input_count,
+                                                     uint32_t output_binding, uint32_t sampled_inputs);
+#endif
+
 #if defined(AETHER_NATIVE_HOST_WITH_METAL_ARTEMIS_FRAGMENTS)
 inline constexpr uint32_t kMetalArtemisSamplerCount = 16;
 

@@ -50,42 +50,47 @@ static func payload(root: String = "user://") -> String:
 func start() -> void:
     if busy:
         return
-    var runtime := Engine.get_singleton("AndroidRuntime")
-    var activity = runtime.getActivity() if runtime != null else null
-    var bridge = JavaClassWrapper.wrap("org.aether.mobile.MediaRecordsBackup") if activity != null else null
-    if bridge == null:
-        finished.emit("error")
-        return
     worker = Thread.new()
-    busy = true
-    busy_changed.emit(true)
+    _set_busy(true)
     if worker.start(payload) != OK:
         worker = null
-        _complete("error")
+        _set_busy(false)
+        finished.emit("error")
         return
     while worker.is_alive():
         await get_tree().process_frame
     var data := String(worker.wait_to_finish())
     worker = null
-    if data.is_empty():
-        _complete("empty")
-        return
-    if not bridge.save(activity, data, "Aether-media-records.json"):
-        _complete("error")
-        return
+    var status := "empty" if data.is_empty() else await _save_json(data, "Aether-media-records.json")
+    _set_busy(false)
+    finished.emit(status)
+
+func save_json(data: String, filename: String) -> String:
+    if busy:
+        return "busy"
+    _set_busy(true)
+    var status := await _save_json(data, filename)
+    _set_busy(false)
+    return status
+
+func _save_json(data: String, filename: String) -> String:
+    var runtime := Engine.get_singleton("AndroidRuntime")
+    var activity = runtime.getActivity() if runtime != null else null
+    var bridge = JavaClassWrapper.wrap("org.aether.mobile.MediaRecordsBackup") if activity != null else null
+    if bridge == null or not bridge.save(activity, data, filename):
+        return "error"
     while true:
         await get_tree().create_timer(0.25).timeout
         var response := String(bridge.takeResultJSON())
         if response.is_empty():
             continue
         var result = JSON.parse_string(response)
-        _complete(str(result.get("status", "error")) if result is Dictionary else "error")
-        return
+        return str(result.get("status", "error")) if result is Dictionary else "error"
+    return "error"
 
-func _complete(status: String) -> void:
-    busy = false
-    busy_changed.emit(false)
-    finished.emit(status)
+func _set_busy(active: bool) -> void:
+    busy = active
+    busy_changed.emit(active)
 
 func _exit_tree() -> void:
     if worker != null and worker.is_started():

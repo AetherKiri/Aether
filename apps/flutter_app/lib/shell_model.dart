@@ -1,7 +1,13 @@
 import 'dart:convert';
 import 'dart:ui' show FilterQuality;
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
+
+import 'frame_enhancement_settings.dart';
+
+export 'frame_enhancement_settings.dart';
 
 const runtimeChannel = MethodChannel('aether/runtime_player');
 const saveSyncChannel = MethodChannel('aether/save_sync');
@@ -11,22 +17,73 @@ typedef Appearance = ({bool dark, bool backgroundEffects, String language});
 const defaultAppearance = (dark: false, backgroundEffects: true, language: '');
 
 enum GameScaling {
-  linear(FilterQuality.low),
-  nearest(FilterQuality.none);
+  linear('linear', FilterQuality.low),
+  nearest('nearest', FilterQuality.none),
+  bicubic('bicubic', FilterQuality.low, usesViewport: true),
+  lanczos('lanczos', FilterQuality.low, usesViewport: true),
+  metalFxSpatial('metalfx_spatial', FilterQuality.low, usesViewport: true);
 
-  const GameScaling(this.filter);
+  const GameScaling(this.id, this.filter, {this.usesViewport = false});
 
+  final String id;
   final FilterQuality filter;
+  final bool usesViewport;
+
+  GameScaling get availableMode =>
+      !usesViewport || supportsNativeGameOutputResolution ? this : linear;
+
+  GameScaling get settingsChoice =>
+      this == metalFxSpatial ? this : availableMode;
+
+  bool isOffered(GameScaling? selected) => switch (this) {
+    metalFxSpatial =>
+      selected == this ||
+          (!kIsWeb &&
+              const {
+                TargetPlatform.macOS,
+                TargetPlatform.iOS,
+              }.contains(defaultTargetPlatform)),
+    _ => availableMode == this,
+  };
+
+  static GameScaling? fromId(Object? id) =>
+      values.where((mode) => mode.id == id).firstOrNull;
 }
+
+enum GameOutputResolution {
+  original('original'),
+  fullHd('1080p'),
+  twoK('2k'),
+  fourK('4k');
+
+  const GameOutputResolution(this.id);
+
+  final String id;
+
+  static GameOutputResolution? fromId(Object? id) =>
+      values.where((mode) => mode.id == id).firstOrNull;
+}
+
+bool get supportsNativeGameOutputResolution =>
+    !kIsWeb &&
+    const {
+      TargetPlatform.macOS,
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+    }.contains(defaultTargetPlatform);
 
 typedef PlaybackPreferences = ({
   GameScaling scaling,
+  GameOutputResolution outputResolution,
+  FrameEnhancementSettings frameEnhancement,
   bool touchControls,
   double keyboardOpacity,
 });
 
 const defaultPlaybackPreferences = (
   scaling: GameScaling.linear,
+  outputResolution: GameOutputResolution.original,
+  frameEnhancement: FrameEnhancementSettings.off,
   touchControls: true,
   keyboardOpacity: 1.0,
 );
@@ -35,6 +92,8 @@ enum GameControlLayout { standard, directions, actions }
 
 typedef GamePlaybackOverrides = ({
   GameScaling? scaling,
+  GameOutputResolution? outputResolution,
+  FrameEnhancementSettings? frameEnhancement,
   bool? touchControls,
   double? keyboardOpacity,
   GameControlLayout? controlLayout,
@@ -42,6 +101,8 @@ typedef GamePlaybackOverrides = ({
 
 const emptyGamePlayback = (
   scaling: null,
+  outputResolution: null,
+  frameEnhancement: null,
   touchControls: null,
   keyboardOpacity: null,
   controlLayout: null,
@@ -50,12 +111,16 @@ const emptyGamePlayback = (
 extension GamePlaybackSettings on GamePlaybackOverrides {
   PlaybackPreferences resolve(PlaybackPreferences app) => (
     scaling: scaling ?? app.scaling,
+    outputResolution: outputResolution ?? app.outputResolution,
+    frameEnhancement: frameEnhancement ?? app.frameEnhancement,
     touchControls: touchControls ?? app.touchControls,
     keyboardOpacity: keyboardOpacity ?? app.keyboardOpacity,
   );
 
   Map<String, Object> toJson() => {
-    'scaling': ?scaling?.name,
+    'scaling': ?scaling?.id,
+    'outputResolution': ?outputResolution?.id,
+    'frameEnhancement': ?frameEnhancement?.toJson(),
     'touchControls': ?touchControls,
     'keyboardOpacity': ?keyboardOpacity,
     'controlLayout': ?controlLayout?.name,
@@ -65,9 +130,11 @@ extension GamePlaybackSettings on GamePlaybackOverrides {
 GamePlaybackOverrides _readGamePlayback(Object? data) {
   if (data is! Map) return emptyGamePlayback;
   return (
-    scaling: GameScaling.values
-        .where((value) => value.name == data['scaling'])
-        .firstOrNull,
+    scaling: GameScaling.fromId(data['scaling']),
+    outputResolution: GameOutputResolution.fromId(data['outputResolution']),
+    frameEnhancement: FrameEnhancementSettings.fromJson(
+      data['frameEnhancement'],
+    ),
     touchControls: data['touchControls'] is bool
         ? data['touchControls'] as bool
         : null,
@@ -254,9 +321,15 @@ class ShellData {
         },
       ),
       playback: (
-        scaling: data['gameScaling'] == 'nearest'
-            ? GameScaling.nearest
-            : GameScaling.linear,
+        scaling:
+            GameScaling.fromId(data['gameScaling']) ??
+            defaultPlaybackPreferences.scaling,
+        outputResolution:
+            GameOutputResolution.fromId(data['gameOutputResolution']) ??
+            defaultPlaybackPreferences.outputResolution,
+        frameEnhancement:
+            FrameEnhancementSettings.fromJson(data['gameFrameEnhancement']) ??
+            defaultPlaybackPreferences.frameEnhancement,
         touchControls: data['touchControls'] != false,
         keyboardOpacity: switch (data['keyboardOpacity']) {
           final num opacity when opacity.isFinite => opacity.toDouble().clamp(
@@ -279,7 +352,10 @@ class ShellData {
       'dark': appearance.dark,
       'backgroundEffects': appearance.backgroundEffects,
       'language': appearance.language,
-      'gameScaling': playback.scaling.name,
+      'gameScaling': playback.scaling.id,
+      'gameOutputResolution': playback.outputResolution.id,
+      if (playback.frameEnhancement != FrameEnhancementSettings.off)
+        'gameFrameEnhancement': playback.frameEnhancement.toJson(),
       'touchControls': playback.touchControls,
       'keyboardOpacity': playback.keyboardOpacity,
       'cards': cards,

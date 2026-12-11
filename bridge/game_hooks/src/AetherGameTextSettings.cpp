@@ -38,8 +38,54 @@ std::vector<std::string> GameTextSettings::Encodings(const std::string& engine) 
     return {"", "CP932", "GBK", "GB18030", "BIG5", "CP949", "UTF-8"};
 }
 
+std::string GameTextSettings::ScriptEncodingOverride(const std::string& engine, std::string_view value) {
+    if(engine != "systemc" && engine != "yuris") return {};
+    while(!value.empty() && static_cast<unsigned char>(value.front()) <= ' ') value.remove_prefix(1);
+    while(!value.empty() && static_cast<unsigned char>(value.back()) <= ' ') value.remove_suffix(1);
+    std::string encoding(value);
+    std::transform(encoding.begin(), encoding.end(), encoding.begin(),
+        [](unsigned char c) { return c >= 'a' && c <= 'z' ? c - ('a' - 'A') : c; });
+    if(engine == "yuris") {
+        std::replace(encoding.begin(), encoding.end(), '_', '-');
+        if(encoding == "SJIS" || encoding == "SHIFT-JIS" || encoding == "SHIFTJIS") return "CP932";
+        if(encoding == "CP936") return "GBK";
+        if(encoding == "BIG-5" || encoding == "CP950") return "BIG5";
+        if(encoding == "UHC" || encoding == "WINDOWS-949") return "CP949";
+        if(encoding == "UTF8") return "UTF-8";
+    }
+    if(encoding == "AUTO") return encoding;
+    const auto encodings = Encodings(engine);
+    return std::find(encodings.begin(), encodings.end(), encoding) != encodings.end() ? encoding : std::string{};
+}
+
+std::string GameTextSettings::PortableLegacyEncoding(const std::string& engine, std::string_view value) {
+    if(engine != "yuris" && engine != "systemc" && engine != "rfvp") return {};
+    const auto encodings = Encodings(engine);
+    return std::find(encodings.begin(), encodings.end(), value) != encodings.end() ? std::string(value) : std::string{};
+}
+
 GameTextSettings GameTextSettings::Load(const std::filesystem::path& directory,
                                        const std::string& engine) {
+    return LoadSettings(directory, engine, nullptr, nullptr);
+}
+
+std::string GameTextSettings::LoadPortableLegacyEncoding(const std::filesystem::path& directory,
+                                                         const std::string& engine) {
+    bool saved_encoding = false;
+    return LoadPortableLegacyEncoding(directory, engine, saved_encoding);
+}
+
+std::string GameTextSettings::LoadPortableLegacyEncoding(const std::filesystem::path& directory,
+                                                         const std::string& engine, bool& saved_encoding) {
+    std::string encoding;
+    saved_encoding = false;
+    LoadSettings(directory, engine, &encoding, &saved_encoding);
+    return encoding;
+}
+
+GameTextSettings GameTextSettings::LoadSettings(const std::filesystem::path& directory,
+                                               const std::string& engine, std::string* legacy_encoding,
+                                               bool* saved_encoding) {
     const auto encodings = Encodings(engine);
     GameTextSettings result;
     if(encodings.empty()) return result;
@@ -58,6 +104,12 @@ GameTextSettings GameTextSettings::Load(const std::filesystem::path& directory,
         result.encoding = text.value("encoding", std::string{});
         if(std::find(encodings.begin(), encodings.end(), result.encoding) == encodings.end())
             throw std::runtime_error("unsupported text encoding for " + engine + ": " + result.encoding);
+        if(saved_encoding) *saved_encoding = text.contains("encoding") || text.contains("legacy_encoding");
+        if(legacy_encoding && !text.contains("encoding")) {
+            const auto legacy = text.find("legacy_encoding");
+            if(legacy != text.end() && legacy->is_string())
+                *legacy_encoding = PortableLegacyEncoding(engine, legacy->get_ref<const std::string&>());
+        }
         // KaGuYa resolves its edition font in the provider.
         if(engine == "kaguya") return result;
         auto name = text.value("font_file", std::string{});

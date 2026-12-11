@@ -1,5 +1,29 @@
 # Per-game rendering settings
 
+## Flutter
+
+For texture-backed games on macOS, iOS and Android, **Settings → Display**
+sets the sampling filter, output resolution and frame enhancement defaults.
+**Game details → Graphics & rendering** can override each setting or inherit
+it. The native host checks the Flutter game preference, the game's
+`aether_config.json` and the Flutter app preference in that order.
+
+The enhancement choice is resolved as one block. Explicit **Off** and an empty
+**Custom** chain both stop inheritance. Custom steps run in order and can
+repeat. Flutter lists the presets and steps that the linked native planner can
+request. A device can still fall back to regular rendering. The diagnostic
+log reports whether the requested enhancement ran for the presented frames.
+The original frame remains the source for input coordinates and game
+screenshots.
+
+Flutter settings update immediately, autosave in the Flutter library, and
+apply at the next game launch. Flutter reads portable settings from the
+library root for a nested launch entry and from the parent for a directly
+opened file. The portable file is read-only in Flutter. Ren’Py and TyranoScript
+use their own platform views.
+
+## Godot Astryx
+
 The optional Astryx game detail page exposes **Graphics & rendering**. Scaling,
 output resolution and enhancement use the same catalog as app Settings, with
 an additional **Use app settings** choice. Each detail row has its own editor:

@@ -1,5 +1,9 @@
 #include "aether/native_host/save_locations.h"
 
+#include "AetherGameTextSettings.h"
+#if defined(AETHER_NATIVE_HOST_GAME_TEXT)
+#include "aether/native_host/game_text.h"
+#endif
 #include "alice_save_storage.h"
 #include "aether/game_detection.h"
 #include "apple_legacy_save_root.h"
@@ -273,6 +277,8 @@ std::string RfvpNls(std::string_view name, const detection::Files &files, bool l
 }
 
 std::string RfvpEncoding(const Paths &paths, const SaveLocationRequest &request) {
+    std::string portable_legacy;
+    [[maybe_unused]] bool has_portable_legacy = false;
     const auto config = Join(paths.game.generic_u8string(), "aether_config.json");
     if (paths.files.FileExists(config)) {
         const auto file = paths.files.Open(config);
@@ -296,10 +302,23 @@ std::string RfvpEncoding(const Paths &paths, const SaveLocationRequest &request)
                 const auto overridden = RfvpNls(request.rfvp_encoding_override, paths.files, false);
                 return overridden.empty() ? "ShiftJIS" : overridden;
             }
+            const auto portable = text.find("legacy_encoding");
+            has_portable_legacy = portable != text.end();
+            if (has_portable_legacy && portable->is_string()) {
+                portable_legacy = aether::text::GameTextSettings::PortableLegacyEncoding(
+                    "rfvp", portable->get_ref<const std::string &>());
+            }
         }
     }
     const auto overridden = RfvpNls(request.rfvp_encoding_override, paths.files, false);
     if (!overridden.empty()) return overridden;
+    if (!portable_legacy.empty()) return RfvpNls(portable_legacy, paths.files, false);
+#if defined(AETHER_NATIVE_HOST_GAME_TEXT)
+    if (!has_portable_legacy) {
+        const auto imported = ReadGameTextFallback(paths.user, paths.game, "rfvp");
+        if (!imported.empty()) return RfvpNls(imported, paths.files, false);
+    }
+#endif
     const auto legacy = RfvpNls(request.rfvp_encoding, paths.files, true);
     return legacy.empty() ? "ShiftJIS" : legacy;
 }

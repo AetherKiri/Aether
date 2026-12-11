@@ -5,6 +5,8 @@
 
 #import <Metal/Metal.h>
 
+#include "frame_output_apple_internal.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -22,22 +24,6 @@
 
 namespace aether::native_host {
 namespace {
-
-NSString *PresentationShader() {
-    return @R"MSL(
-#include <metal_stdlib>
-using namespace metal;
-
-vertex float4 frame_vertex(uint index [[vertex_id]]) {
-    return float4(index == 2 ? 3 : -1, index == 1 ? 3 : -1, 0, 1);
-}
-
-fragment float4 frame_fragment(float4 position [[position]],
-                               texture2d<float, access::read> source [[texture(0)]]) {
-    return float4(source.read(uint2(position.xy)).rgb, 1);
-}
-)MSL";
-}
 
 bool IsValidRegion(id<MTLTexture> texture, const tTVPRect *rect) {
     return texture && rect && rect->left >= 0 && rect->top >= 0 &&
@@ -76,26 +62,13 @@ uint32_t ArtemisImageStride(const engine_runtime_shader_image_v1_t &image) {
 class Renderer {
 public:
     ~Renderer() {
-        if (cache_) CFRelease(cache_);
 #if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
         if (presentation_pool_) CFRelease(presentation_pool_);
 #endif
     }
 
     bool Initialize() {
-        if (!InitializeDevice() ||
-            CVMetalTextureCacheCreate(nullptr, nullptr, device_, nullptr, &cache_) != kCVReturnSuccess) {
-            return false;
-        }
-        NSError *error = nil;
-        auto library = [device_ newLibraryWithSource:PresentationShader() options:nil error:&error];
-        if (!library) return false;
-        auto *descriptor = [MTLRenderPipelineDescriptor new];
-        descriptor.vertexFunction = [library newFunctionWithName:@"frame_vertex"];
-        descriptor.fragmentFunction = [library newFunctionWithName:@"frame_fragment"];
-        descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
-        pipeline_ = [device_ newRenderPipelineStateWithDescriptor:descriptor error:&error];
-        return pipeline_ != nil;
+        return InitializeDevice() && presentation_.Initialize(queue_);
     }
 
 #if defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_GPU)
@@ -434,36 +407,19 @@ public:
         return !batch_failed_;
     }
 
-    bool Present(uint64_t handle, CVPixelBufferRef destination) {
-        auto source = Texture(handle);
-        if (!source || !destination ||
-            CVPixelBufferGetPixelFormatType(destination) != kCVPixelFormatType_32BGRA ||
-            source.width != CVPixelBufferGetWidth(destination) ||
-            source.height != CVPixelBufferGetHeight(destination)) return false;
-        CVMetalTextureRef shared = nullptr;
-        NSDictionary *attributes = @{(__bridge NSString *)kCVMetalTextureUsage: @(MTLTextureUsageRenderTarget)};
-        if (CVMetalTextureCacheCreateTextureFromImage(nullptr, cache_, destination,
-                (__bridge CFDictionaryRef)attributes, MTLPixelFormatBGRA8Unorm,
-                source.width, source.height, 0, &shared) != kCVReturnSuccess) return false;
-
-        auto commands = [queue_ commandBuffer];
-        auto *pass = ColorPass(CVMetalTextureGetTexture(shared), MTLLoadActionDontCare);
-        auto encoder = [commands renderCommandEncoderWithDescriptor:pass];
-        if (encoder) {
-            [encoder setRenderPipelineState:pipeline_];
-            [encoder setFragmentTexture:source atIndex:0];
-            [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-            [encoder endEncoding];
-        }
-        // Flutter samples on a separate Metal command queue. Complete the
-        // write before handing it the IOSurface; the pool owns reuse.
-        const bool presented = encoder && Complete(commands);
-        CFRelease(shared);
-        return presented;
+    bool Present(uint64_t handle, CVPixelBufferRef destination, aether_frame_output_plan plan) {
+        return presentation_.Present(Texture(handle), destination, plan);
     }
 
+    void ConfigureEnhancement(const GameFrameEnhancementSettings &settings) {
+        presentation_.ConfigureEnhancement(settings);
+    }
+
+    bool EnhancementActive() const { return presentation_.EnhancementActive(); }
+
 #if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
-    CVPixelBufferRef CopyPresentedFrame(uint64_t handle, uint32_t width, uint32_t height) {
+    CVPixelBufferRef CopyPresentedFrame(uint64_t handle, aether_frame_output_plan plan) {
+        const auto [width, height] = plan.output;
         if (!presentation_pool_ || presentation_width_ != width || presentation_height_ != height) {
             NSDictionary *attributes = @{
                 (__bridge NSString *)kCVPixelBufferWidthKey: @(width),
@@ -485,7 +441,7 @@ public:
         CVPixelBufferRef buffer = nullptr;
         if (CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nullptr, presentation_pool_,
                 (__bridge CFDictionaryRef)limit, &buffer) != kCVReturnSuccess) return nullptr;
-        if (Present(handle, buffer)) {
+        if (Present(handle, buffer, plan)) {
 #if defined(DEBUG)
             if (!reported_presentation_) {
                 NSLog(@"Aether KiriKiri published its first iOS Metal frame");
@@ -665,7 +621,7 @@ private:
 
     id<MTLDevice> device_;
     id<MTLCommandQueue> queue_;
-    id<MTLRenderPipelineState> pipeline_;
+    AppleFramePresenter presentation_;
 #if defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_GPU)
     id<MTLComputePipelineState> triangles_;
     id<MTLComputePipelineState> image_filter_;
@@ -683,7 +639,6 @@ private:
     id<MTLCommandBuffer> batch_commands_;
     uint64_t batch_token_ = 0;
     bool batch_failed_ = false;
-    CVMetalTextureCacheRef cache_ = nullptr;
 #if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
     CVPixelBufferPoolRef presentation_pool_ = nullptr;
     uint32_t presentation_width_ = 0;
@@ -922,6 +877,17 @@ void EndKirikiriMetalPresentation() {
     renderer.reset();
 }
 
+void SetKirikiriMetalFrameEnhancement(const GameFrameEnhancementSettings &settings) {
+    WithRenderer([&](Renderer &current) {
+        current.ConfigureEnhancement(settings);
+        return true;
+    });
+}
+
+bool KirikiriMetalFrameEnhancementActive() {
+    return WithRenderer([](Renderer &current) { return current.EnhancementActive(); });
+}
+
 uint64_t KirikiriMetalFrameTexture(engine_handle_t engine, const engine_frame_desc_t &frame) {
     uint64_t handle = 0;
     uint64_t serial = 0;
@@ -933,7 +899,18 @@ uint64_t KirikiriMetalFrameTexture(engine_handle_t engine, const engine_frame_de
 }
 
 bool PresentKirikiriMetalFrame(uint64_t texture, CVPixelBufferRef destination) {
-    return WithRenderer([&](Renderer &current) { return current.Present(texture, destination); });
+    return PresentKirikiriMetalFrame(texture, destination, false);
+}
+
+bool PresentKirikiriMetalFrame(uint64_t texture, CVPixelBufferRef destination, bool nearest) {
+    if (!destination) return false;
+    const aether_frame_output_size size{static_cast<uint32_t>(CVPixelBufferGetWidth(destination)),
+                                        static_cast<uint32_t>(CVPixelBufferGetHeight(destination))};
+    return PresentKirikiriMetalFrame(texture, destination, {size, size, nearest ? AETHER_FRAME_OUTPUT_NEAREST : 0u});
+}
+
+bool PresentKirikiriMetalFrame(uint64_t texture, CVPixelBufferRef destination, aether_frame_output_plan plan) {
+    return WithRenderer([&](Renderer &current) { return current.Present(texture, destination, plan); });
 }
 
 bool ReadKirikiriMetalFrame(uint64_t texture, void *pixels, size_t size, uint32_t stride) {
@@ -942,7 +919,16 @@ bool ReadKirikiriMetalFrame(uint64_t texture, void *pixels, size_t size, uint32_
 
 #if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
 CVPixelBufferRef CopyKirikiriMetalFrame(uint64_t texture, uint32_t width, uint32_t height) {
-    return WithRenderer([&](Renderer &current) { return current.CopyPresentedFrame(texture, width, height); });
+    return CopyKirikiriMetalFrame(texture, width, height, false);
+}
+
+CVPixelBufferRef CopyKirikiriMetalFrame(uint64_t texture, uint32_t width, uint32_t height, bool nearest) {
+    const aether_frame_output_size size{width, height};
+    return CopyKirikiriMetalFrame(texture, {size, size, nearest ? AETHER_FRAME_OUTPUT_NEAREST : 0u});
+}
+
+CVPixelBufferRef CopyKirikiriMetalFrame(uint64_t texture, aether_frame_output_plan plan) {
+    return WithRenderer([&](Renderer &current) { return current.CopyPresentedFrame(texture, plan); });
 }
 #endif
 #endif
@@ -978,8 +964,11 @@ namespace aether::native_host {
 
 bool BeginKirikiriMetalPresentation(engine_handle_t) { return false; }
 void EndKirikiriMetalPresentation() {}
+void SetKirikiriMetalFrameEnhancement(const GameFrameEnhancementSettings &) {}
+bool KirikiriMetalFrameEnhancementActive() { return false; }
 uint64_t KirikiriMetalFrameTexture(engine_handle_t, const engine_frame_desc_t &) { return 0; }
 bool PresentKirikiriMetalFrame(uint64_t, CVPixelBufferRef) { return false; }
+bool PresentKirikiriMetalFrame(uint64_t, CVPixelBufferRef, bool) { return false; }
 bool ReadKirikiriMetalFrame(uint64_t, void *, size_t, uint32_t) { return false; }
 
 } // namespace aether::native_host

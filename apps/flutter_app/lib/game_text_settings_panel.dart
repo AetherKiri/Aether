@@ -30,8 +30,14 @@ class _GameTextSettingsPanelState extends State<GameTextSettingsPanel> {
   String? _pendingEncoding;
   bool _savingEncoding = false;
   bool _fontBusy = false;
+  bool _transferBusy = false;
   bool _loading = true;
   String? _previewFamily;
+
+  Map<String, String> get _gameArguments => {
+    ...widget.game.folder,
+    'runtime': widget.game.runtime,
+  };
 
   @override
   void initState() {
@@ -43,7 +49,7 @@ class _GameTextSettingsPanelState extends State<GameTextSettingsPanel> {
     try {
       final settings = await runtimeChannel.invokeMapMethod<String, Object?>(
         'gameTextSettings',
-        widget.game.folder,
+        _gameArguments,
       );
       if (mounted) setState(() => _settings = settings);
     } on MissingPluginException {
@@ -79,6 +85,21 @@ class _GameTextSettingsPanelState extends State<GameTextSettingsPanel> {
       'Choose a valid TTF or OTF font up to 32 MiB.',
       '请选择有效的 TTF 或 OTF 字体，大小不超过 32 MiB。',
     ),
+    'text_encoding_unsupported' => tr(
+      context,
+      'This engine does not support the selected encoding.',
+      '此引擎不支持选中的编码。',
+    ),
+    'text_transfer_invalid' => tr(
+      context,
+      'Choose a legacy encoding file exported for this engine.',
+      '请选择为此引擎导出的旧版编码文件。',
+    ),
+    'text_transfer_exists' => tr(
+      context,
+      'This game already has an encoding choice.',
+      '此游戏已有编码设置。',
+    ),
     'text_font_missing' => tr(
       context,
       'The configured font could not be read.',
@@ -92,7 +113,7 @@ class _GameTextSettingsPanelState extends State<GameTextSettingsPanel> {
     Map<String, String> fields,
   ) async {
     return await runtimeChannel.invokeMapMethod<String, Object?>(method, {
-          ...widget.game.folder,
+          ..._gameArguments,
           ...fields,
         }) ??
         (throw PlatformException(code: 'text_file_access'));
@@ -110,9 +131,12 @@ class _GameTextSettingsPanelState extends State<GameTextSettingsPanel> {
       while (mounted && _pendingEncoding != null) {
         final selected = _pendingEncoding!;
         try {
-          final settings = await _write('setGameEncoding', {
-            'encoding': selected,
-          });
+          final clearTransfer =
+              selected.isEmpty && _settings?['hasLegacyTransfer'] == true;
+          final settings = await _write(
+            clearTransfer ? 'clearGameTextTransfer' : 'setGameEncoding',
+            {if (!clearTransfer) 'encoding': selected},
+          );
           if (mounted) setState(() => _settings = settings);
         } on PlatformException catch (error) {
           if (mounted && _pendingEncoding == selected) {
@@ -137,6 +161,43 @@ class _GameTextSettingsPanelState extends State<GameTextSettingsPanel> {
     }
   }
 
+  Future<void> _importLegacyTransfer() async {
+    if (_transferBusy || widget.busy) return;
+    setState(() {
+      _transferBusy = true;
+      _error = null;
+    });
+    widget.onBusyChanged(true);
+    try {
+      final picked = await runtimeChannel.invokeMapMethod<String, String>(
+        'chooseGameTextTransfer',
+        _gameArguments,
+      );
+      if (picked == null || !mounted) return;
+      final settings = await _write('importGameTextTransfer', {
+        'sourcePath': ?picked['path'],
+        'sourceBookmark': ?picked['bookmark'],
+      });
+      if (mounted) setState(() => _settings = settings);
+    } on PlatformException catch (error) {
+      if (mounted) {
+        _showError(error.code, () => unawaited(_importLegacyTransfer()));
+      }
+    } on MissingPluginException {
+      if (mounted) {
+        _showError(
+          'text_settings_unavailable',
+          () => unawaited(_importLegacyTransfer()),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _transferBusy = false);
+        widget.onBusyChanged(false);
+      }
+    }
+  }
+
   Future<void> _changeFont({required bool reset}) async {
     if (_fontBusy || widget.busy) return;
     setState(() {
@@ -149,7 +210,7 @@ class _GameTextSettingsPanelState extends State<GameTextSettingsPanel> {
       if (!reset) {
         final picked = await runtimeChannel.invokeMapMethod<String, String>(
           'chooseGameFont',
-          widget.game.folder,
+          _gameArguments,
         );
         if (picked == null || !mounted) return;
         fields = {
@@ -194,7 +255,7 @@ class _GameTextSettingsPanelState extends State<GameTextSettingsPanel> {
     try {
       final bytes = await runtimeChannel.invokeMethod<Uint8List>(
         'gameFontPreview',
-        widget.game.folder,
+        _gameArguments,
       );
       if (bytes == null || bytes.isEmpty) {
         throw PlatformException(code: 'text_font_missing');
@@ -214,20 +275,25 @@ class _GameTextSettingsPanelState extends State<GameTextSettingsPanel> {
   @override
   Widget build(BuildContext context) {
     final settings = _settings;
-    final encoding = _pendingEncoding ?? settings?['encoding'] as String? ?? '';
+    final legacyEncoding = settings?['legacyEncoding'] as String? ?? '';
+    final savedEncoding = settings?['encoding'] as String? ?? '';
+    final encoding =
+        _pendingEncoding ?? (legacyEncoding.isEmpty ? savedEncoding : null);
     final encodings =
         (settings?['encodings'] as List?)?.whereType<String>().toList() ?? [];
+    final hasEncoding = encodings.length > 1;
+    final hasFont = settings != null && settings['supportsFont'] != false;
     final font = settings?['fontName'] as String? ?? '';
     final fontMissing = settings?['fontAvailable'] == false;
-    final busy = widget.busy || _fontBusy;
-    if (settings == null && !_loading && _error == null) {
+    final busy = widget.busy || _fontBusy || _transferBusy;
+    if (!hasEncoding && !hasFont && !_loading && _error == null) {
       return const SizedBox.shrink();
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 8,
       children: [
-        if (settings != null) ...[
+        if (hasEncoding) ...[
           Text(
             tr(context, 'Text encoding', '文本编码'),
             style: Theme.of(context).textTheme.titleMedium,
@@ -236,6 +302,15 @@ class _GameTextSettingsPanelState extends State<GameTextSettingsPanel> {
             key: const Key('game-text-encoding'),
             isExpanded: true,
             value: encodings.contains(encoding) ? encoding : null,
+            hint: legacyEncoding.isEmpty
+                ? null
+                : Text(
+                    tr(
+                      context,
+                      'From the old library ($legacyEncoding)',
+                      '沿用旧游戏库（$legacyEncoding）',
+                    ),
+                  ),
             items: [
               for (final code in encodings)
                 DropdownMenuItem(
@@ -255,6 +330,16 @@ class _GameTextSettingsPanelState extends State<GameTextSettingsPanel> {
                     }
                   },
           ),
+          if (settings?['canImportLegacyTransfer'] == true)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton(
+                onPressed: busy ? null : _importLegacyTransfer,
+                child: Text(tr(context, 'Import legacy encoding', '导入旧版编码')),
+              ),
+            ),
+        ],
+        if (hasFont) ...[
           Text(
             tr(context, 'Game font', '游戏字体'),
             style: Theme.of(context).textTheme.titleMedium,
@@ -294,6 +379,8 @@ class _GameTextSettingsPanelState extends State<GameTextSettingsPanel> {
                 fontWeight: FontWeight.normal,
               ),
             ),
+        ],
+        if (hasEncoding || hasFont)
           Text(
             tr(
               context,
@@ -302,8 +389,7 @@ class _GameTextSettingsPanelState extends State<GameTextSettingsPanel> {
             ),
             style: Theme.of(context).textTheme.bodySmall,
           ),
-        ],
-        if (_loading || _fontBusy || _savingEncoding)
+        if (_loading || _fontBusy || _transferBusy || _savingEncoding)
           const LinearProgressIndicator(),
         if (_error case final code?)
           ListTile(

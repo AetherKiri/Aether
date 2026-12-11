@@ -31,6 +31,7 @@ class MainActivity : FlutterActivity() {
     private var saveArchives: AndroidSaveArchives? = null
     private var gameArchives: AndroidGameArchiveImporter? = null
     private var gameMods: AndroidXSystemMods? = null
+    private var gameText: AndroidGameText? = null
     private var flashLibrary: AndroidMediaLibrary? = null
     private var videoLibrary: AndroidMediaLibrary? = null
     private var tyranoPlayback: AndroidTyranoPlayback? = null
@@ -119,6 +120,8 @@ class MainActivity : FlutterActivity() {
             gamePlaybackBusy()
         } else null
         gameMods = mods
+        val text = if (nativeAvailable) AndroidGameText(this, gameLibrary, ::chooseRuntimeDocument) else null
+        gameText = text
         val saves = if (archivesLinked) {
             AndroidSaveArchives(applicationContext, gameLibrary, ::chooseRuntimeDocument) {
                 player?.hasActiveSession == true || mediaActive || renpy.active ||
@@ -160,6 +163,15 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "nativeSessions" -> if (player == null) result.success(emptyList<String>()) else player.providers(result)
+                "chooseGameFont", "chooseGameTextTransfer" ->
+                    if (text == null) result.notImplemented() else text.choose(call.method == "chooseGameTextTransfer", result)
+                "gameTextSettings", "setGameEncoding", "importGameFont", "resetGameFont", "gameFontPreview",
+                "importGameTextTransfer", "clearGameTextTransfer" ->
+                    if (text == null) result.notImplemented() else text.process(
+                        call.method, call.argument<String>("path"), call.argument<String>("runtime"),
+                        call.argument<String>(if (call.method in setOf("importGameFont", "importGameTextTransfer"))
+                            "sourcePath" else "encoding"), result,
+                    )
                 "xsystemModsAvailable" -> if (mods == null) result.success(false) else mods.available(
                     call.argument<String>("path"), call.argument<String>("runtime"), result,
                 )
@@ -207,8 +219,14 @@ class MainActivity : FlutterActivity() {
                     val path = call.argument<String>("path")
                     if (player == null) unavailable(result)
                     else if (path.isNullOrEmpty()) result.success(null)
-                    else player.inspect(path, call.argument<String>("previousRuntime"), tyrano.available, renpy.available, result)
+                    else player.inspect(path, call.argument<String>("previousRuntime"), tyrano.available, renpy.available,
+                        result, call.argument<String>(LEGACY_TEXT_ENCODING_ARGUMENT))
                 }
+                "frameEnhancementCapabilities" -> if (player == null) {
+                    result.success(mapOf("presets" to emptyList<String>(), "stages" to emptyList<String>()))
+                } else player.frameEnhancementCapabilities(result)
+                "gameRenderScaling", "gameRenderSettings" -> if (player == null) result.success(null) else
+                    player.gameRenderSettings(call.argument<String>("path"), call.method == "gameRenderScaling", result)
                 "launchFileOptions" -> if (player == null) unavailable(result) else
                     player.launchFileOptions(call.argument<String>("path"), result)
                 "validateLaunchFile" -> {
@@ -237,11 +255,21 @@ class MainActivity : FlutterActivity() {
                         // Android can consume the first navigation key when leaving touch mode.
                         focusRuntimeViewIfNeeded()
                         player.open(
-                            path, call.argument<String>("launchFile"), call.argument<String>("runtime"), result,
+                            path, call.argument<String>("launchFile"), call.argument<String>("runtime"),
+                            AndroidRuntimePlayback.RenderPreferences(
+                                call.argument<String>("gameScalingOverride"), call.argument<String>("defaultGameScaling"),
+                                call.argument<String>("gameOutputResolutionOverride"),
+                                call.argument<String>("defaultGameOutputResolution"),
+                                call.argument<Map<*, *>>("frameEnhancement"),
+                                call.argument<Map<*, *>>("appFrameEnhancement"),
+                            ), result,
                         )
                     }
                 }
                 "setPaused" -> if (player == null) unavailable(result) else player.setPaused(call.arguments == true, result)
+                "setOutputViewport" -> result.success(player?.setOutputViewport(
+                    call.argument<Number>("session"), call.argument<Number>("width"), call.argument<Number>("height"),
+                ) == true)
                 "runtimePlatformReady" -> {
                     player?.platformReady(call.arguments as? Number)
                     result.success(null)
@@ -371,6 +399,8 @@ class MainActivity : FlutterActivity() {
         saveArchives = null
         gameArchives?.detach()
         gameArchives = null
+        gameText?.detach()
+        gameText = null
         gameMods?.detach()
         gameMods = null
         folderImporter.detach()

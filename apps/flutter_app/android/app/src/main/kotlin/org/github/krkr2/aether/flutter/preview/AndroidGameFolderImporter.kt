@@ -7,13 +7,22 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import android.util.JsonReader
+import android.util.JsonToken
 import android.util.Log
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.Executors
+
+internal const val LEGACY_TEXT_ENCODING_ARGUMENT = "legacyTextEncoding"
+private const val GAME_TEXT_CONFIG_NAME = "aether_config.json"
+private const val MAX_GAME_TEXT_CONFIG_BYTES = 1024 * 1024
+private val portableEncodings = setOf("CP932", "GBK", "GB18030", "BIG5", "CP949", "UTF-8")
 
 internal class AndroidGameFolderImporter(
     private val activity: Activity,
@@ -96,14 +105,92 @@ internal class AndroidGameFolderImporter(
         // The game owns this private copy. No URI grant is required to reopen
         // or save; reselecting the source keeps the existing local saves.
         val result = mapOf("path" to game.absolutePath, "title" to title)
-        return if (includeTreeUri) result + mapOf("treeUri" to tree.toString(), "alreadyCopied" to alreadyCopied.toString())
-        else result
+        if (includeTreeUri) return result + mapOf("treeUri" to tree.toString(), "alreadyCopied" to alreadyCopied.toString())
+        if (!alreadyCopied) return result
+        val encoding = runCatching { readLegacyTextEncoding(tree, rootId, resolver) }.getOrNull() ?: return result
+        return result + (LEGACY_TEXT_ENCODING_ARGUMENT to encoding)
+    }
+
+    private fun readLegacyTextEncoding(tree: Uri, rootId: String, resolver: ContentResolver): String? {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, rootId)
+        val projection = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
+        val configId = resolver.query(children, projection, null, null, null)?.use { cursor ->
+            val id = cursor.getColumnIndexOrThrow(Document.COLUMN_DOCUMENT_ID)
+            val name = cursor.getColumnIndexOrThrow(Document.COLUMN_DISPLAY_NAME)
+            val mime = cursor.getColumnIndexOrThrow(Document.COLUMN_MIME_TYPE)
+            portableEncodingDocument(rootId, generateSequence {
+                if (cursor.moveToNext()) FolderDocument(cursor.getString(id), cursor.getString(name), cursor.getString(mime))
+                else null
+            })
+        } ?: return null
+        val config = DocumentsContract.buildDocumentUriUsingTree(tree, configId)
+        return resolver.openInputStream(config)?.use(::readLegacyEncodingConfig)
     }
 
     private companion object {
         val worker = Executors.newSingleThreadExecutor { Thread(it, "AetherGameImport") }
     }
 }
+
+internal data class FolderDocument(val id: String?, val name: String?, val mime: String?)
+
+internal fun portableEncodingDocument(rootId: String, rootEntries: Sequence<FolderDocument>): String? {
+    val config = rootEntries.filter { it.name == GAME_TEXT_CONFIG_NAME }.take(2).toList().singleOrNull()
+        ?: return null
+    if (config.mime.isNullOrEmpty() || config.mime == Document.MIME_TYPE_DIR) return null
+    return config.id?.takeIf { it.isNotEmpty() && it != rootId }
+}
+
+internal fun readGameFolderConfig(input: InputStream): String? {
+    val bytes = ByteArrayOutputStream()
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    while (bytes.size() < MAX_GAME_TEXT_CONFIG_BYTES) {
+        val count = input.read(buffer, 0, minOf(buffer.size, MAX_GAME_TEXT_CONFIG_BYTES - bytes.size()))
+        if (count == -1) return bytes.toByteArray().decodeToString(throwOnInvalidSequence = true)
+        if (count == 0) return null
+        bytes.write(buffer, 0, count)
+    }
+    return if (input.read() == -1) bytes.toByteArray().decodeToString(throwOnInvalidSequence = true) else null
+}
+
+internal fun portableLegacyEncoding(hasExplicitEncoding: Boolean, value: Any?): String? =
+    (value as? String)?.takeIf { !hasExplicitEncoding && it in portableEncodings }
+
+internal fun readLegacyEncodingConfig(input: InputStream): String? = runCatching {
+    val content = readGameFolderConfig(input) ?: return null
+    JsonReader(content.reader()).use { reader ->
+        var foundText = false
+        var explicitEncoding = false
+        var fallback: String? = null
+        reader.beginObject()
+        while (reader.hasNext()) {
+            if (reader.nextName() != "text") {
+                reader.skipValue()
+                continue
+            }
+            if (foundText) return null
+            foundText = true
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "encoding" -> {
+                        explicitEncoding = true
+                        reader.skipValue()
+                    }
+                    "legacy_encoding" -> {
+                        if (fallback != null || reader.peek() != JsonToken.STRING) return null
+                        fallback = reader.nextString()
+                    }
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+        }
+        reader.endObject()
+        if (reader.peek() != JsonToken.END_DOCUMENT) return null
+        portableLegacyEncoding(explicitEncoding, fallback)
+    }
+}.getOrNull()
 
 internal fun documentIdentity(value: String): String = MessageDigest.getInstance("SHA-256")
     .digest(value.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }

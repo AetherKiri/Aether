@@ -77,6 +77,16 @@ class _RuntimeDiagnosticsPageState extends State<RuntimeDiagnosticsPage> {
     'route_resolved' => tr(context, 'Launch route resolved', '已解析启动路由'),
     'first_frame' => tr(context, 'First frame received', '已收到首帧'),
     'frame_resized' => tr(context, 'Frame size changed', '画面尺寸变化'),
+    'frame_enhancement_active' => tr(
+      context,
+      'Frame enhancement active',
+      '画面增强已生效',
+    ),
+    'frame_enhancement_fallback' => tr(
+      context,
+      'Frame enhancement bypassed',
+      '已回退到普通画面输出',
+    ),
     'launch_failed' => tr(context, 'Game launch failed', '游戏启动失败'),
     'launch_cancelled' => tr(context, 'Launch cancelled', '已取消启动'),
     'paused' => tr(context, 'Game paused', '游戏已暂停'),

@@ -1,6 +1,5 @@
 extends Control
 ## Native presenter for the React/Astryx reference. Runtime operations stay in the host.
-const MEDIA_RECORDS_BACKUP := preload("res://scripts/media_records_backup.gd")
 const BUTTON_EDITOR := preload("res://scripts/ui/astryx/virtual_button_editor.gd")
 const DESIGN := preload("res://scripts/ui/astryx/astryx_theme.gd")
 const SWITCH := preload("res://scripts/ui/astryx/astryx_switch.gd")
@@ -1634,6 +1633,16 @@ func _detail_text_settings(parent: Control, game: Dictionary, runtime: String) -
         )
         var summary: String = automatic if loaded.text.encoding.is_empty() else host._game_encoding_label(loaded.text.encoding)
         _detail_field(fields, "encoding", _text("文本编码", "Text encoding", "文字コード", "文字編碼", "Codificación de texto"), summary, picker)
+        if host._can_export_legacy_text(game, runtime, loaded):
+            var transfer = host._game_save_transfer()
+            var snapshot := game.duplicate(true)
+            var pad := _margin(0, 16, 0, 16)
+            fields.add_child(pad)
+            var export_button := _button(transfer.legacy_text_export_label(),
+                func(): transfer.export_legacy_text(snapshot, runtime), "secondary", "AstryxExportLegacyGameText")
+            export_button.disabled = transfer.busy
+            pad.add_child(export_button)
+            fields.add_child(_divider())
     var editor := _vbox(16)
     editor.name = "AstryxGameFontEditor"
     var current: String = detail_edit_draft.get("font_file", "") if detail_edit_key == "font_file" else loaded.text.font_file
@@ -2409,11 +2418,7 @@ func _storage_settings() -> void:
     if OS.get_name() == "Android":
         var media := _section(_text("媒体记录", "Media records", "メディアの記録", "媒體記錄", "Registros multimedia"),
             _text("将视频和 Flash 来源、隐藏记录及视频进度保存为 JSON 文件。", "Save video and Flash sources, hidden entries and video progress to a JSON file.", "動画と Flash の登録先、非表示項目、動画の再生位置を JSON ファイルに保存します。", "將影片和 Flash 來源、隱藏記錄及影片進度儲存為 JSON 檔案。", "Guarda las fuentes de vídeo y Flash, los elementos ocultos y el progreso de vídeo en un archivo JSON."))
-        var backup := host.get_node_or_null("MediaRecordsBackup") as MEDIA_RECORDS_BACKUP
-        if backup == null:
-            backup = MEDIA_RECORDS_BACKUP.new()
-            backup.name = "MediaRecordsBackup"
-            host.add_child(backup)
+        var backup = host._media_records_backup()
         if not backup.finished.is_connected(_media_records_export_finished):
             backup.finished.connect(_media_records_export_finished)
         var action := _button(_text("导出媒体记录", "Export media records", "メディアの記録を書き出す", "匯出媒體記錄", "Exportar registros multimedia"), backup.start, "secondary", "AstryxExportMediaRecords")
@@ -2452,16 +2457,8 @@ func _cache_actions(section: Control, locations: PackedStringArray, clear_action
     row.add_child(button)
     host._bind_cache_controls(usage, button, locations, clear_action)
 
-func _save_transfer():
-    var transfer = host.get_node_or_null("GameSaveTransfer")
-    if transfer == null:
-        transfer = preload("res://scripts/game_save_transfer.gd").new()
-        transfer.name = "GameSaveTransfer"
-        host.add_child(transfer)
-    return transfer
-
 func _detail_save_actions(section: Control, game: Dictionary, runtime: String) -> void:
-    var transfer = _save_transfer()
+    var transfer = host._game_save_transfer()
     if runtime == "minori" and preload("res://scripts/game_save_locations.gd").has_minori_legacy():
         var recover := _button(_text("恢复旧版存档", "Recover Legacy Saves", "旧セーブを復元", "復原舊版存檔", "Recuperar partidas antiguas"), func(): _confirm_minori_recovery(game.duplicate(true)), "secondary", "AstryxRecoverMinoriSaves")
         recover.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2506,7 +2503,7 @@ func _confirm_minori_recovery(game: Dictionary) -> void:
     stack.add_child(actions)
     var cancel := _button(_t("dialog.cancel"), func(): host._dismiss_modal(), "secondary", "AstryxCancelMinoriRecovery")
     actions.add_child(cancel)
-    actions.add_child(_button(_text("确认恢复", "Recover", "復元する", "確認復原", "Recuperar"), func(): _dismiss_then(func(): _save_transfer().recover_minori_legacy(game)), "primary", "AstryxConfirmMinoriRecovery"))
+    actions.add_child(_button(_text("确认恢复", "Recover", "復元する", "確認復原", "Recuperar"), func(): _dismiss_then(func(): host._game_save_transfer().recover_minori_legacy(game)), "primary", "AstryxConfirmMinoriRecovery"))
     cancel.grab_focus()
 
 func _confirm_save_sync(game: Dictionary) -> void:
@@ -2517,7 +2514,7 @@ func _confirm_save_sync(game: Dictionary) -> void:
     stack.add_child(actions)
     var cancel := _button(_t("dialog.cancel"), func(): host._dismiss_modal(), "secondary", "AstryxCancelSaveSync")
     actions.add_child(cancel)
-    actions.add_child(_button(_text("同步", "Sync", "同期", "同步", "Sincronizar"), func(): _dismiss_then(func(): _save_transfer().start("download", game)), "primary", "AstryxConfirmSaveSync"))
+    actions.add_child(_button(_text("同步", "Sync", "同期", "同步", "Sincronizar"), func(): _dismiss_then(func(): host._game_save_transfer().start("download", game)), "primary", "AstryxConfirmSaveSync"))
     cancel.grab_focus()
 
 func _resize_detail_cover() -> void:

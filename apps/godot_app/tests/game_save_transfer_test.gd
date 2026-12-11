@@ -6,14 +6,25 @@ class FakePlayer extends Node:
     var result := ""
     var path := ""
     var action := ""
+    var accepts := true
     func native_save_transfer_begin(value: String, archive: String, _folder: String, _title: String) -> bool:
         action = value
         path = archive
-        return true
+        return accepts
     func native_save_transfer_take_result() -> String:
         var value := result
         result = ""
         return value
+
+class FakeJsonPicker extends Node:
+    var payload := ""
+    var filename := ""
+    var status := "saved"
+    func save_json(data: String, name: String) -> String:
+        payload = data
+        filename = name
+        await get_tree().process_frame
+        return status
 
 class Host extends Node:
     var game_running := false
@@ -21,6 +32,8 @@ class Host extends Node:
     var selected_game := {}
     var detected_engines := {}
     var startup_overrides := {}
+    var json_picker := FakeJsonPicker.new()
+    var file_dialog: FileDialog
     func _game_display_title(game: Dictionary) -> String:
         return game.name
     func _game_runtime_root(path: String) -> String:
@@ -35,6 +48,14 @@ class Host extends Node:
         if String(game.get("engine", "")) == "siglus":
             return {"runtime": "reallive", "root": String(game.path).path_join("game-files")}
         return {"runtime": String(game.get("engine", "")), "root": game.path}
+    func _media_records_backup() -> FakeJsonPicker:
+        return json_picker
+    func _create_file_dialog(title: String, mode: int, filters: PackedStringArray) -> FileDialog:
+        file_dialog = FileDialog.new()
+        file_dialog.title = title
+        file_dialog.file_mode = mode
+        file_dialog.filters = filters
+        return file_dialog
 
 class Service extends "res://scripts/game_save_transfer.gd":
     var storage := ""
@@ -93,6 +114,7 @@ func run() -> void:
     var path := fixture.get_current_dir()
     host = Host.new()
     host.add_child(host.player)
+    host.add_child(host.json_picker)
     root.add_child(host)
     service = Service.new()
     service.storage = path.path_join("storage")
@@ -210,4 +232,61 @@ func run() -> void:
             override_zip.close()
         host.player.result = '{"status":"presented"}'
         await settle("")
+    await check_legacy_text_exports(path)
     await finish()
+
+func check_legacy_text_exports(path: String) -> void:
+    var game := {"name": "Private Name", "engine": "rfvp", "path": path.path_join("private"), "rfvpEncoding": "CP936"}
+    var config := String(game.path).path_join("aether_config.json")
+    put(config, '{"text":{"font_file":""}}')
+    var expected: Dictionary = JSON.parse_string('{"format":"aether.game-text","version":1,"runtime":"rfvp","text":{"legacy_encoding":"GBK"}}')
+    service.platform = "iOS"
+    service.export_legacy_text(game, "rfvp")
+    var shared := host.player.path
+    check(service.busy and service.phase == "text_share" and host.player.action == "share", "iOS uses the shared native transfer owner")
+    check(JSON.parse_string(FileAccess.get_file_as_string(shared)) == expected, "The staged iOS JSON omits the title and local path")
+    service.start("download", {"engine": "rfvp"})
+    check(service.phase == "text_share" and host.player.path == shared, "A save operation cannot consume the JSON share result")
+    host.player.result = '{"status":"shared"}'
+    if not await settle(""):
+        return
+    check(FileAccess.file_exists(shared), "A successful iOS share keeps the document readable by the recipient")
+    service.export_legacy_text(game, "rfvp")
+    var cancelled := host.player.path
+    host.player.result = '{"status":"cancelled"}'
+    if not await settle(""):
+        return
+    check(not FileAccess.file_exists(cancelled), "Cancelling an iOS share deletes its staging copy")
+    host.player.accepts = false
+    service.export_legacy_text(game, "rfvp")
+    check(not service.busy and not FileAccess.file_exists(host.player.path), "A rejected native request cleans up its staging copy")
+
+    service.platform = "Android"
+    service.export_legacy_text(game, "rfvp")
+    if not await settle(""):
+        return
+    check(host.json_picker.filename == service.TEXT_EXPORT_NAME and JSON.parse_string(host.json_picker.payload) == expected,
+        "Android sends the interoperable JSON to the existing document picker")
+    host.json_picker.status = "cancelled"
+    var displayed := service.notices.size()
+    service.export_legacy_text(game, "rfvp")
+    if not await settle(""):
+        return
+    check(service.notices.size() == displayed, "Cancelling Android export shows no success notice")
+
+    service.platform = "macOS"
+    service.export_legacy_text(game, "rfvp")
+    var selected := path.path_join("exported.json")
+    check(host.file_dialog != null and host.file_dialog.file_mode == FileDialog.FILE_MODE_SAVE_FILE, "macOS offers a JSON save dialog")
+    host.file_dialog.file_selected.emit(selected)
+    host.file_dialog.queue_free()
+    await process_frame
+    check(JSON.parse_string(FileAccess.get_file_as_string(selected)) == expected, "Desktop writes the selected export")
+    service.export_legacy_text(game, "rfvp")
+    host.file_dialog.file_selected.emit(config)
+    host.file_dialog.queue_free()
+    await process_frame
+    check(FileAccess.get_file_as_string(config) == '{"text":{"font_file":""}}', "The export cannot replace the game configuration")
+    put(config, '{"text":{"encoding":""}}')
+    service.export_legacy_text(game, "rfvp")
+    check(not service.busy, "An explicitly empty choice suppresses a stale library export")

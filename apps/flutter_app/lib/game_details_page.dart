@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'astryx.dart';
+import 'dedicated_player_page.dart' show dedicatedPlayers;
 import 'game_controls.dart';
 import 'game_cover_image.dart';
 import 'game_mods_page.dart';
@@ -34,6 +35,7 @@ class GameDetailsPage extends StatefulWidget {
     required this.removeGame,
     required this.appPlayback,
     required this.changePlayback,
+    this.frameEnhancementCapabilities = const FrameEnhancementCapabilities(),
   });
 
   final GameEntry game;
@@ -47,6 +49,7 @@ class GameDetailsPage extends StatefulWidget {
   final Future<bool> Function() removeGame;
   final PlaybackPreferences appPlayback;
   final ValueChanged<GamePlaybackOverrides> changePlayback;
+  final FrameEnhancementCapabilities frameEnhancementCapabilities;
 
   @override
   State<GameDetailsPage> createState() => _GameDetailsPageState();
@@ -57,6 +60,9 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
   late String _launchFile = widget.game.launchFile ?? '';
   late Future<Uint8List?> _cover = readGameCover(widget.game);
   late GamePlaybackOverrides _playback = widget.game.playback;
+  GameScaling? _gameFileScaling;
+  GameOutputResolution? _gameFileOutputResolution;
+  FrameEnhancementSettings? _gameFileFrameEnhancement;
   bool _saving = false;
   bool _coverBusy = false;
   bool _canSelectLaunchFile = false;
@@ -64,6 +70,10 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
   bool _androidSavesAvailable = false;
   Future<bool>? _modsAvailable;
   List<String> _suggestions = const [];
+
+  bool get _showsGraphicsSettings =>
+      widget.startGame != null &&
+      !dedicatedPlayers.containsKey(widget.game.runtime);
 
   bool get _isWebRangeGame =>
       kIsWeb && widget.game.path.startsWith('/webgames/');
@@ -77,6 +87,9 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
   void initState() {
     super.initState();
     unawaited(_loadLaunchFileOptions());
+    if (_showsGraphicsSettings && supportsNativeGameOutputResolution) {
+      unawaited(_loadGameRenderSettings());
+    }
     if (!kIsWeb &&
         const {'xsystem4', 'xsystem35'}.contains(widget.game.runtime) &&
         const {
@@ -88,6 +101,41 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
     }
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       unawaited(_loadAndroidSaveArchives());
+    }
+  }
+
+  Future<void> _loadGameRenderSettings() async {
+    try {
+      final settings = await runtimeChannel.invokeMapMethod<String, Object?>(
+        'gameRenderSettings',
+        widget.game.folder,
+      );
+      if (!mounted || settings == null) return;
+      setState(() {
+        _gameFileScaling = GameScaling.fromId(settings['scaling']);
+        _gameFileOutputResolution = GameOutputResolution.fromId(
+          settings['outputResolution'],
+        );
+        _gameFileFrameEnhancement = FrameEnhancementSettings.fromJson(
+          settings['frameEnhancement'],
+        );
+      });
+    } on MissingPluginException {
+      try {
+        final name = await runtimeChannel.invokeMethod<String>(
+          'gameRenderScaling',
+          widget.game.folder,
+        );
+        if (mounted) {
+          setState(() => _gameFileScaling = GameScaling.fromId(name));
+        }
+      } on MissingPluginException {
+        // Earlier hosts may have neither game render query.
+      } on PlatformException {
+        // The app preference remains available.
+      }
+    } on PlatformException {
+      // An unreadable game config leaves the app preference in effect.
     }
   }
 
@@ -662,11 +710,20 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
           _gameInformation(),
           initiallyExpanded: true,
         ),
-        if (start != null)
+        if (_showsGraphicsSettings)
           _section(
             'rendering',
             tr(context, 'Graphics & rendering', '画面与渲染'),
-            gameGraphicsSettings(context, _playback, _changePlayback),
+            gameGraphicsSettings(
+              context,
+              _playback,
+              _changePlayback,
+              gameFileScaling: _gameFileScaling,
+              gameFileOutputResolution: _gameFileOutputResolution,
+              appFrameEnhancement: widget.appPlayback.frameEnhancement,
+              gameFileFrameEnhancement: _gameFileFrameEnhancement,
+              frameEnhancementCapabilities: widget.frameEnhancementCapabilities,
+            ),
           ),
         if (start != null &&
             (selected.runtime == 'tyranoscript' ||
@@ -852,7 +909,13 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
             ),
           ],
         ),
-        if (widget.startGame != null && widget.game.runtime == 'onscripter')
+        if (widget.startGame != null &&
+            !kIsWeb &&
+            const {
+              TargetPlatform.macOS,
+              TargetPlatform.iOS,
+              TargetPlatform.android,
+            }.contains(defaultTargetPlatform))
           GameTextSettingsPanel(
             game: widget.game,
             busy: _saving,

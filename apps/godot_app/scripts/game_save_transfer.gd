@@ -2,6 +2,8 @@ extends Node
 
 const Archive := preload("res://scripts/game_save_archive.gd")
 const Locations := preload("res://scripts/game_save_locations.gd")
+const TextConfig := preload("res://scripts/game_text_config.gd")
+const TEXT_EXPORT_NAME := "Aether Game Text.json"
 var host
 var busy := false
 var worker: Thread
@@ -19,7 +21,7 @@ func _storage_path(relative: String) -> String:
 func _platform_name() -> String:
     return OS.get_name()
 
-func _prune_exports(root: String) -> void:
+func _prune_exports(root: String, extension: String = "zip") -> void:
     var directory := DirAccess.open(root)
     if directory == null:
         return
@@ -33,7 +35,7 @@ func _prune_exports(root: String) -> void:
             continue
         for file in contents.get_files():
             var path := folder.path_join(file)
-            if not contents.is_link(file) and file.ends_with(".zip") and FileAccess.get_modified_time(path) < cutoff:
+            if not contents.is_link(file) and file.get_extension() == extension and FileAccess.get_modified_time(path) < cutoff:
                 DirAccess.remove_absolute(path)
         DirAccess.remove_absolute(folder) # Only succeeds when empty.
 
@@ -41,11 +43,11 @@ func _ready() -> void:
     host = get_parent()
     set_process(false)
 
-func _text(zh: String, en: String, ja: String, es: String = "") -> String:
+func _text(zh: String, en: String, ja: String, es: String = "", zh_hant: String = "") -> String:
     if not es.is_empty() and str(host.get("active_language")) == "es":
         return es
     var shell = host.get_node_or_null("ShellInterface")
-    return shell.text(zh, en, ja) if shell != null else en
+    return shell.text(zh, en, ja, zh if zh_hant.is_empty() else zh_hant, es) if shell != null else en
 
 func _notice(message: String) -> void:
     var shell = host.get_node_or_null("ShellInterface")
@@ -74,6 +76,87 @@ func recover_minori_legacy(game: Dictionary) -> void:
         return
     _notice(_text("旧版存档已复制到游戏目录，原文件仍保留。", "Legacy saves were copied into the game folder. The originals were kept.", "旧セーブをゲームフォルダーにコピーしました。元のファイルは残っています。", "Se copiaron las partidas antiguas a la carpeta del juego. Se conservaron los archivos originales."))
     _refresh()
+
+func legacy_text_export_label() -> String:
+    return _text("导出旧版文本编码", "Export legacy text encoding", "旧版の文字コードを書き出す",
+        "Exportar codificación de texto antigua", "匯出舊版文字編碼")
+
+func export_legacy_text(game: Dictionary, runtime: String) -> void:
+    if busy or host.game_running:
+        return
+    var root: String = host._game_runtime_root(String(game.get("path", "")))
+    var loaded := TextConfig.read(root, runtime, game)
+    var document := TextConfig.legacy_export_document(loaded, game, runtime)
+    if document.is_empty():
+        _notice(_text("没有可导出的旧版文本编码。", "No legacy text encoding is available to export.", "書き出せる旧版の文字コードがありません。",
+            "No hay una codificación de texto antigua para exportar.", "沒有可匯出的舊版文字編碼。"))
+        return
+    operation = "text_export"
+    archive_path = ""
+    busy = true
+    _refresh()
+    match _platform_name():
+        "Android":
+            var backup = host._media_records_backup()
+            var status: String = await backup.save_json(JSON.stringify(document) + "\n", TEXT_EXPORT_NAME)
+            _finish_text_export(status)
+        "iOS":
+            _share_legacy_text(document)
+        _:
+            _save_legacy_text_to_file(document)
+
+func _share_legacy_text(document: Dictionary) -> void:
+    var exports := _storage_path("game_text_exports")
+    _prune_exports(exports, "json")
+    var folder := exports.path_join("%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
+    if DirAccess.make_dir_recursive_absolute(folder) != OK:
+        _finish_text_export("error")
+        return
+    archive_path = folder.path_join(TEXT_EXPORT_NAME)
+    var player = host.player
+    if TextConfig.Config.write_document(archive_path, document, true) != OK or player == null or \
+            not player.has_method("native_save_transfer_begin") or \
+            not player.native_save_transfer_begin("share", archive_path, "game-text", legacy_text_export_label()):
+        _finish_text_export("error")
+        return
+    phase = "text_share"
+    set_process(true)
+
+func _save_legacy_text_to_file(document: Dictionary) -> void:
+    var dialog: FileDialog = host._create_file_dialog(legacy_text_export_label(), FileDialog.FILE_MODE_SAVE_FILE,
+        PackedStringArray(["*.json ; JSON"]))
+    dialog.current_file = TEXT_EXPORT_NAME
+    dialog.file_selected.connect(func(path: String):
+        # A native picker can authorize the selected file independently of its siblings.
+        var directory := DirAccess.open(path.get_base_dir())
+        if path.get_file().nocasecmp_to(TextConfig.Config.FILE_NAME) == 0 or \
+                (directory != null and directory.is_link(path.get_file())):
+            _finish_text_export("error")
+            return
+        var file := FileAccess.open(path, FileAccess.WRITE)
+        if file == null:
+            _finish_text_export("error")
+            return
+        file.store_string(JSON.stringify(document) + "\n")
+        file.flush()
+        var error := file.get_error()
+        file.close()
+        _finish_text_export("saved" if error == OK else "error")
+    )
+    dialog.canceled.connect(func(): _finish_text_export("cancelled"))
+    host.add_child(dialog)
+    dialog.popup_centered_ratio(0.7)
+
+func _finish_text_export(status: String) -> void:
+    match status:
+        "saved", "shared":
+            _finish(_text("已导出旧版文本编码。", "Legacy text encoding exported.", "旧版の文字コードを書き出しました。",
+                "Se ha exportado la codificación de texto antigua.", "已匯出舊版文字編碼。"), true)
+        "cancelled":
+            _finish("")
+        _:
+            _finish(_text("无法导出旧版文本编码。", "Could not export the legacy text encoding.", "旧版の文字コードを書き出せませんでした。",
+                "No se ha podido exportar la codificación de texto antigua.", "無法匯出舊版文字編碼。"))
 
 func start(action: String, game: Dictionary) -> void:
     if busy or host.game_running:
@@ -172,12 +255,15 @@ func _process(_delta: float) -> void:
             else:
                 _finish(_text("当前游戏的存档已同步，本地旧存档已备份。", "This game's saves are synced. Previous local saves were backed up.", "このゲームのセーブデータを同期しました。以前のデータはバックアップ済みです。", "Las partidas guardadas de este juego están sincronizadas. Se ha hecho una copia de seguridad de las partidas guardadas locales anteriores."))
         return
-    if phase != "native" or host.player == null:
+    if phase not in ["native", "text_share"] or host.player == null:
         return
     var value := String(host.player.native_save_transfer_take_result())
     if value.is_empty():
         return
     var result = JSON.parse_string(value)
+    if phase == "text_share":
+        _finish_text_export(String(result.get("status", "error")) if result is Dictionary else "error")
+        return
     if not result is Dictionary:
         _fail("invalid_archive")
         return
@@ -217,7 +303,7 @@ func _fail(reason: String) -> void:
     }
     _finish(String(messages.get(reason, _text("存档读写失败，未能完成操作。", "Could not read or write the saves.", "セーブデータを読み書きできませんでした。", "No se han podido leer ni escribir las partidas guardadas."))))
 
-func _finish(message: String) -> void:
+func _finish(message: String, keep_shared_file: bool = false) -> void:
     busy = false
     set_process(false)
     _refresh()
@@ -226,7 +312,7 @@ func _finish(message: String) -> void:
     # Cloud archives have no external readers. Share copies remain available
     # for receiving apps; subsequent exports prune only files older than a day.
     if not archive_path.is_empty():
-        if operation != "share" and FileAccess.file_exists(archive_path):
+        if operation != "share" and not keep_shared_file and FileAccess.file_exists(archive_path):
             DirAccess.remove_absolute(archive_path)
         DirAccess.remove_absolute(archive_path.get_base_dir())
 

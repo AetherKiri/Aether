@@ -48,6 +48,8 @@ void main() {
             onPlayTimeSaveFailure: (_) {},
             preferences: (
               scaling: GameScaling.linear,
+              outputResolution: GameOutputResolution.original,
+              frameEnhancement: FrameEnhancementSettings.off,
               touchControls: controls,
               keyboardOpacity: .55,
             ),

@@ -1,0 +1,31 @@
+class WitnessLayer extends Layer {
+    function WitnessLayer(owner) {
+        super.Layer(owner, null);
+        setImageSize(640, 480);
+        setSizeToImageSize();
+        hitThreshold = 0;
+        colorRect(0, 0, 640, 480, 0x0000ff);
+        visible = true;
+    }
+
+    function onClick(x, y) {
+        colorRect(160, 32, 16, 16, x == 392 && y == 286 ? 0x00ff00 : 0xff0000);
+    }
+
+    function noteWindowPoint(x, y) {
+        var color = 0xff0000;
+        if (x == 392 && y == 286) color = 0x00ff00;
+        if (x == 748 && y == 429) color = 0xffff00;
+        colorRect(80, 32, 16, 16, color);
+    }
+}
+
+class WitnessWindow extends Window {
+    function WitnessWindow() { super.Window(); }
+    function onMouseDown(x, y, button, shift) { global.witness.noteWindowPoint(x, y); }
+}
+
+var window = new WitnessWindow();
+window.setInnerSize(640, 480);
+var witness = new WitnessLayer(window);
+window.visible = true;

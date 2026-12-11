@@ -103,8 +103,13 @@ extern "C" void AetherInternalRegisterArtemisRuntime();
 #include "majiro_save_path.h"
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_MAJIRO) || defined(AETHER_NATIVE_HOST_WITH_ANDROID_MAJIRO) || \
-    (defined(AETHER_NATIVE_HOST_WITH_KAGUYA) && (defined(__APPLE__) || defined(__ANDROID__)))
+    ((defined(AETHER_NATIVE_HOST_WITH_KAGUYA) || defined(AETHER_NATIVE_HOST_WITH_SYSTEMC) || \
+      defined(AETHER_NATIVE_HOST_WITH_YURIS)) && (defined(__APPLE__) || defined(__ANDROID__))) || \
+    defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
 #include "AetherGameTextSettings.h"
+#endif
+#if defined(AETHER_NATIVE_HOST_GAME_TEXT)
+#include "aether/native_host/game_text.h"
 #endif
 
 #if defined(AETHER_NATIVE_HOST_WITH_N2SYSTEM)
@@ -138,6 +143,41 @@ namespace aether::native_host {
 namespace {
 
 std::atomic<bool> session_active{false};
+
+#if defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS) || \
+    ((defined(AETHER_NATIVE_HOST_WITH_SYSTEMC) || defined(AETHER_NATIVE_HOST_WITH_YURIS)) && \
+     (defined(__APPLE__) || defined(__ANDROID__)))
+std::string PortableLegacyEncoding(const char *root, const char *runtime, [[maybe_unused]] std::string_view storage) {
+    if (!root || !*root) return {};
+    try {
+        const auto game = std::filesystem::u8path(root);
+        bool saved_encoding = false;
+        auto legacy = aether::text::GameTextSettings::LoadPortableLegacyEncoding(game, runtime, saved_encoding);
+#if defined(AETHER_NATIVE_HOST_GAME_TEXT)
+        if (!saved_encoding && !storage.empty()) {
+            legacy = ReadGameTextFallback(std::filesystem::u8path(storage), game, runtime);
+        }
+#endif
+        return legacy;
+    } catch (const std::runtime_error &) {
+        // The provider retains its own validation and diagnostics.
+        return {};
+    }
+}
+#endif
+
+#if (defined(AETHER_NATIVE_HOST_WITH_SYSTEMC) || defined(AETHER_NATIVE_HOST_WITH_YURIS)) && \
+    (defined(__APPLE__) || defined(__ANDROID__))
+engine_result_t ConfigureScriptEncoding(engine_handle_t engine, const char *runtime, const char *root,
+                                         const char *variable, const char *key, std::string_view storage) {
+    const auto *value = std::getenv(variable);
+    auto encoding = aether::text::GameTextSettings::ScriptEncodingOverride(runtime, value ? value : "");
+    if (encoding.empty()) encoding = PortableLegacyEncoding(root, runtime, storage);
+    if (encoding.empty()) return ENGINE_RESULT_OK;
+    const engine_option_t option{key, encoding.c_str()};
+    return engine_set_option(engine, &option);
+}
+#endif
 
 #if defined(AETHER_NATIVE_HOST_WITH_ANDROID_MAGES)
 std::atomic<bool> android_mages_available{false};
@@ -527,6 +567,10 @@ engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_v
     }
 #endif
     if (runtime == "kirikiri") {
+        const engine_option_t input{
+            ENGINE_OPTION_KIRIKIRI_INPUT_COORDINATES, ENGINE_KIRIKIRI_INPUT_PUBLISHED_FRAME};
+        const auto result = engine_set_option(engine, &input);
+        if (result != ENGINE_RESULT_OK) return result;
         const engine_option_t renderer{"renderer", "DebugCpu"};
         return engine_set_option(engine, &renderer);
     }
@@ -560,6 +604,16 @@ engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_v
         }
     }
 #endif
+#if defined(AETHER_NATIVE_HOST_WITH_SYSTEMC) && (defined(__APPLE__) || defined(__ANDROID__))
+    if (runtime == "systemc") {
+        return ConfigureScriptEncoding(engine, "systemc", config_root, "AETHERKIRI_SYSTEMC_ENCODING", "SYSTEMC_SCRIPT_ENCODING", app_storage);
+    }
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_YURIS) && (defined(__APPLE__) || defined(__ANDROID__))
+    if (runtime == "yuris") {
+        return ConfigureScriptEncoding(engine, "yuris", config_root, "AETHERKIRI_YURIS_ENCODING", "YURIS_SCRIPT_ENCODING", app_storage);
+    }
+#endif
 #if defined(__APPLE__) && defined(AETHER_NATIVE_HOST_WITH_BGI) && defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
     if (runtime == "bgi" && !app_storage.empty()) {
         const auto source = AppleBgiLegacyUserData(std::filesystem::u8path(app_storage)).u8string();
@@ -586,13 +640,13 @@ engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_v
         const auto result = engine_set_option(engine, &config);
         if (result != ENGINE_RESULT_OK) return result;
 #if defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
-        if (const auto *value = std::getenv("AETHERKIRI_RFVP_ENCODING")) {
-            const auto encoding = RfvpEncodingOption(value);
-            if (!encoding.empty()) {
-                const engine_option_t fallback{"rfvp_encoding", encoding.c_str()};
-                const auto configured = engine_set_option(engine, &fallback);
-                if (configured != ENGINE_RESULT_OK) return configured;
-            }
+        const auto *value = std::getenv("AETHERKIRI_RFVP_ENCODING");
+        auto encoding = RfvpEncodingOption(value ? value : "");
+        if (encoding.empty()) encoding = RfvpEncodingOption(PortableLegacyEncoding(config_root, "rfvp", app_storage));
+        if (!encoding.empty()) {
+            const engine_option_t fallback{"rfvp_encoding", encoding.c_str()};
+            const auto configured = engine_set_option(engine, &fallback);
+            if (configured != ENGINE_RESULT_OK) return configured;
         }
 #endif
     }

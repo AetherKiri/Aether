@@ -4,10 +4,12 @@
 #include "../../xsystem_tools/mod_manager.h"
 #endif
 
+#include "aether/native_host/game_render_settings.h"
 #include "aether/native_host/launch_router.h"
 #include "aether/native_host/platform_requests.h"
 #include "aether/native_host/runtime_cache.h"
 #include "aether/native_host/runtime_session.h"
+#include "aether/native_host/runtime_tick_pacer.h"
 #include "aether/native_host/xsystem_modifier.h"
 
 #if defined(__ANDROID__) && defined(AETHER_NATIVE_HOST_WITH_ARTEMIS)
@@ -23,6 +25,7 @@
 #endif
 #if defined(AETHER_NATIVE_HOST_FLUTTER_IOS)
 #include "aether/native_host/runtime_playback_apple.h"
+#include "game_frame_enhancement_settings.h"
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
 #include "aether/native_host/kirikiri_metal.h"
@@ -53,6 +56,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -92,11 +96,20 @@ struct aether_runtime_playback {
     aether_runtime_playback_state state = AETHER_RUNTIME_IDLE;
     Clock::time_point last_tick;
     Clock::time_point startup_deadline;
+    std::optional<routing::ArtemisRuntimeTicks> artemis_ticks;
     bool paused = false;
     std::string error;
     std::string launch_runtime;
     const char *launch_host = nullptr;
     const char *launch_reason = nullptr;
+    aether_game_render_settings game_render{};
+    uint32_t output_sampling = 0;
+    const char *output_resolution = nullptr;
+    aether_frame_output_size output_viewport{};
+    std::string game_render_config_root;
+#if defined(AETHER_NATIVE_HOST_FLUTTER_IOS)
+    routing::GameFrameEnhancementSettings frame_enhancement;
+#endif
     std::vector<uint8_t> pixels;
     routing::PlatformRequest platform_request;
     routing::RuntimeTextInput text_input;
@@ -205,6 +218,15 @@ struct aether_runtime_playback {
         platform_request = {};
         held_keys.clear();
         held_buttons.clear();
+        artemis_ticks.reset();
+        game_render = {};
+        output_sampling = 0;
+        output_resolution = nullptr;
+        output_viewport = {};
+        game_render_config_root.clear();
+#if defined(AETHER_NATIVE_HOST_FLUTTER_IOS)
+        frame_enhancement = {};
+#endif
         state = AETHER_RUNTIME_IDLE;
         paused = false;
     }
@@ -235,10 +257,7 @@ struct aether_runtime_playback {
 #if defined(__ANDROID__) && defined(AETHER_NATIVE_HOST_WITH_ARTEMIS)
 bool routing::AndroidPlaybackUsesArtemis(const aether_runtime_playback *player) {
     if (!player || player->state != AETHER_RUNTIME_OPENING || player->launch_runtime != "kirikiri") return false;
-    char renderer[4096]{};
-    constexpr std::string_view prefix = "Artemis CPU RGBA compositor (PNG/JPEG)";
-    return engine_get_renderer_info(player->session.handle(), renderer, sizeof(renderer)) == ENGINE_RESULT_OK &&
-           std::string_view(renderer).substr(0, prefix.size()) == prefix;
+    return routing::RuntimeUsesArtemis(player->session.handle(), player->launch_runtime);
 }
 #endif
 
@@ -321,6 +340,8 @@ static bool OpenLibraryGame(
 #else
         const auto &launch_entry = route.entry;
 #endif
+        const auto config_root = request.source == routing::LaunchSource::Library ? path : route.root.c_str();
+        const auto game_render = aether_game_render_read_settings(config_root);
         const auto cache_path = routing::PrepareRuntimeGameCache(app_storage, path, managed_library);
         if (cache_path.empty()) return player->fail("The game cache is unavailable.");
         auto writable = routing::ResolvePlaybackWritablePath(route, app_storage, managed_library, prior_game_root);
@@ -367,13 +388,14 @@ static bool OpenLibraryGame(
         if (engine_set_option(engine, &runtime) != ENGINE_RESULT_OK ||
             engine_set_option(engine, &font) != ENGINE_RESULT_OK ||
             (!wa2_flags.empty() && engine_set_option(engine, &flags) != ENGINE_RESULT_OK) ||
-            routing::ConfigureStandaloneRuntime(engine, route.runtime,
-                disk.DirectoryExists(path) ? path : route.root.c_str(), app_storage, managed_library,
+            routing::ConfigureStandaloneRuntime(engine, route.runtime, config_root, app_storage, managed_library,
                 prior_game_root) != ENGINE_RESULT_OK) {
             return player->fail_engine();
         }
 #if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
-        if (route.runtime == "kirikiri") player->kirikiri_metal = routing::BeginKirikiriMetalPresentation(engine);
+        if (route.runtime == "kirikiri") {
+            player->kirikiri_metal = routing::BeginKirikiriMetalPresentation(engine);
+        }
 #endif
         auto open_game = engine_open_game_async;
 #if defined(AETHER_NATIVE_HOST_WITH_ANDROID_KIRIKIRI)
@@ -396,6 +418,14 @@ static bool OpenLibraryGame(
                 std::filesystem::u8path(cache_path), godot_user, default_font);
         }
 #endif
+        player->game_render = game_render;
+        player->game_render_config_root = config_root;
+#if defined(AETHER_NATIVE_HOST_FLUTTER_IOS)
+        aether_runtime_playback_set_frame_enhancement(player, nullptr, nullptr);
+#endif
+        player->output_sampling = aether_game_render_sampling_flags(nullptr, game_render.scaling, nullptr);
+        player->output_resolution = aether_game_render_resolve_output_resolution(nullptr, game_render.output_resolution,
+                                                                                 nullptr);
         player->last_tick = Clock::now();
         player->startup_deadline = player->last_tick + std::chrono::seconds(30);
         player->state = AETHER_RUNTIME_OPENING;
@@ -434,6 +464,10 @@ extern "C" aether_runtime_playback_state aether_runtime_playback_tick(aether_run
         } else if (startup == ENGINE_STARTUP_STATE_FAILED) {
             player->finish_or_fail_engine();
         } else if (startup == ENGINE_STARTUP_STATE_SUCCEEDED) {
+            if (routing::RuntimeUsesArtemis(engine, player->launch_runtime)) {
+                player->artemis_ticks.emplace();
+                player->last_tick = now;
+            }
 #if defined(AETHER_NATIVE_HOST_RFVP_SAVE_STAGING)
             player->clear_rfvp_save_stage();
 #endif
@@ -462,9 +496,15 @@ extern "C" aether_runtime_playback_state aether_runtime_playback_tick(aether_run
         }
     }
     if (player->state == AETHER_RUNTIME_PLAYING && !player->paused) {
-        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - player->last_tick).count();
+        const auto elapsed = now - player->last_tick;
         player->last_tick = now;
-        const auto delta = static_cast<uint32_t>(std::min<int64_t>(elapsed, 100));
+        auto delta = static_cast<uint32_t>(std::min<int64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(), 100));
+        if (player->artemis_ticks) {
+            const auto step = player->artemis_ticks->Advance(std::chrono::duration<double>(elapsed).count());
+            if (!step) return player->state;
+            delta = *step;
+        }
         if (engine_tick(engine, delta) != ENGINE_RESULT_OK) {
             player->finish_or_fail_engine();
         } else {
@@ -497,6 +537,7 @@ extern "C" bool aether_runtime_playback_set_paused(aether_runtime_playback *play
 #endif
     }
     player->last_tick = Clock::now();
+    if (player->artemis_ticks) player->artemis_ticks->Reset();
     player->paused = paused;
     if (paused) player->text_input.Reset();
     return true;
@@ -706,18 +747,60 @@ extern "C" const uint8_t *aether_runtime_playback_read_frame(aether_runtime_play
     return player->pixels.data();
 }
 
+extern "C" const char *aether_runtime_playback_game_render_config_root(const aether_runtime_playback *player) {
+    return player && !player->game_render_config_root.empty() ? player->game_render_config_root.c_str() : nullptr;
+}
+
 #if defined(AETHER_NATIVE_HOST_FLUTTER_IOS)
+extern "C" void aether_runtime_playback_set_frame_enhancement(
+    aether_runtime_playback *player, const char *game_json, const char *app_json) {
+    if (!player) return;
+    try {
+        player->frame_enhancement = routing::ResolveGameFrameEnhancementSettings(
+            aether_runtime_playback_game_render_config_root(player), game_json, app_json);
+    } catch (...) {
+        player->frame_enhancement = {};
+    }
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
+    if (player->kirikiri_metal) routing::SetKirikiriMetalFrameEnhancement(player->frame_enhancement);
+#endif
+}
+
+extern "C" bool aether_runtime_playback_frame_enhancement_requested(const aether_runtime_playback *player) {
+    return player && player->frame_enhancement.Requested();
+}
+
+extern "C" bool aether_runtime_playback_metal_enhancement_active(const aether_runtime_playback *player) {
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
+    return player && player->kirikiri_metal && routing::KirikiriMetalFrameEnhancementActive();
+#else
+    (void)player;
+    return false;
+#endif
+}
+
+extern "C" void aether_runtime_playback_configure_apple_frame_output(
+    aether_runtime_playback *player, aether_frame_output_apple_renderer *renderer) {
+    if (player && renderer) {
+        routing::ConfigureAppleFrameEnhancement(renderer, player->frame_enhancement);
+    }
+}
+
 extern "C" CVPixelBufferRef aether_runtime_playback_copy_metal_frame(
     aether_runtime_playback *player, const uint64_t *previous_serial, engine_frame_desc_t *frame) {
 #if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
     engine_frame_desc_t next{};
     const uint8_t *movie_frame = nullptr;
     if (!player || !player->kirikiri_metal || !frame ||
-        !NewPlaybackFrame(player, previous_serial, next, movie_frame)) return nullptr;
+        !NewPlaybackFrame(player, previous_serial, next, movie_frame) || movie_frame) return nullptr;
     const auto texture = routing::KirikiriMetalFrameTexture(player->session.handle(), next);
     if (texture) {
-        auto buffer = routing::CopyKirikiriMetalFrame(texture, next.width, next.height);
+        const auto plan = aether_runtime_playback_output_plan(player, {next.width, next.height});
+        auto buffer = routing::CopyKirikiriMetalFrame(texture, plan);
         if (buffer) {
+#if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MEDIA)
+            player->presented_movie = false;
+#endif
             *frame = next;
             return buffer;
         }
@@ -732,6 +815,46 @@ extern "C" bool aether_runtime_playback_launch_info(const aether_runtime_playbac
     if (!player || !info || !player->launch_host) return false;
     *info = {player->launch_runtime.c_str(), player->launch_host, player->launch_reason};
     return true;
+}
+
+extern "C" const char *aether_runtime_playback_game_scaling(const aether_runtime_playback *player) {
+    return player ? player->game_render.scaling : nullptr;
+}
+
+extern "C" void aether_runtime_playback_set_output_sampling(aether_runtime_playback *player,
+                                                           const char *override_mode, const char *default_mode) {
+    if (player) {
+        player->output_sampling = aether_game_render_sampling_flags(override_mode, player->game_render.scaling,
+                                                                   default_mode);
+    }
+}
+
+extern "C" uint32_t aether_runtime_playback_output_sampling(const aether_runtime_playback *player) {
+    return player ? player->output_sampling : 0;
+}
+
+extern "C" void aether_runtime_playback_set_output_resolution(aether_runtime_playback *player,
+                                                              const char *override_mode, const char *default_mode) {
+    if (player) {
+        player->output_resolution = aether_game_render_resolve_output_resolution(
+            override_mode, player->game_render.output_resolution, default_mode);
+    }
+}
+
+extern "C" void aether_runtime_playback_set_output_viewport(aether_runtime_playback *player,
+                                                            aether_frame_output_size viewport) {
+    if (player) player->output_viewport = viewport;
+}
+
+extern "C" aether_frame_output_plan aether_runtime_playback_output_plan(const aether_runtime_playback *player,
+                                                                       aether_frame_output_size source) {
+    return aether_frame_output_make_plan(source, player ? player->output_resolution : nullptr,
+        player ? player->output_viewport : aether_frame_output_size{}, player ? player->output_sampling : 0);
+}
+
+extern "C" aether_frame_output_size aether_runtime_playback_output_size(const aether_runtime_playback *player,
+                                                                      aether_frame_output_size source) {
+    return aether_runtime_playback_output_plan(player, source).output;
 }
 
 extern "C" const char *aether_runtime_playback_error(const aether_runtime_playback *player) {

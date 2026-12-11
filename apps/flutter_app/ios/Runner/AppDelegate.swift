@@ -197,7 +197,10 @@ import UniformTypeIdentifiers
         let directory = try? Self.location(arguments)
         let types = ["ttf", "otf"].compactMap { UTType(filenameExtension: $0) }
         self.chooseLocation(types, directory: directory, result: result)
-      case "gameTextSettings", "setGameEncoding", "importGameFont", "resetGameFont", "gameFontPreview":
+      case "chooseGameTextTransfer":
+        self.chooseLocation([.json], result: result)
+      case "gameTextSettings", "setGameEncoding", "importGameFont", "resetGameFont", "gameFontPreview",
+           "importGameTextTransfer", "clearGameTextTransfer":
         guard let arguments = call.arguments as? [String: String] else {
           result(Self.saveError("text_file_access"))
           return
@@ -233,6 +236,28 @@ import UniformTypeIdentifiers
         let method = call.method
         self.covers.async {
           let answer = Self.processCover(arguments, method: method)
+          DispatchQueue.main.async { result(answer) }
+        }
+      case "gameRenderScaling", "gameRenderSettings":
+        guard let arguments = call.arguments as? [String: String] else {
+          result(nil)
+          return
+        }
+        let scalingOnly = call.method == "gameRenderScaling"
+        self.inspections.async {
+          let answer = Self.withLocation(arguments) { root in
+            if scalingOnly {
+              guard let scaling = aether_game_render_scaling(root.path) else { return NSNull() }
+              return String(cString: scaling)
+            }
+            return Self.decodeJSON(aether_game_render_read_settings_json(root.path),
+                                   free: aether_game_render_free_json) ?? [String: Any]()
+          }
+          DispatchQueue.main.async { result(answer) }
+        }
+      case "frameEnhancementCapabilities":
+        self.inspections.async {
+          let answer = Self.jsonObject(aether_frame_output_apple_enhancement_capabilities_json())
           DispatchQueue.main.async { result(answer) }
         }
       case "launchFileOptions", "validateLaunchFile":
@@ -281,15 +306,38 @@ import UniformTypeIdentifiers
         aether_archive_job_cancel(self.archiveJob)
         result(nil)
       case "open":
-        guard let arguments = call.arguments as? [String: String] else {
+        guard let values = call.arguments as? [String: Any] else {
           result(Self.importError(nil))
           return
         }
+        let arguments = values.compactMapValues { $0 as? String }
         playback.open(resolveLocation: { try Self.gameLocation(arguments) },
                       selectedFile: arguments["launchFile"], runtime: arguments["runtime"],
-                      priorGamePath: arguments["path"], storage: Self.appStorage(), result: result)
+                      priorGamePath: arguments["path"], storage: Self.appStorage(),
+                      rendering: RuntimePlayback.RenderPreferences(
+                        scalingOverride: arguments["gameScalingOverride"],
+                        defaultScaling: arguments["defaultGameScaling"],
+                        resolutionOverride: arguments["gameOutputResolutionOverride"],
+                        defaultResolution: arguments["defaultGameOutputResolution"],
+                        frameEnhancement: Self.encodeRenderPreference(values["frameEnhancement"]),
+                        appFrameEnhancement: Self.encodeRenderPreference(values["appFrameEnhancement"])),
+                      result: result)
       case "setPaused":
         playback.setPaused(call.arguments as? Bool == true, result: result)
+      case "setOutputViewport":
+        func integer(_ value: Any?) -> Int64? {
+          guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                "cCsSiIlLqQ".contains(String(cString: number.objCType)) else { return nil }
+          return number as? Int64
+        }
+        guard let arguments = call.arguments as? [String: Any],
+              let session = integer(arguments["session"]), session >= 0,
+              let width = integer(arguments["width"]), width > 0, width <= Int64(Int32.max),
+              let height = integer(arguments["height"]), height > 0, height <= Int64(Int32.max) else {
+          result(false)
+          return
+        }
+        playback.setOutputViewport(session: UInt64(session), width: UInt32(width), height: UInt32(height), result: result)
       case "runtimePlatformReady":
         playback.platformReady((call.arguments as? NSNumber)?.uint64Value)
         result(nil)
@@ -744,11 +792,23 @@ import UniformTypeIdentifiers
     }
   }
 
-  nonisolated private static func decodeJSON(_ result: UnsafeMutablePointer<CChar>?) -> Any? {
+  nonisolated private static func jsonObject(_ result: UnsafePointer<CChar>?) -> Any? {
     guard let result else { return nil }
-    defer { aether_ios_free_import(result) }
-    let data = Data(bytes: result, count: strlen(result))
-    return try? JSONSerialization.jsonObject(with: data)
+    return try? JSONSerialization.jsonObject(with: Data(bytes: result, count: strlen(result)))
+  }
+
+  nonisolated private static func decodeJSON(
+      _ result: UnsafeMutablePointer<CChar>?, free: (UnsafeMutablePointer<CChar>?) -> Void = aether_ios_free_import
+  ) -> Any? {
+    guard let result else { return nil }
+    defer { free(result) }
+    return jsonObject(result)
+  }
+
+  private static func encodeRenderPreference(_ value: Any?) -> String? {
+    guard let fields = value as? [String: Any], JSONSerialization.isValidJSONObject(fields),
+          let data = try? JSONSerialization.data(withJSONObject: fields) else { return nil }
+    return String(data: data, encoding: .utf8)
   }
 
   nonisolated private static func manageXsystemMods(
@@ -856,9 +916,12 @@ import UniformTypeIdentifiers
 
   nonisolated private static func processGameText(_ game: [String: String], method: String) -> Any {
     func update(_ source: URL?) -> Any {
-      withLocation(game, writing: method != "gameTextSettings" && method != "gameFontPreview") { root in
+      let writesGame = ["setGameEncoding", "importGameFont", "resetGameFont"].contains(method)
+      return withLocation(game, writing: writesGame) { root in
         let value = source?.path ?? game["encoding"] ?? ""
-        guard let reply = decodeJSON(aether_ios_game_text(root.path, method, value)) as? [String: Any] else {
+        let runtime = game["runtime"] ?? "onscripter"
+        guard let reply = decodeJSON(aether_ios_game_text_in_library(root.path, runtime, method, value, appStorage().path))
+            as? [String: Any] else {
           return saveError("text_file_access")
         }
         if let code = reply["error"] as? String { return saveError(code) }
@@ -872,7 +935,7 @@ import UniformTypeIdentifiers
         return reply
       }
     }
-    if method == "importGameFont" {
+    if method == "importGameFont" || method == "importGameTextTransfer" {
       var source = ["path": game["sourcePath"] ?? ""]
       source["bookmark"] = game["sourceBookmark"]
       return withLocation(source) { update($0) }

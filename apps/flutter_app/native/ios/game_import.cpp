@@ -151,6 +151,18 @@ char *aether_ios_game_text(const char *root, const char *action, const char *val
     return strdup(aether::native_host::AppleGameText(root, action, value ? value : "").c_str());
 }
 
+char *aether_ios_game_text_for_runtime(
+    const char *root, const char *runtime, const char *action, const char *value) {
+    if (!root || !runtime || !action) return nullptr;
+    return strdup(aether::native_host::AppleGameTextForRuntime(root, runtime, action, value ? value : "").c_str());
+}
+
+char *aether_ios_game_text_in_library(
+    const char *root, const char *runtime, const char *action, const char *value, const char *storage) {
+    if (!root || !runtime || !action || !storage) return nullptr;
+    return strdup(aether::native_host::AppleGameTextInLibrary(root, runtime, action, value ? value : "", storage).c_str());
+}
+
 void aether_ios_free_import(char *result) {
     std::free(result);
 }

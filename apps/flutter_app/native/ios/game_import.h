@@ -22,6 +22,10 @@ __attribute__((visibility("default"))) const char *aether_ios_save_cover_image(
 __attribute__((visibility("default"))) const char *aether_ios_clear_cover(const char *root);
 __attribute__((visibility("default"))) char *aether_ios_game_text(
     const char *root, const char *action, const char *value);
+__attribute__((visibility("default"))) char *aether_ios_game_text_for_runtime(
+    const char *root, const char *runtime, const char *action, const char *value);
+__attribute__((visibility("default"))) char *aether_ios_game_text_in_library(
+    const char *root, const char *runtime, const char *action, const char *value, const char *storage);
 __attribute__((visibility("default"))) void aether_ios_free_import(char *result);
 
 #ifdef __cplusplus

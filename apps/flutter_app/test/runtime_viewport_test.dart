@@ -9,6 +9,238 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('texture uses the game-file filter unless a local choice wins', (
+    tester,
+  ) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var nativeSetting = 'nearest';
+    Map<Object?, Object?>? openArguments;
+    messenger.setMockMethodCallHandler(runtimeChannel, (call) async {
+      if (call.method == 'open') {
+        openArguments = call.arguments as Map<Object?, Object?>;
+        return {'textureId': 5, 'session': 9, 'gameFileScaling': nativeSetting};
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(runtimeChannel, null));
+    Future<FilterQuality> display(GameScaling? override) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RuntimePlayerPage(
+            game: const GameEntry(
+              path: '/fixture',
+              title: 'Filter fixture',
+              runtime: 'onscripter',
+            ),
+            scalingOverride: override,
+            onStarted: () {},
+            onFinished: (_) {},
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(openArguments?['defaultGameScaling'], 'linear');
+      expect(openArguments?['gameScalingOverride'], override?.id);
+      await messenger.handlePlatformMessage(
+        runtimeChannel.name,
+        runtimeChannel.codec.encodeMethodCall(
+          const MethodCall('frameSize', {'width': 640, 'height': 480}),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+      return tester.widget<Texture>(find.byType(Texture)).filterQuality;
+    }
+
+    expect(await display(null), FilterQuality.none);
+    expect(await display(GameScaling.linear), FilterQuality.low);
+    nativeSetting = 'unsupported';
+    expect(await display(null), FilterQuality.low);
+  });
+
+  testWidgets('native scaling tracks the physical viewport and raw input', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1600, 1200);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final viewports = <Map<Object?, Object?>>[];
+    final input = <Map<Object?, Object?>>[];
+    messenger.setMockMethodCallHandler(runtimeChannel, (call) async {
+      if (call.method == 'open') {
+        expect((call.arguments as Map)['gameScalingOverride'], 'lanczos');
+        return {'textureId': 5, 'session': 9, 'gameFileScaling': 'bicubic'};
+      }
+      if (call.method == 'setOutputViewport') {
+        viewports.add(call.arguments as Map<Object?, Object?>);
+        return true;
+      }
+      if (call.method == 'input') {
+        input.add(call.arguments as Map<Object?, Object?>);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(runtimeChannel, null));
+    final texture = find.byType(Texture);
+    Future<void> frame({int? width, int? height}) async {
+      await messenger.handlePlatformMessage(
+        runtimeChannel.name,
+        runtimeChannel.codec.encodeMethodCall(
+          MethodCall('frameSize', {
+            'width': 640,
+            'height': 480,
+            'outputWidth': ?width,
+            'outputHeight': ?height,
+          }),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Map<String, int> physicalViewport() {
+      final size = tester.getSize(texture);
+      return {
+        'session': 9,
+        'width': (size.width * 2).ceil(),
+        'height': (size.height * 2).ceil(),
+      };
+    }
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: RuntimePlayerPage(
+          game: const GameEntry(
+            path: '/fixture',
+            title: 'Filter fixture',
+            runtime: 'artemis',
+          ),
+          scalingOverride: GameScaling.lanczos,
+          onStarted: () {},
+          onFinished: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(viewports, isEmpty);
+    await frame();
+    expect(viewports, [physicalViewport()]);
+    expect(tester.widget<Texture>(texture).filterQuality, FilterQuality.low);
+
+    tester.view.physicalSize = const Size(1500, 1000);
+    tester.view.physicalSize = const Size(1400, 960);
+    await tester.pumpAndSettle();
+    expect(viewports.length, 2);
+    expect(viewports.last, physicalViewport());
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(texture),
+      kind: PointerDeviceKind.mouse,
+    );
+    await frame(
+      width: viewports.last['width'] as int,
+      height: viewports.last['height'] as int,
+    );
+    expect(tester.widget<Texture>(texture).filterQuality, FilterQuality.none);
+    expect(viewports.length, 2);
+    await gesture.up();
+    await tester.pump();
+    for (final event in input.where(
+      (event) => event['type'] == 1 || event['type'] == 3,
+    )) {
+      expect(event['x'], closeTo(320, 1));
+      expect(event['y'], closeTo(240, 1));
+    }
+    expect(input.where((event) => event['type'] == 1), hasLength(1));
+    expect(input.where((event) => event['type'] == 3), hasLength(1));
+  });
+
+  testWidgets(
+    'portable MetalFX uses the native viewport even while paused',
+    (tester) async {
+      tester.view.physicalSize = const Size(1600, 1200);
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final viewports = <Map<Object?, Object?>>[];
+      var paused = false;
+      messenger.setMockMethodCallHandler(runtimeChannel, (call) async {
+        switch (call.method) {
+          case 'open':
+            expect((call.arguments as Map)['defaultGameScaling'], 'linear');
+            return {
+              'textureId': 5,
+              'session': 9,
+              'gameFileScaling': 'metalfx_spatial',
+            };
+          case 'setOutputViewport':
+            viewports.add(call.arguments as Map<Object?, Object?>);
+            return true;
+          case 'setPaused':
+            paused = call.arguments as bool;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(runtimeChannel, null),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RuntimePlayerPage(
+            game: const GameEntry(
+              path: '/fixture',
+              title: 'Portable filter fixture',
+              runtime: 'kirikiri',
+            ),
+            onStarted: () {},
+            onFinished: (_) {},
+          ),
+        ),
+      );
+      await tester.pump();
+      await messenger.handlePlatformMessage(
+        runtimeChannel.name,
+        runtimeChannel.codec.encodeMethodCall(
+          const MethodCall('frameSize', {'width': 640, 'height': 480}),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+      final texture = find.byType(Texture);
+      Map<String, int> viewport() {
+        final size = tester.getSize(texture);
+        return {
+          'session': 9,
+          'width': (size.width * 2).ceil(),
+          'height': (size.height * 2).ceil(),
+        };
+      }
+
+      expect(viewports, [viewport()]);
+      await tester.tap(find.byKey(const Key('pause-game')));
+      await tester.pumpAndSettle();
+      expect(paused, isTrue);
+      expect(find.byTooltip('Resume'), findsOneWidget);
+      tester.view.physicalSize = const Size(1400, 960);
+      await tester.pumpAndSettle();
+      expect(viewports, hasLength(2));
+      expect(viewports.last, viewport());
+      expect(paused, isTrue);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+      TargetPlatform.macOS,
+    }),
+  );
+
   testWidgets(
     'runtime display modes share texture, overlay and input geometry',
     (tester) async {

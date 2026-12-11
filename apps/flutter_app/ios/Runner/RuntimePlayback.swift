@@ -61,6 +61,15 @@ private final class RuntimeOwnerThread {
 
 // The queue coordinates storage, input and frame publication.
 final class RuntimePlayback {
+  struct RenderPreferences {
+    let scalingOverride: String?
+    let defaultScaling: String?
+    let resolutionOverride: String?
+    let defaultResolution: String?
+    let frameEnhancement: String?
+    let appFrameEnhancement: String?
+  }
+
   private static let exhibitAspectModes: Set<String> = ["contain", "native", "cover", "stretch"]
 
   var chooseRuntimeFile: (([String: String], @escaping (URL?, URL?) -> Void) -> Void)?
@@ -110,6 +119,11 @@ final class RuntimePlayback {
   private var majiroFormActive = false
   private var majiroFormPreview: (slot: Int, requestID: Int)?
   private var lastFrame: engine_frame_desc_t?
+  private var lastOutputSize: aether_frame_output_size?
+  private var outputViewport = aether_frame_output_size()
+  private var outputRenderer: OpaquePointer?
+  private var frameEnhancementRequested = false
+  private var lastFrameEnhancementActive: Bool?
   private var exhibitAspectKey: String?
   private var refreshFrame = false
   private var foreground: Bool
@@ -155,6 +169,7 @@ final class RuntimePlayback {
     softPalHttpTask?.cancel()
     let player = self.player
     onRuntimeThread { aether_runtime_playback_destroy(player) }
+    aether_frame_output_apple_renderer_destroy(outputRenderer)
     preparingSync?.cancel()
     if preparingSync != nil || trackingSync != nil { _ = AetherCloudSaveSync.shared.begin(.stop) { _ in } }
     scope?.stopAccessingSecurityScopedResource()
@@ -169,7 +184,8 @@ final class RuntimePlayback {
   }
 
   func open(resolveLocation: @escaping () throws -> URL?, selectedFile: String?, runtime: String?,
-            priorGamePath: String?, storage: URL, result: @escaping FlutterResult) {
+            priorGamePath: String?, storage: URL, rendering: RenderPreferences,
+            result: @escaping FlutterResult) {
     queue.async {
       guard self.canStartStorageWork else {
         self.complete(result, self.syncError("save_sync_busy"))
@@ -182,11 +198,13 @@ final class RuntimePlayback {
         }
         if let game = self.syncGame(location, runtime: runtime), try game.enabled() {
           self.prepareSync(game, location: location, selectedFile: selectedFile, runtime: runtime,
-                           priorGamePath: priorGamePath, storage: storage, result: result)
+                           priorGamePath: priorGamePath, storage: storage,
+                           rendering: rendering, result: result)
           return
         }
         self.complete(result, self.openSession(location, selectedFile: selectedFile, previousRuntime: runtime,
-                                              priorGamePath: priorGamePath, storage: storage))
+                                              priorGamePath: priorGamePath, storage: storage,
+                                              rendering: rendering))
       } catch CocoaError.fileReadNoSuchFile {
         self.complete(result, self.error("Game folder not found. Import the game again to restore access."))
       } catch {
@@ -257,7 +275,8 @@ final class RuntimePlayback {
   }
 
   private func prepareSync(_ game: AppleSaveSyncGame, location: URL, selectedFile: String?, runtime: String?,
-                           priorGamePath: String?, storage: URL, result: @escaping FlutterResult) {
+                           priorGamePath: String?, storage: URL, rendering: RenderPreferences,
+                           result: @escaping FlutterResult) {
     let request = AppleSaveSyncCancellation()
     preparingSync = request
     let started = AetherCloudSaveSync.shared.begin(.start, path: game.saves.path, game: game.name,
@@ -281,7 +300,7 @@ final class RuntimePlayback {
         }
         self.trackingSync = request
         self.complete(result, self.openSession(location, selectedFile: selectedFile, previousRuntime: runtime,
-                                              priorGamePath: priorGamePath, storage: storage))
+                                              priorGamePath: priorGamePath, storage: storage, rendering: rendering))
       }
     }
     if started {
@@ -313,6 +332,26 @@ final class RuntimePlayback {
       let updated = self.updatePause()
       let reply = updated ? nil : self.error()
       DispatchQueue.main.async { result(reply) }
+    }
+  }
+
+  func setOutputViewport(session: UInt64, width: UInt32, height: UInt32, result: @escaping FlutterResult) {
+    guard isCurrentPresentationSession(session) else { result(false); return }
+    queue.async {
+      guard self.generation == session, self.textureID != nil, let player = self.player else {
+        self.complete(result, false)
+        return
+      }
+      if self.outputViewport.width != width || self.outputViewport.height != height {
+        let size = aether_frame_output_size(width: width, height: height)
+        self.outputViewport = size
+        self.onRuntimeThread { aether_runtime_playback_set_output_viewport(player, size) }
+        self.refreshFrame = true
+        if self.lastFrame != nil { self.publishFrame() }
+      }
+      DispatchQueue.main.async {
+        result(self.isCurrentPresentationSession(session))
+      }
     }
   }
 
@@ -535,7 +574,7 @@ final class RuntimePlayback {
   }
 
   private func openSession(_ location: URL, selectedFile: String?, previousRuntime: String?,
-                           priorGamePath: String?, storage: URL) -> Any {
+                           priorGamePath: String?, storage: URL, rendering: RenderPreferences) -> Any {
     guard let registry, let player else {
       closeSession()
       return error("Could not create the game session.")
@@ -544,11 +583,20 @@ final class RuntimePlayback {
     let font = Bundle.main.path(forResource: "aetherkiri-runtime-cjk", ofType: "otf")
     var started = false
     var route: [String: String]?
+    var gameFileScaling: String?
     var coordinationError: NSError?
     NSFileCoordinator().coordinate(readingItemAt: location, options: [], error: &coordinationError) { readable in
       started = onRuntimeThread {
-        aether_runtime_playback_open_ios_game(player, readable.path, selectedFile ?? "",
+        let opened = aether_runtime_playback_open_ios_game(player, readable.path, selectedFile ?? "",
           storage.path, font ?? "", AppDelegate.managedLibrary.path, previousRuntime ?? "", priorGamePath ?? "")
+        if opened {
+          aether_runtime_playback_set_output_sampling(player, rendering.scalingOverride, rendering.defaultScaling)
+          aether_runtime_playback_set_output_resolution(player, rendering.resolutionOverride, rendering.defaultResolution)
+          aether_runtime_playback_set_frame_enhancement(player, rendering.frameEnhancement, rendering.appFrameEnhancement)
+          self.frameEnhancementRequested = aether_runtime_playback_frame_enhancement_requested(player)
+          self.ensureOutputRenderer(player)
+        }
+        return opened
       }
       var info = aether_runtime_launch_info()
       if aether_runtime_playback_launch_info(player, &info),
@@ -558,6 +606,9 @@ final class RuntimePlayback {
           "host": String(cString: host),
           "reason": String(cString: reason),
         ]
+      }
+      if started, let name = aether_runtime_playback_game_scaling(player) {
+        gameFileScaling = String(cString: name)
       }
       if started, route?["runtime"] == "majiro" {
         var isDirectory: ObjCBool = false
@@ -598,6 +649,7 @@ final class RuntimePlayback {
       reply["siglusPad"] = true
     }
     if let route { reply["route"] = route }
+    if let gameFileScaling { reply["gameFileScaling"] = gameFileScaling }
     return reply
   }
 
@@ -657,6 +709,12 @@ final class RuntimePlayback {
     textureID = nil
     texture = nil
     lastFrame = nil
+    lastOutputSize = nil
+    outputViewport = aether_frame_output_size()
+    aether_frame_output_apple_renderer_destroy(outputRenderer)
+    outputRenderer = nil
+    frameEnhancementRequested = false
+    lastFrameEnhancementActive = nil
     refreshFrame = false
     userPaused = false
   }
@@ -1473,37 +1531,86 @@ final class RuntimePlayback {
     }
   }
 
+  private func ensureOutputRenderer(_ player: OpaquePointer?) {
+    guard let player, outputRenderer == nil else { return }
+    outputRenderer = aether_frame_output_apple_renderer_create()
+    aether_runtime_playback_configure_apple_frame_output(player, outputRenderer)
+  }
+
   private func publishFrame() {
     guard let texture, let id = textureID else { return }
     var frame = engine_frame_desc_t()
     var metalFrame: CVPixelBuffer?
+    var frameEnhancementActive = false
+    var plan = aether_frame_output_plan()
     let bytes = onRuntimeThread { () -> UnsafePointer<UInt8>? in
       func read(_ serial: UnsafePointer<UInt64>?) -> UnsafePointer<UInt8>? {
         if self.runtime == "kirikiri" {
           metalFrame = aether_runtime_playback_copy_metal_frame(self.player, serial, &frame)
-          if metalFrame != nil { return nil }
+          if metalFrame != nil {
+            frameEnhancementActive = self.frameEnhancementRequested &&
+                aether_runtime_playback_metal_enhancement_active(self.player)
+            return nil
+          }
         }
-        return aether_runtime_playback_read_frame(self.player, serial, &frame)
+        let bytes = aether_runtime_playback_read_frame(self.player, serial, &frame)
+        if bytes != nil {
+          let size = aether_frame_output_size(width: frame.width, height: frame.height)
+          plan = aether_runtime_playback_output_plan(self.player, size)
+        }
+        return bytes
       }
       if !self.refreshFrame, var serial = self.lastFrame?.frame_serial {
         return read(&serial)
       }
       return read(nil)
     }
+    let output: aether_frame_output_size
     if let metalFrame {
       texture.publish(metalFrame)
+      output = aether_frame_output_size(width: UInt32(CVPixelBufferGetWidth(metalFrame)),
+                                        height: UInt32(CVPixelBufferGetHeight(metalFrame)))
     } else {
-      guard let bytes,
-            texture.update(bytes, width: frame.width, height: frame.height, stride: frame.stride_bytes)
-      else { return }
+      guard let bytes else { return }
+      if outputRenderer == nil { onRuntimeThread { self.ensureOutputRenderer(self.player) } }
+      let sourceSize = aether_frame_output_size(width: frame.width, height: frame.height)
+      output = plan.output
+      guard output.width > 0, output.height > 0 else { return }
+      let advanced = UInt32(AETHER_FRAME_OUTPUT_BICUBIC.rawValue | AETHER_FRAME_OUTPUT_LANCZOS.rawValue |
+                            AETHER_FRAME_OUTPUT_METALFX_SPATIAL.rawValue)
+      let sameSize = output.width == sourceSize.width && output.height == sourceSize.height
+      if sameSize && plan.sampling & advanced == 0 && !aether_frame_output_apple_has_enhancement(outputRenderer) {
+        guard texture.update(bytes, width: frame.width, height: frame.height, stride: frame.stride_bytes)
+        else { return }
+      } else {
+        let stride = Int(frame.stride_bytes)
+        var source = aether_frame_output_source(pixels: bytes, byte_count: stride * Int(frame.height),
+                                                stride_bytes: stride, size: sourceSize)
+        guard texture.update(width: output.width, height: output.height, render: { pixels in
+          aether_frame_output_apple_render(outputRenderer, &source, pixels, plan, false)
+        }) else { return }
+        frameEnhancementActive = frameEnhancementRequested &&
+            aether_frame_output_apple_enhancement_active(outputRenderer)
+      }
     }
-    let resized = lastFrame?.width != frame.width || lastFrame?.height != frame.height
+    let resized = lastFrame?.width != frame.width || lastFrame?.height != frame.height ||
+                  lastOutputSize?.width != output.width || lastOutputSize?.height != output.height
     refreshFrame = false
     lastFrame = frame
-    let size = ["width": frame.width, "height": frame.height]
-    DispatchQueue.main.async { [weak registry, channel] in
+    lastOutputSize = output
+    let enhancementChanged = frameEnhancementRequested && lastFrameEnhancementActive != frameEnhancementActive
+    let enhancementStatus = frameEnhancementActive ? "active" : "fallback"
+    if enhancementChanged { lastFrameEnhancementActive = frameEnhancementActive }
+    let session = generation
+    let size = ["width": frame.width, "height": frame.height,
+                "outputWidth": output.width, "outputHeight": output.height]
+    DispatchQueue.main.async { [weak self, weak registry, channel] in
+      guard self?.isCurrentPresentationSession(session) == true else { return }
       registry?.textureFrameAvailable(id)
       if resized { channel.invokeMethod("frameSize", arguments: size) }
+      if enhancementChanged {
+        channel.invokeMethod("frameEnhancementStatus", arguments: ["session": session, "status": enhancementStatus])
+      }
     }
   }
 

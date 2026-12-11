@@ -270,6 +270,26 @@ final class MediaTexture: NSObject, FlutterTexture {
   }
 
   func update(_ bytes: UnsafePointer<UInt8>, width: UInt32, height: UInt32, stride: UInt32) -> Bool {
+    update(width: width, height: height) { base, rowBytes in
+      var source = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: bytes),
+                                height: vImagePixelCount(height), width: vImagePixelCount(width),
+                                rowBytes: Int(stride))
+      var destination = vImage_Buffer(data: base, height: source.height, width: source.width, rowBytes: rowBytes)
+      return vImagePermuteChannels_ARGB8888(&source, &destination, [2, 1, 0, 3], vImage_Flags(kvImageNoFlags))
+          == kvImageNoError
+    }
+  }
+
+  func update(width: UInt32, height: UInt32, copy: (UnsafeMutablePointer<UInt8>, Int) -> Bool) -> Bool {
+    update(width: width, height: height, render: { pixels in
+      guard CVPixelBufferLockBaseAddress(pixels, []) == kCVReturnSuccess else { return false }
+      defer { CVPixelBufferUnlockBaseAddress(pixels, []) }
+      guard let base = CVPixelBufferGetBaseAddress(pixels)?.assumingMemoryBound(to: UInt8.self) else { return false }
+      return copy(base, CVPixelBufferGetBytesPerRow(pixels))
+    })
+  }
+
+  func update(width: UInt32, height: UInt32, render: (CVPixelBuffer) -> Bool) -> Bool {
     if size?.0 != width || size?.1 != height {
       let attributes = [
         kCVPixelBufferWidthKey: Int(width),
@@ -286,16 +306,7 @@ final class MediaTexture: NSObject, FlutterTexture {
     let limit = [kCVPixelBufferPoolAllocationThresholdKey: 3] as CFDictionary
     var pixels: CVPixelBuffer?
     guard CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, pool, limit, &pixels) == kCVReturnSuccess,
-          let pixels, CVPixelBufferLockBaseAddress(pixels, []) == kCVReturnSuccess else { return false }
-    defer { CVPixelBufferUnlockBaseAddress(pixels, []) }
-    var source = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: bytes),
-                              height: vImagePixelCount(height), width: vImagePixelCount(width),
-                              rowBytes: Int(stride))
-    var destination = vImage_Buffer(data: CVPixelBufferGetBaseAddress(pixels),
-                                   height: source.height, width: source.width,
-                                   rowBytes: CVPixelBufferGetBytesPerRow(pixels))
-    guard vImagePermuteChannels_ARGB8888(&source, &destination, [2, 1, 0, 3], vImage_Flags(kvImageNoFlags))
-            == kvImageNoError else { return false }
+          let pixels, render(pixels) else { return false }
     publish(pixels)
     return true
   }

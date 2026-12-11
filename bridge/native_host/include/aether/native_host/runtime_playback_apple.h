@@ -2,11 +2,23 @@
 
 #include <CoreVideo/CoreVideo.h>
 
+#include "frame_output_apple.h"
 #include "runtime_playback.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// Resolve the full block on the game thread after open and before presenting.
+// Null preferences inherit from the next source in the launch resolution order.
+void aether_runtime_playback_set_frame_enhancement(aether_runtime_playback *player,
+                                                  const char *game_json, const char *app_json);
+bool aether_runtime_playback_frame_enhancement_requested(const aether_runtime_playback *player);
+bool aether_runtime_playback_metal_enhancement_active(const aether_runtime_playback *player);
+
+// Configure the raw-frame renderer from the active session's resolved preferences.
+void aether_runtime_playback_configure_apple_frame_output(aether_runtime_playback *player,
+                                                         aether_frame_output_apple_renderer *renderer);
 
 // Requests an IOSurface-backed Metal frame. The CPU frame path stays
 // available when a texture or buffer cannot be presented.

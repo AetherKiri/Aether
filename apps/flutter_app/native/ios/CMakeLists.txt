@@ -14,6 +14,8 @@ target_link_options(AetherFlutterNative PRIVATE
     "LINKER:-exported_symbol,_aether_ios_save_cover_image"
     "LINKER:-exported_symbol,_aether_ios_clear_cover"
     "LINKER:-exported_symbol,_aether_ios_game_text"
+    "LINKER:-exported_symbol,_aether_ios_game_text_for_runtime"
+    "LINKER:-exported_symbol,_aether_ios_game_text_in_library"
     "LINKER:-exported_symbol,_aether_ios_free_import"
     "LINKER:-u,_aether_video_catalog"
     "LINKER:-u,_aether_flash_catalog"
@@ -30,9 +32,21 @@ foreach(symbol IN ITEMS aether_runtime_playback_provider_count aether_runtime_pl
         aether_runtime_playback_input aether_runtime_playback_read_frame aether_runtime_playback_error
         aether_runtime_playback_get_text_input aether_runtime_playback_edit_text
         aether_runtime_playback_xsystem_modifier
-        aether_runtime_playback_copy_metal_frame
+        aether_runtime_playback_copy_metal_frame aether_runtime_playback_configure_apple_frame_output
+        aether_runtime_playback_set_frame_enhancement aether_runtime_playback_frame_enhancement_requested
+        aether_runtime_playback_metal_enhancement_active
         aether_runtime_playback_poll_platform_request aether_runtime_playback_submit_platform_response
-        aether_runtime_playback_launch_info
+        aether_runtime_playback_launch_info aether_runtime_playback_game_scaling
+        aether_runtime_playback_set_output_resolution
+        aether_runtime_playback_set_output_sampling aether_runtime_playback_output_sampling
+        aether_runtime_playback_output_size aether_frame_output_blit
+        aether_runtime_playback_set_output_viewport aether_runtime_playback_output_plan
+        aether_frame_output_renderer_create aether_frame_output_renderer_destroy aether_frame_output_render
+        aether_frame_output_apple_renderer_create aether_frame_output_apple_renderer_destroy
+        aether_frame_output_apple_render aether_frame_output_apple_has_enhancement
+        aether_frame_output_apple_enhancement_active aether_frame_output_apple_enhancement_capabilities_json
+        aether_game_render_scaling aether_game_render_read_settings
+        aether_game_render_read_settings_json aether_game_render_free_json
         aether_xsystem_mods_available aether_xsystem_mods_run aether_xsystem_mods_free
         aether_runtime_cache_measure aether_runtime_cache_clear
         aether_runtime_cache_measure_game aether_runtime_cache_clear_game)

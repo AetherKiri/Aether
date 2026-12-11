@@ -1,3 +1,5 @@
+#include "aether/native_host/game_render_settings.h"
+#include "aether/native_host/game_text.h"
 #include "aether/native_host/launch_router.h"
 #include "aether/native_host/runtime_cache.h"
 #include "aether/native_host/runtime_playback.h"
@@ -5,6 +7,8 @@
 #include "aether/native_host/save_locations.h"
 #include "aether/native_host/video_catalog.h"
 #include "aether/native_host/xsystem_mods.h"
+#include "frame_gpu.h"
+#include "game_frame_enhancement_settings.h"
 #include "surface_frame.h"
 #include "tyrano_asar.h"
 
@@ -80,10 +84,16 @@ void InitializeAndroidRfvp(JNIEnv *env, jobject application_context) {
 struct Playback {
     std::unique_ptr<aether_runtime_playback, decltype(&aether_runtime_playback_destroy)>
         player{aether_runtime_playback_create(), aether_runtime_playback_destroy};
+    std::unique_ptr<aether_frame_output_renderer, decltype(&aether_frame_output_renderer_destroy)>
+        renderer{aether_frame_output_renderer_create(), aether_frame_output_renderer_destroy};
+    AndroidFrameGpu gpu;
+    aether_frame_output_plan frame_plan{};
     std::optional<uint64_t> serial;
     engine_frame_desc_t frame{};
     std::vector<uint8_t> pixels;
     bool pending_frame = false;
+    bool waiting_for_surface = false;
+    bool frame_enhancement_requested = false;
     bool refresh_frame = false;
     std::optional<std::tuple<uint64_t, int32_t, int32_t>> published_text_input;
 };
@@ -295,6 +305,58 @@ extern "C" JNIEXPORT jboolean JNICALL RUNTIME_JNI(saveArchivesLinked)(JNIEnv *, 
 #else
     return false;
 #endif
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(gameRenderScaling)(JNIEnv *env, jobject, jbyteArray game) {
+    const auto path = ReadUtf8(env, game);
+    if (path.find('\0') != path.npos) return nullptr;
+    const auto scaling = aether_game_render_scaling(path.c_str());
+    return scaling ? env->NewStringUTF(scaling) : nullptr;
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(gameRenderSettings)(JNIEnv *env, jobject, jbyteArray game) {
+    const auto path = ReadUtf8(env, game);
+    if (path.find('\0') != path.npos) return nullptr;
+    return WriteJson(env, routing::GameRenderingSettingsJson(path.c_str()));
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(frameEnhancementCapabilities)(JNIEnv *env, jobject) {
+#ifdef AETHER_FLUTTER_ANDROID_FRAME_EFFECTS
+    const auto supported = [](const routing::GameFrameEnhancementSettings &settings) {
+        return aether::frame_effects::PlanFrameEffects({1, 1}, {1, 1}, settings.kind, settings.mode,
+                                                      settings.custom_chain).has_value();
+    };
+#else
+    constexpr auto supported = nullptr;
+#endif
+    return WriteJson(env, routing::FrameEnhancementCapabilitiesJson(supported));
+}
+
+static jstring GameTextReply(JNIEnv *env, jbyteArray game, jbyteArray runtime, jbyteArray method,
+                             jbyteArray value, jbyteArray application_storage) {
+    const auto path = ReadUtf8(env, game);
+    const auto hint = ReadUtf8(env, runtime);
+    const auto action = ReadUtf8(env, method);
+    const auto argument = ReadUtf8(env, value);
+    const auto storage = ReadUtf8(env, application_storage);
+    if (path.find('\0') != path.npos || hint.find('\0') != hint.npos ||
+        action.find('\0') != action.npos || argument.find('\0') != argument.npos ||
+        storage.find('\0') != storage.npos) {
+        return WriteJson(env, {{"error", "text_file_access"}});
+    }
+    const auto reply = aether::native_host::GameTextInLibrary(path, hint, action, argument, std::filesystem::u8path(storage));
+    const auto report = Json::parse(reply, nullptr, false);
+    return report.is_object() ? WriteJson(env, report) : WriteJson(env, {{"error", "text_file_access"}});
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(gameText)(
+    JNIEnv *env, jobject, jbyteArray game, jbyteArray runtime, jbyteArray method, jbyteArray value) {
+    return GameTextReply(env, game, runtime, method, value, nullptr);
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(gameTextInLibrary)(
+    JNIEnv *env, jobject, jbyteArray game, jbyteArray runtime, jbyteArray method, jbyteArray value, jbyteArray storage) {
+    return GameTextReply(env, game, runtime, method, value, storage);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL RUNTIME_JNI(xsystemModsAvailable)(
@@ -607,21 +669,32 @@ extern "C" JNIEXPORT jlong JNICALL RUNTIME_JNI(manageCache)(
 
 extern "C" JNIEXPORT jlong JNICALL RUNTIME_JNI(create)(JNIEnv *, jobject) {
     auto playback = std::unique_ptr<Playback>(new (std::nothrow) Playback);
-    return playback && playback->player ? reinterpret_cast<jlong>(playback.release()) : 0;
+    return playback && playback->player && playback->renderer ? reinterpret_cast<jlong>(playback.release()) : 0;
 }
 
 extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(destroy)(JNIEnv *, jobject, jlong handle) {
     delete &FromHandle(handle);
 }
 
-extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(open)(
-    JNIEnv *env, jobject, jlong handle, jbyteArray path, jbyteArray selected, jbyteArray app_storage,
-    jbyteArray font, jbyteArray library, jbyteArray previous_runtime) {
+static jstring OpenWithEnhancement(
+    JNIEnv *env, jlong handle, jbyteArray path, jbyteArray selected, jbyteArray app_storage,
+    jbyteArray font, jbyteArray library, jbyteArray previous_runtime,
+    jbyteArray game_enhancement, jbyteArray app_enhancement) {
     auto *player = FromHandle(handle).player.get();
     const bool started = aether_runtime_playback_open_library_game(
         player, ReadUtf8(env, path).c_str(), ReadUtf8(env, selected).c_str(),
         ReadUtf8(env, app_storage).c_str(), ReadUtf8(env, font).c_str(), ReadUtf8(env, library).c_str(),
         ReadUtf8(env, previous_runtime).c_str());
+    if (started) {
+        auto enhancement = routing::ResolveGameFrameEnhancementSettings(
+            aether_runtime_playback_game_render_config_root(player), ReadUtf8(env, game_enhancement).c_str(),
+            ReadUtf8(env, app_enhancement).c_str());
+        FromHandle(handle).frame_enhancement_requested = enhancement.Requested();
+#ifdef AETHER_FLUTTER_ANDROID_FRAME_EFFECTS
+        FromHandle(handle).gpu.ConfigureEnhancement(std::move(enhancement.kind), std::move(enhancement.mode),
+                                                  std::move(enhancement.custom_chain));
+#endif
+    }
     Json reply{{"started", started}};
     aether_runtime_launch_info route{};
     if (aether_runtime_playback_launch_info(player, &route)) {
@@ -630,8 +703,44 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(open)(
 #if defined(AETHER_FLUTTER_ANDROID_ARTEMIS)
     if (started && routing::AndroidPlaybackUsesArtemis(player)) reply["usesArtemis"] = true;
 #endif
+    if (const auto scaling = aether_runtime_playback_game_scaling(player)) reply["gameFileScaling"] = scaling;
     if (!started) reply["message"] = Error(player);
     return WriteJson(env, reply);
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(open)(
+    JNIEnv *env, jobject, jlong handle, jbyteArray path, jbyteArray selected, jbyteArray app_storage,
+    jbyteArray font, jbyteArray library, jbyteArray previous_runtime) {
+    return OpenWithEnhancement(env, handle, path, selected, app_storage, font, library, previous_runtime,
+                               nullptr, nullptr);
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(openWithEnhancement)(
+    JNIEnv *env, jobject, jlong handle, jbyteArray path, jbyteArray selected, jbyteArray app_storage,
+    jbyteArray font, jbyteArray library, jbyteArray previous_runtime, jbyteArray game, jbyteArray app) {
+    return OpenWithEnhancement(env, handle, path, selected, app_storage, font, library, previous_runtime, game, app);
+}
+
+extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(setOutputSampling)(
+    JNIEnv *env, jobject, jlong handle, jbyteArray scaling_override, jbyteArray default_scaling) {
+    aether_runtime_playback_set_output_sampling(FromHandle(handle).player.get(),
+        ReadUtf8(env, scaling_override).c_str(), ReadUtf8(env, default_scaling).c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(setOutputResolution)(
+    JNIEnv *env, jobject, jlong handle, jbyteArray resolution_override, jbyteArray default_resolution) {
+    aether_runtime_playback_set_output_resolution(FromHandle(handle).player.get(),
+        ReadUtf8(env, resolution_override).c_str(), ReadUtf8(env, default_resolution).c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(setOutputViewport)(
+    JNIEnv *, jobject, jlong handle, jint width, jint height) {
+    if (width < 0 || height < 0) return;
+    auto &playback = FromHandle(handle);
+    aether_runtime_playback_set_output_viewport(playback.player.get(),
+        {static_cast<uint32_t>(width), static_cast<uint32_t>(height)});
+    // A viewport change can arrive while the game is paused on an unchanged serial.
+    playback.pending_frame = playback.serial.has_value();
 }
 
 extern "C" JNIEXPORT jint JNICALL RUNTIME_JNI(tick)(JNIEnv *, jobject, jlong handle) {
@@ -789,7 +898,14 @@ extern "C" JNIEXPORT jlong JNICALL RUNTIME_JNI(readFrame)(JNIEnv *, jobject, jlo
         playback.pending_frame = true;
     }
     if (!playback.pending_frame) return 0;
+    playback.frame_plan = aether_runtime_playback_output_plan(playback.player.get(),
+        {playback.frame.width, playback.frame.height});
     return (static_cast<jlong>(playback.frame.width) << 32u) | playback.frame.height;
+}
+
+extern "C" JNIEXPORT jlong JNICALL RUNTIME_JNI(outputSize)(JNIEnv *, jobject, jlong handle) {
+    const auto output = FromHandle(handle).frame_plan.output;
+    return (static_cast<jlong>(output.width) << 32u) | output.height;
 }
 
 extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(invalidateFrame)(JNIEnv *, jobject, jlong handle) {
@@ -797,13 +913,48 @@ extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(invalidateFrame)(JNIEnv *, jobject
     playback.pending_frame = playback.serial.has_value();
 }
 
-extern "C" JNIEXPORT jboolean JNICALL RUNTIME_JNI(drawFrame)(
-    JNIEnv *env, jobject, jlong handle, jobject surface) {
+extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(releaseFrameSurface)(JNIEnv *, jobject, jlong handle) {
     auto &playback = FromHandle(handle);
+    playback.gpu.ReleaseSurface();
+    playback.pending_frame = playback.serial.has_value();
+}
+
+// 0 = waiting or failed, 1 = ordinary frame, 2 = enhancement active, 3 = requested enhancement fell back.
+static jint DrawFrameStatus(JNIEnv *env, jlong handle, jobject surface) {
+    auto &playback = FromHandle(handle);
+    playback.waiting_for_surface = false;
     if (!playback.pending_frame) return false;
     const auto &frame = playback.frame;
-    const bool posted = DrawSurfaceFrame(env, surface, frame.width, frame.height, frame.stride_bytes,
-                                         playback.pixels.data());
-    if (posted) playback.pending_frame = false;
-    return posted;
+    const aether_frame_output_source source{
+        playback.pixels.data(), playback.pixels.size(), frame.stride_bytes, {frame.width, frame.height}};
+    const auto plan = playback.frame_plan;
+    bool enhanced = false;
+    const auto gpu = playback.gpu.Draw(env, surface, source, plan, &enhanced);
+    if (gpu == AndroidFrameGpu::Result::wait_for_surface) {
+        playback.waiting_for_surface = true;
+        return false;
+    }
+    bool posted = gpu == AndroidFrameGpu::Result::posted;
+    if (!posted) {
+        playback.gpu.Disconnect();
+        posted = PostSurfaceFrame(env, surface, plan.output, [&](const aether_frame_output_target &target) {
+            return aether_frame_output_render(playback.renderer.get(), &source, &target, plan, 0);
+        });
+    }
+    if (!posted) return 0;
+    playback.pending_frame = false;
+    if (!playback.frame_enhancement_requested) return 1;
+    return enhanced ? 2 : 3;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL RUNTIME_JNI(drawFrame)(JNIEnv *env, jobject, jlong handle, jobject surface) {
+    return DrawFrameStatus(env, handle, surface) != 0;
+}
+
+extern "C" JNIEXPORT jint JNICALL RUNTIME_JNI(drawFrameStatus)(JNIEnv *env, jobject, jlong handle, jobject surface) {
+    return DrawFrameStatus(env, handle, surface);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL RUNTIME_JNI(waitingForSurface)(JNIEnv *, jobject, jlong handle) {
+    return FromHandle(handle).waiting_for_surface;
 }

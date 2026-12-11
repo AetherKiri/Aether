@@ -29,6 +29,17 @@ const std::vector<std::string> &RegisterProviders();
 bool SupportsRuntime(std::string_view runtime);
 bool UseNativeSession(std::string_view runtime, std::string_view selection, bool prerelease);
 bool RuntimeRequestedExit(std::string_view message);
+inline bool RuntimeUsesArtemis(engine_handle_t engine, std::string_view runtime) {
+    if (runtime == "artemis") return true;
+    if (runtime != "kirikiri") return false;
+    // Mixed XP3/PFS imports can retain the generic route even after the
+    // dispatcher selects the Artemis provider.
+    char renderer[4096]{};
+    constexpr std::string_view prefix = "Artemis CPU RGBA compositor (PNG/JPEG)";
+    return engine_get_renderer_info(engine, renderer, sizeof(renderer)) == ENGINE_RESULT_OK &&
+           std::string_view(renderer, prefix.size()) == prefix;
+}
+
 engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_view runtime,
                                           const char *config_root);
 engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_view runtime,

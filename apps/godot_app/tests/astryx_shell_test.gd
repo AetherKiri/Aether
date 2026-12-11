@@ -584,6 +584,26 @@ func _exercise_game_text_settings() -> void:
     await _click("AstryxEdit_game_encoding")
     await _select_value("AstryxSetting_game_encoding", "")
     await _click("AstryxSaveDetail_encoding")
+    app.selected_game.yurisScriptEncoding = "CP936"
+    controller.view.refresh_content(true)
+    await _settle()
+    _expect(controller.view.find_child("AstryxExportLegacyGameText", true, false) == null,
+        "An explicitly empty encoding hides migration of a stale library choice")
+    var legacy_document: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(config_path))
+    legacy_document.text.erase("encoding")
+    var legacy_file := FileAccess.open(config_path, FileAccess.WRITE)
+    legacy_file.store_string(JSON.stringify(legacy_document))
+    legacy_file.close()
+    controller.view.refresh_content(true)
+    await _settle()
+    var legacy_export := controller.view.find_child("AstryxExportLegacyGameText", true, false) as Button
+    _expect(legacy_export != null and legacy_export.is_visible_in_tree() and not legacy_export.disabled,
+        "The selected game's valid legacy choice has a Text export action")
+    var classic_tools: FlowContainer = app._detail_tools(app.selected_game)
+    var classic_export := classic_tools.get_node_or_null("ExportLegacyGameText") as Button
+    _expect(classic_export != null and classic_export.visible, "Classic detail can export the same legacy choice")
+    classic_tools.free()
+    app.selected_game.erase("yurisScriptEncoding")
     app.text_runtime = "entisgls"
     controller.view.refresh_content(true)
     await _settle()

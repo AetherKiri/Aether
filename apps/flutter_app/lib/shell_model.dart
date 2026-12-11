@@ -87,6 +87,7 @@ typedef ShellPreferences = ({
 });
 
 String runtimeDisplayName(String runtime) => switch (runtime) {
+  'artemis' => 'Artemis',
   'catsystem2' => 'CatSystem2',
   'escude' => 'Escu:de / ACPX',
   'onscripter' => 'ONScripterYuri',

@@ -5,6 +5,10 @@
 #include "aether/native_host/runtime_cache.h"
 #include "aether/native_host/runtime_session.h"
 
+#if defined(__ANDROID__) && defined(AETHER_NATIVE_HOST_WITH_ARTEMIS)
+#include "runtime_playback_android.h"
+#include <string_view>
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_WEB_KIRIKIRI)
 #include "web_kirikiri_project.h"
 #endif
@@ -20,6 +24,9 @@
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
 #include "aether/native_host/save_locations.h"
+#if defined(AETHER_NATIVE_HOST_WITH_ADVHD) && (defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES) || defined(__ANDROID__))
+#include "advhd_standalone.h"
+#endif
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MEDIA)
 #include "aether/native_host/runtime_audio.h"
@@ -165,6 +172,16 @@ struct aether_runtime_playback {
     }
 };
 
+#if defined(__ANDROID__) && defined(AETHER_NATIVE_HOST_WITH_ARTEMIS)
+bool routing::AndroidPlaybackUsesArtemis(const aether_runtime_playback *player) {
+    if (!player || player->state != AETHER_RUNTIME_OPENING || player->launch_runtime != "kirikiri") return false;
+    char renderer[4096]{};
+    constexpr std::string_view prefix = "Artemis CPU RGBA compositor (PNG/JPEG)";
+    return engine_get_renderer_info(player->session.handle(), renderer, sizeof(renderer)) == ENGINE_RESULT_OK &&
+           std::string_view(renderer).substr(0, prefix.size()) == prefix;
+}
+#endif
+
 extern "C" size_t aether_runtime_playback_provider_count(void) {
     return routing::RegisterProviders().size();
 }
@@ -244,7 +261,15 @@ static bool OpenLibraryGame(
 #endif
         const auto cache_path = routing::PrepareRuntimeGameCache(app_storage, path, managed_library);
         if (cache_path.empty()) return player->fail("The game cache is unavailable.");
-        const auto writable = routing::RuntimeWritablePath(route, app_storage, managed_library, prior_game_root);
+        auto writable = routing::RuntimeWritablePath(route, app_storage, managed_library, prior_game_root);
+#if defined(AETHER_NATIVE_HOST_WITH_ADVHD) && (defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES) || defined(__ANDROID__))
+        if (route.runtime == "advhd") {
+            const auto legacy = routing::AdvhdLegacySaveRoot(std::filesystem::u8path(route.root),
+                                                            std::filesystem::u8path(app_storage));
+            if (!legacy) return player->fail("The game save directory is unavailable.");
+            writable = legacy->u8string();
+        } else
+#endif
         if (writable.empty()) return player->fail("The game save directory is unavailable.");
         std::string wa2_flags;
 #if defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
@@ -345,7 +370,8 @@ extern "C" aether_runtime_playback_state aether_runtime_playback_tick(aether_run
             const bool minori = player->launch_runtime == "minori";
             if (player->launch_runtime == "wa2" || minori || player->launch_runtime == "bgi" ||
                 player->launch_runtime == "systemc" || player->launch_runtime == "kaguya" ||
-                player->launch_runtime == "escude" || player->launch_runtime == "yuris") {
+                player->launch_runtime == "escude" || player->launch_runtime == "yuris" ||
+                player->launch_runtime == "advhd") {
                 try {
                     player->audio = routing::RuntimeAudio::Create(engine, player->launch_runtime);
                     player->movies = routing::RuntimeMovies::Create(engine, player->launch_runtime);

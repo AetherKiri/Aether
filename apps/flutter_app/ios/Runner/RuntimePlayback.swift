@@ -60,8 +60,11 @@ private final class RuntimeOwnerThread {
 
 // The queue coordinates storage, input and frame publication.
 final class RuntimePlayback {
+  private static let exhibitAspectModes: Set<String> = ["contain", "native", "cover", "stretch"]
+
   var chooseRuntimeFile: (([String: String], @escaping (URL?, URL?) -> Void) -> Void)?
   var cancelRuntimeFile: (() -> Void)?
+  var siglusPresenter: (() -> UIViewController?)?
 
   private let queue = DispatchQueue(label: "org.github.krkr2.flutter.runtime", qos: .userInitiated)
   private let channel: FlutterMethodChannel
@@ -79,7 +82,27 @@ final class RuntimePlayback {
   private var softPalHttpTask: Task<Void, Never>?
   private var runtimeFilePending = false
   private var runtimeFileScopes: [URL] = []
+  private struct SiglusRequest: Equatable {
+    let session: UInt64
+    let id: UInt64
+    let operation: String
+  }
+  private struct SiglusPointer: Hashable {
+    let id: Int32
+    let button: Int32
+  }
+  private var siglusRequest: SiglusRequest?
+  private var siglusSharePNG: Data?
+  private var siglusKeys: SiglusKeyState?
+  private var siglusPointers: Set<SiglusPointer> = []
+  // The presentation and Apple controller callbacks belong to the main queue.
+  private var siglusControllers: SiglusControllerMonitor?
+  private lazy var siglusPresentation = SiglusPresentation { [weak self] in self?.siglusPresenter?() }
+  private var majiroFormActive = false
+  private var majiroFormPreview: (slot: Int, requestID: Int)?
   private var lastFrame: engine_frame_desc_t?
+  private var exhibitAspectKey: String?
+  private var refreshFrame = false
   private var foreground: Bool
   private var userPaused = false
   private var observers: [NSObjectProtocol] = []
@@ -276,6 +299,7 @@ final class RuntimePlayback {
 
   func setPaused(_ paused: Bool, result: @escaping FlutterResult) {
     queue.async {
+      if paused { self.releaseSiglusInput() }
       self.userPaused = paused
       let updated = self.updatePause()
       let reply = updated ? nil : self.error()
@@ -316,18 +340,47 @@ final class RuntimePlayback {
       if values["cancelled"]?.boolValue == true {
         event.modifiers |= Int32(ENGINE_INPUT_MODIFIER_POINTER_CANCEL.rawValue)
       }
-      self.onRuntimeThread { aether_runtime_playback_input(self.player, &event) }
+      if self.runtime == "siglus" {
+        guard self.acceptsSiglusInput else { return }
+        switch event.type {
+        case ENGINE_INPUT_EVENT_KEY_DOWN.rawValue, ENGINE_INPUT_EVENT_KEY_UP.rawValue:
+          self.siglusKeys?.keyboard(event.key_code, down: event.type == ENGINE_INPUT_EVENT_KEY_DOWN.rawValue,
+                                    modifiers: event.modifiers)
+          return
+        case ENGINE_INPUT_EVENT_POINTER_DOWN.rawValue:
+          self.siglusPointers.insert(SiglusPointer(id: event.pointer_id, button: event.button))
+        case ENGINE_INPUT_EVENT_POINTER_UP.rawValue:
+          if event.modifiers & Int32(ENGINE_INPUT_MODIFIER_POINTER_CANCEL.rawValue) != 0 {
+            self.cancelSiglusPointers()
+            return
+          }
+          self.siglusPointers.remove(SiglusPointer(id: event.pointer_id, button: event.button))
+        default: break
+        }
+      }
+      self.sendInput(event)
     }
+  }
+
+  private func sendInput(_ incoming: engine_input_event_t) {
+    var event = incoming
+    onRuntimeThread { aether_runtime_playback_input(self.player, &event) }
   }
 
   private var needsPlatformReady: Bool {
     runtime == "softpal" || runtime == "kaguya" || runtime == "systemc" || runtime == "escude" ||
-      runtime == "yuris" || runtime == "catsystem2"
+      runtime == "yuris" || runtime == "catsystem2" || runtime == "artemis" || runtime == "advhd" ||
+      runtime == "majiro" || runtime == "exhibit" || runtime == "siglus"
   }
 
   func platformReady(_ session: UInt64?) {
     queue.async {
-      if self.needsPlatformReady, session == self.generation { self.platformIsReady = true }
+      guard self.needsPlatformReady, session == self.generation, !self.platformIsReady else { return }
+      self.platformIsReady = true
+      if let key = self.exhibitAspectKey,
+         let mode = UserDefaults.standard.string(forKey: key), Self.exhibitAspectModes.contains(mode) {
+        self.sendRuntimeEvent("runtimeAspectMode", arguments: ["mode": mode])
+      }
     }
   }
 
@@ -338,9 +391,18 @@ final class RuntimePlayback {
     }
   }
 
+  func requestMajiroFormPreview(_ session: UInt64, slot: Int, requestID: Int) {
+    queue.async {
+      guard self.generation == session, self.majiroFormActive, slot >= 0 else { return }
+      self.majiroFormPreview = (slot, requestID)
+      self.submitRuntimeResponse("runtime_form", "{\"preview\":\(slot)}")
+    }
+  }
+
   private func setForeground(_ active: Bool) {
     queue.async {
       self.foreground = active
+      if !active { self.releaseSiglusInput() }
       _ = self.updatePause()
       if !active && self.trackingSync != nil {
         _ = AetherCloudSaveSync.shared.begin(.flush) { [weak self] event in self?.notifySyncFailure(event) }
@@ -394,6 +456,9 @@ final class RuntimePlayback {
       return failure
     }
     self.runtime = route?["runtime"]
+    if runtime == "exhibit" {
+      exhibitAspectKey = "exhibit.aspect." + (priorGamePath ?? location.standardizedFileURL.path)
+    }
     guard onRuntimeThread({ aether_runtime_playback_set_paused(player, !self.foreground) }) else {
       let failure = error(route: route)
       closeSession()
@@ -410,13 +475,31 @@ final class RuntimePlayback {
     timer.activate()
     var reply: [String: Any] = ["textureId": id, "session": generation]
     if needsPlatformReady { reply["requiresPlatformReady"] = true }
+    if runtime == "siglus" {
+      startSiglusInput()
+      reply["siglusPad"] = true
+    }
     if let route { reply["route"] = route }
     return reply
   }
 
   private func closeSession() {
+    if runtime == "siglus" {
+      releaseSiglusInput()
+      siglusKeys = nil
+      siglusRequest = nil
+      siglusSharePNG = nil
+      DispatchQueue.main.async { [weak self] in
+        self?.siglusControllers?.stop()
+        self?.siglusControllers = nil
+        self?.siglusPresentation.cancel()
+      }
+    }
     generation &+= 1
     platformIsReady = false
+    majiroFormActive = false
+    majiroFormPreview = nil
+    exhibitAspectKey = nil
     softPalHttpTask?.cancel()
     softPalHttpTask = nil
     if runtimeFilePending {
@@ -425,6 +508,7 @@ final class RuntimePlayback {
     }
     timer?.cancel()
     timer = nil
+    // Majiro commits open text exports during native close.
     onRuntimeThread { aether_runtime_playback_close(self.player) }
     runtime = nil
     if trackingSync != nil {
@@ -446,6 +530,7 @@ final class RuntimePlayback {
     textureID = nil
     texture = nil
     lastFrame = nil
+    refreshFrame = false
     userPaused = false
   }
 
@@ -467,7 +552,8 @@ final class RuntimePlayback {
       endSession(state == AETHER_RUNTIME_FAILED ? error().message : nil)
     case AETHER_RUNTIME_PLAYING:
       switch runtime {
-      case "xsystem4", "entisgls", "minori", "exhibit", "majiro", "siglus", "softpal", "kaguya", "systemc", "escude", "yuris", "catsystem2":
+      case "xsystem4", "entisgls", "minori", "exhibit", "majiro", "siglus", "softpal", "kaguya", "systemc",
+           "escude", "yuris", "catsystem2", "artemis", "advhd":
         if needsPlatformReady, !platformIsReady { break }
         if pollRuntimeRequests() {
           endSession(nil)
@@ -514,7 +600,7 @@ final class RuntimePlayback {
         requestRuntimePrompt("runtimePopupMenu", operation: name, arguments: ["entries": entries]) {
           ($0 as? String) ?? ""
         }
-      case "runtime_aspect_mode" where runtime == "systemc":
+      case "runtime_aspect_mode" where runtime == "systemc" || runtime == "advhd" || runtime == "exhibit":
         sendRuntimeEvent("runtimeAspectMode", arguments: ["mode": form])
       case "escude.dialog" where runtime == "escude":
         requestEscudeDialog(form, operation: name)
@@ -524,18 +610,35 @@ final class RuntimePlayback {
         submitRuntimeResponse(name, form)
       case "clipboard.set" where runtime == "yuris":
         DispatchQueue.main.async { UIPasteboard.general.string = form }
-      case "dialog" where runtime == "catsystem2":
-        requestRuntimePrompt("runtimePlatformDialog", operation: name, arguments: ["argument": form]) {
+      case "call_native" where runtime == "artemis":
+        submitRuntimeResponse(name, "result=")
+      case "purchase" where runtime == "artemis":
+        submitRuntimeResponse(name, "result=-1&title=&description=&price=&token=" +
+          "&error_response=-1&error_message=In%20App%20Billing%20is%20unavailable")
+      case "dialog" where runtime == "catsystem2" || runtime == "artemis":
+        requestRuntimePrompt("runtimePlatformDialog", operation: name, arguments: [
+          "argument": form, "authoredTextButtons": runtime == "artemis",
+        ]) {
           ($0 as? String) ?? "result=0&text="
         }
       case "dialog":
         requestRuntimePrompt("runtimeDialog", operation: name, arguments: ["argument": form]) {
           ($0 as? Bool) == true ? "result=1&text=" : "result=0&text="
         }
-      case "runtime_form" where runtime == "exhibit" || runtime == "catsystem2":
+      case "runtime_form" where runtime == "exhibit" || runtime == "catsystem2" || runtime == "majiro":
+        majiroFormActive = runtime == "majiro"
+        majiroFormPreview = nil
         requestRuntimePrompt("runtimeForm", operation: name, arguments: ["argument": form]) {
           ($0 as? String) ?? #"{"result":"2","values":{}}"#
         }
+      case "majiro_save_preview" where runtime == "majiro":
+        guard let preview = majiroFormPreview,
+              let image = (try? JSONSerialization.jsonObject(with: Data(form.utf8))) as? [String: Any],
+              let slot = image["slot"] as? Int, slot == preview.slot else { continue }
+        majiroFormPreview = nil
+        var arguments: [String: Any] = ["slot": slot, "requestId": preview.requestID]
+        arguments["png"] = image["png"] as? String
+        sendRuntimeEvent("runtimeFormPreview", arguments: arguments)
       case "exhibit_shortcut_file" where runtime == "exhibit":
         guard form == "import" || form == "export" else {
           submitRuntimeResponse(name, "")
@@ -546,8 +649,12 @@ final class RuntimePlayback {
           "initial": "shortcuts.rnf",
           "extension": "rnf",
         ], operation: name) { $0 ?? "" }
+      case "runtime_display_settings" where runtime == "exhibit":
+        requestExhibitDisplaySettings()
+      case "runtime_screenshot_game" where runtime == "exhibit":
+        requestExhibitScreenshot()
       case "runtime_open_url" where runtime == "exhibit", "escude.shell" where runtime == "escude",
-           "open_browser" where runtime == "yuris":
+           "open_browser" where runtime == "yuris" || runtime == "artemis":
         if let url = URL(string: form),
            let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
            let host = url.host, !host.isEmpty {
@@ -565,6 +672,16 @@ final class RuntimePlayback {
         ]) { reply in
           (reply as? Bool) == true ? "1" : "0"
         }
+      case "majiro_external_load" where runtime == "majiro":
+        // File providers can report .sav documents under a different content type.
+        requestRuntimeFile(["initial": form], operation: name) { $0 ?? "" }
+      case "majiro_external_save" where runtime == "majiro",
+           "majiro_export_text" where runtime == "majiro":
+        requestRuntimeFile([
+          "save": "1",
+          "initial": form,
+          "extension": name == "majiro_export_text" ? "txt" : "sav",
+        ], operation: name) { $0 ?? "" }
       case "text_input" where runtime == "minori" || runtime == "yuris":
         let fields = form.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
         guard fields.count == 3 else {
@@ -664,23 +781,235 @@ final class RuntimePlayback {
     }
   }
 
+  private var acceptsSiglusInput: Bool {
+    runtime == "siglus" && platformIsReady && foreground && !userPaused && siglusRequest == nil
+  }
+
+  private func startSiglusInput() {
+    siglusKeys = SiglusKeyState { [weak self] key, down, modifiers in
+      var event = engine_input_event_t()
+      event.struct_size = UInt32(MemoryLayout<engine_input_event_t>.size)
+      event.type = down ? ENGINE_INPUT_EVENT_KEY_DOWN.rawValue : ENGINE_INPUT_EVENT_KEY_UP.rawValue
+      event.key_code = key
+      event.modifiers = modifiers
+      self?.sendInput(event)
+    }
+    let session = generation
+    DispatchQueue.main.async { [weak self] in
+      self?.siglusControllers = SiglusControllerMonitor(button: { [weak self] device, button, down in
+        self?.queue.async { [weak self] in
+          guard let self, self.generation == session, self.acceptsSiglusInput else { return }
+          self.siglusKeys?.button(device: device, control: button, button: button, down: down)
+        }
+      }, axis: { [weak self] device, axis, value in
+        self?.queue.async { [weak self] in
+          guard let self, self.generation == session, self.acceptsSiglusInput else { return }
+          self.siglusKeys?.axis(device: device, axis: axis, value: value,
+                               negative: axis == 0 ? 13 : 11, positive: axis == 0 ? 14 : 12)
+        }
+      }, disconnect: { [weak self] device in
+        self?.queue.async { [weak self] in
+          guard let self, self.generation == session else { return }
+          self.siglusKeys?.releaseDevice(device)
+        }
+      })
+    }
+  }
+
+  func siglusPad(_ session: UInt64, button: Int?, down: Bool) {
+    queue.async {
+      guard self.generation == session, self.runtime == "siglus" else { return }
+      if let button {
+        if self.acceptsSiglusInput { self.siglusKeys?.virtualButton(button, down: down) }
+      } else {
+        self.siglusKeys?.releaseVirtual()
+      }
+    }
+  }
+
+  private func releaseSiglusInput() {
+    siglusKeys?.releaseAll()
+    cancelSiglusPointers()
+  }
+
+  private func cancelSiglusPointers() {
+    let held = siglusPointers
+    siglusPointers.removeAll()
+    var event = engine_input_event_t()
+    event.struct_size = UInt32(MemoryLayout<engine_input_event_t>.size)
+    event.type = ENGINE_INPUT_EVENT_POINTER_UP.rawValue
+    event.modifiers = Int32(ENGINE_INPUT_MODIFIER_POINTER_CANCEL.rawValue)
+    for pointer in held {
+      event.pointer_id = pointer.id
+      event.button = pointer.button
+      sendInput(event)
+    }
+  }
+
   private func handleSiglusRequest(_ operation: String, form: String) {
-    let fields = URLComponents(string: "?" + form)?.queryItems ?? []
+    let fields = (URLComponents(string: "?" + form.replacingOccurrences(of: "+", with: "%20"))?.queryItems ?? [])
+      .reduce(into: [String: String]()) { $0[$1.name] = $1.value }
     switch operation {
     case "siglus_cursor_visible":
-      let visible = fields.first { $0.name == "visible" }?.value != "0"
-      let session = generation
-      DispatchQueue.main.async { [channel] in
-        channel.invokeMethod("cursorVisibility", arguments: ["session": session, "visible": visible])
+      sendRuntimeEvent("cursorVisibility", arguments: ["visible": fields["visible"] != "0"])
+    case "siglus_window_state":
+      var arguments: [String: Any] = ["fullscreen": fields["mode"] == "1"]
+      arguments["width"] = fields["width"].flatMap { Int($0) }
+      arguments["height"] = fields["height"].flatMap { Int($0) }
+      sendRuntimeEvent("siglusWindow", arguments: arguments)
+    case "siglus_open_target":
+      if let target = fields["target"], let url = URL(string: target),
+         ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host, !host.isEmpty {
+        DispatchQueue.main.async { UIApplication.shared.open(url) }
       }
     case "siglus_capture_file", "siglus_tweet", "siglus_joypad_config":
-      // Complete the VM's modal wait with its cancel response.
-      if let value = fields.first(where: { $0.name == "id" })?.value, let id = UInt64(value) {
-        submitRuntimeResponse(operation, "id=\(id)")
+      guard siglusRequest == nil, let id = fields["id"].flatMap({ UInt64($0) }) else { return }
+      releaseSiglusInput()
+      let request = SiglusRequest(session: generation, id: id, operation: operation)
+      siglusRequest = request
+      switch operation {
+      case "siglus_capture_file": requestSiglusCapture(request, fields: fields)
+      case "siglus_tweet": requestSiglusShare(request, text: fields["text"] ?? "")
+      default: requestSiglusBindings(request)
       }
+    case "siglus_mouse_warp":
+      // iOS owns the pointer position. The VM already updates its game coordinates.
+      break
     default:
       break
     }
+  }
+
+  private func finishSiglusRequest(_ request: SiglusRequest, file: URL? = nil) {
+    guard request == siglusRequest else { return }
+    siglusRequest = nil
+    siglusSharePNG = nil
+    var reply = "id=\(request.id)"
+    if let path = file?.path.addingPercentEncoding(withAllowedCharacters: .alphanumerics) {
+      reply += "&path=" + path
+    }
+    submitRuntimeResponse(request.operation, reply)
+  }
+
+  private func requestSiglusCapture(_ request: SiglusRequest, fields: [String: String]) {
+    let saving = fields["save"] == "1"
+    guard let ext = fields["extension"], ext == "bmp" || (saving && ext == "png"),
+          !runtimeFilePending, let chooseRuntimeFile else {
+      finishSiglusRequest(request)
+      return
+    }
+    var options = fields
+    options["initial"] = fields["path"] ?? "capture.\(ext)"
+    runtimeFilePending = true
+    DispatchQueue.main.async { [weak self, options] in
+      chooseRuntimeFile(options) { resource, destination in
+        self?.queue.async { [weak self] in
+          guard let self, self.siglusRequest == request else { return }
+          self.runtimeFilePending = false
+          guard let resource, let destination else { self.finishSiglusRequest(request); return }
+          // The VM reads or writes the file synchronously while completing the
+          // request. Hold the scope and coordinate access until that call returns.
+          let scoped = resource.startAccessingSecurityScopedResource()
+          defer { if scoped { resource.stopAccessingSecurityScopedResource() } }
+          let coordinator = NSFileCoordinator()
+          var error: NSError?
+          if saving {
+            coordinator.coordinate(writingItemAt: destination, options: .forReplacing, error: &error) {
+              self.finishSiglusRequest(request, file: $0)
+            }
+          } else {
+            coordinator.coordinate(readingItemAt: destination, options: .withoutChanges, error: &error) { file in
+              let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+              let readable = values?.isRegularFile == true && (values?.fileSize ?? Int.max) <= 128 * 1024 * 1024
+              self.finishSiglusRequest(request, file: readable ? file : nil)
+            }
+          }
+          if let error { NSLog("Siglus capture: %@", error.localizedDescription) }
+          self.finishSiglusRequest(request)
+        }
+      }
+    }
+  }
+
+  private func requestSiglusBindings(_ request: SiglusRequest) {
+    let bindings = siglusKeys?.bindings ?? SiglusKeyState.defaults
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.channel.invokeMethod("siglusBindings", arguments: [
+        "session": request.session, "bindings": bindings, "devices": self.siglusControllers?.deviceNames ?? [],
+      ]) { [weak self] reply in
+        self?.queue.async { [weak self] in
+          guard let self, self.siglusRequest == request else { return }
+          if let values = reply as? [Int] { self.siglusKeys?.saveBindings(values) }
+          self.finishSiglusRequest(request)
+        }
+      }
+    }
+  }
+
+  private func requestSiglusShare(_ request: SiglusRequest, text: String) {
+    var arguments: [String: Any] = ["session": request.session, "text": text]
+    siglusSharePNG = siglusPreviewPNG()
+    if let png = siglusSharePNG {
+      arguments["preview"] = FlutterStandardTypedData(bytes: png)
+      arguments["previewId"] = String(request.id)
+    }
+    DispatchQueue.main.async { [weak self, arguments] in
+      self?.channel.invokeMethod("siglusShare", arguments: arguments) { [weak self] reply in
+        let edited = (reply as? [String: Any])?["text"] as? String
+        let includeCapture = (reply as? [String: Any])?["image"] as? Bool == true
+        self?.queue.async { [weak self] in
+          guard let self, self.siglusRequest == request else { return }
+          // The composer can leave Flutter's text input active while UIKit
+          // dismisses a Files picker. Return keyboard ownership to the game.
+          DispatchQueue.main.async { self.siglusPresenter?()?.viewIfLoaded?.endEditing(true) }
+          let png = includeCapture ? self.siglusSharePNG : nil
+          guard let edited, !edited.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || png != nil else {
+            self.finishSiglusRequest(request)
+            return
+          }
+          do {
+            let attachment = try png.map(SiglusPresentation.stage)
+            DispatchQueue.main.async {
+              self.siglusPresentation.share(edited, attachment: attachment) { _ in
+                self.queue.async { self.finishSiglusRequest(request) }
+              }
+            }
+          } catch {
+            NSLog("Siglus share: %@", error.localizedDescription)
+            self.finishSiglusRequest(request)
+          }
+        }
+      }
+    }
+  }
+
+  func saveSiglusPreview(_ session: UInt64, previewID: String, result: @escaping FlutterResult) {
+    queue.async {
+      guard let request = self.siglusRequest, request.session == session, String(request.id) == previewID,
+            let png = self.siglusSharePNG else { self.complete(result, false); return }
+      do {
+        let file = try SiglusPresentation.stage(png)
+        DispatchQueue.main.async { self.siglusPresentation.export(file, completion: result) }
+      } catch {
+        self.complete(result, false)
+      }
+    }
+  }
+
+  private func siglusPreviewPNG() -> Data? {
+    let image = onRuntimeThread { () -> CGImage? in
+      var frame = engine_frame_desc_t()
+      guard let bytes = aether_runtime_playback_read_frame(self.player, nil, &frame),
+            frame.pixel_format == ENGINE_PIXEL_FORMAT_RGBA8888.rawValue else { return nil }
+      let width = Int(frame.width), height = Int(frame.height), stride = Int(frame.stride_bytes)
+      guard width > 0, height > 0, stride >= width * 4, stride <= 128 * 1024 * 1024 / height,
+            let provider = CGDataProvider(data: Data(bytes: bytes, count: stride * height) as CFData) else { return nil }
+      return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: stride,
+                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                     provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+    return image.flatMap { UIImage(cgImage: $0).pngData() }
   }
 
   private func handleSoftPalRequest(_ operation: String, form: String) {
@@ -730,8 +1059,19 @@ final class RuntimePlayback {
 
   private func requestRuntimeFile(_ fields: [String: String], operation: String,
                                   response: @escaping (String?) -> String) {
+    chooseRuntimeDocument(fields) { [weak self] resource, destination in
+      guard let self else { return }
+      if let resource, resource.startAccessingSecurityScopedResource() {
+        self.runtimeFileScopes.append(resource)
+      }
+      self.submitRuntimeResponse(operation, response(destination?.path))
+    }
+  }
+
+  private func chooseRuntimeDocument(_ fields: [String: String],
+                                     completion: @escaping (URL?, URL?) -> Void) {
     guard !runtimeFilePending, let chooseRuntimeFile else {
-      submitRuntimeResponse(operation, response(nil))
+      completion(nil, nil)
       return
     }
     runtimeFilePending = true
@@ -742,15 +1082,81 @@ final class RuntimePlayback {
         self.queue.async {
           guard self.generation == session else { return }
           self.runtimeFilePending = false
-          guard let resource, let destination else {
-            self.submitRuntimeResponse(operation, response(nil))
-            return
-          }
-          if resource.startAccessingSecurityScopedResource() { self.runtimeFileScopes.append(resource) }
-          self.submitRuntimeResponse(operation, response(destination.path))
+          completion(resource, destination)
         }
       }
     }
+  }
+
+  private func requestExhibitDisplaySettings() {
+    guard let key = exhibitAspectKey else { return }
+    invokeRuntimePrompt("exhibitDisplaySettings", arguments: [:]) { [weak self] reply in
+      guard let self, let choice = reply as? String else { return }
+      if choice == "shortcuts" {
+        self.submitRuntimeResponse("exhibit_shortcut_editor", "")
+      } else if Self.exhibitAspectModes.contains(choice) {
+        UserDefaults.standard.set(choice, forKey: key)
+        self.sendRuntimeEvent("runtimeAspectMode", arguments: ["mode": choice])
+      }
+    }
+  }
+
+  private func requestExhibitScreenshot() {
+    guard !runtimeFilePending else { return }
+    var frame = engine_frame_desc_t()
+    let rgba = onRuntimeThread {
+      guard let bytes = aether_runtime_playback_read_frame(self.player, nil, &frame),
+            frame.stride_bytes > 0, frame.height <= (32 * 1024 * 1024) / frame.stride_bytes else {
+        return nil as Data?
+      }
+      return Data(bytes: bytes, count: Int(frame.stride_bytes) * Int(frame.height))
+    }
+    // A screenshot can read a game/movie transition before the texture does.
+    refreshFrame = true
+    guard let rgba else {
+      sendRuntimeEvent("exhibitScreenshotFailed", arguments: [:])
+      return
+    }
+    let session = generation
+    let captured = frame
+    chooseRuntimeDocument([
+      "save": "1",
+      "initial": "Screenshot.png",
+      "extension": "png",
+      "title": AppDelegate.localized("Save game screenshot", "保存游戏截图"),
+    ]) { [weak self] resource, destination in
+      guard let resource, let destination else { return }
+      DispatchQueue.global(qos: .utility).async { [weak self] in
+        guard !Self.writeExhibitScreenshot(rgba, frame: captured, resource: resource, destination: destination),
+              let self else { return }
+        self.queue.async {
+          if self.generation == session { self.sendRuntimeEvent("exhibitScreenshotFailed", arguments: [:]) }
+        }
+      }
+    }
+  }
+
+  private static func writeExhibitScreenshot(_ rgba: Data, frame: engine_frame_desc_t,
+                                             resource: URL, destination: URL) -> Bool {
+    guard let bytes = CGDataProvider(data: rgba as CFData),
+          let image = CGImage(width: Int(frame.width), height: Int(frame.height), bitsPerComponent: 8,
+                              bitsPerPixel: 32, bytesPerRow: Int(frame.stride_bytes),
+                              space: CGColorSpaceCreateDeviceRGB(),
+                              bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                              provider: bytes, decode: nil, shouldInterpolate: false,
+                              intent: .defaultIntent),
+          let png = UIImage(cgImage: image).pngData() else { return false }
+    let accessed = resource.startAccessingSecurityScopedResource()
+    defer { if accessed { resource.stopAccessingSecurityScopedResource() } }
+    var saved = false
+    var error: NSError?
+    NSFileCoordinator().coordinate(writingItemAt: destination, options: .forReplacing, error: &error) { url in
+      do {
+        try png.write(to: url, options: .atomic)
+        saved = true
+      } catch {}
+    }
+    return saved && error == nil
   }
 
   private func requestSoftPalGeometry(_ operation: String) {
@@ -823,16 +1229,26 @@ final class RuntimePlayback {
 
   private func requestRuntimePrompt(_ method: String, operation: String, arguments: [String: Any],
                                     response: @escaping (Any?) -> String) {
+    invokeRuntimePrompt(method, arguments: arguments) { [weak self] reply in
+      guard let self else { return }
+      if operation == "runtime_form", self.majiroFormActive {
+        self.majiroFormActive = false
+        self.majiroFormPreview = nil
+      }
+      self.submitRuntimeResponse(operation, response(reply))
+    }
+  }
+
+  private func invokeRuntimePrompt(_ method: String, arguments: [String: Any], reply: @escaping (Any?) -> Void) {
     let session = generation
     var payload = arguments
     payload["session"] = session
     DispatchQueue.main.async { [weak self, payload] in
-      self?.channel.invokeMethod(method, arguments: payload) { [weak self] reply in
+      self?.channel.invokeMethod(method, arguments: payload) { [weak self] value in
         guard let self else { return }
-        let answer = response(reply)
         self.queue.async {
           guard self.generation == session else { return }
-          self.submitRuntimeResponse(operation, answer)
+          reply(value)
         }
       }
     }
@@ -856,7 +1272,7 @@ final class RuntimePlayback {
         }
         return aether_runtime_playback_read_frame(self.player, serial, &frame)
       }
-      if var serial = self.lastFrame?.frame_serial {
+      if !self.refreshFrame, var serial = self.lastFrame?.frame_serial {
         return read(&serial)
       }
       return read(nil)
@@ -869,6 +1285,7 @@ final class RuntimePlayback {
       else { return }
     }
     let resized = lastFrame?.width != frame.width || lastFrame?.height != frame.height
+    refreshFrame = false
     lastFrame = frame
     let size = ["width": frame.width, "height": frame.height]
     DispatchQueue.main.async { [weak registry, channel] in

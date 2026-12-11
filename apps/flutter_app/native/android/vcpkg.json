@@ -2,8 +2,34 @@
   "name": "aether-flutter-android",
   "version-string": "1",
   "builtin-baseline": "9eec002df1cd109f8f104cd966a763daf9751489",
-  "dependencies": ["nlohmann-json", "openssl", "spdlog"],
+  "dependencies": [
+    "brotli",
+    {"name": "libarchive", "features": ["aether-unzip"]},
+    "libiconv",
+    "nlohmann-json",
+    "openssl",
+    "spdlog"
+  ],
   "features": {
+    "advhd": {
+      "description": "Dependencies for ADV Player HD, provider media and save archives",
+      "dependencies": [
+        {"name": "boost-locale", "default-features": false},
+        {"name": "ffmpeg", "default-features": false, "features": ["avcodec", "avfilter", "avformat", "swresample", "swscale"]},
+        "freetype",
+        {"name": "libarchive", "features": ["aether-unzip"]},
+        "libjpeg-turbo",
+        "liblzma",
+        "libpng",
+        {"name": "libsndfile", "default-features": false, "features": ["external-libs"]},
+        "lua",
+        {"name": "openal-soft", "default-features": false},
+        {"name": "sdl2", "default-features": false},
+        {"name": "sdl2-mixer", "features": ["mpg123"]},
+        "zlib",
+        "zstd"
+      ]
+    },
     "bgi": {
       "description": "Dependencies for BGI/Ethornell, provider media and save archives",
       "dependencies": [
@@ -125,6 +151,15 @@
       "description": "Save archive dependencies for the embedded CatSystem2 provider",
       "dependencies": [
         "brotli",
+        {"name": "libarchive", "features": ["aether-unzip"]},
+        "lz4"
+      ]
+    },
+    "artemis": {
+      "description": "HTTP and save archive dependencies for the embedded Artemis provider",
+      "dependencies": [
+        "brotli",
+        "curl",
         {"name": "libarchive", "features": ["aether-unzip"]},
         "lz4"
       ]

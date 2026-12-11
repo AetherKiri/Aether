@@ -65,6 +65,7 @@ float4 sample_footprint(texture2d<float, access::read> source, float2 position,
 }
 
 constant uint tvp_alpha_mode = 0x10001u;
+constant uint mask_write_mode = 0x20000u;
 
 float4 composite(float4 destination, float4 source, uint opacity, uint mode) {
     if (mode == tvp_alpha_mode) {
@@ -80,6 +81,9 @@ float4 composite(float4 destination, float4 source, uint opacity, uint mode) {
     float3 dst = destination.rgb * destination.a;
     if (mode == 1u) {
         return straight(float4(dst + src, destination.a));
+    }
+    if (mode == 2u) {
+        return straight(float4(dst * (src + (1.0f - source.a)), destination.a));
     }
     if (mode == 16u) {
         return straight(float4(dst + src * (1.0f - dst), min(destination.a + source.a, 1.0f)));
@@ -143,7 +147,12 @@ kernel void draw_triangles(device const float4 *vertices [[buffer(0)]],
             color.a *= coverage * (float(params.opacity) / 255.0f);
             if (color.a <= 0.00001f) continue;
         }
-        result = composite(result, color, params.opacity, params.mode);
+        if (params.mode == mask_write_mode) {
+            // Match the Live2D bridge's inverse alpha accumulation across ArtMeshes.
+            result = float4(1.0f, 1.0f, 1.0f, result.a * (1.0f - color.a));
+        } else {
+            result = composite(result, color, params.opacity, params.mode);
+        }
         break; // Adjacent triangles in one surface share a single coverage sample.
     }
     scratch.write(result, local);

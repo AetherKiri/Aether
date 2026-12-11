@@ -60,9 +60,11 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
   bool _coverBusy = false;
   bool _canSelectLaunchFile = false;
   bool _canPlayWebRange = false;
+  bool _androidSavesAvailable = false;
   List<String> _suggestions = const [];
 
-  bool get _isWebRangeGame => kIsWeb && widget.game.path.startsWith('/webgames/');
+  bool get _isWebRangeGame =>
+      kIsWeb && widget.game.path.startsWith('/webgames/');
 
   Map<String, String> get _launchFolder => {
     ...widget.game.folder,
@@ -73,6 +75,24 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
   void initState() {
     super.initState();
     unawaited(_loadLaunchFileOptions());
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      unawaited(_loadAndroidSaveArchives());
+    }
+  }
+
+  Future<void> _loadAndroidSaveArchives() async {
+    try {
+      final supported = await runtimeChannel.invokeMethod<bool>(
+        'saveArchivesAvailable',
+      );
+      if (mounted && supported == true) {
+        setState(() => _androidSavesAvailable = true);
+      }
+    } on MissingPluginException {
+      // Older Android hosts can still play and write saves normally.
+    } on PlatformException catch (error) {
+      debugPrint('Could not read archive availability: ${error.code}');
+    }
   }
 
   Future<void> _loadLaunchFileOptions() async {
@@ -566,7 +586,7 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
           ? null
           : _launchFile,
     );
-    final savesSupported =
+    final appleHost =
         defaultTargetPlatform == TargetPlatform.macOS ||
         defaultTargetPlatform == TargetPlatform.iOS;
     return Column(
@@ -634,7 +654,7 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
               _changePlayback,
             ),
           ),
-        if (savesSupported)
+        if (appleHost || _androidSavesAvailable)
           _section(
             'saves',
             tr(context, 'Saves', '存档'),
@@ -647,7 +667,7 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
             ),
             initiallyExpanded: true,
           ),
-        if (savesSupported && start != null)
+        if (appleHost && start != null)
           _section(
             'cache',
             tr(context, 'Cache', '缓存'),

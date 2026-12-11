@@ -42,6 +42,7 @@ import UniformTypeIdentifiers
       self.chooseRuntimeDocument(fields, completion: completion)
     }
     playback.cancelRuntimeFile = { [weak self] in self?.cancelRuntimeDocument() }
+    playback.siglusPresenter = { [weak self] in self?.filePresenter() }
     saveSync.setMethodCallHandler { call, result in
       guard call.method == "enabled" || call.method == "setEnabled" else {
         result(FlutterMethodNotImplemented)
@@ -251,12 +252,28 @@ import UniformTypeIdentifiers
       case "runtimePlatformReady":
         playback.platformReady((call.arguments as? NSNumber)?.uint64Value)
         result(nil)
+      case "runtimeFormPreview":
+        if let fields = call.arguments as? [String: Any],
+           let session = fields["session"] as? NSNumber, let slot = fields["slot"] as? Int,
+           let requestID = fields["requestId"] as? Int {
+          playback.requestMajiroFormPreview(session.uint64Value, slot: slot, requestID: requestID)
+        }
+        result(nil)
       case "softPalNameChanged":
         if let fields = call.arguments as? [String: Any],
            let session = fields["session"] as? NSNumber, let value = fields["argument"] as? String {
           playback.softPalNameChanged(session.uint64Value, value: value)
         }
         result(nil)
+      case "siglusPad":
+        if let fields = call.arguments as? [String: Any], let session = fields["session"] as? NSNumber {
+          playback.siglusPad(session.uint64Value, button: fields["button"] as? Int, down: fields["down"] as? Bool == true)
+        }
+        result(nil)
+      case "siglusSavePreview":
+        guard let fields = call.arguments as? [String: Any], let session = fields["session"] as? NSNumber,
+              let previewID = fields["previewId"] as? String else { result(false); return }
+        playback.saveSiglusPreview(session.uint64Value, previewID: previewID, result: result)
       case "input":
         if let input = call.arguments as? [String: NSNumber] { playback.input(input) }
         result(nil)
@@ -855,7 +872,7 @@ import UniformTypeIdentifiers
                  details: nil)
   }
 
-  nonisolated fileprivate static func localized(_ en: String, _ zh: String) -> String {
+  nonisolated static func localized(_ en: String, _ zh: String) -> String {
     Locale.preferredLanguages.first?.hasPrefix("zh") == true ? zh : en
   }
 }

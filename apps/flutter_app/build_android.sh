@@ -42,7 +42,12 @@ runtime_options=()
 AETHERKIRI_ENABLE_XSYSTEM4="${AETHERKIRI_ENABLE_XSYSTEM4:-OFF}"
 AETHERKIRI_ENABLE_SYSTEMNNN="${AETHERKIRI_ENABLE_SYSTEMNNN:-OFF}"
 AETHERKIRI_ENABLE_CATSYSTEM2="${AETHERKIRI_ENABLE_CATSYSTEM2:-OFF}"
-AETHERKIRI_ENABLE_KRKR2="${AETHERKIRI_ENABLE_KRKR2:-$AETHERKIRI_ENABLE_CATSYSTEM2}"
+AETHERKIRI_ENABLE_ARTEMIS_RUNTIME="${AETHERKIRI_ENABLE_ARTEMIS_RUNTIME:-OFF}"
+krkr_default=OFF
+if [[ "$AETHERKIRI_ENABLE_CATSYSTEM2" == ON || "$AETHERKIRI_ENABLE_ARTEMIS_RUNTIME" == ON ]]; then
+    krkr_default=ON
+fi
+AETHERKIRI_ENABLE_KRKR2="${AETHERKIRI_ENABLE_KRKR2:-$krkr_default}"
 AETHERKIRI_ENABLE_WA2="${AETHERKIRI_ENABLE_WA2:-OFF}"
 AETHERKIRI_ENABLE_MINORI="${AETHERKIRI_ENABLE_MINORI:-OFF}"
 AETHERKIRI_ENABLE_N2SYSTEM="${AETHERKIRI_ENABLE_N2SYSTEM:-OFF}"
@@ -58,13 +63,14 @@ AETHERKIRI_ENABLE_KAGUYA="${AETHERKIRI_ENABLE_KAGUYA:-OFF}"
 AETHERKIRI_ENABLE_SYSTEMC="${AETHERKIRI_ENABLE_SYSTEMC:-OFF}"
 AETHERKIRI_ENABLE_ESCUDE="${AETHERKIRI_ENABLE_ESCUDE:-OFF}"
 AETHERKIRI_ENABLE_YURIS="${AETHERKIRI_ENABLE_YURIS:-OFF}"
-internal_runtimes=(bgi:BGI kaguya:KAGUYA systemc:SYSTEMC escude:ESCUDE yuris:YURIS)
+AETHERKIRI_ENABLE_ADVHD="${AETHERKIRI_ENABLE_ADVHD:-OFF}"
+internal_runtimes=(bgi:BGI kaguya:KAGUYA systemc:SYSTEMC escude:ESCUDE yuris:YURIS advhd:ADVHD)
 flash="${AETHERKIRI_ENABLE_FLASH:-OFF}"
 case "$flash" in
     ON|OFF) ;;
     *) printf 'AETHERKIRI_ENABLE_FLASH must be ON or OFF.\n' >&2; exit 2 ;;
 esac
-for runtime in onscripter:ONSCRIPTER system3:SYSTEM3 xsystem35:XSYSTEM35 xsystem4:XSYSTEM4 systemnnn:SYSTEMNNN catsystem2:CATSYSTEM2 kirikiri:KRKR2 wa2:WA2 minori:MINORI n2system:N2SYSTEM entisgls:ENTISGLS exhibit:EXHIBIT majiro:MAJIRO siglus:SIGLUS softpal:SOFTPAL_RUNTIME mages:MAGES "${internal_runtimes[@]}"; do
+for runtime in onscripter:ONSCRIPTER system3:SYSTEM3 xsystem35:XSYSTEM35 xsystem4:XSYSTEM4 systemnnn:SYSTEMNNN catsystem2:CATSYSTEM2 artemis:ARTEMIS_RUNTIME kirikiri:KRKR2 wa2:WA2 minori:MINORI n2system:N2SYSTEM entisgls:ENTISGLS exhibit:EXHIBIT majiro:MAJIRO siglus:SIGLUS softpal:SOFTPAL_RUNTIME mages:MAGES "${internal_runtimes[@]}"; do
     feature="${runtime%%:*}"
     option="AETHERKIRI_ENABLE_${runtime#*:}"
     enabled="${!option:-ON}"
@@ -75,7 +81,11 @@ for runtime in onscripter:ONSCRIPTER system3:SYSTEM3 xsystem35:XSYSTEM35 xsystem
     esac
     runtime_options+=("-D$option=$enabled")
 done
-apk_checks=("$abi" "$ndk" "build/app/outputs/flutter-apk/app-$mode.apk")
+if [[ "$AETHERKIRI_ENABLE_ADVHD" == ON && "$abi" != arm64-v8a ]]; then
+    printf 'ADVHD on Android requires arm64-v8a and its official E-mote SDK.\n' >&2
+    exit 2
+fi
+apk_checks=("$abi" "$ndk" "build/app/outputs/flutter-apk/app-$mode.apk" --save-archives)
 if [[ "$AETHERKIRI_ENABLE_ENTISGLS" == ON ]]; then
     apk_checks+=(--entisgls)
 fi
@@ -88,7 +98,6 @@ if [[ "$AETHERKIRI_ENABLE_N2SYSTEM" == ON ]]; then
 fi
 movies="$AETHERKIRI_ENABLE_SYSTEMNNN"
 provider_media=OFF
-archive_import="$AETHERKIRI_ENABLE_WA2"
 if [[ "$AETHERKIRI_ENABLE_WA2" == ON || "$AETHERKIRI_ENABLE_MINORI" == ON ]]; then
     movies=ON
     provider_media=ON
@@ -109,8 +118,22 @@ if [[ "$AETHERKIRI_ENABLE_CATSYSTEM2" == ON ]]; then
         exit 1
     fi
     "$internal_dir/tools/install_emote_sdk.sh" --platform android --check
-    archive_import=ON
     apk_checks+=(--catsystem2)
+fi
+if [[ "$AETHERKIRI_ENABLE_ARTEMIS_RUNTIME" == ON ]]; then
+    if [[ "$AETHERKIRI_ENABLE_KRKR2" != ON ]]; then
+        printf 'Artemis on Android requires AETHERKIRI_ENABLE_KRKR2=ON.\n' >&2
+        exit 2
+    fi
+    internal_dir="${AETHERKIRI_INTERNAL_DIR:-$root/packages/AetherInternal}"
+    if [[ ! -f "$internal_dir/src/artemis/provider/ArtemisRuntimeProvider.cpp" ]]; then
+        printf 'Initialize the pinned packages/AetherInternal submodule for Flutter Android Artemis.\n' >&2
+        exit 1
+    fi
+    if [[ "$abi" == arm64-v8a && "$AETHERKIRI_ENABLE_CATSYSTEM2" == OFF ]]; then
+        "$internal_dir/tools/install_emote_sdk.sh" --platform android --check
+    fi
+    apk_checks+=(--artemis)
 fi
 for runtime in "${internal_runtimes[@]}"; do
     internal_runtime="${runtime%%:*}"
@@ -118,7 +141,6 @@ for runtime in "${internal_runtimes[@]}"; do
     if [[ "${!option}" == ON ]]; then
         movies=ON
         provider_media=ON
-        archive_import=ON
         internal_dir="${AETHERKIRI_INTERNAL_DIR:-$root/packages/AetherInternal}"
         if [[ ! -f "$internal_dir/src/${internal_runtime}_runtime/CMakeLists.txt" ]]; then
             printf 'Initialize the pinned packages/AetherInternal submodule for Flutter Android %s.\n' "$internal_runtime" >&2
@@ -127,6 +149,10 @@ for runtime in "${internal_runtimes[@]}"; do
         apk_checks+=("--$internal_runtime")
     fi
 done
+if [[ "$AETHERKIRI_ENABLE_ADVHD" == ON && "$AETHERKIRI_ENABLE_CATSYSTEM2" == OFF &&
+      "$AETHERKIRI_ENABLE_ARTEMIS_RUNTIME" == OFF ]]; then
+    "$internal_dir/tools/install_emote_sdk.sh" --platform android --check
+fi
 if [[ -n "$internal_dir" ]]; then
     runtime_options+=("-DAETHERKIRI_INTERNAL_DIR=$internal_dir")
 fi
@@ -137,7 +163,6 @@ if [[ "$AETHERKIRI_ENABLE_EXHIBIT" == ON ]]; then
 fi
 if [[ "$AETHERKIRI_ENABLE_MAJIRO" == ON ]]; then
     movies=ON
-    archive_import=ON
     apk_checks+=(--majiro)
     runtime_options+=("-DAETHERKIRI_MAJIRO_DIR=${AETHERKIRI_MAJIRO_DIR:-$root/packages/ReMajiro}")
     if [[ -n "${AETHERKIRI_MAJIRO_ANDROID_CARGO_TARGET_DIR:-}" ]]; then
@@ -145,7 +170,6 @@ if [[ "$AETHERKIRI_ENABLE_MAJIRO" == ON ]]; then
     fi
 fi
 if [[ "$AETHERKIRI_ENABLE_MAGES" == ON ]]; then
-    archive_import=ON
     apk_checks+=(--mages)
     runtime_options+=(
         "-DAETHERKIRI_MAGES_DIR=${AETHERKIRI_MAGES_DIR:-$root/packages/AetherMAGES}"
@@ -178,6 +202,18 @@ case "$AETHERKIRI_ENABLE_CMVS" in
 esac
 runtime_options+=("-DAETHERKIRI_ENABLE_CMVS=$AETHERKIRI_ENABLE_CMVS")
 
+if [[ "$flash" == ON || "$AETHERKIRI_ENABLE_CMVS" == ON || "$AETHERKIRI_ENABLE_MAJIRO" == ON ||
+      "$AETHERKIRI_ENABLE_MINORI" == ON || "$AETHERKIRI_ENABLE_SIGLUS" == ON ]]; then
+    # Some providers discover cargo themselves. Use the same toolchain as the
+    # CMake Rust resolver so they can share the native host's Rust libraries.
+    if command -v rustup >/dev/null; then
+        rustc_bin="$(rustup which rustc 2>/dev/null || true)"
+        if [[ -n "$rustc_bin" && -x "${rustc_bin%/*}/cargo" ]]; then
+            export PATH="${rustc_bin%/*}:$PATH"
+        fi
+    fi
+fi
+
 cmake -S "$root" -B "$build_dir" -G Ninja \
     "-DCMAKE_BUILD_TYPE=$configuration" -DVCPKG_TARGET_ANDROID=ON \
     "-DANDROID_ABI=$abi" -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_shared \
@@ -187,10 +223,12 @@ cmake -S "$root" -B "$build_dir" -G Ninja \
     "-DAETHERKIRI_ONSCRIPTERYURI_DIR=${AETHERKIRI_ONSCRIPTERYURI_DIR:-$root/packages/AetherONScripterYuri}" \
     -DAETHERKIRI_ENABLE_INTERNAL=OFF -DBUILD_GODOT_EXTENSION=OFF -DBUILD_GPU_BRIDGE=OFF \
     -DBUILD_NATIVE_HOST=ON -DBUILD_NATIVE_HOST_SHARED=ON -DBUILD_FLUTTER_ANDROID_HOST=ON \
+    "-DBUILD_NATIVE_HOST_ANDROID_ARTEMIS_GLES=${BUILD_NATIVE_HOST_ANDROID_ARTEMIS_GLES:-OFF}" \
+    "-DBUILD_NATIVE_HOST_ADVHD=$AETHERKIRI_ENABLE_ADVHD" \
     "-DBUILD_NATIVE_HOST_FLASH=$flash" \
     "-DBUILD_NATIVE_HOST_MOVIES=$movies" \
     "-DBUILD_NATIVE_HOST_PROVIDER_MEDIA=$provider_media" \
-    "-DBUILD_NATIVE_HOST_ARCHIVE_IMPORT=$archive_import" \
+    -DBUILD_NATIVE_HOST_ARCHIVE_IMPORT=ON \
     -DENABLE_TESTS=OFF -DBUILD_TOOLS=OFF
 cmake --build "$build_dir" --target aether_flutter_android --parallel "${JOBS:-4}"
 
@@ -205,6 +243,8 @@ cp "$root/apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf" "$stage_dir/as
 mkdir -p "$stage_dir/assets/licenses"
 cp "$root/apps/godot_app/assets/fonts/OFL.txt" "$stage_dir/assets/licenses/NotoSansCJK.txt"
 cp "$root/apps/godot_app/assets/fonts/Figtree-OFL.txt" "$stage_dir/assets/licenses/Figtree.txt"
+rm -rf "$stage_dir/assets/licenses/save-archives"
+mv "$jni_stage/assets/licenses/save-archives" "$stage_dir/assets/licenses/"
 cp "$root/bridge/tyrano_runtime/host.js" "$stage_dir/assets/aether_tyrano_host.js"
 rm -rf "$stage_dir/assets/licenses/entisgls"
 if [[ "$AETHERKIRI_ENABLE_ENTISGLS" == ON ]]; then
@@ -247,6 +287,10 @@ done
 rm -rf "$stage_dir/assets/licenses/catsystem2"
 if [[ "$AETHERKIRI_ENABLE_CATSYSTEM2" == ON ]]; then
     mv "$jni_stage/assets/licenses/catsystem2" "$stage_dir/assets/licenses/"
+fi
+rm -rf "$stage_dir/assets/licenses/artemis"
+if [[ "$AETHERKIRI_ENABLE_ARTEMIS_RUNTIME" == ON ]]; then
+    mv "$jni_stage/assets/licenses/artemis" "$stage_dir/assets/licenses/"
 fi
 rm -rf "$stage_dir/assets/licenses/n2system"
 if [[ "$AETHERKIRI_ENABLE_N2SYSTEM" == ON ]]; then

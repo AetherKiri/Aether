@@ -15,7 +15,16 @@ endif()
 add_library(aether_flutter_android SHARED runtime_jni.cpp "${CMAKE_SOURCE_DIR}/bridge/native_host/src/tyrano_asar.cpp")
 target_compile_features(aether_flutter_android PRIVATE cxx_std_17)
 target_link_libraries(aether_flutter_android PRIVATE aether_native_host android)
-if(NOT BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
+if(BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
+    target_compile_definitions(aether_flutter_android PRIVATE AETHER_FLUTTER_ANDROID_SAVE_ARCHIVES)
+    set(_save_notices assets/licenses/save-archives)
+    install(FILES "${CMAKE_SOURCE_DIR}/packages/AetherUnzip/LICENSE"
+        DESTINATION "${_save_notices}" RENAME AetherUnzip.txt COMPONENT FlutterAndroid)
+    foreach(_port IN ITEMS brotli bzip2 libarchive libiconv liblzma lz4 openssl zlib zstd)
+        install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/${_port}/copyright"
+            DESTINATION "${_save_notices}/vcpkg" RENAME "${_port}.txt" COMPONENT FlutterAndroid)
+    endforeach()
+else()
     target_sources(aether_flutter_android PRIVATE "${CMAKE_SOURCE_DIR}/bridge/native_host/src/save_locations.cpp")
     target_include_directories(aether_flutter_android PRIVATE "${CMAKE_SOURCE_DIR}/bridge/game_detection/src")
 endif()
@@ -38,7 +47,7 @@ endif()
 
 install(TARGETS aether_flutter_android aether_native_host engine_api
     LIBRARY DESTINATION "${ANDROID_ABI}" COMPONENT FlutterAndroid)
-if(TARGET aether_bgi_runtime OR TARGET aether_escude_runtime OR TARGET aether_yuris_runtime OR
+if(TARGET aether_advhd_runtime OR TARGET aether_bgi_runtime OR TARGET aether_escude_runtime OR TARGET aether_yuris_runtime OR
    AETHERKIRI_STANDALONE_CATSYSTEM2)
     set(_apultra "${AETHERKIRI_INTERNAL_DIR}/src/yuris_runtime/third_party/apultra")
     file(READ "${_apultra}/expand.h" _apultra_header LIMIT 4096)
@@ -47,6 +56,28 @@ if(TARGET aether_bgi_runtime OR TARGET aether_escude_runtime OR TARGET aether_yu
         message(FATAL_ERROR "Could not find the pinned aPultra decompressor license")
     endif()
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/apultra-license.txt" "${_apultra_notice}\n")
+endif()
+if(TARGET aether_advhd_runtime)
+    set(_advhd_notices assets/licenses/advhd)
+    set(_advhd_third_party "${AETHERKIRI_INTERNAL_DIR}/third_party")
+    file(READ "${_advhd_third_party}/lua53/src/lua.h" _advhd_lua53_header)
+    string(REGEX MATCH "Copyright [(]C[)] 1994-2020 Lua[.]org, PUC-Rio[.].*DEALINGS IN THE SOFTWARE[.]"
+        _advhd_lua53_notice "${_advhd_lua53_header}")
+    if(NOT _advhd_lua53_notice)
+        message(FATAL_ERROR "Could not find the pinned Lua 5.3 license")
+    endif()
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/lua53-license.txt" "${_advhd_lua53_notice}\n")
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/lua53-license.txt"
+        DESTINATION "${_advhd_notices}" RENAME Lua53.txt COMPONENT FlutterAndroid)
+    install(FILES "${_advhd_third_party}/lua/COPYRIGHT"
+        DESTINATION "${_advhd_notices}" RENAME Lua51.txt COMPONENT FlutterAndroid)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/apultra-license.txt"
+        DESTINATION "${_advhd_notices}" RENAME aPultra.txt COMPONENT FlutterAndroid)
+    foreach(_port IN ITEMS boost-locale ffmpeg freetype libflac libiconv libjpeg-turbo liblzma libogg
+                           libpng libsndfile libvorbis lua mpg123 openal-soft openssl opus sdl2 sdl2-mixer spdlog zlib zstd)
+        install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/${_port}/copyright"
+            DESTINATION "${_advhd_notices}/vcpkg" RENAME "${_port}.txt" COMPONENT FlutterAndroid)
+    endforeach()
 endif()
 foreach(_provider IN ITEMS bgi kaguya systemc escude yuris)
     if(TARGET aether_${_provider}_runtime)
@@ -90,6 +121,38 @@ if(AETHERKIRI_STANDALONE_CATSYSTEM2)
                            liblzma libogg libpng libvorbis lz4 nlohmann-json openal-soft openssl tinyxml2 zlib zstd)
         install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/${_port}/copyright"
             DESTINATION "${_catsystem2_notices}/vcpkg" RENAME "${_port}.txt" COMPONENT FlutterAndroid)
+    endforeach()
+endif()
+if(AETHERKIRI_STANDALONE_ARTEMIS)
+    target_compile_definitions(aether_flutter_android PRIVATE AETHER_FLUTTER_ANDROID_ARTEMIS)
+    if(NOT BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
+        message(FATAL_ERROR "Flutter Android Artemis requires the common game-local save archive support")
+    endif()
+    set(_artemis_notices assets/licenses/artemis)
+    set(_artemis_third_party "${AETHERKIRI_INTERNAL_DIR}/third_party")
+    file(READ "${_artemis_third_party}/pluto/pluto.c" _pluto_source LIMIT 2048)
+    string(REGEX MATCH "/[*] Pluto - Heavy-duty persistence[^*]*([*][^/][^*]*)*[*]/"
+        _pluto_notice "${_pluto_source}")
+    if(NOT _pluto_notice MATCHES "Ben Sunshine-Hill")
+        message(FATAL_ERROR "Could not find the pinned Pluto license")
+    endif()
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/pluto-license.txt" "${_pluto_notice}\n")
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/pluto-license.txt"
+        DESTINATION "${_artemis_notices}" RENAME Pluto.txt COMPONENT FlutterAndroid)
+    install(FILES "${_artemis_third_party}/lua/COPYRIGHT"
+        DESTINATION "${_artemis_notices}" RENAME Lua.txt COMPONENT FlutterAndroid)
+    install(FILES "${_artemis_third_party}/cubism/Framework/LICENSE.md"
+                  "${_artemis_third_party}/cubism/Framework/NOTICE.md"
+        DESTINATION "${_artemis_notices}/cubism" COMPONENT FlutterAndroid)
+    install(FILES "${CMAKE_SOURCE_DIR}/packages/AetherUnzip/LICENSE"
+        DESTINATION "${_artemis_notices}" RENAME AetherUnzip.txt COMPONENT FlutterAndroid)
+    install(FILES "${AETHERKIRI_KRKR_DIR}/LICENSE"
+        DESTINATION "${_artemis_notices}" RENAME AetherKrkr.txt COMPONENT FlutterAndroid)
+    foreach(_port IN ITEMS boost-locale brotli bzip2 curl ffmpeg fmt freetype libarchive libiconv
+                           libjpeg-turbo liblzma libogg libpng libvorbis lz4 openal-soft openssl
+                           spdlog zlib zstd)
+        install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/${_port}/copyright"
+            DESTINATION "${_artemis_notices}/vcpkg" RENAME "${_port}.txt" COMPONENT FlutterAndroid)
     endforeach()
 endif()
 if(TARGET aether_mages_gles)

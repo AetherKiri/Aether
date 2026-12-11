@@ -44,6 +44,30 @@ On an arm64 simulator, run the same CatSystem2 fixture with
 `--dart-define=AETHER_EXPECT_CATSYSTEM2_FALLBACK=true` to check the unavailable
 game and its existing save, along with the packaged KiriKiri provider.
 
+Flutter iOS can opt in to the pinned Artemis provider with KiriKiri.
+
+```sh
+packages/AetherInternal/tools/install_emote_sdk.sh --platform apple
+AETHERKIRI_ENABLE_ARTEMIS_RUNTIME=ON apps/flutter_app/build_ios.sh --simulator --debug
+```
+
+The official E-mote SDK is available to the iPhoneOS arm64 and Intel simulator
+slices. The arm64 simulator includes the Artemis interpreter and the Metal
+Cubism host. Use `--release` without `--simulator` for an iPhoneOS build.
+
+Flutter iOS can opt in to ADVHD with Metal rendering and the shared audio
+and movie host.
+
+```sh
+packages/AetherInternal/tools/install_emote_sdk.sh --platform apple
+AETHERKIRI_ENABLE_ADVHD=ON apps/flutter_app/build_ios.sh --simulator --debug
+```
+
+The iPhoneOS arm64 and Intel simulator slices use the official E-mote SDK.
+The arm64 simulator slice uses the pinned KiriKiri MotionPlayer backend.
+The provider writes to the game's `savedata` folder and imports a matching
+original save bank when it is available in the same app's Documents folder.
+
 ### Linux x86_64 preview
 
 The GTK desktop runner imports local ONScripterYuri folders. It displays the
@@ -349,6 +373,7 @@ platform 36 and NDK `28.2.13676358`. Run these commands from the repository root
 
 ```sh
 python3 .github/scripts/bootstrap-ci-vcpkg.py .devtools/vcpkg
+git submodule update --init --recursive packages/AetherUnzip
 git submodule update --init packages/AetherONScripterYuri
 git submodule update --init --recursive packages/AetherSystem3
 git submodule update --init packages/AetherSystem35
@@ -365,6 +390,10 @@ the libraries packaged in the APK. Set `AETHERKIRI_ENABLE_ONSCRIPTER`,
 that provider. The shared detector still recognizes game folders and reports
 missing providers. TyranoScript runs in the Android system WebView and supports
 unpacked HTML projects and Electron `app.asar` packages.
+
+Use the game's details to export a ZIP of its saves or restore one through
+Android's system file picker. The previous local save backup remains
+available from the game details after a restore replaces existing files.
 
 **Import** opens Android's folder picker and copies the selected tree into the
 app's private library. Games reopen from this copy after a restart. ONS saves
@@ -631,6 +660,37 @@ directory for story slots, global state and configuration.
 git submodule update --init --recursive packages/AetherKrkr packages/psdfile packages/AetherInternal packages/AetherUnzip
 bash packages/AetherInternal/tools/install_emote_sdk.sh --platform android
 AETHERKIRI_ENABLE_CATSYSTEM2=ON apps/flutter_app/build_android.sh --debug --no-pub
+```
+
+The Android Artemis preview is opt-in. It uses the pinned AetherInternal and
+KiriKiri packages on arm64-v8a and x86_64. The arm64-v8a build uses the official
+Android E-mote SDK. The x86_64 build supports Artemis CPU playback. Import an
+Artemis project folder through Android Files to keep saves in the imported
+copy at the path configured by the game.
+
+```sh
+git submodule update --init --recursive packages/AetherKrkr packages/psdfile packages/AetherInternal packages/AetherUnzip
+bash packages/AetherInternal/tools/install_emote_sdk.sh --platform android
+AETHERKIRI_ENABLE_ARTEMIS_RUNTIME=ON apps/flutter_app/build_android.sh --debug --no-pub
+```
+
+Set `BUILD_NATIVE_HOST_ANDROID_ARTEMIS_GLES=ON` to enable experimental Cubism
+rendering and authored Artemis fragment shaders. Shader support includes
+named textures and uniform arrays for explicit Artemis launches and automatic
+selection of Artemis from the KiriKiri route.
+
+Set `AETHER_ANDROID_ABI=x86_64` to build the Intel APK. The E-mote SDK installation
+step applies to arm64-v8a builds.
+
+The Android ADV Player HD preview is opt-in for arm64-v8a. It uses the pinned
+AetherInternal provider, the official Android E-mote SDK, EGL rendering and
+native audio and movies. Import the game folder through Android Files to
+keep portable `savedata` with the imported game.
+
+```sh
+git submodule update --init packages/AetherInternal packages/AetherUnzip
+bash packages/AetherInternal/tools/install_emote_sdk.sh --platform android
+AETHERKIRI_ENABLE_ADVHD=ON apps/flutter_app/build_android.sh --debug --no-pub
 ```
 
 The Android YU-RIS preview is opt-in and uses the pinned AetherInternal
@@ -1012,7 +1072,18 @@ checkout with its official macOS arm64 E-mote SDK. Set
 running `build_macos.sh`. Pass `--release` to build and
 package Release native libraries with Flutter's Release Runner. Debug is the
 default. Game folders keep automatic engine selection and the Artemis save
-path configured by the game.
+path configured by the game. On macOS and iOS, the opt-in build uses Metal
+for authored Artemis layer shaders after auto-selection picks Artemis.
+
+With the native libraries staged by the build script, run the asset-free
+fragment shader fixture from `apps/flutter_app`. It checks the rendered
+pixels for both an Artemis import and a legacy KiriKiri import that selects
+Artemis. Use `-d macos` or the iOS simulator ID.
+
+```sh
+flutter test -d macos integration_test/artemis_fragments_test.dart \
+  --dart-define=AETHER_EXPECT_ARTEMIS_FRAGMENTS=true
+```
 
 The optional SoftPal preview on macOS and iOS uses the pinned SoftPal provider. It
 keeps the game-local `savedata/softpal` bank and imports eligible older slots

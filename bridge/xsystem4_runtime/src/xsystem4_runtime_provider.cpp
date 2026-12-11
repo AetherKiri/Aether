@@ -25,7 +25,11 @@ void xsystem4_audio_pause(bool paused);
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+#if __has_include(<uchardet.h>)
+#include <uchardet.h>
+#else
 #include <uchardet/uchardet.h>
+#endif
 
 namespace aetherkiri::xsystem4 {
     namespace {

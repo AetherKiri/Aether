@@ -22,13 +22,25 @@ fi
 
 build_root="$root/out/flutter-native/ios/$sdk"
 stage="$app_dir/build/aether_ios/$sdk"
+if [[ "$configuration" == Release ]]; then stage="$stage/Release"; fi
 triplets="$app_dir/native/ios/triplets"
 mkdir -p "$stage"
 frameworks=()
 entisgls_frameworks=()
 mages="${AETHERKIRI_ENABLE_MAGES:-OFF}"
+advhd="${AETHERKIRI_ENABLE_ADVHD:-OFF}"
+artemis="${AETHERKIRI_ENABLE_ARTEMIS_RUNTIME:-OFF}"
+metal_provider_fragments="${BUILD_NATIVE_HOST_METAL_PROVIDER_FRAGMENTS:-OFF}"
+if [[ "$advhd" == ON || "$artemis" == ON ]]; then metal_provider_fragments=ON; fi
+metal_provider_dependencies=()
+if [[ "$metal_provider_fragments" == ON ]]; then
+    metal_provider_dependencies=(glslang spirv-cross)
+fi
 catsystem2="${AETHERKIRI_ENABLE_CATSYSTEM2:-OFF}"
-kirikiri="${AETHERKIRI_ENABLE_KRKR2:-$catsystem2}"
+kirikiri_default="$catsystem2"
+if [[ "$artemis" == ON ]]; then kirikiri_default=ON; fi
+if [[ "$advhd" == ON && "$sdk" == iphonesimulator ]]; then kirikiri_default=ON; fi
+kirikiri="${AETHERKIRI_ENABLE_KRKR2:-$kirikiri_default}"
 mages_data=""
 mages_dependencies=()
 mages_install_options=()
@@ -79,6 +91,21 @@ kaguya="${AETHERKIRI_ENABLE_KAGUYA:-OFF}"
 systemc="${AETHERKIRI_ENABLE_SYSTEMC:-OFF}"
 yuris="${AETHERKIRI_ENABLE_YURIS:-OFF}"
 internal_dir="${AETHERKIRI_INTERNAL_DIR:-$root/packages/AetherInternal}"
+advhd_dependencies=()
+if [[ "$advhd" == ON ]]; then
+    if [[ "$sdk" == iphonesimulator && "$kirikiri" != ON ]]; then
+        printf '%s\n' 'Flutter iOS Simulator ADVHD requires KiriKiri MotionPlayer on its arm64 slice.' >&2
+        exit 1
+    fi
+    advhd_sdk=arm64
+    if [[ "$sdk" == iphonesimulator ]]; then advhd_sdk=x86_64-simulator; fi
+    if [[ ! -f "$internal_dir/src/advhd_runtime/CMakeLists.txt" ||
+          ! -f "$internal_dir/third_party/emote_sdk/lib/ios/$advhd_sdk/libemotedriver.a" ]]; then
+        printf '%s\n' 'Initialize the pinned AetherInternal package and run tools/install_emote_sdk.sh --platform apple from it for Flutter iOS ADVHD.' >&2
+        exit 1
+    fi
+    advhd_dependencies=(boost-locale freetype openssl 'libsndfile[core,external-libs]')
+fi
 if [[ "$catsystem2" == ON ]]; then
     if [[ "$kirikiri" != ON ]]; then
         printf '%s\n' 'Flutter iOS CatSystem2 requires AETHERKIRI_ENABLE_KRKR2=ON.' >&2
@@ -90,6 +117,18 @@ if [[ "$catsystem2" == ON ]]; then
         printf '%s\n' 'Initialize the pinned AetherInternal package and run tools/install_emote_sdk.sh --platform apple from it for Flutter iOS CatSystem2.' >&2
         exit 1
     fi
+fi
+artemis_dependencies=()
+if [[ "$artemis" == ON ]]; then
+    if [[ "$kirikiri" != ON ]]; then
+        printf '%s\n' 'Flutter iOS Artemis requires AETHERKIRI_ENABLE_KRKR2=ON.' >&2
+        exit 1
+    fi
+    if [[ ! -f "$internal_dir/src/artemis/runtime/ArtemisRuntime.cpp" ]]; then
+        printf '%s\n' 'Initialize the pinned packages/AetherInternal submodule for Flutter iOS Artemis.' >&2
+        exit 1
+    fi
+    artemis_dependencies=('curl[core,openssl]' freetype libvorbis)
 fi
 bgi_dependencies=()
 if [[ "$bgi" == ON ]]; then
@@ -132,7 +171,7 @@ if [[ "$yuris" == ON ]]; then
     yuris_dependencies=(boost-locale freetype openssl)
 fi
 provider_media=OFF
-if [[ "$wa2" == ON || "$minori" == ON || "$bgi" == ON || "$escude" == ON || "$kaguya" == ON || "$systemc" == ON || "$yuris" == ON ]]; then
+if [[ "$wa2" == ON || "$minori" == ON || "$bgi" == ON || "$escude" == ON || "$kaguya" == ON || "$systemc" == ON || "$yuris" == ON || "$advhd" == ON ]]; then
     provider_media=ON
 fi
 for arch in "${architectures[@]}"; do
@@ -177,6 +216,8 @@ for arch in "${architectures[@]}"; do
         --overlay-ports="$root/vcpkg/ports" --overlay-triplets="$triplets" \
         --overlay-triplets="$root/vcpkg/triplets" \
         ${mages_install_options[@]+"${mages_install_options[@]}"} \
+        ${metal_provider_dependencies[@]+"${metal_provider_dependencies[@]}"} \
+        ${advhd_dependencies[@]+"${advhd_dependencies[@]}"} \
         nlohmann-json spdlog 'libarchive[aether-unzip]' brotli bzip2 liblzma lz4 zstd zlib \
         "$ffmpeg" openal-soft \
         lua libjpeg-turbo libpng sdl2 'sdl2-image[libjpeg-turbo,libwebp]' \
@@ -185,6 +226,7 @@ for arch in "${architectures[@]}"; do
         ${entisgls_dependencies[@]+"${entisgls_dependencies[@]}"} \
         ${kirikiri_dependencies[@]+"${kirikiri_dependencies[@]}"} \
         ${catsystem2_dependencies[@]+"${catsystem2_dependencies[@]}"} \
+        ${artemis_dependencies[@]+"${artemis_dependencies[@]}"} \
         ${exhibit_dependencies[@]+"${exhibit_dependencies[@]}"} \
         ${softpal_dependencies[@]+"${softpal_dependencies[@]}"} \
         ${bgi_dependencies[@]+"${bgi_dependencies[@]}"} \
@@ -208,18 +250,22 @@ for arch in "${architectures[@]}"; do
         "-DAETHERKIRI_ENABLE_RFVP=${AETHERKIRI_ENABLE_RFVP:-OFF}" \
         "-DAETHERKIRI_ENABLE_SIGLUS=${AETHERKIRI_ENABLE_SIGLUS:-OFF}" \
         "-DAETHERKIRI_ENABLE_EXHIBIT=${AETHERKIRI_ENABLE_EXHIBIT:-OFF}" \
+        "-DAETHERKIRI_EXHIBIT_DIR=${AETHERKIRI_EXHIBIT_DIR:-$root/packages/AetherExHIBIT}" \
         "-DAETHERKIRI_ENABLE_SOFTPAL_RUNTIME=${AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:-OFF}" \
         "-DAETHERKIRI_ENABLE_CMVS=${AETHERKIRI_ENABLE_CMVS:-OFF}" \
         "-DAETHERKIRI_ENABLE_MAGES=$mages" \
         "-DAETHERKIRI_ENABLE_MAJIRO=${AETHERKIRI_ENABLE_MAJIRO:-OFF}" \
         "-DAETHERKIRI_ENABLE_KRKR2=$kirikiri" \
         "-DAETHERKIRI_ENABLE_CATSYSTEM2=$catsystem2_slice" \
+        "-DAETHERKIRI_ENABLE_ARTEMIS_RUNTIME=$artemis" \
         "-DAETHERKIRI_ENABLE_BGI=$bgi" "-DAETHERKIRI_ENABLE_KAGUYA=$kaguya" \
         "-DAETHERKIRI_ENABLE_ESCUDE=$escude" \
         "-DAETHERKIRI_ENABLE_SYSTEMC=$systemc" \
         "-DAETHERKIRI_ENABLE_YURIS=$yuris" \
         "-DAETHERKIRI_INTERNAL_DIR=$internal_dir" \
         "-DBUILD_NATIVE_HOST_KIRIKIRI_METAL=${BUILD_NATIVE_HOST_KIRIKIRI_METAL:-OFF}" \
+        "-DBUILD_NATIVE_HOST_METAL_PROVIDER_FRAGMENTS=$metal_provider_fragments" \
+        "-DBUILD_NATIVE_HOST_ADVHD=$advhd" \
         "-DAETHERKIRI_ENABLE_WA2=$wa2" "-DAETHERKIRI_ENABLE_MINORI=$minori" \
         "-DBUILD_NATIVE_HOST_PROVIDER_MEDIA=$provider_media" \
         ${minori_arguments[@]+"${minori_arguments[@]}"} \

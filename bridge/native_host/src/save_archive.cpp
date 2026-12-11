@@ -284,6 +284,7 @@ SaveArchiveResult ExportSaveArchive(std::string_view name, std::string_view engi
     const auto temporary = staged.File("saves.zip");
     std::unique_ptr<archive, decltype(&archive_write_free)> zip(archive_write_new(), archive_write_free);
     if (!zip || archive_write_set_format_zip(zip.get()) != ARCHIVE_OK ||
+        archive_write_set_format_option(zip.get(), "zip", "hdrcharset", "UTF-8") != ARCHIVE_OK ||
         archive_write_set_bytes_per_block(zip.get(), 0) != ARCHIVE_OK ||
         archive_write_open_filename(zip.get(), temporary.c_str()) != ARCHIVE_OK) return {"write_failed"};
 
@@ -465,14 +466,14 @@ SaveArchiveResult VerifySaveArchive(std::string_view name, std::string_view engi
 
 SaveArchiveResult RestorePreparedSaveArchive(std::string_view name, std::string_view engine,
                                             const SaveBanks &banks, const fs::path &input, const fs::path &backup,
-                                            const std::function<std::string()> &prepare) {
+                                            const std::function<std::string()> &prepare, const fs::path &scratch_root) {
     if (!backup.is_absolute()) return {"write_failed"};
     static std::mutex active_restore;
     const std::lock_guard<std::mutex> lock(active_restore);
 
     std::error_code error;
-    const auto scratch = fs::temp_directory_path(error);
-    if (error) return {"write_failed"};
+    const auto scratch = scratch_root.empty() ? fs::temp_directory_path(error) : scratch_root;
+    if (error || !scratch.is_absolute()) return {"write_failed"};
     const SaveStaging staging(scratch);
     if (!staging.Valid()) return {"write_failed"};
     RestoreStage captured{staging, {}};

@@ -14,7 +14,7 @@ const _config = '''
 WIDTH=320
 HEIGHT=180
 BOOT=system/first.iet
-SAVEPATH=savedata
+SAVEPATH=progress/story
 ''';
 
 const _script = r'''
@@ -24,6 +24,18 @@ const _script = r'''
 [/if]
 [lyc id="scene" color="ffcc4433" width="320" height="180"]
 [flip]
+[if estimate="$file_exists == 0"]
+  [callnative result="g.bridge" module="aether.fixture" method="missing"]
+  [purchase varname="g.billing" key="test" sku="test" purchase="0"]
+  [if estimate="$g.billing == -1"]
+    [dialog title="Artemis startup input" message="Enter a value and choose No" varname="g.answer" textfield="g.name" textfieldsize="5"]
+    [if estimate="$g.answer == 0"]
+      [if estimate="$g.name == 'ab+12'"]
+        [dialog title="Artemis received the exact text" message="Continue to the first scene"]
+      [/if]
+    [/if]
+  [/if]
+[/if]
 @
 [lyc id="scene" color="ff33aa66" width="320" height="180"]
 [flip]
@@ -38,7 +50,7 @@ void main() {
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.benchmarkLive;
 
   testWidgets(
-    'Artemis imports, saves on input, and loads the slot after reopening',
+    'Artemis handles startup requests, then saves and loads its slot',
     (tester) async {
       final game = await Directory.systemTemp.createTemp('aether-artemis-');
       final previous = await ShellData.load();
@@ -53,6 +65,9 @@ void main() {
       await Directory('${game.path}/system').create();
       await File('${game.path}/system.ini').writeAsString(_config);
       await File('${game.path}/system/first.iet').writeAsString(_script);
+      final asset = await File(
+        '${game.path}/game-asset.bin',
+      ).writeAsString('resource');
       await const ShellData(
         appearance: (dark: false, backgroundEffects: false, language: 'en'),
       ).save();
@@ -90,8 +105,30 @@ void main() {
       }
 
       await start();
+      final startup = find.text('Artemis startup input').hitTestable();
+      await _waitFor(
+        tester,
+        () async => startup.evaluate().isNotEmpty,
+        'startup dialog',
+      );
+      await tester.enterText(find.byType(TextField), 'ab+12');
+      await tester.tap(find.widgetWithText(TextButton, 'No').hitTestable());
+      final received = find
+          .text('Artemis received the exact text')
+          .hitTestable();
+      await _waitFor(
+        tester,
+        () async => received.evaluate().isNotEmpty,
+        'text receipt',
+      );
+      await tester.tap(find.widgetWithText(TextButton, 'OK').hitTestable());
+      await _waitFor(
+        tester,
+        () async => texture.hitTestable().evaluate().isNotEmpty,
+        'game input after the dialog closes',
+      );
       await tester.tapAt(tester.getCenter(texture));
-      final slot = File('${game.path}/savedata/slot.dat');
+      final slot = File('${game.path}/progress/story/slot.dat');
       await _waitFor(tester, () => slot.exists(), 'save slot');
       final saved = await slot.readAsBytes();
       expect(saved, isNotEmpty);
@@ -105,9 +142,34 @@ void main() {
       );
       await tester.tap(confirm);
       await _waitFor(tester, () async => play.evaluate().isNotEmpty, 'library');
+
+      if (Platform.isMacOS || Platform.isIOS) {
+        final arguments = {
+          'path': game.path,
+          'title': 'Artemis fixture',
+          'runtime': 'artemis',
+        };
+        final exported = (await runtimeChannel.invokeMapMethod<String, Object?>(
+          'createSaveArchive',
+          arguments,
+        ))!;
+        final id = exported['archiveId'] as String;
+        addTearDown(
+          () => runtimeChannel.invokeMethod<void>('discardSaveExport', id),
+        );
+        await slot.parent.delete(recursive: true);
+        final restored = await runtimeChannel.invokeMapMethod<String, Object?>(
+          'restoreSaveArchive',
+          {...arguments, 'archivePath': exported['archivePath']},
+        );
+        expect(restored?['count'], exported['count']);
+        expect(await slot.readAsBytes(), orderedEquals(saved));
+        expect(await asset.readAsString(), 'resource');
+      }
+
       await start();
       await tester.tapAt(tester.getCenter(texture));
-      final resumed = File('${game.path}/savedata/resumed.png');
+      final resumed = File('${game.path}/progress/story/resumed.png');
       await _waitFor(tester, () => resumed.exists(), 'restored layer');
       expect(await resumed.length(), greaterThan(32));
       expect(await slot.readAsBytes(), orderedEquals(saved));

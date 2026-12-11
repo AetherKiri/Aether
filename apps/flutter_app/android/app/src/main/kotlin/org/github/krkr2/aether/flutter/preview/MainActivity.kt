@@ -25,6 +25,7 @@ class MainActivity : FlutterActivity() {
     private var runtimeChannel: MethodChannel? = null
     private var flashChannel: MethodChannel? = null
     private var playback: AndroidRuntimePlayback? = null
+    private var saveArchives: AndroidSaveArchives? = null
     private var flashLibrary: AndroidFlashLibrary? = null
     private var tyranoPlayback: AndroidTyranoPlayback? = null
     private var renpyPlayback: AndroidRenpyPlayback? = null
@@ -65,7 +66,7 @@ class MainActivity : FlutterActivity() {
                 AndroidFlashPlayback(this, flutterEngine.renderer, foreground)
             } else null
             val library = AndroidFlashLibrary(this, flashPlayer) {
-                player?.hasActiveSession == true || renpyPlayback?.active == true
+                player?.hasActiveSession == true || renpyPlayback?.active == true || AndroidSaveArchives.gameBusy
             }
             flashLibrary = library
             flashChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aether/flash_library").also {
@@ -78,12 +79,20 @@ class MainActivity : FlutterActivity() {
         )
         tyranoPlayback = tyrano
         val renpy = AndroidRenpyPlayback(this, gameLibrary, nativeAvailable) {
-            player?.hasActiveSession == true || flashLibrary?.hasActiveSession == true || tyrano.cacheBusy
+            player?.hasActiveSession == true || flashLibrary?.hasActiveSession == true || tyrano.cacheBusy ||
+                AndroidSaveArchives.gameBusy
         }
         renpyPlayback = renpy
         renpyChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AndroidRenpyPlayback.CHANNEL).also {
             it.setMethodCallHandler(renpy::handle)
         }
+        val saves = if (nativeAvailable && NativeRuntime.saveArchivesLinked()) {
+            AndroidSaveArchives(applicationContext, gameLibrary, ::chooseRuntimeDocument) {
+                player?.hasActiveSession == true || flashLibrary?.hasActiveSession == true || renpy.active ||
+                    tyrano.hasActiveSession || tyrano.cacheBusy
+            }
+        } else null
+        saveArchives = saves
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "loadShell" -> result.success(preferences.getString(shellKey, null))
@@ -100,12 +109,28 @@ class MainActivity : FlutterActivity() {
                 "chooseFolder" -> if (player == null) unavailable(result) else folderImporter.choose(result)
                 "chooseArchive" -> result.error("import_unavailable", getString(R.string.archive_import_unavailable), null)
                 "nativeSessions" -> if (player == null) result.success(emptyList<String>()) else player.providers(result)
+                "saveArchivesAvailable" -> result.success(saves != null)
+                "chooseSaveArchive" -> if (saves == null) unavailable(result) else saves.choose(result)
+                "previousSaveBackup" -> if (saves == null) unavailable(result) else saves.previousBackup(
+                    call.argument<String>("path"), result,
+                )
+                "createSaveArchive", "restoreSaveArchive" -> {
+                    val arguments = call.arguments as? Map<*, *>
+                    if (saves == null) unavailable(result)
+                    else if (arguments == null) result.error("save_location_unavailable", null, null)
+                    else saves.exchange(arguments, call.method == "restoreSaveArchive", result)
+                }
+                "presentSaveArchive" -> if (saves == null) unavailable(result) else saves.present(
+                    call.argument<String>("archiveId"), call.argument<Boolean>("previous") == true, result,
+                )
+                "discardSaveExport" -> if (saves == null) result.success(null) else saves.discard(call.arguments as? String, result)
                 "cacheUsage", "clearRuntimeCache", "gameCacheUsage", "clearGameCache" -> {
                     val gameCache = call.method == "gameCacheUsage" || call.method == "clearGameCache"
                     val path = if (gameCache) call.arguments as? String ?: call.argument<String>("path") else null
                     when {
                         player == null -> unavailable(result)
-                        player.hasActiveSession || renpy.active -> result.error("cache_busy", null, null)
+                        player.hasActiveSession || renpy.active || AndroidSaveArchives.gameBusy ->
+                            result.error("cache_busy", null, null)
                         gameCache && path.isNullOrEmpty() -> result.error("cache_file_access", null, null)
                         else -> tyrano.manageCache(path, call.method.startsWith("clear"), result)
                     }
@@ -119,6 +144,7 @@ class MainActivity : FlutterActivity() {
                 "open" -> {
                     val path = call.argument<String>("path")
                     if (player == null) unavailable(result)
+                    else if (AndroidSaveArchives.gameBusy) result.error("save_busy", null, null)
                     else if (flashLibrary?.hasActiveSession == true) result.error("runtime_player", "A Flash session is already open.", null)
                     else if (renpy.active) result.error("runtime_player", "A Ren'Py session is already open.", null)
                     else if (tyrano.cacheBusy) result.error("cache_busy", null, null)
@@ -128,6 +154,11 @@ class MainActivity : FlutterActivity() {
                 "setPaused" -> if (player == null) unavailable(result) else player.setPaused(call.arguments == true, result)
                 "runtimePlatformReady" -> {
                     player?.platformReady(call.arguments as? Number)
+                    result.success(null)
+                }
+                "runtimeFormPreview" -> {
+                    player?.runtimeFormPreview(call.argument<Number>("session"),
+                        call.argument<Number>("slot"), call.argument<Number>("requestId"))
                     result.success(null)
                 }
                 "softPalNameChanged" -> {
@@ -201,6 +232,8 @@ class MainActivity : FlutterActivity() {
         flashChannel = null
         flashLibrary?.detach()
         flashLibrary = null
+        saveArchives?.detach()
+        saveArchives = null
         folderImporter.detach()
         runtimeDocumentResult = null
         inputManager.unregisterInputDeviceListener(gamepadListener)

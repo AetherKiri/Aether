@@ -6,6 +6,8 @@
     <string name="folder_import_failed">无法复制选定的游戏目录。</string>
     <string name="exhibit_profile_import_failed">无法读取选定的快捷键配置。</string>
     <string name="exhibit_profile_export_failed">无法写入选定的快捷键配置。</string>
+    <string name="exhibit_screenshot_failed">无法保存游戏截图。</string>
     <string name="siglus_capture_failed">无法传输选定的 Siglus 截图。</string>
     <string name="softpal_file_failed">无法传输选定的 SoftPal 文件。</string>
+    <string name="majiro_file_failed">无法传输选定的 Majiro 文件。</string>
 </resources>

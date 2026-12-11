@@ -11,6 +11,7 @@ namespace aether::native_host {
 SaveArchiveResult RestorePreparedSaveArchive(std::string_view name, std::string_view engine,
                                             const SaveBanks &banks, const std::filesystem::path &input,
                                             const std::filesystem::path &backup,
-                                            const std::function<std::string()> &prepare);
+                                            const std::function<std::string()> &prepare,
+                                            const std::filesystem::path &scratch_root = {});
 
 } // namespace aether::native_host

@@ -192,7 +192,7 @@
   ],
   "features": {
     "metal-provider-fragments": {
-      "description": "Portable GLSL fragment filters for the standalone macOS Metal host",
+      "description": "Portable GLSL fragment filters for the standalone Apple Metal host",
       "dependencies": [
         "glslang",
         "spirv-cross"

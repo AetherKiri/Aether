@@ -42,8 +42,11 @@ android {
 
     for (mode in listOf("debug", "profile", "release")) {
         sourceSets.maybeCreate(mode).apply {
-            if (mode == "release" && aetherStage.file("$mode/assets/licenses/softpal/AetherSoftPal.txt").asFile.isFile) {
-                manifest.srcFile("src/softpal/AndroidManifest.xml")
+            if (mode == "release") {
+                val nativeNetworkNotices = listOf("softpal/AetherSoftPal.txt", "artemis/Lua.txt")
+                if (nativeNetworkNotices.any { aetherStage.file("$mode/assets/licenses/$it").asFile.isFile }) {
+                    manifest.srcFile("src/nativeNetwork/AndroidManifest.xml")
+                }
             }
             jniLibs.srcDir(aetherStage.dir("$mode/jni"))
             assets.srcDir(aetherStage.dir("$mode/assets"))

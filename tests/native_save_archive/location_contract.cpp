@@ -2,6 +2,10 @@
 
 #include <nlohmann/json.hpp>
 
+#if defined(AETHER_TEST_ARTEMIS_SAVES)
+#include "storage/Sha1.h"
+#endif
+
 #include <chrono>
 #include <fstream>
 #include <iomanip>
@@ -50,6 +54,87 @@ std::string Read(const fs::path &path) {
     std::ifstream stream(path);
     return {std::istreambuf_iterator<char>(stream), {}};
 }
+
+#if defined(AETHER_TEST_ARTEMIS_SAVES)
+void PutArtemisPf8(const fs::path &file, std::string config) {
+    const auto append32 = [](std::string &bytes, uint32_t value) {
+        for (unsigned shift = 0; shift < 32; shift += 8) bytes.push_back(static_cast<char>(value >> shift));
+    };
+    const std::string name = "system.ini";
+    std::string index;
+    append32(index, 1);
+    append32(index, name.size());
+    index += name;
+    append32(index, 0);
+    append32(index, 7 + index.size() + 8); // Header, then the two remaining fields.
+    append32(index, config.size());
+    const auto key = aetherinternal::artemis::storage::ComputeSha1(index.data(), index.size());
+    for (size_t i = 0; i < config.size(); ++i) config[i] ^= key[i % key.size()];
+    std::string archive = "pf8";
+    append32(archive, index.size());
+    archive += index;
+    archive += config;
+    Put(file, archive);
+}
+
+void ExerciseArtemis() {
+    const Fixture fixture;
+    const auto root = fs::canonical(fixture.root);
+    const auto game = root / "game";
+    const auto user = root / "application";
+    const auto local = game / "Progress/Episode";
+    const auto legacy = user / "Progress/Episode";
+    const SaveLocationRequest request{game, user, "artemis"};
+    Put(game / "system/first.iet", "[stop]");
+    Put(game / "cover.png", "game asset");
+    Put(game / "system.ini", "[IOS]\nSAVEPATH=Wrong\n[WINDOWS]\nSAVEPATH=./Progress\\Episode/\n");
+    Put(legacy / "slot.dat", "previous Artemis slot");
+    Put(legacy / "global.dat", "legacy Artemis globals");
+    const auto locations = ResolveSaveLocations(request);
+    Check(locations.for_export.at("main").root == legacy && locations.for_restore.at("main").root == local &&
+          !fs::exists(local), "use the configured Artemis directory even before it exists");
+
+    const auto archive = root / "previous.zip";
+    const auto exported = ExportGameSaveArchive("Artemis", request, archive);
+    Check(static_cast<bool>(exported) && exported.count == 2, "export only the Artemis save bank");
+    const auto restored = RestoreGameSaveArchive("Artemis", request, archive, root / "previous-local.zip");
+    Check(static_cast<bool>(restored) && Read(local / "slot.dat") == "previous Artemis slot" &&
+          Read(local / "global.dat") == "legacy Artemis globals" && Read(game / "cover.png") == "game asset" &&
+          Read(legacy / "slot.dat") == "previous Artemis slot",
+          "restore to the new Artemis directory without moving legacy files or touching game assets");
+    Put(local / "slot.dat", "new Artemis slot");
+    Check(ResolveSaveLocations(request).for_export.at("main").root == local,
+          "prefer the populated dedicated Artemis directory");
+
+    const auto packed = root / "packed";
+    PutArtemisPf8(packed / "data.pfs", "[ANDROID]\nSAVEPATH=mobile/slots\n");
+    const auto packed_bank = ResolveSaveLocations({packed, user, "artemis"}).for_restore.at("main");
+    Check(packed_bank.root == packed / "mobile/slots" && !fs::exists(packed_bank.root),
+          "read SAVEPATH from the PF8 config using the same platform fallback as launch");
+
+    Put(game / "system.ini", "[WINDOWS]\nSAVEPATH=./Save/\n");
+    const auto identity = game.generic_u8string();
+    const auto digest = aetherinternal::artemis::storage::ComputeSha1(identity.data(), identity.size());
+    std::ostringstream key;
+    for (size_t i = 0; i < 10; ++i) key << std::setfill('0') << std::setw(2) << std::hex << unsigned(digest[i]);
+    const auto per_game = user / ".artemis-games" / key.str() / "Save";
+    Put(per_game / "gamestate", "previous per-game bank");
+    Check(ResolveSaveLocations(request).for_export.at("main").root == per_game,
+          "use the pinned provider's per-game application bank for the conventional Save folder");
+
+    Put(game / "system.ini", "[WINDOWS]\nSAVEPATH=.\n");
+    Check(ResolveSaveLocations(request).for_export.at("main").root == game / "savedata",
+          "preserve old exchange behavior for saves written into the game root");
+    fs::create_directory_symlink(root, game / "redirected");
+    for (const auto *path : {"redirected/slots", "../outside", "/external"}) {
+        Put(game / "system.ini", std::string("[WINDOWS]\nSAVEPATH=") + path + '\n');
+        const auto invalid = ResolveSaveLocations(request);
+        Check(invalid.export_error == "unsafe_path" && invalid.restore_error == "unsafe_path" &&
+              invalid.for_export.empty() && invalid.for_restore.empty(),
+              "reject Artemis save paths that escape or redirect the authorized game folder");
+    }
+}
+#endif
 
 void ExerciseCatSystem2() {
     const Fixture fixture;
@@ -540,6 +625,9 @@ int main(int argc, char **argv) {
     if (argc == 1) {
         try {
             ExerciseMigration();
+#if defined(AETHER_TEST_ARTEMIS_SAVES)
+            ExerciseArtemis();
+#endif
             ExerciseCatSystem2();
             ExerciseYuris();
             ExerciseManagedMajiro();

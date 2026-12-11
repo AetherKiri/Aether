@@ -28,9 +28,11 @@ void main() {
   Future<void> Function()? beforeShellSave;
   FutureOr<int> Function()? measureCache;
   FutureOr<int> Function()? clearCache;
-  Future<Map<String, int>>? pendingOpen;
+  Future<Map<String, Object?>>? pendingOpen;
   Future<Map<String, Object?>?>? pendingInspect;
   FutureOr<bool?> Function()? exportDiagnostics;
+  var androidSaveArchives = false;
+  String? previousAndroidBackup;
 
   setUp(() {
     final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -51,6 +53,8 @@ void main() {
     pendingOpen = null;
     pendingInspect = null;
     exportDiagnostics = null;
+    androidSaveArchives = false;
+    previousAndroidBackup = null;
     messenger.setMockMethodCallHandler(runtimeChannel, (call) async {
       calls.add(call);
       switch (call.method) {
@@ -123,6 +127,10 @@ void main() {
         case 'clearCover':
           cover = null;
           return null;
+        case 'saveArchivesAvailable':
+          return androidSaveArchives;
+        case 'previousSaveBackup':
+          return previousAndroidBackup;
         case 'chooseSaveArchive':
           return {'path': '/test/backup.zip', 'bookmark': 'selected-backup'};
         case 'createSaveArchive':
@@ -784,6 +792,110 @@ void main() {
     expect(calls.where((call) => call.method == 'input'), hasLength(2));
   });
 
+  testWidgets(
+    'an Apple Siglus session enables its virtual gamepad on open',
+    (tester) async {
+      pendingOpen = Future.value({
+        'textureId': 1,
+        'session': 1,
+        'siglusPad': true,
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RuntimePlayerPage(
+            game: const GameEntry(
+              path: path,
+              title: 'Siglus',
+              runtime: 'siglus',
+            ),
+            onStarted: () {},
+            onFinished: (_) {},
+          ),
+        ),
+      );
+      await tester.pump();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      await messenger.handlePlatformMessage(
+        runtimeChannel.name,
+        runtimeChannel.codec.encodeMethodCall(
+          const MethodCall('frameSize', {'width': 640, 'height': 480}),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Show game controls'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('A'));
+      await tester.tap(find.byTooltip('Hide game controls'));
+      expect(calls.where((call) => call.method == 'input'), isEmpty);
+      expect(
+        calls
+            .where((call) => call.method == 'siglusPad')
+            .map((call) => call.arguments),
+        [
+          {'session': 1, 'button': 0, 'down': true},
+          {'session': 1, 'button': 0, 'down': false},
+          {'session': 1},
+        ],
+      );
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.macOS,
+    }),
+  );
+
+  testWidgets('picking an ExHIBIT display mode returns it immediately', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: RuntimePlayerPage(
+          game: const GameEntry(
+            path: path,
+            title: 'ExHIBIT',
+            runtime: 'exhibit',
+          ),
+          onStarted: () {},
+          onFinished: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    Future<void> send(MethodCall call, PlatformMessageResponseCallback reply) =>
+        messenger.handlePlatformMessage(
+          runtimeChannel.name,
+          runtimeChannel.codec.encodeMethodCall(call),
+          reply,
+        );
+    await send(
+      const MethodCall('frameSize', {'width': 640, 'height': 480}),
+      (_) {},
+    );
+
+    Future<Object?> pick(String option) async {
+      final result = Completer<Object?>();
+      unawaited(
+        send(
+          const MethodCall('exhibitDisplaySettings', {'session': 1}),
+          (data) => result.complete(runtimeChannel.codec.decodeEnvelope(data!)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(option));
+      await tester.pumpAndSettle();
+      expect(find.text('Display settings'), findsNothing);
+      return result.future;
+    }
+
+    expect(await pick('Stretch'), 'stretch');
+    expect(await pick('Keyboard shortcuts'), 'shortcuts');
+    expect(await pick('Close'), isNull);
+  });
+
   testWidgets('details and rename preserve the imported game and its history', (
     tester,
   ) async {
@@ -1354,6 +1466,54 @@ void main() {
       expect(results, [null]);
     },
     variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'Android shows local saves only when linked and recovers the native backup ID',
+    (tester) async {
+      await const ShellData(
+        games: [
+          GameEntry(path: path, title: 'ONS fixture', runtime: 'onscripter'),
+        ],
+      ).save();
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+
+      Future<void> openDetails() async {
+        await tester.tap(find.byTooltip('Manage game'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Game details'));
+        await tester.pumpAndSettle();
+      }
+
+      await openDetails();
+      expect(find.text('Export saves'), findsNothing);
+      expect(
+        calls.where((call) => call.method == 'previousSaveBackup'),
+        isEmpty,
+      );
+
+      await tester.tap(detailBack);
+      await tester.pumpAndSettle();
+      androidSaveArchives = true;
+      previousAndroidBackup = 'retained-by-the-android-host';
+      await openDetails();
+      expect(find.text('Export saves'), findsOneWidget);
+      expect(find.text('Restore from backup'), findsOneWidget);
+      expect(find.text('Export previous saves'), findsOneWidget);
+      expect(find.text('iCloud Drive'), findsNothing);
+      expect(
+        calls
+            .singleWhere((call) => call.method == 'previousSaveBackup')
+            .arguments,
+        {'path': path},
+      );
+      expect(
+        (await ShellData.load()).games.single.lastSaveBackup,
+        previousAndroidBackup,
+      );
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
   );
 
   testWidgets(

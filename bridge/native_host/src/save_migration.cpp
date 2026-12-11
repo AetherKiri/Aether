@@ -489,7 +489,13 @@ SaveArchiveResult RestoreGameSaveArchive(std::string_view title, const SaveLocat
         }
         return {};
     };
+#if defined(__ANDROID__)
+    // NDK filesystem APIs do not inherit Android's Java temporary directory.
+    return RestorePreparedSaveArchive(title, request.runtime, locations.for_restore, input, backup, prepare,
+                                      request.user_root);
+#else
     return RestorePreparedSaveArchive(title, request.runtime, locations.for_restore, input, backup, prepare);
+#endif
 }
 #endif
 } // namespace aether::native_host

@@ -6,6 +6,8 @@ endif()
 if(NOT EXISTS "${AETHERKIRI_N2SYSTEM_DIR}/aether_runtime/AetherN2System.Host.csproj")
     message(FATAL_ERROR "Initialize packages/AetherN2System, or disable AETHERKIRI_ENABLE_N2SYSTEM")
 endif()
+# Keep NuGet restore and project references on the same path in symlinked worktrees.
+file(REAL_PATH "${AETHERKIRI_N2SYSTEM_DIR}" AETHERKIRI_N2SYSTEM_DIR)
 find_program(AETHERKIRI_DOTNET_EXECUTABLE dotnet REQUIRED)
 execute_process(COMMAND "${AETHERKIRI_DOTNET_EXECUTABLE}" --list-sdks
     OUTPUT_VARIABLE _n2_sdks RESULT_VARIABLE _n2_sdk_result)

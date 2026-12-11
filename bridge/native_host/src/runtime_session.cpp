@@ -2,6 +2,15 @@
 #include "aether/native_host/launch_router.h"
 #include "aether/native_host/save_locations.h"
 
+#if defined(AETHER_NATIVE_HOST_WITH_ARTEMIS) && defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_GPU)
+#include "aether/native_host/metal_provider_gpu.h"
+#define AETHER_NATIVE_HOST_ARTEMIS_METAL
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_METAL_ARTEMIS_FRAGMENTS)
+#include "engine_api_artemis_fragments.h"
+#include "metal_provider_fragment.h"
+#endif
+
 #if defined(AETHER_NATIVE_HOST_WITH_ANDROID_SDL2)
 #include <SDL.h>
 #endif
@@ -440,8 +449,24 @@ engine_result_t RuntimeSession::Create(const engine_create_desc_t &description) 
     SDL_SetHintWithPriority(SDL_HINT_AUDIODRIVER, "openslES", SDL_HINT_OVERRIDE);
 #endif
     RegisterProviders();
+#if defined(AETHER_NATIVE_HOST_WITH_METAL_ARTEMIS_FRAGMENTS)
+    // A loose project can take the default KiriKiri/auto route and still
+    // select Artemis. Dispatch hands this table only to the selected provider.
+    artemis_fragments_ = NewArtemisMetalFragments();
+    if (!artemis_fragments_) {
+        session_active.store(false);
+        return ENGINE_RESULT_INTERNAL_ERROR;
+    }
+    auto scoped = description;
+    auto shader = ArtemisMetalFragmentHost(*artemis_fragments_);
+    scoped.reserved_u64[1] = aetherkiri::runtime::kFlutterArtemisFragmentsCookie;
+    scoped.reserved_ptr[1] = &shader;
+    const auto result = engine_create(&scoped, &handle_);
+#else
     const auto result = engine_create(&description, &handle_);
+#endif
     if (result != ENGINE_RESULT_OK) {
+        artemis_fragments_.reset();
         session_active.store(false);
     }
     return result;
@@ -469,6 +494,13 @@ engine_result_t RuntimeSession::Create(const engine_create_desc_t &description, 
 #else
     (void)runtime;
 #endif
+#if defined(AETHER_NATIVE_HOST_ARTEMIS_METAL)
+    if (runtime == "artemis") {
+        const auto result = Create(description);
+        if (result == ENGINE_RESULT_OK) artemis_metal_ = BeginArtemisMetalGpu();
+        return result;
+    }
+#endif
     return Create(description);
 }
 
@@ -485,7 +517,11 @@ engine_result_t RuntimeSession::Close() {
         return ENGINE_RESULT_OK;
     }
     const auto result = engine_destroy(std::exchange(handle_, nullptr));
+    artemis_fragments_.reset();
     softpal_movies_.reset();
+#if defined(AETHER_NATIVE_HOST_ARTEMIS_METAL)
+    if (std::exchange(artemis_metal_, false)) EndArtemisMetalGpu();
+#endif
     session_active.store(false);
     return result;
 }

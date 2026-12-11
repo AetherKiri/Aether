@@ -216,8 +216,7 @@ function(aetherkiri_add_siglus_rs imported_target)
                     set(siglus_ndk_api "${CMAKE_MATCH_2}")
                     list(APPEND SIGLUS_PATH_PREFIX
                         "CARGO_INCREMENTAL=0"
-                        "CARGO_PROFILE_DEV_DEBUG=0"
-                        "CARGO_PROFILE_RELEASE_LTO=off")
+                        "CARGO_PROFILE_DEV_DEBUG=0")
                 endif()
                 # Map the Rust triple to the NDK wrapper naming scheme.
                 set(siglus_cc_name "")
@@ -298,11 +297,14 @@ function(aetherkiri_add_siglus_rs imported_target)
     # runtime is still being wired behind the stub provider.
     set(SIGLUS_RUSTFLAGS "-C panic=abort")
 
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        # This host also links Minori's independently built Rust staticlib.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR (ANDROID AND BUILD_FLUTTER_ANDROID_HOST) OR
+       (NOT BUILD_GODOT_EXTENSION AND AETHERKIRI_ENABLE_MINORI AND
+        ((CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND BUILD_FLUTTER_MACOS_HOST) OR
+         (IOS AND BUILD_FLUTTER_IOS_HOST))))
+        # These hosts can link Minori's independently built Rust staticlib.
         # Thin LTO folds std objects into Siglus archive members that the final
         # link must extract, duplicating Minori's std definitions. Keep these
-        # members separate so the ELF linker selects one copy of each symbol.
+        # members separate so the linker selects one copy of each symbol.
         list(APPEND SIGLUS_PATH_PREFIX "CARGO_PROFILE_RELEASE_LTO=off")
     endif()
 

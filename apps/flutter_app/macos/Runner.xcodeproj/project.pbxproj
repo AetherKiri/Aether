@@ -29,6 +29,7 @@
 		A37E1201000000000000004B /* FlashPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E1201000000000000004A /* FlashPlayback.swift */; };
 		A37E12010000000000000077 /* TyranoPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000076 /* TyranoPlayback.swift */; };
 		A37E12010000000000000079 /* RenpyPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000078 /* RenpyPlayback.swift */; };
+		A37E12010000000000000081 /* SiglusGamepad.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000080 /* SiglusGamepad.swift */; };
 		33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC10F02044A3C60003C045 /* AppDelegate.swift */; };
 		33CC10F32044A3C60003C045 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 33CC10F22044A3C60003C045 /* Assets.xcassets */; };
 		33CC10F62044A3C60003C045 /* MainMenu.xib in Resources */ = {isa = PBXBuildFile; fileRef = 33CC10F42044A3C60003C045 /* MainMenu.xib */; };
@@ -81,6 +82,7 @@
 		A37E1201000000000000004A /* FlashPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/FlashPlayback.swift; sourceTree = SOURCE_ROOT; };
 		A37E12010000000000000076 /* TyranoPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/TyranoPlayback.swift; sourceTree = SOURCE_ROOT; };
 		A37E12010000000000000078 /* RenpyPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/RenpyPlayback.swift; sourceTree = SOURCE_ROOT; };
+		A37E12010000000000000080 /* SiglusGamepad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/SiglusGamepad.swift; sourceTree = SOURCE_ROOT; };
 		33CC10F02044A3C60003C045 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		33CC10F22044A3C60003C045 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = Runner/Assets.xcassets; sourceTree = "<group>"; };
 		33CC10F52044A3C60003C045 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/MainMenu.xib; sourceTree = "<group>"; };
@@ -213,6 +215,7 @@
 				A37E1201000000000000004A /* FlashPlayback.swift */,
 				A37E12010000000000000076 /* TyranoPlayback.swift */,
 				A37E12010000000000000078 /* RenpyPlayback.swift */,
+				A37E12010000000000000080 /* SiglusGamepad.swift */,
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
@@ -487,6 +490,7 @@
 				A37E1201000000000000004B /* FlashPlayback.swift in Sources */,
 				A37E12010000000000000077 /* TyranoPlayback.swift in Sources */,
 				A37E12010000000000000079 /* RenpyPlayback.swift in Sources */,
+				A37E12010000000000000081 /* SiglusGamepad.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

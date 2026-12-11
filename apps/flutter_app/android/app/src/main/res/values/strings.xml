@@ -6,6 +6,8 @@
     <string name="folder_import_failed">Could not copy the selected game folder.</string>
     <string name="exhibit_profile_import_failed">Could not read the selected shortcut profile.</string>
     <string name="exhibit_profile_export_failed">Could not write the selected shortcut profile.</string>
+    <string name="exhibit_screenshot_failed">Could not save the game screenshot.</string>
     <string name="siglus_capture_failed">Could not transfer the selected Siglus capture.</string>
     <string name="softpal_file_failed">Could not transfer the selected SoftPal document.</string>
+    <string name="majiro_file_failed">Could not transfer the selected Majiro document.</string>
 </resources>

@@ -32,6 +32,7 @@ internal class AndroidTyranoPlayback(
         Thread(task, "AetherTyranoPreparation")
     }
     private val views = mutableSetOf<TyranoView>()
+    val hasActiveSession: Boolean get() = views.any { it.isActive }
     var cacheBusy = false
         private set
     val available = nativeAvailable &&
@@ -47,7 +48,7 @@ internal class AndroidTyranoPlayback(
         val path = (args as? Map<*, *>)?.get("path") as? String
         val view = TyranoView(
             activity, context, MethodChannel(messenger, "$CHANNEL/$viewId"),
-            preparations, library, path, available,
+            preparations, library, path, available, AndroidSaveArchives.gameBusy,
             onDisposed = { views.remove(it) },
         )
         views.add(view)
@@ -55,7 +56,7 @@ internal class AndroidTyranoPlayback(
     }
 
     fun manageCache(path: String?, clear: Boolean, result: MethodChannel.Result) {
-        if (cacheBusy || views.any { it.isActive }) {
+        if (cacheBusy || hasActiveSession || AndroidSaveArchives.gameBusy) {
             result.error("cache_busy", null, null)
             return
         }
@@ -86,6 +87,7 @@ internal class AndroidTyranoPlayback(
         library: File,
         path: String?,
         available: Boolean,
+        saveBusy: Boolean,
         private val onDisposed: (TyranoView) -> Unit,
     ) : PlatformView {
         private val container = FrameLayout(context).apply { setBackgroundColor(Color.BLACK) }
@@ -122,6 +124,7 @@ internal class AndroidTyranoPlayback(
                 }
             }
             when {
+                saveBusy -> fail("save_busy")
                 !available -> fail("player_unavailable")
                 path.isNullOrEmpty() -> fail("invalid_project")
                 else -> prepare(path, library, preparations)

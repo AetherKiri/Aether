@@ -15,6 +15,15 @@ mkdir -p "$fixture/game/中文" "$fixture/imported"
 printf '%s' 'saves' > "$fixture/game/slot.aecs2"
 printf '%s' 'thumbnail' > "$fixture/game/中文/缩略图.bin"
 "$contract" export "$fixture/game" "$fixture/native.zip"
+python3 - "$fixture/native.zip" <<'PY'
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    entry = archive.getinfo("main/中文/缩略图.bin")
+    assert entry.flag_bits & 0x0800
+    assert archive.read(entry) == b"thumbnail"
+PY
 "$godot" --headless --path "$root/apps/godot_app" --script "$script_dir/godot_interop.gd" \
     -- "$fixture/imported" "$fixture/native.zip" "$fixture/godot.zip"
 cmp "$fixture/game/slot.aecs2" "$fixture/imported/slot.aecs2"

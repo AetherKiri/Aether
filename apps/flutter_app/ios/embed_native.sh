@@ -31,7 +31,15 @@ if [[ -n "$renpy_sdk" ]]; then
         if (( ${#architectures[@]} )); then
             xcrun lipo "$src/$native" -verify_arch "${architectures[@]}"
         fi
-        actual="$(xcrun vtool -show-build "$src/$native" | awk '$1 == "platform" { print $2 }' | sort -u)"
+        build_versions="$(xcrun vtool -show-build "$src/$native")"
+        actual="$(awk '$1 == "platform" { print $2 }' <<< "$build_versions" | sort -u)"
+        # The pinned Renios MetalANGLE device slice predates LC_BUILD_VERSION.
+        if [[ -z "$actual" && "$native" == MetalANGLE && "$PLATFORM_NAME" == iphoneos ]] &&
+            awk '$1 == "cmd" && $2 == "LC_VERSION_MIN_IPHONEOS" { count++ } END { exit count != 1 }' <<< "$build_versions" &&
+            [[ "$(xcrun lipo -archs "$src/$native")" == arm64 ]] &&
+            [[ "$(/usr/bin/plutil -extract CFBundleSupportedPlatforms json -o - "$src/Info.plist")" == '["iPhoneOS"]' ]]; then
+            actual=IOS
+        fi
         if [[ "$actual" != "$platform" ]]; then
             echo "error: The Ren'Py framework $native must target $PLATFORM_NAME." >&2
             exit 1

@@ -10,6 +10,7 @@
 namespace aether::native_host {
 
 struct LaunchRoute;
+class ArtemisMetalFragments;
 class ProviderMovieSession;
 
 // Register linked Providers once and report the IDs available to this host.
@@ -46,7 +47,9 @@ private:
     };
 
     engine_handle_t handle_ = nullptr;
+    std::shared_ptr<ArtemisMetalFragments> artemis_fragments_;
     std::unique_ptr<ProviderMovieSession, ProviderMovieSessionDeleter> softpal_movies_;
+    bool artemis_metal_ = false;
 };
 
 } // namespace aether::native_host

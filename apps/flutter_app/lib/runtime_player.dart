@@ -101,6 +101,9 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   int? _textureId;
   int? _session;
   DialogRoute<Object?>? _platformRoute;
+  StreamController<Uint8List?>? _formPreview;
+  (int, int)? _pendingFormPreview;
+  int _formPreviewRequestId = 0;
   Map<Object?, Object?>? _overlay;
   Map<String, String>? _softPalEditor;
   TextEditingController? _softPalName;
@@ -262,7 +265,10 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       case 'runtimePlatformDialog':
         final request = call.arguments as Map<Object?, Object?>;
         if (_session != null && request['session'] == _session && !_closing) {
-          return _requestRuntimePlatformDialog(request['argument'] as String);
+          return _requestRuntimePlatformDialog(
+            request['argument'] as String,
+            authoredTextButtons: request['authoredTextButtons'] == true,
+          );
         }
       case 'softPalNameEditor':
         final request = call.arguments as Map<Object?, Object?>;
@@ -287,9 +293,35 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         }
       case 'runtimeForm':
         final request = call.arguments as Map<Object?, Object?>;
-        if (_session != null && request['session'] == _session && !_closing) {
-          final form = runtimeSettingsForm(request['argument'] as String);
-          if (form != null) return _showPlatformPrompt<String>((_) => form);
+        if (_acceptsDisplayEvent(request)) {
+          return _showRuntimeForm(request['argument'] as String);
+        }
+      case 'runtimeFormPreview':
+        final reply = call.arguments;
+        if (reply is Map<Object?, Object?> &&
+            _acceptsDisplayEvent(reply) &&
+            _platformRoute?.isCurrent == true &&
+            _pendingFormPreview == (reply['slot'], reply['requestId'])) {
+          _pendingFormPreview = null;
+          _formPreview?.add(_decodeFormPreview(reply['png']));
+        }
+      case 'exhibitDisplaySettings':
+        final request = call.arguments;
+        if (request is Map<Object?, Object?> &&
+            _acceptsDisplayEvent(request) &&
+            _platformRoute == null) {
+          return _showExhibitDisplaySettings();
+        }
+      case 'exhibitScreenshotFailed':
+        final request = call.arguments;
+        if (request is Map<Object?, Object?> && _acceptsDisplayEvent(request)) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(
+              content: Text(
+                _text('Could not save the game screenshot.', '无法保存游戏截图。'),
+              ),
+            ),
+          );
         }
       case 'runtimeMessage':
         final request = call.arguments as Map<Object?, Object?>;
@@ -475,9 +507,112 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   }
 
   void _dismissPlatformPrompt() {
+    _pendingFormPreview = null;
     final route = _platformRoute;
     _platformRoute = null;
     if (route != null && route.isActive) route.navigator?.removeRoute(route);
+  }
+
+  Future<String?> _showRuntimeForm(String argument) async {
+    final preview = StreamController<Uint8List?>.broadcast();
+    final form = runtimeSettingsForm(
+      argument,
+      slotPreview: preview.stream,
+      onSlotPreview: (slot) => _requestFormPreview(slot, preview),
+    );
+    if (form == null) {
+      await preview.close();
+      return null;
+    }
+    _formPreview = preview;
+    try {
+      return await _showPlatformPrompt<String>((_) => form);
+    } finally {
+      if (identical(_formPreview, preview)) {
+        _formPreview = null;
+        _pendingFormPreview = null;
+      }
+      await preview.close();
+    }
+  }
+
+  Future<void> _requestFormPreview(
+    int? slot,
+    StreamController<Uint8List?> preview,
+  ) async {
+    if (!identical(_formPreview, preview) ||
+        _session == null ||
+        _closing ||
+        _platformRoute?.isCurrent != true) {
+      return;
+    }
+    _pendingFormPreview = null;
+    preview.add(null);
+    if (slot == null) return;
+    final requestId = ++_formPreviewRequestId;
+    _pendingFormPreview = (slot, requestId);
+    try {
+      await _platform.invokeMethod<void>('runtimeFormPreview', {
+        'session': _session,
+        'slot': slot,
+        'requestId': requestId,
+      });
+    } on PlatformException {
+      if (_pendingFormPreview == (slot, requestId)) _pendingFormPreview = null;
+    } on MissingPluginException {
+      if (_pendingFormPreview == (slot, requestId)) _pendingFormPreview = null;
+    }
+  }
+
+  Uint8List? _decodeFormPreview(Object? value) {
+    if (value is! String || value.isEmpty || value.length.isOdd) return null;
+    final bytes = Uint8List(value.length ~/ 2);
+    for (var index = 0; index < bytes.length; index++) {
+      final offset = index * 2;
+      final byte = int.tryParse(value.substring(offset, offset + 2), radix: 16);
+      if (byte == null || byte < 0) return null;
+      bytes[index] = byte;
+    }
+    return bytes;
+  }
+
+  Future<String?> _showExhibitDisplaySettings() {
+    final labels = {
+      _RuntimeAspectMode.contain: _text('Fit', '保持比例'),
+      _RuntimeAspectMode.native: _text('Original size', '原始大小'),
+      _RuntimeAspectMode.cover: _text('Fill and crop', '填满并裁剪'),
+      _RuntimeAspectMode.stretch: _text('Stretch', '拉伸'),
+    };
+    final selected = _aspectMode ?? _RuntimeAspectMode.contain;
+    return _showPlatformPrompt<String>(
+      (context) => SimpleDialog(
+        title: Text(_text('Display settings', '显示设置')),
+        children: [
+          for (final MapEntry(:key, :value) in labels.entries)
+            Semantics(
+              selected: key == selected,
+              child: SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, key.name),
+                child: Row(
+                  children: [
+                    Expanded(child: Text(value)),
+                    if (key == selected) const Icon(Icons.check, size: 20),
+                  ],
+                ),
+              ),
+            ),
+          const Divider(),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, 'shortcuts'),
+            child: Text(_text('Keyboard shortcuts', '快捷键配置')),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context),
+            child: Text(_text('Close', '关闭')),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<T?> _showPlatformPrompt<T>(
@@ -618,10 +753,10 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     );
   }
 
-  Future<String?> _requestTextInput(Map<Object?, Object?> request) {
+  Future<String?> _requestTextInput(Map<Object?, Object?> request) async {
     final cancel = _text('Cancel', '取消');
     final confirm = _text('OK', '确定');
-    return _showPlatformPrompt<String>(
+    final reply = await _showPlatformPrompt<(bool, String)>(
       (_) => _RuntimeTextPrompt(
         title: request['title'] as String,
         prompt: request['prompt'] as String,
@@ -630,6 +765,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         confirm: confirm,
       ),
     );
+    return reply?.$2;
   }
 
   Future<bool?> _requestRuntimeDialog(String argument) {
@@ -646,7 +782,10 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     );
   }
 
-  Future<String> _requestRuntimePlatformDialog(String argument) async {
+  Future<String> _requestRuntimePlatformDialog(
+    String argument, {
+    required bool authoredTextButtons,
+  }) async {
     final Map<String, String> fields;
     try {
       fields = Uri.splitQueryString(argument);
@@ -655,6 +794,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     }
     final title = fields['title'] ?? '';
     final message = fields['message'] ?? '';
+    final yesNo = fields['yes_no'] == '1';
     if (fields['text_field'] == '1') {
       final maximum = int.tryParse(fields['maximum_characters'] ?? '');
       final minimumInteger = int.tryParse(fields['minimum_integer'] ?? '');
@@ -666,15 +806,19 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         title: title,
         prompt: message,
         initial: fields['text'] ?? '',
-        cancel: _text('Cancel', '取消'),
-        confirm: _text('OK', '确定'),
+        cancel: authoredTextButtons
+            ? (yesNo ? _text('No', '否') : null)
+            : _text('Cancel', '取消'),
+        confirm: authoredTextButtons && yesNo
+            ? _text('Yes', '是')
+            : _text('OK', '确定'),
+        replyWithTextOnCancel: authoredTextButtons,
         maxLength: maximum != null && maximum > 0 ? maximum : null,
         integerRange: integerRange,
       );
-      final text = await _showPlatformPrompt<String>((_) => prompt);
-      return text == null
-          ? 'result=0&text='
-          : 'result=1&text=${Uri.encodeComponent(text)}';
+      final reply = await _showPlatformPrompt<(bool, String)>((_) => prompt);
+      final result = reply?.$1 == true ? 1 : 0;
+      return 'result=$result&text=${Uri.encodeComponent(reply?.$2 ?? '')}';
     }
     final buttons = <(int, String)>[];
     for (final entry in (fields['buttons'] ?? '').split('|')) {
@@ -685,7 +829,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       if (id != null && id > 0 && label.isNotEmpty) buttons.add((id, label));
     }
     if (buttons.isEmpty) {
-      if (fields['yes_no'] == '1') {
+      if (yesNo) {
         buttons.addAll([(1, _text('Yes', '是')), (0, _text('No', '否'))]);
       } else {
         buttons.add((1, _text('OK', '确定')));
@@ -805,6 +949,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       setState(() {
         _session = result?['session'] as int?;
         _textureId = texture;
+        if (result?['siglusPad'] == true) _siglusPad = true;
         _busy = false;
       });
       if (result?['requiresPlatformReady'] == true) {
@@ -1388,7 +1533,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
             icon: Icon(_paused ? Icons.play_arrow : Icons.pause, size: 20),
           ),
           if (widget.preferences.touchControls &&
-              usesTouchGameControls(context))
+              (_siglusPad || usesTouchGameControls(context)))
             IconButton(
               color: Colors.white,
               tooltip: _showControls
@@ -1576,6 +1721,7 @@ class _RuntimeTextPrompt extends StatefulWidget {
     required this.initial,
     required this.cancel,
     required this.confirm,
+    this.replyWithTextOnCancel = false,
     this.maxLength,
     this.integerRange,
   });
@@ -1583,8 +1729,9 @@ class _RuntimeTextPrompt extends StatefulWidget {
   final String title;
   final String prompt;
   final String initial;
-  final String cancel;
+  final String? cancel;
   final String confirm;
+  final bool replyWithTextOnCancel;
   final int? maxLength;
   final (int, int)? integerRange;
 
@@ -1623,7 +1770,7 @@ class _RuntimeTextPromptState extends State<_RuntimeTextPrompt> {
 
     void submit(String text) {
       final value = validValue(text);
-      if (value != null) Navigator.pop(context, value);
+      if (value != null) Navigator.pop(context, (true, value));
     }
 
     return AlertDialog(
@@ -1646,10 +1793,14 @@ class _RuntimeTextPromptState extends State<_RuntimeTextPrompt> {
         onSubmitted: submit,
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(widget.cancel),
-        ),
+        if (widget.cancel case final cancel?)
+          TextButton(
+            onPressed: () => Navigator.pop(
+              context,
+              widget.replyWithTextOnCancel ? (false, _text.text) : null,
+            ),
+            child: Text(cancel),
+          ),
         TextButton(
           onPressed: validValue(_text.text) == null
               ? null

@@ -23,10 +23,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <charconv>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <curl/curl.h>
 #include <deque>
@@ -40,6 +42,28 @@
 + (NSString *)legacyBankForGamePath:(NSString *)game;
 - (void)fill:(void *)session;
 - (void)setPaused:(BOOL)paused;
+- (void)stop;
+@end
+
+@interface AetherSiglusKeyState : NSObject
+@property(nonatomic, readonly) NSArray<NSNumber *> *bindings;
+- (instancetype)initWithEmitter:(void (^)(int32_t, BOOL, int32_t))emit;
+- (void)saveBindings:(NSArray<NSNumber *> *)bindings;
+- (void)keyboard:(int32_t)key down:(BOOL)down modifiers:(int32_t)modifiers;
+- (void)buttonWithDevice:(NSInteger)device control:(NSInteger)control button:(NSInteger)button down:(BOOL)down;
+- (void)axisWithDevice:(NSInteger)device axis:(NSInteger)axis value:(float)value
+              negative:(NSInteger)negative positive:(NSInteger)positive;
+- (void)virtualButton:(NSInteger)button down:(BOOL)down;
+- (void)releaseVirtual;
+- (void)releaseDevice:(NSInteger)device;
+- (void)releaseAll;
+@end
+
+@interface AetherSiglusControllerMonitor : NSObject
+@property(nonatomic, readonly) NSArray<NSString *> *deviceNames;
+- (instancetype)initWithButton:(void (^)(NSInteger, NSInteger, BOOL))button
+                          axis:(void (^)(NSInteger, NSInteger, float))axis
+                    disconnect:(void (^)(NSInteger))disconnect;
 - (void)stop;
 @end
 
@@ -525,7 +549,50 @@ struct YurisWindowChrome {
     bool zoomButtonEnabled;
 };
 
+struct MajiroOutput {
+    NSURL *directory;
+    NSURL *staged;
+    NSURL *destination;
+};
+
+NSError *WriteSelectedFile(NSURL *target, NSData *(^read)(NSError **)) {
+    NSError *coordinationError = nil;
+    __block NSError *transferError = nil;
+    NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+    [coordinator coordinateWritingItemAtURL:target options:NSFileCoordinatorWritingForReplacing
+            error:&coordinationError byAccessor:^(NSURL *destination) {
+        NSData *bytes = read(&transferError);
+        if (bytes) [bytes writeToURL:destination options:NSDataWritingAtomic error:&transferError];
+    }];
+    return transferError ?: coordinationError;
+}
+
+NSData *RuntimeFramePNG(engine_handle_t engine) {
+    engine_frame_desc_t frame{};
+    frame.struct_size = sizeof(frame);
+    if (engine_get_frame_desc(engine, &frame) != ENGINE_RESULT_OK ||
+        frame.width == 0 || frame.height == 0 || frame.pixel_format != ENGINE_PIXEL_FORMAT_RGBA8888 ||
+        frame.stride_bytes < static_cast<size_t>(frame.width) * 4) return nil;
+
+    NSMutableData *pixels = [NSMutableData dataWithLength:static_cast<size_t>(frame.stride_bytes) * frame.height];
+    if (engine_read_frame_rgba(engine, pixels.mutableBytes, pixels.length) != ENGINE_RESULT_OK) return nil;
+    CGDataProviderRef bytes = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
+    if (!bytes) return nil;
+    CGColorSpaceRef colors = CGColorSpaceCreateDeviceRGB();
+    CGImageRef image = CGImageCreate(frame.width, frame.height, 8, 32, frame.stride_bytes, colors,
+                                    kCGImageAlphaNoneSkipLast, bytes, nullptr, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(colors);
+    CGDataProviderRelease(bytes);
+    if (!image) return nil;
+    NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:image];
+    CGImageRelease(image);
+    return [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+}
+
 } // namespace
+
+@interface AetherNativePlayer () <NSSharingServicePickerDelegate>
+@end
 
 @implementation AetherNativePlayer {
     __weak NSObject<FlutterTextureRegistry> *_textures;
@@ -543,9 +610,22 @@ struct YurisWindowChrome {
     dispatch_source_t _timer;
     std::unique_ptr<GameLocation> _folder;
     NSMutableArray<NSURL *> *_runtimeFileScopes;
+    std::vector<MajiroOutput> _majiroOutputs;
+    dispatch_queue_t _majiroOutputQueue;
+    bool _majiroOutputNeedsTick;
+    bool _majiroFormOpen;
+    std::optional<std::pair<NSInteger, uint64_t>> _majiroFormPreview;
     AetherSoftPalHttpRequest *_softPalHttp;
+    NSString *_siglusDialogID;
+    NSData *_siglusPreview;
+    FlutterResult _siglusPreviewResult;
+    AetherSiglusKeyState *_siglusKeys;
+    BOOL _siglusWindowKey;
     // Accessed only from the AppKit thread.
     NSSavePanel *_runtimeFilePanel;
+    NSSharingServicePicker *_siglusSharePicker;
+    dispatch_block_t _siglusShareDone;
+    AetherSiglusControllerMonitor *_siglusControllers;
     NSAlert *_exhibitDisplaySettings;
     NSInteger _exhibitAspect;
     __weak NSWindow *_runtimeTitleWindow;
@@ -569,6 +649,7 @@ struct YurisWindowChrome {
     BOOL _active;
     BOOL _pausedByUser;
     BOOL _started;
+    BOOL _artemisPlatformReady;
     BOOL _presentingMovie;
     BOOL _kirikiriMetal;
     BOOL _presentingKirikiriTexture;
@@ -614,6 +695,10 @@ struct YurisWindowChrome {
                            name:NSApplicationDidBecomeActiveNotification object:NSApp];
     [notifications addObserver:player selector:@selector(activityChanged:)
                            name:NSApplicationDidResignActiveNotification object:NSApp];
+    [notifications addObserver:player selector:@selector(windowFocusChanged:)
+                           name:NSWindowDidBecomeKeyNotification object:nil];
+    [notifications addObserver:player selector:@selector(windowFocusChanged:)
+                           name:NSWindowDidResignKeyNotification object:nil];
     return player;
 }
 
@@ -962,6 +1047,57 @@ struct YurisWindowChrome {
             }
         }
         PostPlaybackWork(_ownerThread.get(), _queue, ^{ [self open:arguments result:result]; });
+    } else if ([call.method isEqualToString:@"runtimePlatformReady"] &&
+               [call.arguments isKindOfClass:NSNumber.class]) {
+        const auto generation = [call.arguments unsignedLongLongValue];
+        PostPlaybackWork(_ownerThread.get(), _queue, ^{
+            if (self->_runtime == "artemis" && generation == self->_sessionGeneration) {
+                self->_artemisPlatformReady = YES;
+            }
+            Complete(result, nil);
+        });
+    } else if ([call.method isEqualToString:@"runtimeFormPreview"] &&
+               [call.arguments isKindOfClass:NSDictionary.class]) {
+        NSDictionary *request = call.arguments;
+        id generation = request[@"session"];
+        id slot = request[@"slot"];
+        id requestId = request[@"requestId"];
+        if ([generation isKindOfClass:NSNumber.class] && [slot isKindOfClass:NSNumber.class] &&
+            [requestId isKindOfClass:NSNumber.class] && [slot integerValue] > 0 &&
+            [requestId longLongValue] > 0) {
+            PostPlaybackWork(_ownerThread.get(), _queue, ^{
+                const auto engine = self->_session.handle();
+                if (!engine || self->_sessionGeneration != [generation unsignedLongLongValue] ||
+                    !self->_majiroFormOpen) return;
+                NSString *answer = [NSString stringWithFormat:@"{\"preview\":%ld}", [slot integerValue]];
+                if (engine_submit_platform_response(engine, "runtime_form", answer.UTF8String) == ENGINE_RESULT_OK) {
+                    self->_majiroFormPreview = {[slot integerValue], [requestId unsignedLongLongValue]};
+                }
+            });
+        }
+        result(nil);
+    } else if ([call.method isEqualToString:@"siglusSavePreview"] &&
+               [call.arguments isKindOfClass:NSDictionary.class]) {
+        NSDictionary *arguments = call.arguments;
+        PostPlaybackWork(_ownerThread.get(), _queue, ^{
+            [self saveSiglusPreview:arguments result:result];
+        });
+    } else if ([call.method isEqualToString:@"siglusPad"] &&
+               [call.arguments isKindOfClass:NSDictionary.class]) {
+        NSDictionary *arguments = call.arguments;
+        PostPlaybackWork(_ownerThread.get(), _queue, ^{
+            NSNumber *session = arguments[@"session"];
+            NSNumber *button = arguments[@"button"];
+            if (self->_siglusKeys && [session isKindOfClass:NSNumber.class] &&
+                session.unsignedLongLongValue == self->_sessionGeneration) {
+                if (!button) {
+                    [self->_siglusKeys releaseVirtual];
+                } else if ([button isKindOfClass:NSNumber.class] && [self acceptsSiglusInput]) {
+                    [self->_siglusKeys virtualButton:button.integerValue down:[arguments[@"down"] boolValue]];
+                }
+            }
+            Complete(result, nil);
+        });
     } else if ([call.method isEqualToString:@"close"]) {
         PostPlaybackWork(_ownerThread.get(), _queue, ^{
             [self closeSession];
@@ -1078,16 +1214,8 @@ struct YurisWindowChrome {
             return;
         }
         PostPlaybackWork(self->_ownerThread.get(), self->_queue, ^{
-            NSError *coordinationError = nil;
-            __block NSError *transferError = nil;
-            NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
-            [coordinator coordinateWritingItemAtURL:target options:NSFileCoordinatorWritingForReplacing
-                    error:&coordinationError byAccessor:^(NSURL *destination) {
-                NSData *bytes = read(&transferError);
-                if (bytes) [bytes writeToURL:destination options:NSDataWritingAtomic error:&transferError];
-            }];
+            NSError *error = WriteSelectedFile(target, read);
             [target stopAccessingSecurityScopedResource];
-            NSError *error = transferError ?: coordinationError;
             Complete(result, error ? [FlutterError errorWithCode:@"write_failed"
                                                  message:error.localizedDescription details:nil] : @YES);
         });
@@ -1215,6 +1343,7 @@ struct YurisWindowChrome {
 
     _folder = std::move(folder);
     _runtime = route.runtime;
+    if (_runtime == "siglus") [self startSiglusGamepad];
     if (_runtime == "yuris") {
         NSString *game = [NSString stringWithUTF8String:route.root.c_str()] ?: @"";
         NSString *legacy = [AetherHostedFlashAudio legacyBankForGamePath:game];
@@ -1244,6 +1373,8 @@ struct YurisWindowChrome {
         @"textureId": @(_textureId), @"route": LaunchDetails(route), @"session": @(_sessionGeneration.load()),
     } mutableCopy];
     if (_runtime == "minori") opened[@"overlayFontPath"] = font;
+    if (_runtime == "artemis") opened[@"requiresPlatformReady"] = @YES;
+    if (_siglusKeys) opened[@"siglusPad"] = @YES;
     Complete(result, opened);
     dispatch_resume(_timer);
 }
@@ -1258,6 +1389,17 @@ struct YurisWindowChrome {
         return;
     }
     ++_sessionGeneration;
+    [_siglusKeys releaseAll];
+    _siglusKeys = nil;
+    _siglusWindowKey = NO;
+    _siglusDialogID = nil;
+    _siglusPreview = nil;
+    if (_siglusPreviewResult) {
+        Complete(_siglusPreviewResult, nil);
+        _siglusPreviewResult = nil;
+    }
+    _majiroFormOpen = false;
+    _majiroFormPreview.reset();
     [_softPalHttp cancel];
     _softPalHttp = nil;
     if (_timer) {
@@ -1273,7 +1415,18 @@ struct YurisWindowChrome {
     if (_started && [self isPaused]) {
         engine_resume(_session.handle());
     }
+    // A save panel can complete just before the player is closed.
+    if (_majiroOutputNeedsTick) {
+        engine_tick(_session.handle(), 0);
+        _majiroOutputNeedsTick = false;
+    }
     _session.Close();
+    [self finishMajiroOutputs:YES];
+    if (_majiroOutputQueue) {
+        // The selected destinations must be updated before close completes.
+        dispatch_sync(_majiroOutputQueue, ^{});
+        _majiroOutputQueue = nil;
+    }
     if (_kirikiriMetal) {
         routing::EndKirikiriMetalPresentation();
         _kirikiriMetal = NO;
@@ -1282,6 +1435,12 @@ struct YurisWindowChrome {
     for (NSURL *file in _runtimeFileScopes) [file stopAccessingSecurityScopedResource];
     _runtimeFileScopes = nil;
     dispatch_async(dispatch_get_main_queue(), ^{
+        [self->_siglusControllers stop];
+        self->_siglusControllers = nil;
+        self->_siglusSharePicker.delegate = nil;
+        [self->_siglusSharePicker close];
+        self->_siglusSharePicker = nil;
+        self->_siglusShareDone = nil;
         [self->_runtimeFilePanel cancel:nil];
         if (self->_exhibitDisplaySettings) {
             NSWindow *sheet = self->_exhibitDisplaySettings.window;
@@ -1315,6 +1474,7 @@ struct YurisWindowChrome {
     }
     _runtime.clear();
     _started = NO;
+    _artemisPlatformReady = NO;
     _presentingMovie = NO;
     _presentingKirikiriTexture = NO;
     _pausedByUser = NO;
@@ -1347,6 +1507,7 @@ struct YurisWindowChrome {
     _lastTick = Clock::now();
     const auto engine = _session.handle();
     const BOOL paused = [self isPaused];
+    if (paused) [_siglusKeys releaseAll];
     if ((paused ? engine_pause(engine) : engine_resume(engine)) != ENGINE_RESULT_OK) return NO;
     if (_audio) _audio->SetPaused(paused);
     if (_movies) _movies->SetPaused(paused);
@@ -1363,6 +1524,17 @@ struct YurisWindowChrome {
         const BOOL wasPaused = [self isPaused];
         self->_active = active;
         [self updatePauseFrom:wasPaused];
+    });
+}
+
+- (void)windowFocusChanged:(NSNotification *)notification {
+    if (notification.object != _flutterView.window) return;
+    const auto generation = _sessionGeneration.load();
+    const BOOL key = [notification.name isEqualToString:NSWindowDidBecomeKeyNotification];
+    PostPlaybackWork(_ownerThread.get(), _queue, ^{
+        if (self->_sessionGeneration != generation || !self->_siglusKeys) return;
+        self->_siglusWindowKey = key;
+        if (!key) [self->_siglusKeys releaseAll];
     });
 }
 
@@ -1391,23 +1563,86 @@ struct YurisWindowChrome {
     engine_input_event_t event{};
     event.struct_size = sizeof(event);
     event.type = [input[@"type"] unsignedIntValue];
+    event.key_code = [input[@"key"] intValue];
+    event.modifiers = [input[@"modifiers"] intValue];
+    if (_siglusKeys) {
+        if (event.type == ENGINE_INPUT_EVENT_KEY_DOWN || event.type == ENGINE_INPUT_EVENT_KEY_UP) {
+            if (event.type == ENGINE_INPUT_EVENT_KEY_UP || [self acceptsSiglusInput]) {
+                [_siglusKeys keyboard:event.key_code down:event.type == ENGINE_INPUT_EVENT_KEY_DOWN
+                             modifiers:event.modifiers];
+            }
+            return;
+        }
+        if (_siglusDialogID && event.type != ENGINE_INPUT_EVENT_POINTER_UP) return;
+    }
     if ([self isPaused] && event.type != ENGINE_INPUT_EVENT_KEY_UP &&
         event.type != ENGINE_INPUT_EVENT_POINTER_UP) {
         return;
     }
-    event.key_code = [input[@"key"] intValue];
     event.unicode_codepoint = [input[@"unicode"] unsignedIntValue];
     event.x = [input[@"x"] doubleValue];
     event.y = [input[@"y"] doubleValue];
     event.delta_y = [input[@"scroll"] doubleValue];
     event.button = [input[@"button"] intValue];
     event.pointer_id = [input[@"pointer"] intValue];
-    event.modifiers = [input[@"modifiers"] intValue];
     if ([input[@"cancelled"] boolValue]) {
         event.modifiers |= ENGINE_INPUT_MODIFIER_POINTER_CANCEL;
     }
     if (_movies && event.type == ENGINE_INPUT_EVENT_POINTER_DOWN && _movies->SkipOnPointerDown()) return;
     engine_send_input(_session.handle(), &event);
+}
+
+- (BOOL)acceptsSiglusInput {
+    return _started && _siglusWindowKey && ![self isPaused] && !_siglusDialogID;
+}
+
+- (void)sendSiglusControllerEvent:(uint64_t)generation requiresFocus:(BOOL)requiresFocus
+                           apply:(void (^)(AetherSiglusKeyState *))apply {
+    PostPlaybackWork(_ownerThread.get(), _queue, ^{
+        if (self->_sessionGeneration == generation && self->_siglusKeys &&
+            (!requiresFocus || [self acceptsSiglusInput])) {
+            apply(self->_siglusKeys);
+        }
+    });
+}
+
+- (void)startSiglusGamepad {
+    const auto generation = _sessionGeneration.load();
+    __weak AetherNativePlayer *player = self;
+    _siglusKeys = [[AetherSiglusKeyState alloc] initWithEmitter:^(int32_t key, BOOL down, int32_t modifiers) {
+        AetherNativePlayer *owner = player;
+        if (!owner || !owner->_session.handle()) return;
+        engine_input_event_t event{};
+        event.struct_size = sizeof(event);
+        event.type = down ? ENGINE_INPUT_EVENT_KEY_DOWN : ENGINE_INPUT_EVENT_KEY_UP;
+        event.key_code = key;
+        event.modifiers = modifiers;
+        engine_send_input(owner->_session.handle(), &event);
+    }];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_sessionGeneration != generation) return;
+        NSWindow *window = self->_flutterView.window ?: NSApp.keyWindow;
+        const BOOL key = window.isKeyWindow;
+        [self sendSiglusControllerEvent:generation requiresFocus:NO apply:^(AetherSiglusKeyState *) {
+            self->_siglusWindowKey = key;
+        }];
+        self->_siglusControllers = [[AetherSiglusControllerMonitor alloc]
+            initWithButton:^(NSInteger device, NSInteger button, BOOL down) {
+                [player sendSiglusControllerEvent:generation requiresFocus:YES apply:^(AetherSiglusKeyState *keys) {
+                    [keys buttonWithDevice:device control:button button:button down:down];
+                }];
+            } axis:^(NSInteger device, NSInteger axis, float value) {
+                [player sendSiglusControllerEvent:generation requiresFocus:YES apply:^(AetherSiglusKeyState *keys) {
+                    const bool horizontal = axis == 0;
+                    [keys axisWithDevice:device axis:axis value:value negative:horizontal ? 13 : 11
+                                positive:horizontal ? 14 : 12];
+                }];
+            } disconnect:^(NSInteger device) {
+                [player sendSiglusControllerEvent:generation requiresFocus:NO apply:^(AetherSiglusKeyState *keys) {
+                    [keys releaseDevice:device];
+                }];
+            }];
+    });
 }
 
 - (void)requestPlatformUI:(NSString *)method arguments:(NSDictionary *)arguments
@@ -1464,13 +1699,41 @@ struct YurisWindowChrome {
 }
 
 - (void)requestRuntimeForm:(const std::string &)argument {
+    const BOOL majiro = _runtime == "majiro";
+    if (majiro) _majiroFormOpen = true;
     NSString *form = [[NSString alloc] initWithBytes:argument.data() length:argument.size()
                                            encoding:NSUTF8StringEncoding] ?: @"";
     [self requestPlatformUI:@"runtimeForm" arguments:@{@"argument": form}
                    respond:^(engine_handle_t engine, id value) {
+        if (majiro) {
+            self->_majiroFormOpen = false;
+            self->_majiroFormPreview.reset();
+        }
         NSString *response = [value isKindOfClass:NSString.class] ? value : @"{\"result\":\"2\",\"values\":{}}";
         engine_submit_platform_response(engine, "runtime_form", response.UTF8String);
     }];
+}
+
+- (void)publishMajiroFormPreview:(const std::string &)argument {
+    if (!_majiroFormOpen || !_majiroFormPreview) return;
+    NSData *data = [NSData dataWithBytes:argument.data() length:argument.size()];
+    id reply = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![reply isKindOfClass:NSDictionary.class]) return;
+    id slot = reply[@"slot"];
+    const auto [expectedSlot, requestId] = *_majiroFormPreview;
+    if (![slot isKindOfClass:NSNumber.class] || [slot integerValue] != expectedSlot) return;
+    _majiroFormPreview.reset();
+    id png = reply[@"png"];
+    const auto generation = _sessionGeneration.load();
+    NSDictionary *event = @{
+        @"session": @(generation), @"slot": slot, @"requestId": @(requestId),
+        @"png": [png isKindOfClass:NSString.class] ? png : NSNull.null,
+    };
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_sessionGeneration == generation) {
+            [self->_channel invokeMethod:@"runtimeFormPreview" arguments:event];
+        }
+    });
 }
 
 - (void)requestMajiroMessage:(const std::string &)argument {
@@ -1493,10 +1756,11 @@ struct YurisWindowChrome {
     }];
 }
 
-- (void)requestRuntimePlatformDialog:(const std::string &)argument {
+- (void)requestRuntimePlatformDialog:(const std::string &)argument authoredTextButtons:(BOOL)authored {
     NSString *form = [[NSString alloc] initWithBytes:argument.data() length:argument.size()
                                            encoding:NSUTF8StringEncoding] ?: @"";
-    [self requestPlatformUI:@"runtimePlatformDialog" arguments:@{@"argument": form}
+    [self requestPlatformUI:@"runtimePlatformDialog"
+                   arguments:@{@"argument": form, @"authoredTextButtons": @(authored)}
                    respond:^(engine_handle_t engine, id value) {
         NSString *response = [value isKindOfClass:NSString.class] ? value : @"result=0&text=";
         engine_submit_platform_response(engine, "dialog", response.UTF8String);
@@ -1731,6 +1995,7 @@ struct YurisWindowChrome {
                     retainAccess:(BOOL)retainAccess
                          respond:(void (^)(engine_handle_t, NSURL *))respond {
     const auto session = _sessionGeneration.load();
+    const bool transferPanelScope = _runtime == "majiro";
     dispatch_async(dispatch_get_main_queue(), ^{
         if (self->_sessionGeneration != session) return;
         NSSavePanel *panel;
@@ -1752,19 +2017,20 @@ struct YurisWindowChrome {
         void (^selected)(NSModalResponse) = ^(NSModalResponse response) {
             if (self->_runtimeFilePanel == panel) self->_runtimeFilePanel = nil;
             NSURL *file = response == NSModalResponseOK ? panel.URL : nil;
-            const BOOL scoped = [file startAccessingSecurityScopedResource];
+            // Majiro takes over the scope already started by AppKit.
+            const BOOL started = !transferPanelScope && [file startAccessingSecurityScopedResource];
             PostPlaybackWork(self->_ownerThread.get(), self->_queue, ^{
                 BOOL kept = NO;
                 const auto engine = self->_session.handle();
                 if (self->_sessionGeneration == session && engine) {
-                    if (scoped && retainAccess) {
+                    if (file && retainAccess && (transferPanelScope || started)) {
                         if (!self->_runtimeFileScopes) self->_runtimeFileScopes = [NSMutableArray array];
                         [self->_runtimeFileScopes addObject:file];
                         kept = YES;
                     }
                     respond(engine, file);
                 }
-                if (scoped && !kept) [file stopAccessingSecurityScopedResource];
+                if (!kept && (transferPanelScope || started)) [file stopAccessingSecurityScopedResource];
             });
         };
         if (NSWindow *window = NSApp.keyWindow) {
@@ -1773,6 +2039,106 @@ struct YurisWindowChrome {
             [panel beginWithCompletionHandler:selected];
         }
     });
+}
+
+- (void)reportMajiroFileError:(NSString *)message destination:(NSURL *)destination error:(NSError *)error {
+    NSString *details = error.localizedDescription ?: destination.lastPathComponent;
+    NSLog(@"%@: %@", message, details);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSWindow *window = self->_flutterView.window;
+        if (!window || self->_terminating) return;
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.alertStyle = NSAlertStyleWarning;
+        alert.messageText = message;
+        alert.informativeText = details ?: @"";
+        [alert beginSheetModalForWindow:window completionHandler:nil];
+    });
+}
+
+- (void)finishMajiroOutputs:(BOOL)closing {
+    NSFileManager *files = NSFileManager.defaultManager;
+    for (auto it = _majiroOutputs.begin(); it != _majiroOutputs.end();) {
+        NSURL *directory = it->directory;
+        NSURL *staged = it->staged;
+        NSURL *destination = it->destination;
+        NSString *path = staged.path;
+        const BOOL ready = path && [files fileExistsAtPath:path];
+        if (!ready && !closing) {
+            ++it;
+            continue;
+        }
+        [_runtimeFileScopes removeObjectIdenticalTo:destination];
+        it = _majiroOutputs.erase(it);
+        if (!_majiroOutputQueue) {
+            _majiroOutputQueue = dispatch_queue_create("org.github.krkr2.majiro-output", DISPATCH_QUEUE_SERIAL);
+        }
+        dispatch_async(_majiroOutputQueue, ^{
+            if (ready) {
+                NSError *error = WriteSelectedFile(destination, ^NSData *(NSError **readError) {
+                    return [NSData dataWithContentsOfURL:staged options:NSDataReadingMappedIfSafe error:readError];
+                });
+                if (error) [self reportMajiroFileError:NSLocalizedString(@"Could not write the Majiro file.", nil)
+                                           destination:destination error:error];
+            } else {
+                [self reportMajiroFileError:NSLocalizedString(@"Majiro did not finish writing the file.", nil)
+                                destination:destination error:nil];
+            }
+            [files removeItemAtURL:directory error:nil];
+            [destination stopAccessingSecurityScopedResource];
+        });
+    }
+}
+
+- (void)requestMajiroFile:(const routing::PlatformRequest &)request {
+    const auto operation = request.operation;
+    const BOOL saving = operation != "majiro_external_load";
+    const BOOL text = operation == "majiro_export_text";
+    NSString *extension = text ? @"txt" : @"sav";
+    NSString *suggestion = [[NSString stringWithUTF8String:request.argument.c_str()]
+        stringByReplacingOccurrencesOfString:@"\\" withString:@"/"].lastPathComponent;
+    NSString *name = suggestion.length && ![suggestion isEqualToString:@"."] && ![suggestion isEqualToString:@".."]
+        ? suggestion : (text ? @"Transcript.txt" : @"Save.sav");
+    [self requestRuntimeFileSaving:saving
+                             title:saving ? NSLocalizedString(@"Save", nil) : NSLocalizedString(@"Load", nil)
+                         directory:nil name:name type:[UTType typeWithFilenameExtension:extension]
+                   allowOtherTypes:NO retainAccess:YES
+                            respond:^(engine_handle_t engine, NSURL *file) {
+        if (!saving || !file) {
+            if (file && self->_majiroOutputQueue) {
+                // The selected save can be the destination of a pending replacement.
+                dispatch_sync(self->_majiroOutputQueue, ^{});
+            }
+            engine_submit_platform_response(engine, operation.c_str(), file.fileSystemRepresentation ?: "");
+            return;
+        }
+        // Majiro commits via a sibling temporary file. Only the selected URL
+        // is authorized by the save panel, so give the provider a private path.
+        NSString *pattern = [NSTemporaryDirectory() stringByAppendingPathComponent:@"aether-majiro.XXXXXX"];
+        std::string path(pattern.fileSystemRepresentation);
+        if (!mkdtemp(path.data())) {
+            NSError *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
+            [self reportMajiroFileError:NSLocalizedString(@"Could not prepare the Majiro file.", nil)
+                            destination:file error:error];
+            [file stopAccessingSecurityScopedResource];
+            [self->_runtimeFileScopes removeObjectIdenticalTo:file];
+            engine_submit_platform_response(engine, operation.c_str(), "");
+            return;
+        }
+        NSURL *directory = [NSURL fileURLWithFileSystemRepresentation:path.c_str()
+                                                        isDirectory:YES relativeToURL:nil];
+        NSURL *staged = [directory URLByAppendingPathComponent:text ? @"export.txt" : @"save.sav"];
+        if (engine_submit_platform_response(engine, operation.c_str(), staged.fileSystemRepresentation) ==
+            ENGINE_RESULT_OK) {
+            self->_majiroOutputs.push_back({directory, staged, file});
+            self->_majiroOutputNeedsTick = true;
+        } else {
+            [NSFileManager.defaultManager removeItemAtURL:directory error:nil];
+            [file stopAccessingSecurityScopedResource];
+            [self->_runtimeFileScopes removeObjectIdenticalTo:file];
+            [self reportMajiroFileError:NSLocalizedString(@"Majiro could not accept the selected file.", nil)
+                            destination:file error:nil];
+        }
+    }];
 }
 
 - (void)requestExhibitShortcutFile:(const std::string &)operation {
@@ -1822,26 +2188,7 @@ struct YurisWindowChrome {
 }
 
 - (void)requestExhibitScreenshot {
-    engine_frame_desc_t frame{};
-    frame.struct_size = sizeof(frame);
-    const auto engine = _session.handle();
-    if (engine_get_frame_desc(engine, &frame) != ENGINE_RESULT_OK ||
-        frame.width == 0 || frame.height == 0 || frame.pixel_format != ENGINE_PIXEL_FORMAT_RGBA8888 ||
-        frame.stride_bytes < static_cast<size_t>(frame.width) * 4) return;
-
-    NSMutableData *pixels = [NSMutableData dataWithLength:static_cast<size_t>(frame.stride_bytes) * frame.height];
-    if (engine_read_frame_rgba(engine, pixels.mutableBytes, pixels.length) != ENGINE_RESULT_OK) return;
-    CGDataProviderRef bytes = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
-    if (!bytes) return;
-    CGColorSpaceRef colors = CGColorSpaceCreateDeviceRGB();
-    CGImageRef image = CGImageCreate(frame.width, frame.height, 8, 32, frame.stride_bytes, colors,
-                                    kCGImageAlphaNoneSkipLast, bytes, nullptr, false, kCGRenderingIntentDefault);
-    CGColorSpaceRelease(colors);
-    CGDataProviderRelease(bytes);
-    if (!image) return;
-    NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:image];
-    CGImageRelease(image);
-    NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    NSData *png = RuntimeFramePNG(_session.handle());
     if (!png) return;
     [self requestRuntimeFileSaving:YES title:@"Save game screenshot" directory:nil name:@"Screenshot.png"
                              type:UTTypePNG allowOtherTypes:NO retainAccess:NO
@@ -1966,15 +2313,22 @@ struct YurisWindowChrome {
     }];
 }
 
+- (void)finishSiglusDialog:(const char *)operation path:(NSString *)path {
+    NSString *answer = [@"id=" stringByAppendingString:EncodeRuntimeField(_siglusDialogID)];
+    if (path) {
+        answer = [answer stringByAppendingFormat:@"&path=%@", EncodeRuntimeField(path)];
+    }
+    _siglusDialogID = nil;
+    _siglusPreview = nil;
+    engine_submit_platform_response(_session.handle(), operation, answer.UTF8String);
+}
+
 - (void)requestSiglusCapture:(NSDictionary<NSString *, NSString *> *)fields {
-    NSString *idField = fields[@"id"];
-    if (!idField.length) return;
     const BOOL saving = [fields[@"save"] isEqualToString:@"1"];
     NSString *extension = fields[@"extension"];
     const BOOL bitmap = [extension isEqualToString:@"bmp"];
     if (!bitmap && !(saving && [extension isEqualToString:@"png"])) {
-        NSString *answer = [@"id=" stringByAppendingString:EncodeRuntimeField(idField)];
-        engine_submit_platform_response(_session.handle(), "siglus_capture_file", answer.UTF8String);
+        [self finishSiglusDialog:"siglus_capture_file" path:nil];
         return;
     }
     [self requestRuntimeFileSaving:saving title:fields[@"title"] directory:nil
@@ -1982,10 +2336,123 @@ struct YurisWindowChrome {
                               type:bitmap ? UTTypeBMP : UTTypePNG
                    allowOtherTypes:NO retainAccess:NO
                             respond:^(engine_handle_t engine, NSURL *file) {
-        NSString *answer = [NSString stringWithFormat:@"id=%@&path=%@", EncodeRuntimeField(idField),
-            EncodeRuntimeField(file.path ?: @"")];
-        engine_submit_platform_response(engine, "siglus_capture_file", answer.UTF8String);
+        [self finishSiglusDialog:"siglus_capture_file" path:file.path ?: @""];
     }];
+}
+
+- (void)saveSiglusPreview:(NSDictionary *)arguments result:(FlutterResult)result {
+    NSNumber *session = arguments[@"session"];
+    NSString *identifier = arguments[@"previewId"];
+    NSData *preview = _siglusPreview;
+    if (!preview || _siglusPreviewResult || ![session isKindOfClass:NSNumber.class] ||
+        session.unsignedLongLongValue != _sessionGeneration ||
+        ![identifier isKindOfClass:NSString.class] || ![_siglusDialogID isEqualToString:identifier]) {
+        Complete(result, @NO);
+        return;
+    }
+    _siglusPreviewResult = [result copy];
+    [self requestRuntimeFileSaving:YES title:NSLocalizedString(@"Save screenshot", nil)
+                         directory:nil name:@"capture.png" type:UTTypePNG allowOtherTypes:NO
+                      retainAccess:NO respond:^(engine_handle_t engine, NSURL *file) {
+        if (file && self->_siglusPreview == preview) {
+            NSError *error = WriteSelectedFile(file, ^NSData *(NSError **failure) { return preview; });
+            Complete(self->_siglusPreviewResult, @(!error));
+        } else {
+            Complete(self->_siglusPreviewResult, nil);
+        }
+        self->_siglusPreviewResult = nil;
+    }];
+}
+
+- (void)sharingServicePicker:(NSSharingServicePicker *)picker didChooseSharingService:(NSSharingService *)service {
+    if (_siglusSharePicker != picker) return;
+    dispatch_block_t done = _siglusShareDone;
+    _siglusShareDone = nil;
+    // AppKit may still be selecting a destination through the picker.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_siglusSharePicker == picker) self->_siglusSharePicker = nil;
+        if (done) done();
+    });
+}
+
+- (void)presentSiglusShare:(NSString *)text preview:(NSData *)preview {
+    const auto generation = _sessionGeneration.load();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_sessionGeneration != generation) return;
+        dispatch_block_t done = ^{
+            PostPlaybackWork(self->_ownerThread.get(), self->_queue, ^{
+                if (self->_sessionGeneration == generation && self->_session.handle()) {
+                    [self finishSiglusDialog:"siglus_tweet" path:nil];
+                }
+            });
+        };
+        NSView *view = self->_flutterView ?: NSApp.keyWindow.contentView;
+        // The share service can consume an image directly, with no temporary file.
+        NSImage *image = preview ? [[NSImage alloc] initWithData:preview] : nil;
+        NSMutableArray *items = [NSMutableArray array];
+        if (text.length) [items addObject:text];
+        if (image) [items addObject:image];
+        if (!view.window || !items.count || (preview && !image)) {
+            done();
+            return;
+        }
+        NSSharingServicePicker *picker = [[NSSharingServicePicker alloc] initWithItems:items];
+        picker.delegate = self;
+        self->_siglusSharePicker = picker;
+        self->_siglusShareDone = done;
+        NSPoint anchor = [view convertPoint:view.window.mouseLocationOutsideOfEventStream fromView:nil];
+        if (!NSPointInRect(anchor, view.bounds)) {
+            anchor = NSMakePoint(NSMidX(view.bounds), NSMidY(view.bounds));
+        }
+        [picker showRelativeToRect:NSMakeRect(anchor.x, anchor.y, 1, 1) ofView:view preferredEdge:NSRectEdgeMaxY];
+    });
+}
+
+- (void)requestSiglusShare:(NSString *)text {
+    _siglusPreview = RuntimeFramePNG(_session.handle());
+    NSMutableDictionary *payload = [@{@"text": text ?: @""} mutableCopy];
+    if (_siglusPreview) {
+        payload[@"preview"] = [FlutterStandardTypedData typedDataWithBytes:_siglusPreview];
+        payload[@"previewId"] = _siglusDialogID;
+    }
+    [self requestPlatformUI:@"siglusShare" arguments:payload respond:^(engine_handle_t engine, id value) {
+        NSDictionary *reply = [value isKindOfClass:NSDictionary.class] ? value : nil;
+        id replyText = reply[@"text"];
+        NSString *edited = [replyText isKindOfClass:NSString.class] ? replyText : nil;
+        NSData *preview = [reply[@"image"] isEqual:@YES] ? self->_siglusPreview : nil;
+        self->_siglusPreview = nil;
+        if (edited && (preview || [edited stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length)) {
+            [self presentSiglusShare:edited preview:preview];
+        } else {
+            [self finishSiglusDialog:"siglus_tweet" path:nil];
+        }
+    }];
+}
+
+- (void)requestSiglusBindings {
+    const auto generation = _sessionGeneration.load();
+    NSArray<NSNumber *> *bindings = _siglusKeys.bindings;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_sessionGeneration != generation) return;
+        NSDictionary *payload = @{
+            @"session": @(generation), @"bindings": bindings,
+            @"devices": self->_siglusControllers.deviceNames ?: @[],
+        };
+        [self->_channel invokeMethod:@"siglusBindings" arguments:payload result:^(id value) {
+            PostPlaybackWork(self->_ownerThread.get(), self->_queue, ^{
+                if (self->_sessionGeneration != generation || !self->_session.handle()) return;
+                NSArray *edited = [value isKindOfClass:NSArray.class] ? value : nil;
+                if (edited.count == bindings.count) {
+                    const NSUInteger invalid = [edited indexOfObjectPassingTest:^BOOL(id key, NSUInteger, BOOL *) {
+                        return ![key isKindOfClass:NSNumber.class] || [key doubleValue] != [key integerValue] ||
+                            [key integerValue] < 0 || [key integerValue] > 255;
+                    }];
+                    if (invalid == NSNotFound) [self->_siglusKeys saveBindings:edited];
+                }
+                [self finishSiglusDialog:"siglus_joypad_config" path:nil];
+            });
+        }];
+    });
 }
 
 - (void)handleSiglusRequest:(const routing::PlatformRequest &)request {
@@ -2000,12 +2467,18 @@ struct YurisWindowChrome {
         dispatch_async(dispatch_get_main_queue(), ^{
             [self->_channel invokeMethod:@"cursorVisibility" arguments:payload];
         });
-    } else if (operation == "siglus_capture_file") {
-        [self requestSiglusCapture:fields];
-    } else if (operation == "siglus_tweet" || operation == "siglus_joypad_config") {
-        // A host dialogue must be completed even when its service is unavailable.
-        NSString *response = [@"id=" stringByAppendingString:EncodeRuntimeField(fields[@"id"] ?: @"")];
-        engine_submit_platform_response(_session.handle(), operation.c_str(), response.UTF8String);
+    } else if (operation == "siglus_capture_file" || operation == "siglus_tweet" || operation == "siglus_joypad_config") {
+        NSString *identifier = fields[@"id"];
+        if (!identifier.length || _siglusDialogID) return;
+        _siglusDialogID = identifier;
+        [_siglusKeys releaseAll];
+        if (operation == "siglus_capture_file") {
+            [self requestSiglusCapture:fields];
+        } else if (operation == "siglus_tweet") {
+            [self requestSiglusShare:fields[@"text"]];
+        } else {
+            [self requestSiglusBindings];
+        }
     }
 }
 
@@ -2178,16 +2651,19 @@ struct YurisWindowChrome {
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - _lastTick).count();
     _lastTick = now;
     const auto delta = static_cast<uint32_t>(std::clamp<int64_t>(elapsed, 0, 100));
+    _majiroOutputNeedsTick = false;
     if (engine_tick(engine, delta) != ENGINE_RESULT_OK) {
         const char *error = engine_get_last_error(engine);
         [self failSession:(_runtime == "advhd" && error && routing::RuntimeRequestedExit(error)) ? nil : EngineError(engine)];
         return;
     }
+    if (!_majiroOutputs.empty()) [self finishMajiroOutputs:NO];
     const bool systemNnn = _runtime == "systemnnn";
     const bool entisGls = _runtime == "entisgls";
     const bool majiro = _runtime == "majiro";
     const bool siglus = _runtime == "siglus";
     const bool catSystem = _runtime == "catsystem2";
+    const bool artemis = _runtime == "artemis";
     const bool exhibit = _runtime == "exhibit";
     const bool kaguya = _runtime == "kaguya";
     const bool softPal = _runtime == "softpal";
@@ -2196,10 +2672,11 @@ struct YurisWindowChrome {
     const bool systemC = _runtime == "systemc";
     const bool advhd = _runtime == "advhd";
     const bool handlesRuntimeRequests = _audio || _movies || _presentation || systemNnn || entisGls ||
-        majiro || siglus || catSystem || exhibit || kaguya || softPal || escude || yuris || systemC || advhd ||
+        majiro || siglus || catSystem || artemis || exhibit || kaguya || softPal || escude || yuris || systemC || advhd ||
         _runtime == "xsystem4";
     routing::PlatformRequest request;
-    for (size_t count = 0; count < 256 && routing::PollPlatformRequest(engine, request); ++count) {
+    const bool platformReady = !artemis || _artemisPlatformReady;
+    for (size_t count = 0; platformReady && count < 256 && routing::PollPlatformRequest(engine, request); ++count) {
         if (request.operation == "runtime_aspect_mode" || (softPal && request.operation == "softpal_aspect_mode")) {
             [self requestRuntimeAspect:request.argument softPal:request.operation == "softpal_aspect_mode"];
             continue;
@@ -2213,11 +2690,24 @@ struct YurisWindowChrome {
             if (_movies && _movies->Handle(request)) continue;
             if (_presentation && _presentation->Handle(request)) continue;
             if (request.operation == "dialog") {
-                if (catSystem || softPal) [self requestRuntimePlatformDialog:request.argument];
-                else [self requestRuntimeDialog:request.argument];
+                if (catSystem || softPal || artemis) {
+                    [self requestRuntimePlatformDialog:request.argument authoredTextButtons:artemis];
+                } else {
+                    [self requestRuntimeDialog:request.argument];
+                }
             }
-            if ((catSystem || exhibit) && request.operation == "runtime_form") {
+            if (artemis && request.operation == "call_native") {
+                engine_submit_platform_response(engine, "call_native", "result=");
+            }
+            if (artemis && request.operation == "purchase") {
+                engine_submit_platform_response(engine, "purchase", "result=-1&title=&description=&price=&token="
+                    "&error_response=-1&error_message=In%20App%20Billing%20is%20unavailable");
+            }
+            if ((catSystem || exhibit || majiro) && request.operation == "runtime_form") {
                 [self requestRuntimeForm:request.argument];
+            }
+            if (majiro && request.operation == "majiro_save_preview") {
+                [self publishMajiroFormPreview:request.argument];
             }
             if (exhibit && request.operation == "exhibit_shortcut_file") {
                 [self requestExhibitShortcutFile:request.argument];
@@ -2238,8 +2728,13 @@ struct YurisWindowChrome {
             }
             if (request.operation == "text_input") [self requestTextInput:request.argument];
             if (majiro && request.operation == "majiro_message") [self requestMajiroMessage:request.argument];
+            if (majiro && (request.operation == "majiro_external_load" || request.operation == "majiro_external_save" ||
+                           request.operation == "majiro_export_text")) {
+                [self requestMajiroFile:request];
+            }
             if (_presentation && request.operation == "minori_select") [self requestMinoriChoice:request.argument];
             if (((systemNnn || exhibit) && request.operation == "runtime_open_url") ||
+                (artemis && request.operation == "open_browser") ||
                 (escude && request.operation == "escude.shell")) [self requestRuntimeUrl:request.argument];
             if (escude && request.operation == "escude.dialog") [self requestEscudeDialog:request.argument];
             if (escude && request.operation == "escude.caption") {

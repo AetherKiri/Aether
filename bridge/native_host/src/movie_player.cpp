@@ -1,9 +1,6 @@
 #include "aether/native_host/movie_player.h"
-#include "video_subtitles.h"
-
-#if defined(AETHER_NATIVE_HOST_WITH_ESCUDE) || defined(AETHER_NATIVE_HOST_WITH_YURIS)
 #include "audio_clip.h"
-#endif
+#include "video_subtitles.h"
 
 #include <AL/al.h>
 #include <AL/alc.h>
@@ -285,18 +282,20 @@ struct AudioOutput {
 
 } // namespace
 
-#if defined(AETHER_NATIVE_HOST_WITH_ESCUDE) || defined(AETHER_NATIVE_HOST_WITH_YURIS)
-std::optional<PcmAudioClip> DecodeAudioClip(const char *path) {
+#if defined(AETHER_NATIVE_HOST_WITH_ESCUDE) || defined(AETHER_NATIVE_HOST_WITH_YURIS) || \
+    defined(AETHER_NATIVE_HOST_WITH_PORTABLE_ADVHD_AUDIO)
+static std::optional<PcmAudioClip> DecodeAudioClipAtRate(const char *path, int sample_rate) {
     constexpr size_t max_samples = 64 * 1024 * 1024;
     Decoder decoder;
     if (decoder.Open(path, AVMEDIA_TYPE_AUDIO) < 0) return {};
     PcmAudioClip clip;
-    clip.sample_rate = decoder.codec->sample_rate;
-    if (clip.sample_rate <= 0) return {};
+    const auto source_rate = decoder.codec->sample_rate;
+    if (source_rate <= 0 || sample_rate < 0) return {};
+    clip.sample_rate = sample_rate ? sample_rate : source_rate;
     AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
     SwrContext *context = nullptr;
     const int setup = swr_alloc_set_opts2(&context, &stereo, AV_SAMPLE_FMT_S16, clip.sample_rate,
-        &decoder.codec->ch_layout, decoder.codec->sample_fmt, clip.sample_rate, 0, nullptr);
+        &decoder.codec->ch_layout, decoder.codec->sample_fmt, source_rate, 0, nullptr);
     const std::unique_ptr<SwrContext, void (*)(SwrContext *)> resampler(context,
         [](SwrContext *value) { swr_free(&value); });
     if (setup < 0 || !resampler || swr_init(resampler.get()) < 0) return {};
@@ -325,6 +324,18 @@ std::optional<PcmAudioClip> DecodeAudioClip(const char *path) {
     }
     if (clip.samples.empty()) return {};
     return clip;
+}
+#endif
+
+#if defined(AETHER_NATIVE_HOST_WITH_ESCUDE) || defined(AETHER_NATIVE_HOST_WITH_YURIS)
+std::optional<PcmAudioClip> DecodeAudioClip(const char *path) {
+    return DecodeAudioClipAtRate(path, 0);
+}
+#endif
+
+#if defined(AETHER_NATIVE_HOST_WITH_PORTABLE_ADVHD_AUDIO)
+std::optional<PcmAudioClip> DecodeAudioClip(const char *path, int sample_rate) {
+    return DecodeAudioClipAtRate(path, sample_rate);
 }
 #endif
 

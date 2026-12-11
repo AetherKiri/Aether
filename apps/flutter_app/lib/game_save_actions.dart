@@ -33,14 +33,40 @@ class _GameSaveActionsState extends State<GameSaveActions> {
   bool? _autoSyncEnabled;
   bool _syncUpdating = false;
   String? _syncReadError;
-  late String? _previousSave = widget.game.lastSaveBackup;
+  late String? _previousSave = defaultTargetPlatform == TargetPlatform.android
+      ? null
+      : widget.game.lastSaveBackup;
 
-  bool get _saveActionsBusy => widget.busy || _syncUpdating;
+  bool get _saveActionsBusy =>
+      widget.busy || _transferringSaves || _syncUpdating;
 
   @override
   void initState() {
     super.initState();
     if (defaultTargetPlatform == TargetPlatform.iOS) unawaited(_loadAutoSync());
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      unawaited(_recoverPreviousAndroidBackup());
+    }
+  }
+
+  Future<void> _recoverPreviousAndroidBackup() async {
+    try {
+      final id = await runtimeChannel.invokeMethod<String>(
+        'previousSaveBackup',
+        {'path': widget.game.path},
+      );
+      if (mounted && !_transferringSaves && id != null) {
+        if (id == widget.game.lastSaveBackup) {
+          setState(() => _previousSave = id);
+        } else {
+          await _rememberSaveBackup(id);
+        }
+      }
+    } on MissingPluginException {
+      if (mounted) _recordFailure('read_previous_backup', 'host_unavailable');
+    } on PlatformException catch (error) {
+      if (mounted) _recordFailure('read_previous_backup', error.code);
+    }
   }
 
   void _recordFailure(String operation, String code) {
@@ -419,41 +445,43 @@ class _GameSaveActionsState extends State<GameSaveActions> {
           onPressed: _saveActionsBusy ? null : _restoreSaves,
           child: Text(tr(context, 'Restore from backup', '从备份恢复')),
         ),
-        MenuAnchor(
-          menuChildren: [
-            MenuItemButton(
-              onPressed: _uploadSaves,
-              child: Text(
-                tr(context, 'Back up to iCloud Drive', '备份到 iCloud Drive'),
+        if (defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.macOS)
+          MenuAnchor(
+            menuChildren: [
+              MenuItemButton(
+                onPressed: _uploadSaves,
+                child: Text(
+                  tr(context, 'Back up to iCloud Drive', '备份到 iCloud Drive'),
+                ),
               ),
-            ),
-            MenuItemButton(
-              onPressed: _downloadSaves,
-              child: Text(
-                tr(context, 'Restore from iCloud Drive', '从 iCloud Drive 恢复'),
+              MenuItemButton(
+                onPressed: _downloadSaves,
+                child: Text(
+                  tr(context, 'Restore from iCloud Drive', '从 iCloud Drive 恢复'),
+                ),
               ),
-            ),
-          ],
-          builder: (_, controller, _) => SizedBox(
-            width: double.infinity,
-            child: AstryxButton(
-              background: palette.subtle,
-              onPressed: _saveActionsBusy ? null : controller.open,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Flexible(child: Text('iCloud Drive')),
-                  const SizedBox(width: 8),
-                  Icon(
-                    Icons.keyboard_arrow_down,
-                    size: 18,
-                    color: palette.secondary,
-                  ),
-                ],
+            ],
+            builder: (_, controller, _) => SizedBox(
+              width: double.infinity,
+              child: AstryxButton(
+                background: palette.subtle,
+                onPressed: _saveActionsBusy ? null : controller.open,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Flexible(child: Text('iCloud Drive')),
+                    const SizedBox(width: 8),
+                    Icon(
+                      Icons.keyboard_arrow_down,
+                      size: 18,
+                      color: palette.secondary,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
         if (backup != null)
           AstryxButton(
             background: palette.subtle,

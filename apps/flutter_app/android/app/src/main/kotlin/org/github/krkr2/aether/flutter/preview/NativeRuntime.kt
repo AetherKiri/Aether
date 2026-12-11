@@ -43,6 +43,11 @@ internal object NativeRuntime {
     }
 
     external fun providers(): String
+    external fun saveArchivesLinked(): Boolean
+    external fun saveExchange(
+        game: ByteArray, storage: ByteArray, library: ByteArray, title: ByteArray, runtime: ByteArray,
+        launch: ByteArray?, archive: ByteArray, backup: ByteArray?,
+    ): String
     external fun flashPlaybackLinked(): Boolean
     external fun flashCatalog(root: ByteArray, relative: ByteArray, query: Int): String?
     external fun inspect(path: ByteArray, tyranoAvailable: Boolean, renpyAvailable: Boolean,
@@ -87,6 +92,7 @@ internal object NativeRuntime {
     external fun submitResponse(handle: Long, operation: ByteArray, argument: ByteArray): Boolean
     external fun siglusKey(handle: Long, key: Int, pressed: Boolean)
     external fun copyFrame(handle: Long): ByteArray?
+    external fun captureFrame(handle: Long, size: IntArray): ByteArray?
     external fun readFrame(handle: Long): Long
     external fun invalidateFrame(handle: Long)
     external fun drawFrame(handle: Long, surface: Surface): Boolean

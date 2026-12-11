@@ -65,6 +65,12 @@ MTLRenderPassDescriptor *ColorPass(id<MTLTexture> target, MTLLoadAction action) 
     return pass;
 }
 
+#if defined(AETHER_NATIVE_HOST_WITH_METAL_ARTEMIS_FRAGMENTS)
+uint32_t ArtemisImageStride(const engine_runtime_shader_image_v1_t &image) {
+    return image.stride_bytes ? image.stride_bytes : image.width * 4;
+}
+#endif
+
 // Both callback tables own their textures and command queues. KiriKiri runs
 // the immediate operations and can fall back to its software renderer.
 class Renderer {
@@ -105,6 +111,23 @@ public:
         image_filter_ = [device_ newComputePipelineStateWithFunction:[library newFunctionWithName:@"filter_image"]
                                                                error:&error];
 #if defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_FRAGMENTS)
+        if (!InitializeFragments(library)) return false;
+#endif
+        return triangles_ && image_filter_;
+    }
+
+#if defined(AETHER_NATIVE_HOST_WITH_METAL_ARTEMIS_FRAGMENTS)
+    bool InitializeArtemisFragments() {
+        if (!InitializeDevice()) return false;
+        auto *options = [MTLCompileOptions new];
+        options.fastMathEnabled = NO;
+        auto library = [device_ newLibraryWithSource:MetalProviderShader() options:options error:nil];
+        return library && InitializeFragments(library);
+    }
+#endif
+
+#if defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_FRAGMENTS)
+    bool InitializeFragments(id<MTLLibrary> library) {
         fragment_vertex_ = [library newFunctionWithName:@"fragment_vertex"];
         auto *sampler = [MTLSamplerDescriptor new];
         sampler.minFilter = MTLSamplerMinMagFilterLinear;
@@ -121,9 +144,9 @@ public:
         const std::array<uint8_t, 4> black{0, 0, 0, 255};
         [fragment_missing_input_ replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0
                                     withBytes:black.data() bytesPerRow:black.size()];
-#endif
-        return triangles_ && image_filter_;
+        return true;
     }
+#endif
 
     bool DrawTriangles(uint64_t dst, uint64_t src, uint32_t count, const tTVPRect *clip,
                        const tTVPPointD *positions, const tTVPPointD *samples,
@@ -133,7 +156,9 @@ public:
         constexpr uint32_t tvp_alpha = TVP_GODOT_GPU_TRIANGLE_TVP_BLEND | TVP_GODOT_GPU_BLEND_ALPHA;
         constexpr uint32_t source_over = 0;
         constexpr uint32_t additive = 1;
-        if (mode != source_over && mode != additive &&
+        constexpr uint32_t multiply = 2;
+        constexpr uint32_t mask_write = TVP_GODOT_GPU_BLEND_MASK_WRITE;
+        if (mode != source_over && mode != additive && mode != multiply && mode != mask_write &&
             mode != TVP_GODOT_GPU_TRIANGLE_SCREEN_ADD_ALPHA && mode != tvp_alpha) {
             return false;
         }
@@ -142,7 +167,7 @@ public:
         auto mask_texture = Texture(mask);
         if (!target || !source || !clip || !positions || !samples || !std::isfinite(opacity) ||
             !count || count > max_triangles || clip->right <= clip->left || clip->bottom <= clip->top ||
-            (mask_points && (!mask_texture || mode == tvp_alpha))) {
+            (mask_points && (!mask_texture || mode == tvp_alpha || mode == mask_write))) {
             return false;
         }
         std::array<std::array<float, 4>, max_triangles * 3> vertices;
@@ -278,7 +303,7 @@ public:
         if (fragment_size == 0 || fragment_size > max_source_bytes) return false;
         auto target = Texture(dst);
         if (!target) return false;
-        std::array<id<MTLTexture>, max_sources> inputs;
+        std::array<id<MTLTexture>, max_sources> inputs{};
         for (uint32_t i = 0; i < source_count; ++i) {
             inputs[i] = Texture(sources[i]);
             if (!inputs[i] || sources[i] == dst) return false;
@@ -288,23 +313,37 @@ public:
             values[i] = constants[i];
         }
         const auto *pipeline = FindOrCompileFragment(std::string(fragment_utf8, fragment_size));
-        if (!pipeline) return false;
+        return pipeline && DrawFragment(*pipeline, target, inputs, values.data(), sizeof(values), MTLLoadActionDontCare);
+    }
+#endif
 
-        auto commands = Commands();
-        auto encoder = [commands renderCommandEncoderWithDescriptor:ColorPass(target, MTLLoadActionDontCare)];
-        if (!encoder) return false;
-        [encoder setRenderPipelineState:pipeline->state];
-        for (uint32_t i = 0; i < max_sources; ++i) {
-            if ((pipeline->texture_mask & (1u << i)) == 0) continue;
-            [encoder setFragmentTexture:i < source_count ? inputs[i] : fragment_missing_input_ atIndex:i];
-            [encoder setFragmentSamplerState:fragment_sampler_ atIndex:i];
+#if defined(AETHER_NATIVE_HOST_WITH_METAL_ARTEMIS_FRAGMENTS)
+    engine_result_t ApplyArtemisFragment(const engine_runtime_fragment_shader_request_v1_t &request,
+                                         const std::string &source) {
+        const auto *pipeline = FindOrCompileArtemisFragment(source);
+        if (!pipeline) return ENGINE_RESULT_NOT_SUPPORTED;
+        const auto width = request.foreground.width;
+        const auto height = request.foreground.height;
+        auto target = NewRgbaTexture(width, height, MTLTextureUsageRenderTarget);
+        if (!target) return ENGINE_RESULT_INTERNAL_ERROR;
+        std::array<id<MTLTexture>, kMetalArtemisSamplerCount> inputs{};
+        for (uint32_t i = 0; i < pipeline->layout.textures.size(); ++i) {
+            if ((pipeline->renderer.texture_mask & (1u << i)) == 0) continue;
+            const auto *image = ResolveArtemisTexture(request, pipeline->layout.textures[i]);
+            if (!image || !image->pixels_rgba) continue;
+            inputs[i] = NewRgbaTexture(image->width, image->height, MTLTextureUsageShaderRead);
+            if (!inputs[i]) return ENGINE_RESULT_INTERNAL_ERROR;
+            [inputs[i] replaceRegion:MTLRegionMake2D(0, 0, image->width, image->height)
+                         mipmapLevel:0 withBytes:image->pixels_rgba bytesPerRow:ArtemisImageStride(*image)];
         }
-        if (pipeline->uses_parameters) {
-            [encoder setFragmentBytes:values.data() length:sizeof(values) atIndex:0];
+        const auto constants = PackMetalArtemisUniforms(pipeline->layout, request);
+        if (!DrawFragment(pipeline->renderer, target, inputs, constants.data(), constants.size(),
+                          MTLLoadActionClear) || !Flush()) {
+            return ENGINE_RESULT_INTERNAL_ERROR;
         }
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-        [encoder endEncoding];
-        return Submit(commands);
+        [target getBytes:request.output_pixels_rgba bytesPerRow:width * 4
+              fromRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0];
+        return ENGINE_RESULT_OK;
     }
 #endif
 
@@ -312,14 +351,11 @@ public:
         // Metal 2D textures on supported Macs are at most 16384 pixels per side.
         if (!width || !height || width > 16384 || height > 16384 ||
             (pixels && stride < width * 4)) return false;
-        auto *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-            width:width height:height mipmapped:NO];
-        descriptor.storageMode = MTLStorageModeShared;
-        descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+        MTLTextureUsage usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
 #if defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_GPU)
-        if (image_filter_) descriptor.usage |= MTLTextureUsageShaderWrite;
+        if (image_filter_) usage |= MTLTextureUsageShaderWrite;
 #endif
-        auto texture = [device_ newTextureWithDescriptor:descriptor];
+        auto texture = NewRgbaTexture(width, height, usage);
         if (!texture) return false;
         if (pixels) {
             [texture replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0
@@ -464,6 +500,14 @@ public:
 #endif
 
 private:
+    id<MTLTexture> NewRgbaTexture(uint32_t width, uint32_t height, MTLTextureUsage usage) {
+        auto *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+            width:width height:height mipmapped:NO];
+        descriptor.storageMode = MTLStorageModeShared;
+        descriptor.usage = usage;
+        return [device_ newTextureWithDescriptor:descriptor];
+    }
+
 #if defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_FRAGMENTS)
     struct FragmentPipeline {
         id<MTLRenderPipelineState> state;
@@ -471,30 +515,94 @@ private:
         bool uses_parameters;
     };
 
+    id<MTLRenderPipelineState> CompileFragmentPipeline(const std::string &source) {
+        NSError *error = nil;
+        auto *options = [MTLCompileOptions new];
+        options.fastMathEnabled = NO;
+        auto *msl = [[NSString alloc] initWithBytes:source.data() length:source.size()
+                                           encoding:NSUTF8StringEncoding];
+        if (!msl) return nil;
+        auto library = [device_ newLibraryWithSource:msl options:options error:&error];
+        auto fragment = [library newFunctionWithName:@"aether_fragment"];
+        if (!fragment) return nil;
+        auto *description = [MTLRenderPipelineDescriptor new];
+        description.vertexFunction = fragment_vertex_;
+        description.fragmentFunction = fragment;
+        description.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+        return [device_ newRenderPipelineStateWithDescriptor:description error:&error];
+    }
+
     const FragmentPipeline *FindOrCompileFragment(std::string source) {
         const auto found = fragments_.find(source);
         if (found != fragments_.end()) return &found->second;
         const auto translated = TranslateMetalProviderFragment(source);
         if (!translated) return nullptr;
-        NSError *error = nil;
-        auto *options = [MTLCompileOptions new];
-        options.fastMathEnabled = NO;
-        auto *msl = [[NSString alloc] initWithBytes:translated->source.data() length:translated->source.size()
-                                           encoding:NSUTF8StringEncoding];
-        if (!msl) return nullptr;
-        auto library = [device_ newLibraryWithSource:msl options:options error:&error];
-        auto fragment = [library newFunctionWithName:@"aether_fragment"];
-        if (!fragment) return nullptr;
-        auto *description = [MTLRenderPipelineDescriptor new];
-        description.vertexFunction = fragment_vertex_;
-        description.fragmentFunction = fragment;
-        description.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
-        auto pipeline = [device_ newRenderPipelineStateWithDescriptor:description error:&error];
+        auto pipeline = CompileFragmentPipeline(translated->source);
         if (!pipeline) return nullptr;
         constexpr size_t pipeline_limit = 64;
         if (fragments_.size() == pipeline_limit) fragments_.erase(fragments_.begin());
         return &fragments_.emplace(std::move(source), FragmentPipeline{
             pipeline, translated->texture_mask, translated->uses_parameters}).first->second;
+    }
+
+    template <size_t Count>
+    bool DrawFragment(const FragmentPipeline &pipeline, id<MTLTexture> target,
+                      const std::array<id<MTLTexture>, Count> &inputs, const void *values, size_t size,
+                      MTLLoadAction action) {
+        id<MTLBuffer> uniform_buffer = nil;
+        if (pipeline.uses_parameters && size > 4096) {
+            uniform_buffer = [device_ newBufferWithBytes:values length:size options:MTLResourceStorageModeShared];
+            if (!uniform_buffer) return false;
+        }
+        auto commands = Commands();
+        auto *pass = ColorPass(target, action);
+        if (action == MTLLoadActionClear) pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+        auto encoder = [commands renderCommandEncoderWithDescriptor:pass];
+        if (!encoder) return false;
+        [encoder setRenderPipelineState:pipeline.state];
+        for (uint32_t i = 0; i < inputs.size(); ++i) {
+            if ((pipeline.texture_mask & (1u << i)) == 0) continue;
+            [encoder setFragmentTexture:(inputs[i] ? inputs[i] : fragment_missing_input_) atIndex:i];
+            [encoder setFragmentSamplerState:fragment_sampler_ atIndex:i];
+        }
+        if (uniform_buffer) {
+            [encoder setFragmentBuffer:uniform_buffer offset:0 atIndex:0];
+        } else if (pipeline.uses_parameters) {
+            [encoder setFragmentBytes:values length:size atIndex:0];
+        }
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [encoder endEncoding];
+        return Submit(commands);
+    }
+#endif
+
+#if defined(AETHER_NATIVE_HOST_WITH_METAL_ARTEMIS_FRAGMENTS)
+    struct ArtemisPipeline {
+        FragmentPipeline renderer;
+        MetalArtemisFragment layout;
+    };
+
+    const ArtemisPipeline *FindOrCompileArtemisFragment(const std::string &source) {
+        const auto found = artemis_fragments_.find(source);
+        if (found != artemis_fragments_.end()) return &found->second;
+        auto translated = TranslateMetalArtemisFragment(source);
+        if (!translated) return nullptr;
+        auto pipeline = CompileFragmentPipeline(translated->program.source);
+        if (!pipeline) return nullptr;
+        constexpr size_t pipeline_limit = 64;
+        if (artemis_fragments_.size() == pipeline_limit) artemis_fragments_.erase(artemis_fragments_.begin());
+        const FragmentPipeline renderer{pipeline, translated->program.texture_mask, translated->program.uses_parameters};
+        return &artemis_fragments_.emplace(source, ArtemisPipeline{renderer, std::move(*translated)}).first->second;
+    }
+
+    static const engine_runtime_shader_image_v1_t *ResolveArtemisTexture(
+        const engine_runtime_fragment_shader_request_v1_t &request, const std::string &name) {
+        if (name == "textureFore") return &request.foreground;
+        if (name == "textureMask") return &request.mask;
+        for (uint32_t index = 0; index < request.texture_count; ++index) {
+            if (name == request.textures[index].name_utf8) return &request.textures[index].image;
+        }
+        return nullptr;
     }
 #endif
 
@@ -568,6 +676,9 @@ private:
     id<MTLSamplerState> fragment_sampler_;
     id<MTLTexture> fragment_missing_input_;
     std::unordered_map<std::string, FragmentPipeline> fragments_;
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_METAL_ARTEMIS_FRAGMENTS)
+    std::unordered_map<std::string, ArtemisPipeline> artemis_fragments_;
 #endif
     id<MTLCommandBuffer> batch_commands_;
     uint64_t batch_token_ = 0;
@@ -699,7 +810,95 @@ const TVPGodotGpuFilterCallbacks &FragmentCallbacks() {
 }
 #endif
 
+#if defined(AETHER_NATIVE_HOST_WITH_METAL_ARTEMIS_FRAGMENTS)
+bool ValidArtemisImage(const engine_runtime_shader_image_v1_t &image) {
+    return image.pixels_rgba && image.width && image.height && image.width <= 16384 &&
+        image.height <= 16384 && ArtemisImageStride(image) >= image.width * 4 &&
+        image.pixels_size / image.height >= ArtemisImageStride(image);
+}
+
+bool ValidArtemisRequest(const engine_runtime_fragment_shader_request_v1_t *request) {
+    if (!request || request->struct_size < sizeof(*request) ||
+        request->api_version != ENGINE_RUNTIME_FRAGMENT_SHADER_API_VERSION ||
+        !request->fragment_source_utf8 || !request->output_pixels_rgba || !ValidArtemisImage(request->foreground) ||
+        request->output_pixels_size < static_cast<size_t>(request->foreground.width) * request->foreground.height * 4 ||
+        (request->mask.pixels_rgba && !ValidArtemisImage(request->mask)) ||
+        (request->texture_count && !request->textures) || (request->constant_count && !request->constants)) return false;
+    for (uint32_t i = 0; i < request->texture_count; ++i) {
+        if (!request->textures[i].name_utf8 || !ValidArtemisImage(request->textures[i].image)) return false;
+    }
+    for (uint32_t i = 0; i < request->constant_count; ++i) {
+        if (!request->constants[i].name_utf8 ||
+            (request->constants[i].value_count && !request->constants[i].values)) return false;
+    }
+    return true;
+}
+#endif
+
 } // namespace
+
+#if defined(AETHER_NATIVE_HOST_WITH_METAL_ARTEMIS_FRAGMENTS)
+class ArtemisMetalFragments {
+public:
+    std::optional<engine_result_t> Apply(const engine_runtime_fragment_shader_request_v1_t &request, std::string source) {
+        @autoreleasepool {
+            const std::lock_guard lock(mutex_);
+            if (!renderer_) {
+                auto renderer = std::make_unique<Renderer>();
+                if (!renderer->InitializeArtemisFragments()) return std::nullopt;
+                renderer_ = std::move(renderer);
+            }
+            return renderer_->ApplyArtemisFragment(request, source);
+        }
+    }
+
+private:
+    std::mutex mutex_;
+    std::unique_ptr<Renderer> renderer_;
+};
+
+static engine_result_t ExecuteArtemisMetalFragment(void *context,
+                                           const engine_runtime_fragment_shader_request_v1_t *request,
+                                           char *error, uint32_t error_size) {
+    const auto fail = [=](engine_result_t result, const char *message) {
+        if (error && error_size) strlcpy(error, message, error_size);
+        return result;
+    };
+    if (!ValidArtemisRequest(request)) {
+        return fail(ENGINE_RESULT_INVALID_ARGUMENT, "invalid Artemis shader ABI request");
+    }
+    constexpr size_t max_source_bytes = 256 * 1024;
+    const auto size = strnlen(request->fragment_source_utf8, max_source_bytes + 1);
+    if (!size || size > max_source_bytes) {
+        return fail(ENGINE_RESULT_INVALID_ARGUMENT, "invalid Artemis shader source size");
+    }
+    try {
+        auto &fragments = *static_cast<ArtemisMetalFragments *>(context);
+        const auto result = fragments.Apply(*request, std::string(request->fragment_source_utf8, size));
+        if (!result) return fail(ENGINE_RESULT_NOT_SUPPORTED, "Artemis Metal shader renderer is unavailable");
+        if (*result == ENGINE_RESULT_NOT_SUPPORTED) {
+            return fail(*result, "Metal could not compile the Artemis fragment shader");
+        }
+        if (*result != ENGINE_RESULT_OK) return fail(*result, "Metal could not execute the Artemis fragment shader");
+        return ENGINE_RESULT_OK;
+    } catch (...) {
+        return fail(ENGINE_RESULT_INTERNAL_ERROR, "Metal could not execute the Artemis fragment shader");
+    }
+}
+
+std::shared_ptr<ArtemisMetalFragments> NewArtemisMetalFragments() {
+    try {
+        return std::make_shared<ArtemisMetalFragments>();
+    } catch (const std::bad_alloc &) {
+        return {};
+    }
+}
+
+engine_runtime_fragment_shader_host_v1_t ArtemisMetalFragmentHost(ArtemisMetalFragments &fragments) {
+    return {sizeof(engine_runtime_fragment_shader_host_v1_t), ENGINE_RUNTIME_FRAGMENT_SHADER_API_VERSION,
+        &fragments, &ExecuteArtemisMetalFragment};
+}
+#endif
 
 #if defined(AETHER_NATIVE_HOST_WITH_KIRIKIRI_METAL)
 bool BeginKirikiriMetalPresentation(engine_handle_t engine) {
@@ -794,3 +993,27 @@ void EndMetalProviderGpu() {}
 
 } // namespace aether::native_host
 #endif
+
+namespace aether::native_host {
+
+bool BeginArtemisMetalGpu() {
+#if defined(AETHER_NATIVE_HOST_WITH_ARTEMIS) && defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_GPU)
+    MetalProviderGpuCallbacks callbacks;
+    if (!BeginMetalProviderGpu(callbacks)) return false;
+    engine_register_godot_gpu_bridge(callbacks.textures);
+    engine_register_godot_gpu_batch_bridge(callbacks.batches);
+    return true;
+#else
+    return false;
+#endif
+}
+
+void EndArtemisMetalGpu() {
+#if defined(AETHER_NATIVE_HOST_WITH_ARTEMIS) && defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_GPU)
+    engine_register_godot_gpu_batch_bridge(nullptr);
+    engine_register_godot_gpu_bridge(nullptr);
+    EndMetalProviderGpu();
+#endif
+}
+
+} // namespace aether::native_host

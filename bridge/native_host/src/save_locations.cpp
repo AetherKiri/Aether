@@ -5,6 +5,16 @@
 #include "path_utils.h"
 #include "save_hash.h"
 
+#if defined(AETHER_NATIVE_HOST_WITH_ADVHD) && (defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES) || defined(__ANDROID__))
+#include "advhd_standalone.h"
+#endif
+
+#if defined(AETHER_NATIVE_HOST_WITH_ARTEMIS)
+#include "runtime/ArtemisConfig.h"
+#include "storage/ArtemisVfs.h"
+#include "storage/Sha1.h"
+#endif
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -407,6 +417,72 @@ void AddBank(SaveLocations &result, const std::string &name, const fs::path &loc
     if (mode == LegacyBank::MoveForward && !legacy.empty()) result.migration_sources.emplace(name, legacy);
 }
 
+#if defined(AETHER_NATIVE_HOST_WITH_ARTEMIS)
+void AddArtemisBank(SaveLocations &result, const Paths &paths) {
+    namespace artemis = aetherinternal::artemis;
+    artemis::storage::ArtemisVfs vfs;
+    std::vector<uint8_t> bytes;
+    artemis::runtime::ArtemisConfig config;
+    if (!vfs.Mount(paths.game) || !vfs.ReadAll("system.ini", &bytes) ||
+        !artemis::runtime::ArtemisConfig::Parse(std::string(bytes.begin(), bytes.end()), "WINDOWS", &config)) {
+        AddBank(result, "main", paths.saved);
+        return;
+    }
+
+    auto &name = config.save_path;
+    std::replace(name.begin(), name.end(), '\\', '/');
+    const auto configured = fs::u8path(name);
+    if (name.find('\0') != name.npos || configured.has_root_path() ||
+        std::any_of(configured.begin(), configured.end(), [](const auto &part) { return part == ".."; })) {
+        result.export_error = result.restore_error = "unsafe_path";
+        return;
+    }
+    const auto relative = Normalize(configured);
+    if (relative.empty() || relative == ".") {
+        // Root-level Artemis saves and game assets can share names and file types.
+        // Keep the existing savedata exchange for older installations in this case.
+        AddBank(result, "main", paths.saved);
+        return;
+    }
+
+    const auto local = paths.game / relative;
+    if (!SafeBankBelow(paths.game, local)) {
+        result.export_error = result.restore_error = "unsafe_path";
+        return;
+    }
+    if (paths.user.empty()) {
+        AddBank(result, "main", local);
+        return;
+    }
+
+    // The original provider uses a per-game application bank for these two
+    // names and the application root directly for other explicit paths.
+    std::string_view preference = name;
+    while (preference.substr(0, 2) == "./") preference.remove_prefix(2);
+    while (!preference.empty() && preference.back() == '/') preference.remove_suffix(1);
+    const auto folded = paths.files.Lower(preference);
+    auto base = paths.user;
+    if (folded == "save" || folded == "savedata") {
+        const auto identity = vfs.root().generic_u8string();
+        const auto digest = artemis::storage::ComputeSha1(identity.data(), identity.size());
+        constexpr std::string_view hex = "0123456789abcdef";
+        std::string key;
+        key.reserve(20);
+        for (size_t i = 0; i < 10; ++i) {
+            key.push_back(hex[digest[i] >> 4]);
+            key.push_back(hex[digest[i] & 0x0f]);
+        }
+        base /= fs::path(".artemis-games") / key;
+    }
+    const auto legacy = base / relative;
+    if (legacy != local && SafeBankBelow(paths.user, legacy) && Directory(legacy)) {
+        AddBank(result, "main", local, legacy, LegacyBank::MoveForward);
+    } else {
+        AddBank(result, "main", local);
+    }
+}
+#endif
+
 } // namespace
 
 fs::path CatSystem2WritableRoot(const fs::path &game_root, const fs::path &user_root) {
@@ -421,6 +497,28 @@ fs::path CatSystem2WritableRoot(const fs::path &game_root, const fs::path &user_
     if (!fs::is_directory(status) && !SafeBankBelow(storage.writable_root, storage.fallback)) return {};
     return storage.writable_root;
 }
+
+#if defined(AETHER_NATIVE_HOST_WITH_ADVHD) && (defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES) || defined(__ANDROID__))
+std::optional<fs::path> AdvhdLegacySaveRoot(const fs::path &game_root, const fs::path &user_root) {
+    std::error_code error;
+    const auto game = fs::canonical(game_root, error);
+    if (error || !SafeBankBelow(game, game / "savedata")) return std::nullopt;
+
+#if defined(__ANDROID__)
+    // An in-place Android upgrade can access the old Godot files directory.
+    const auto godot = Normalize(user_root);
+#else
+    const auto godot = AppleGodotUserRoot(Normalize(user_root));
+#endif
+    if (!godot.is_absolute() || !Directory(godot)) return fs::path{};
+    const auto id = AdvhdGameId(game);
+    if (id.empty()) return fs::path{};
+    const auto bank = godot / ("advhd-" + std::to_string(Fnv(id)));
+    // The provider marks migration complete for every supplied root. Leave it
+    // unset until the original same-container bank for this game is available.
+    return SafeBankBelow(godot, bank) && Directory(bank) ? godot : fs::path{};
+}
+#endif
 
 fs::path YurisLegacySaveRoot(const SaveLocationRequest &request) {
     const auto game = Normalize(request.game_root);
@@ -490,6 +588,10 @@ SaveLocations ResolveSaveLocations(const SaveLocationRequest &request) {
             if (!matches.empty()) folder = *std::min_element(matches.begin(), matches.end());
         }
         AddBank(result, "main", game / folder);
+#if defined(AETHER_NATIVE_HOST_WITH_ARTEMIS)
+    } else if (runtime == "artemis") {
+        AddArtemisBank(result, paths);
+#endif
     } else if (runtime == "renpy") {
         AddBank(result, "main", paths.saved, RenpyBank(paths), LegacyBank::ReadWrite);
     } else if (runtime == "tyranoscript") {

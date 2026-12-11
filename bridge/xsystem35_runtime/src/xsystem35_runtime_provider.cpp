@@ -21,7 +21,11 @@ extern "C" {
 #include <stdexcept>
 #include <thread>
 #include <vector>
+#if __has_include(<uchardet.h>)
+#include <uchardet.h>
+#else
 #include <uchardet/uchardet.h>
+#endif
 
 #if defined(AETHER_XSYSTEM35_WINDOWS_HOST)
 #include "windows/windows_dialog.h"

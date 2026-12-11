@@ -20,6 +20,21 @@ string(REPLACE "if (const auto* base = SDL_GetBasePath(); base) {"
 string(REPLACE "        for (const auto& font : DiscoverBundledFonts(p.root))"
     "        p.config.fallbackFont = p.defaultFont;\n        for (const auto& font : DiscoverBundledFonts(p.root))"
     entis_provider_source "${entis_provider_source}")
+# SDL can fail before SakuraGL initializes its global sprite lock.
+string(REPLACE [=[        size_t remainingSprites = 0;
+        VisitLegacySprites([](const SakuraGL::SGLSprite&, void* user) { ++*static_cast<size_t*>(user); }, &remainingSprites);
+        log(remainingSprites ? ENGINE_RUNTIME_LOG_WARNING : ENGINE_RUNTIME_LOG_DEBUG,
+            "Sprites remaining after VM shutdown: " + std::to_string(remainingSprites));
+        if (sdk) { SakuraGL::Finalize(); sdk = false; }]=]
+    [=[        if (sdk) {
+            size_t remainingSprites = 0;
+            VisitLegacySprites([](const SakuraGL::SGLSprite&, void* user) { ++*static_cast<size_t*>(user); }, &remainingSprites);
+            log(remainingSprites ? ENGINE_RUNTIME_LOG_WARNING : ENGINE_RUNTIME_LOG_DEBUG,
+                "Sprites remaining after VM shutdown: " + std::to_string(remainingSprites));
+            SakuraGL::Finalize();
+            sdk = false;
+        }]=]
+    entis_provider_source "${entis_provider_source}")
 string(REPLACE "    if (key != \"entisgls_config\" && key != \"master_volume\") return ENGINE_RESULT_NOT_SUPPORTED;"
     [=[    if (key == "default_font") {
         return guard(opaque, [&](Player& p) {

@@ -7,6 +7,12 @@
 #include "surface_frame.h"
 #include "tyrano_asar.h"
 
+#if defined(AETHER_FLUTTER_ANDROID_SAVE_ARCHIVES)
+#include "aether/native_host/save_exchange.h"
+#endif
+#if defined(AETHER_FLUTTER_ANDROID_ARTEMIS)
+#include "runtime_playback_android.h"
+#endif
 #if defined(AETHER_FLUTTER_ANDROID_MAJIRO)
 #include "android_majiro.h"
 #endif
@@ -47,6 +53,7 @@ struct Playback {
     engine_frame_desc_t frame{};
     std::vector<uint8_t> pixels;
     bool pending_frame = false;
+    bool refresh_frame = false;
 };
 
 Playback &FromHandle(jlong handle) {
@@ -119,6 +126,33 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(providers)(JNIEnv *env, jobject
         providers.push_back(aether_runtime_playback_provider_at(index));
     }
     return WriteJson(env, providers);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL RUNTIME_JNI(saveArchivesLinked)(JNIEnv *, jobject) {
+#if defined(AETHER_FLUTTER_ANDROID_SAVE_ARCHIVES)
+    return true;
+#else
+    return false;
+#endif
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(saveExchange)(
+    JNIEnv *env, jobject, jbyteArray game, jbyteArray storage, jbyteArray library, jbyteArray title,
+    jbyteArray runtime, jbyteArray launch, jbyteArray archive, jbyteArray backup) {
+#if defined(AETHER_FLUTTER_ANDROID_SAVE_ARCHIVES)
+    const auto previous = ReadUtf8(env, backup);
+    std::unique_ptr<char, decltype(&aether_save_exchange_free)> report(aether_save_exchange_with_library(
+        ReadUtf8(env, game).c_str(), ReadUtf8(env, storage).c_str(), ReadUtf8(env, title).c_str(),
+        ReadUtf8(env, runtime).c_str(), ReadUtf8(env, launch).c_str(), ReadUtf8(env, archive).c_str(),
+        backup ? previous.c_str() : nullptr, ReadUtf8(env, library).c_str()), aether_save_exchange_free);
+    if (report) {
+        const auto result = Json::parse(report.get(), nullptr, false);
+        if (result.is_object()) return WriteJson(env, result);
+    }
+    return WriteJson(env, {{"error", "save_file_access"}});
+#else
+    return WriteJson(env, {{"error", "save_location_unavailable"}});
+#endif
 }
 
 extern "C" JNIEXPORT jboolean JNICALL RUNTIME_JNI(magesDataLinked)(JNIEnv *, jobject) {
@@ -320,6 +354,9 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(open)(
     if (aether_runtime_playback_launch_info(player, &route)) {
         reply["route"] = {{"runtime", route.runtime}, {"host", route.host}, {"reason", route.reason}};
     }
+#if defined(AETHER_FLUTTER_ANDROID_ARTEMIS)
+    if (started && routing::AndroidPlaybackUsesArtemis(player)) reply["usesArtemis"] = true;
+#endif
     if (!started) reply["message"] = Error(player);
     return WriteJson(env, reply);
 }
@@ -376,11 +413,8 @@ extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(siglusKey)(
     aether_runtime_playback_input(FromHandle(handle).player.get(), &event);
 }
 
-extern "C" JNIEXPORT jbyteArray JNICALL RUNTIME_JNI(copyFrame)(JNIEnv *env, jobject, jlong handle) {
-    const auto &playback = FromHandle(handle);
-    const auto &frame = playback.frame;
-    if (frame.width == 0 || frame.height == 0 || frame.width > frame.stride_bytes / 4 ||
-        frame.height > playback.pixels.size() / frame.stride_bytes) return nullptr;
+static jbyteArray CopyRgbaFrame(JNIEnv *env, const engine_frame_desc_t &frame, const uint8_t *source) {
+    if (!source || frame.width == 0 || frame.height == 0 || frame.width > frame.stride_bytes / 4) return nullptr;
     const size_t row_size = static_cast<size_t>(frame.width) * 4;
     constexpr size_t max_bytes = 32 * 1024 * 1024;
     if (frame.height > max_bytes / row_size) return nullptr;
@@ -388,7 +422,29 @@ extern "C" JNIEXPORT jbyteArray JNICALL RUNTIME_JNI(copyFrame)(JNIEnv *env, jobj
     if (!pixels) return nullptr;
     for (uint32_t y = 0; y < frame.height; ++y) {
         env->SetByteArrayRegion(pixels, static_cast<jsize>(row_size * y), static_cast<jsize>(row_size),
-            reinterpret_cast<const jbyte *>(playback.pixels.data() + static_cast<size_t>(frame.stride_bytes) * y));
+            reinterpret_cast<const jbyte *>(source + static_cast<size_t>(frame.stride_bytes) * y));
+    }
+    return pixels;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL RUNTIME_JNI(copyFrame)(JNIEnv *env, jobject, jlong handle) {
+    const auto &playback = FromHandle(handle);
+    return CopyRgbaFrame(env, playback.frame, playback.pixels.data());
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL RUNTIME_JNI(captureFrame)(
+    JNIEnv *env, jobject, jlong handle, jintArray size) {
+    auto &playback = FromHandle(handle);
+    engine_frame_desc_t frame{};
+    const auto *source = aether_runtime_playback_read_frame(playback.player.get(), nullptr, &frame);
+    if (!source) return nullptr;
+    // Capture may cross a game/movie transition before presentation does.
+    // Refresh presentation once while keeping the queued surface frame intact.
+    playback.refresh_frame = true;
+    auto pixels = CopyRgbaFrame(env, frame, source);
+    if (pixels) {
+        const jint dimensions[] = {static_cast<jint>(frame.width), static_cast<jint>(frame.height)};
+        env->SetIntArrayRegion(size, 0, 2, dimensions);
     }
     return pixels;
 }
@@ -397,7 +453,7 @@ extern "C" JNIEXPORT jlong JNICALL RUNTIME_JNI(readFrame)(JNIEnv *, jobject, jlo
     auto &playback = FromHandle(handle);
     engine_frame_desc_t next{};
     const auto *pixels = aether_runtime_playback_read_frame(playback.player.get(),
-        playback.serial ? &*playback.serial : nullptr, &next);
+        playback.serial && !playback.refresh_frame ? &*playback.serial : nullptr, &next);
     if (pixels) {
         if (next.width > std::numeric_limits<int32_t>::max() ||
             next.height > std::numeric_limits<int32_t>::max()) return -1;
@@ -407,6 +463,7 @@ extern "C" JNIEXPORT jlong JNICALL RUNTIME_JNI(readFrame)(JNIEnv *, jobject, jlo
             return -1;
         }
         playback.serial = next.frame_serial;
+        playback.refresh_frame = false;
         playback.frame = next;
         playback.pending_frame = true;
     }

@@ -48,6 +48,9 @@
 #if defined(ENGINE_API_FLUTTER_PROVIDER_MEDIA)
 #include "engine_api_provider_media.h"
 #endif
+#if defined(ENGINE_API_FLUTTER_ARTEMIS_FRAGMENTS)
+#include "engine_api_artemis_fragments.h"
+#endif
 #include "engine_runtime_provider_registry.h"
 #include "engine_startup_thread.h"
 #include "engine_api_crash_capture.h"
@@ -102,6 +105,9 @@ struct DispatchHandle {
   bool has_surface_size = false;
   engine_runtime_host_v1_t host{};
   engine_runtime_fragment_shader_host_v1_t fragment_shader_host{};
+#if defined(ENGINE_API_FLUTTER_ARTEMIS_FRAGMENTS)
+  engine_runtime_fragment_shader_host_v1_t flutter_artemis_fragment_host{};
+#endif
   engine_runtime_media_host_v1_t media_host{};
   std::unordered_set<engine_media_handle_t> provider_media_handles;
   std::array<std::future<void>, 2> retiring_media;
@@ -723,6 +729,15 @@ engine_result_t SelectBackendLocked(DispatchHandle* handle,
   }
 
   handle->provider = selected->api;
+#if defined(ENGINE_API_FLUTTER_ARTEMIS_FRAGMENTS)
+  if (selected->runtime_id == "artemis" &&
+      handle->flutter_artemis_fragment_host.execute != nullptr) {
+    handle->host.reserved_ptr[0] = &handle->flutter_artemis_fragment_host;
+  } else {
+    handle->host.reserved_ptr[0] = handle->fragment_shader_host.execute != nullptr
+        ? &handle->fragment_shader_host : nullptr;
+  }
+#endif
 
   void* runtime = nullptr;
   engine_result_t result = ENGINE_RESULT_INTERNAL_ERROR;
@@ -963,6 +978,15 @@ engine_result_t engine_create(const engine_create_desc_t* desc,
   handle->host.platform_request = HostPlatformRequest;
   handle->fragment_shader_host =
       aetherkiri::runtime::SnapshotFragmentShaderHost();
+#if defined(ENGINE_API_FLUTTER_ARTEMIS_FRAGMENTS)
+  if (desc->reserved_u64[1] == aetherkiri::runtime::kFlutterArtemisFragmentsCookie &&
+      desc->reserved_ptr[1] != nullptr) {
+    handle->flutter_artemis_fragment_host =
+        *static_cast<const engine_runtime_fragment_shader_host_v1_t *>(desc->reserved_ptr[1]);
+    handle->create_desc.reserved_u64[1] = 0;
+    handle->create_desc.reserved_ptr[1] = nullptr;
+  }
+#endif
   if (handle->fragment_shader_host.execute != nullptr) {
     handle->host.reserved_ptr[0] = &handle->fragment_shader_host;
   }

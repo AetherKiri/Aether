@@ -42,6 +42,11 @@ if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(_flash_profile release)
     set(_flash_flags --release)
 endif()
+if(IOS AND BUILD_FLUTTER_IOS_HOST AND NOT BUILD_GODOT_EXTENSION AND
+   TARGET aether_rfvp_runtime AND _flash_profile STREQUAL "release")
+    # ThinLTO embeds Rust standard library symbols that RFVP also links.
+    list(APPEND _flash_env "CARGO_PROFILE_RELEASE_LTO=off")
+endif()
 if(ANDROID AND BUILD_FLUTTER_ANDROID_HOST AND NOT BUILD_GODOT_EXTENSION)
     list(APPEND _flash_flags --features android-egl)
 endif()

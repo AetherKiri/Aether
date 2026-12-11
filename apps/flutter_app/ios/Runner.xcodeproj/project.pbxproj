@@ -19,6 +19,8 @@
 		A37E12010000000000000079 /* RenpyPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000078 /* RenpyPlayback.swift */; };
 		A37E1201000000000000004D /* aetherkiri-runtime-cjk.otf in Resources */ = {isa = PBXBuildFile; fileRef = A37E1201000000000000004C /* aetherkiri-runtime-cjk.otf */; };
 		A37E1201000000000000004F /* RuntimePlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E1201000000000000004E /* RuntimePlayback.swift */; };
+		A37E12010000000000000091 /* SiglusGamepad.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000090 /* SiglusGamepad.swift */; };
+		A37E12010000000000000093 /* SiglusPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000092 /* SiglusPresentation.swift */; };
 		A37E12010000000000000051 /* AppleSaveSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000050 /* AppleSaveSync.swift */; };
 		A37E12010000000000000053 /* AppleSaveSyncStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000052 /* AppleSaveSyncStore.swift */; };
 		A37E12010000000000000055 /* AppleSaveSyncGame.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000054 /* AppleSaveSyncGame.swift */; };
@@ -72,6 +74,8 @@
 		A37E12010000000000000078 /* RenpyPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/RenpyPlayback.swift; sourceTree = SOURCE_ROOT; };
 		A37E1201000000000000004C /* aetherkiri-runtime-cjk.otf */ = {isa = PBXFileReference; lastKnownFileType = file; path = ../../godot_app/assets/fonts/aetherkiri-runtime-cjk.otf; sourceTree = SOURCE_ROOT; };
 		A37E1201000000000000004E /* RuntimePlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimePlayback.swift; sourceTree = "<group>"; };
+		A37E12010000000000000090 /* SiglusGamepad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/SiglusGamepad.swift; sourceTree = SOURCE_ROOT; };
+		A37E12010000000000000092 /* SiglusPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiglusPresentation.swift; sourceTree = "<group>"; };
 		A37E12010000000000000050 /* AppleSaveSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/native_host/apple/AppleSaveSync.swift; sourceTree = SOURCE_ROOT; };
 		A37E12010000000000000052 /* AppleSaveSyncStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/native_host/apple/AppleSaveSyncStore.swift; sourceTree = SOURCE_ROOT; };
 		A37E12010000000000000054 /* AppleSaveSyncGame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/native_host/apple/AppleSaveSyncGame.swift; sourceTree = SOURCE_ROOT; };
@@ -178,6 +182,8 @@
 				A37E12010000000000000078 /* RenpyPlayback.swift */,
 				A37E1201000000000000004C /* aetherkiri-runtime-cjk.otf */,
 				A37E1201000000000000004E /* RuntimePlayback.swift */,
+				A37E12010000000000000090 /* SiglusGamepad.swift */,
+				A37E12010000000000000092 /* SiglusPresentation.swift */,
 				A37E12010000000000000050 /* AppleSaveSync.swift */,
 				A37E12010000000000000052 /* AppleSaveSyncStore.swift */,
 				A37E12010000000000000054 /* AppleSaveSyncGame.swift */,
@@ -445,6 +451,8 @@
 				A37E12010000000000000077 /* TyranoPlayback.swift in Sources */,
 				A37E12010000000000000079 /* RenpyPlayback.swift in Sources */,
 				A37E1201000000000000004F /* RuntimePlayback.swift in Sources */,
+				A37E12010000000000000091 /* SiglusGamepad.swift in Sources */,
+				A37E12010000000000000093 /* SiglusPresentation.swift in Sources */,
 				A37E12010000000000000051 /* AppleSaveSync.swift in Sources */,
 				A37E12010000000000000053 /* AppleSaveSyncStore.swift in Sources */,
 				A37E12010000000000000055 /* AppleSaveSyncGame.swift in Sources */,

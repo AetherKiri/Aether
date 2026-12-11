@@ -23,6 +23,13 @@ REQUIRED = {
     "libengine_api.so",
     "libflutter.so",
 }
+SAVE_ARCHIVE_NOTICE_ROOT = "assets/licenses/save-archives/"
+SAVE_ARCHIVE_NOTICES = {
+    SAVE_ARCHIVE_NOTICE_ROOT + "AetherUnzip.txt",
+    *(f"{SAVE_ARCHIVE_NOTICE_ROOT}vcpkg/{port}.txt" for port in (
+        "brotli", "bzip2", "libarchive", "libiconv", "liblzma", "lz4", "openssl", "zlib", "zstd",
+    )),
+}
 N2SYSTEM_LIBRARIES = {
     "libaether_n2system.so",
     "libaether_n2system_freetype.so",
@@ -127,12 +134,22 @@ SOFTPAL_NOTICES = {
         "libvorbis", "lua", "nlohmann-json", "openal-soft", "openssl", "sdl2", "sdl2-mixer", "spdlog", "zlib", "zstd",
     )),
 }
+ADVHD_NOTICE_ROOT = "assets/licenses/advhd/"
+ADVHD_NOTICES = {
+    *(ADVHD_NOTICE_ROOT + name for name in ("Lua51.txt", "Lua53.txt", "aPultra.txt")),
+    *(f"{ADVHD_NOTICE_ROOT}vcpkg/{port}.txt" for port in (
+        "boost-locale", "ffmpeg", "freetype", "libflac", "libiconv", "libjpeg-turbo", "liblzma", "libogg",
+        "libpng", "libsndfile", "libvorbis", "lua", "mpg123", "openal-soft", "openssl", "opus", "sdl2", "sdl2-mixer",
+        "spdlog", "zlib", "zstd",
+    )),
+}
 BGI_NOTICE_ROOT = "assets/licenses/bgi/"
 KAGUYA_NOTICE_ROOT = "assets/licenses/kaguya/"
 SYSTEMC_NOTICE_ROOT = "assets/licenses/systemc/"
 ESCUDE_NOTICE_ROOT = "assets/licenses/escude/"
 YURIS_NOTICE_ROOT = "assets/licenses/yuris/"
 CATSYSTEM2_NOTICE_ROOT = "assets/licenses/catsystem2/"
+ARTEMIS_NOTICE_ROOT = "assets/licenses/artemis/"
 PROVIDER_SAVE_NOTICES = {
     "AetherUnzip.txt",
     *(f"vcpkg/{port}.txt" for port in (
@@ -164,6 +181,16 @@ CATSYSTEM2_NOTICES = {
         )),
     )
 }
+ARTEMIS_NOTICES = {
+    ARTEMIS_NOTICE_ROOT + name for name in (
+        "AetherKrkr.txt", "AetherUnzip.txt", "Lua.txt", "Pluto.txt", "cubism/LICENSE.md", "cubism/NOTICE.md",
+        *(f"vcpkg/{port}.txt" for port in (
+            "boost-locale", "brotli", "bzip2", "curl", "ffmpeg", "fmt", "freetype", "libarchive",
+            "libiconv", "libjpeg-turbo", "liblzma", "libogg", "libpng", "libvorbis", "lz4",
+            "openal-soft", "openssl", "spdlog", "zlib", "zstd",
+        )),
+    )
+}
 RENPY_LIBRARIES = {"libaether_renpy_android.so", "librenpython.so"}
 RENPY_ASSETS = {
     "assets/aether_renpy_runtime.zip",
@@ -188,9 +215,12 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
            entisgls: bool = False, majiro: bool = False, exhibit: bool = False,
            siglus: bool = False, softpal: bool = False, cmvs: bool = False, mages: bool = False,
            bgi: bool = False, kaguya: bool = False, systemc: bool = False, escude: bool = False,
-           yuris: bool = False, catsystem2: bool = False) -> None:
+           yuris: bool = False, catsystem2: bool = False, artemis: bool = False,
+           save_archives: bool = False, advhd: bool = False) -> None:
     if catsystem2 and abi != "arm64-v8a":
         raise ValueError("CatSystem2 requires the Android arm64-v8a SDK")
+    if advhd and abi != "arm64-v8a":
+        raise ValueError("ADVHD requires the Android arm64-v8a SDK")
     triple, machine = ABI_DETAILS[abi]
     prebuilt, = (ndk / "toolchains/llvm/prebuilt").iterdir()
     readelf = prebuilt / "bin/llvm-readelf"
@@ -206,6 +236,13 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
         if missing := REQUIRED - libraries:
             raise ValueError(f"Missing Flutter or Aether library: {sorted(missing)}")
         asset_names = set(archive.namelist())
+        if advhd and "libSDL2.so" not in libraries:
+            raise ValueError("ADVHD audio requires the SDL2 runtime library")
+        if not advhd and any(entry.startswith(ADVHD_NOTICE_ROOT) for entry in asset_names):
+            raise ValueError("Unexpected ADVHD notices in the opt-out APK")
+        host = archive.read(f"lib/{abi}/libaether_native_host.so")
+        if advhd != (b"runtime=advhd renderer=gles\0" in host):
+            raise ValueError(f"Unexpected native ADVHD GLES provider state for advhd={advhd}")
         if entisgls != ("libaether_entisgls_runtime.so" in libraries):
             raise ValueError(f"Unexpected EntisGLS library state for entisgls={entisgls}")
         if not entisgls and any(entry.startswith(ENTISGLS_NOTICE_ROOT) for entry in asset_names):
@@ -243,6 +280,8 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
             raise ValueError("Unexpected YU-RIS notices in the opt-out APK")
         if not catsystem2 and any(entry.startswith(CATSYSTEM2_NOTICE_ROOT) for entry in asset_names):
             raise ValueError("Unexpected CatSystem2 notices in the opt-out APK")
+        if not artemis and any(entry.startswith(ARTEMIS_NOTICE_ROOT) for entry in asset_names):
+            raise ValueError("Unexpected Artemis notices in the opt-out APK")
         n2system = n2system or bool(N2SYSTEM_LIBRARIES & libraries)
         if n2system and (missing := N2SYSTEM_LIBRARIES - libraries):
             raise ValueError(f"Missing N2System runtime library: {sorted(missing)}")
@@ -276,6 +315,8 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
             "assets/flutter_assets/assets/godot/ui/astryx/library_selected.svg",
             "assets/flutter_assets/assets/godot/fonts/Figtree-Regular.ttf",
         }
+        if save_archives:
+            required_assets.update(SAVE_ARCHIVE_NOTICES)
         if renpy:
             required_assets.update(RENPY_ASSETS)
         if n2system:
@@ -294,6 +335,8 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
             required_assets.update(SIGLUS_NOTICES)
         if softpal:
             required_assets.update(SOFTPAL_NOTICES)
+        if advhd:
+            required_assets.update(ADVHD_NOTICES)
         if bgi:
             required_assets.update(BGI_NOTICES)
         if kaguya:
@@ -306,6 +349,8 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
             required_assets.update(YURIS_NOTICES)
         if catsystem2:
             required_assets.update(CATSYSTEM2_NOTICES)
+        if artemis:
+            required_assets.update(ARTEMIS_NOTICES)
         if missing := required_assets - asset_names:
             raise ValueError(f"Missing assets: {sorted(missing)}")
         if majiro:
@@ -357,7 +402,11 @@ if __name__ == "__main__":
     parser.add_argument("--escude", action="store_true", help="require Escu:de third-party notices")
     parser.add_argument("--yuris", action="store_true", help="require YU-RIS third-party notices")
     parser.add_argument("--catsystem2", action="store_true", help="require CatSystem2 third-party notices")
+    parser.add_argument("--artemis", action="store_true", help="require Artemis third-party notices")
+    parser.add_argument("--save-archives", action="store_true", help="require save archive notices")
+    parser.add_argument("--advhd", action="store_true", help="require the ADVHD provider and its notices")
     args = parser.parse_args()
     verify(args.abi, args.ndk, args.apk, args.renpy, args.n2system, args.entisgls,
            args.majiro, args.exhibit, args.siglus, args.softpal, args.cmvs, args.mages, args.bgi,
-           args.kaguya, args.systemc, args.escude, args.yuris, args.catsystem2)
+           args.kaguya, args.systemc, args.escude, args.yuris, args.catsystem2, args.artemis,
+           args.save_archives, args.advhd)

@@ -6,6 +6,11 @@
 #include <limits>
 #include <stdexcept>
 
+#if defined(AETHER_TEST_METAL_ARTEMIS_FRAGMENTS)
+#include "aether/native_host/runtime_session.h"
+#include "engine_runtime_provider.h"
+#endif
+
 namespace {
 
 using aether::native_host::BeginMetalProviderGpu;
@@ -63,6 +68,7 @@ void TestBlendModes(const TVPGodotGpuBridgeCallbacks &gpu) {
     } cases[] = {
         {0, {98, 86, 86, 176}, "Straight source over"},
         {1, {126, 124, 134, 150}, "Additive RGB preserves destination alpha"},
+        {2, {38, 74, 99, 150}, "Cubism multiply preserves destination alpha"},
         {TVP_GODOT_GPU_TRIANGLE_SCREEN_ADD_ALPHA, {82, 82, 93, 214}, "Screen with additive alpha"},
         {tvp_alpha, {80, 87, 100, 150}, "TVP fixed-point alpha preserves destination alpha"},
     };
@@ -187,6 +193,21 @@ void TestMasks(const TVPGodotGpuBridgeCallbacks &gpu) {
                                       mask_coordinates.data(), 1, 0, true) &&
            !gpu.draw_masked_triangles(target, green, mask, 2, &strip, positions.data(), source_coordinates.data(),
                                       nullptr, 1, 0, true), "Reject absent mask textures and coordinates");
+
+    constexpr uint32_t mask_write = TVP_GODOT_GPU_BLEND_MASK_WRITE;
+    Expect(gpu.clear_rgba(mask, 0xffffffff, &strip) &&
+           gpu.draw_triangles(mask, green, 2, &one, positions.data(), source_coordinates.data(), 0.5f, mask_write) &&
+           gpu.draw_triangles(mask, green, 2, &one, positions.data(), source_coordinates.data(), 0.5f, mask_write),
+           "Accumulate two clipped Cubism mask meshes into a white texture");
+    const auto accumulated = Read<2, 1>(gpu, mask);
+    ExpectPixel(accumulated[0], {255, 255, 255, 63}, "Mask writes accumulate inverse opacity and ignore source color");
+    ExpectPixel(accumulated[1], {255, 255, 255, 255}, "Mask writes preserve the unpainted area");
+    Expect(gpu.clear_rgba(target, 0xff000000, &strip) &&
+           gpu.draw_masked_triangles(target, red, mask, 2, &strip, positions.data(), source_coordinates.data(),
+                                     positions.data(), 1, 0, false), "Read back the generated Cubism mask");
+    const auto masked = Read<2, 1>(gpu, target);
+    ExpectPixel(masked[0], {124, 41, 12, 255}, "Generated mask contributes authored alpha coverage");
+    ExpectPixel(masked[1], {0, 0, 0, 255}, "Generated mask clips the unpainted area");
 }
 
 Pixel FloatTexel(float value) {
@@ -346,6 +367,57 @@ void main() { gl_FragColor = texture2D(texture7, vec2(0.0)) + parameters[7]; }
 }
 #endif
 
+#if defined(AETHER_TEST_METAL_ARTEMIS_FRAGMENTS)
+void TestArtemisFragmentScope() {
+    struct Observation {
+        int creates = 0;
+        bool got_shader = false;
+        bool got_private_descriptor = false;
+    };
+    static Observation observed;
+    static const auto provider = [] {
+        engine_runtime_provider_v1_t fixture{};
+        fixture.struct_size = sizeof(fixture);
+        fixture.api_version = ENGINE_RUNTIME_PROVIDER_API_VERSION;
+        fixture.runtime_id_utf8 = "fragment-scope-fixture";
+        fixture.display_name_utf8 = "Unrelated fixture provider";
+        fixture.probe = [](void *, const char *) { return 100; };
+        fixture.create = [](void *, const engine_runtime_host_v1_t *host,
+                            const engine_create_desc_t *description, void **runtime) {
+            ++observed.creates;
+            observed.got_shader |= host->reserved_ptr[0] != nullptr;
+            observed.got_private_descriptor |= description->reserved_u64[1] != 0 || description->reserved_ptr[1] != nullptr;
+            *runtime = &observed;
+            return ENGINE_RESULT_OK;
+        };
+        fixture.destroy = [](void *) {};
+        fixture.open_game = [](void *, const char *, const char *) { return ENGINE_RESULT_OK; };
+        fixture.tick = [](void *, uint32_t) { return ENGINE_RESULT_OK; };
+        return fixture;
+    }();
+    Expect(engine_register_runtime_provider(&provider) == ENGINE_RESULT_OK, "Register unrelated provider");
+    engine_create_desc_t description{};
+    description.struct_size = sizeof(description);
+    description.api_version = ENGINE_API_VERSION;
+    const engine_option_t runtime{"runtime", "fragment-scope-fixture"};
+    {
+        aether::native_host::RuntimeSession session;
+        Expect(session.Create(description, "kirikiri") == ENGINE_RESULT_OK &&
+               engine_set_option(session.handle(), &runtime) == ENGINE_RESULT_OK &&
+               engine_open_game(session.handle(), ".", nullptr) == ENGINE_RESULT_OK,
+               "Open unrelated provider through the same Flutter handle path");
+    }
+    engine_handle_t unrelated{};
+    Expect(engine_create(&description, &unrelated) == ENGINE_RESULT_OK &&
+           engine_set_option(unrelated, &runtime) == ENGINE_RESULT_OK &&
+           engine_open_game(unrelated, ".", nullptr) == ENGINE_RESULT_OK &&
+           engine_destroy(unrelated) == ENGINE_RESULT_OK, "Open an ordinary ABI handle after Flutter");
+    Expect(observed.creates == 2 && !observed.got_shader && !observed.got_private_descriptor,
+           "Neither unrelated provider receives the Artemis callback or the private descriptor");
+    std::cout << "Artemis fragment callback scope contract passed\n";
+}
+#endif
+
 } // namespace
 
 int main() {
@@ -373,6 +445,9 @@ int main() {
         Expect(new_handle != old_handle && !callbacks.textures->read_rgba(old_handle, &pixel, 4, 4),
                "A new GPU session never reuses a previous texture handle");
         EndMetalProviderGpu();
+#if defined(AETHER_TEST_METAL_ARTEMIS_FRAGMENTS)
+        TestArtemisFragmentScope();
+#endif
         std::cout << "Metal provider GPU pixel and batch contracts passed\n";
         return 0;
     } catch (const std::exception &error) {

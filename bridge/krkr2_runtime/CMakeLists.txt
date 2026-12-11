@@ -108,26 +108,50 @@ if(AETHERKIRI_STANDALONE_ARTEMIS AND
     message(FATAL_ERROR "AetherInternal does not provide the required Artemis build contract")
 endif()
 
-# The Artemis provider links the official E-mote adapter itself. Its Cubism
-# adapter also calls the existing KiriKiri Live2D bridge when the SDK is present.
-if(AETHERKIRI_STANDALONE_ARTEMIS AND NOT AETHERKIRI_INTERNAL_ENABLED AND NOT BUILD_GPU_BRIDGE AND
-   EXISTS "${AETHERINTERNAL_CUBISM_ROOT}/Core" AND EXISTS "${AETHERINTERNAL_CUBISM_ROOT}/Framework")
-    if(NOT AETHERINTERNAL_REQUIRED_LIVE2D_HOST_API_VERSION EQUAL AETHERKIRI_LIVE2D_HOST_API_VERSION OR
-       NOT COMMAND aetherinternal_extend_live2d)
-        message(FATAL_ERROR "AetherInternal does not provide the required Live2D build contract")
+block(SCOPE_FOR VARIABLES)
+    if(AETHERKIRI_STANDALONE_ARTEMIS AND IOS)
+        string(TOLOWER "${CMAKE_OSX_SYSROOT}" artemis_ios_sdk)
+        if(artemis_ios_sdk MATCHES "iphonesimulator")
+            # Both pinned extensions classify the SDK by its lowercase name.
+            set(CMAKE_OSX_SYSROOT "iphonesimulator")
+        endif()
     endif()
-    get_target_property(krkr2plugin_sources krkr2plugin SOURCES)
-    list(REMOVE_ITEM krkr2plugin_sources krkrlive2d_stub.cpp)
-    set_property(TARGET krkr2plugin PROPERTY SOURCES "${krkr2plugin_sources}")
-    aetherinternal_extend_live2d(krkr2plugin)
-endif()
 
-if((AETHERKIRI_INTERNAL_ENABLED OR AETHERKIRI_STANDALONE_ARTEMIS) AND
-   COMMAND aetherinternal_extend_artemis)
-    aetherinternal_extend_artemis(aether_krkr2_runtime)
-    target_compile_definitions(aether_krkr2_runtime PRIVATE
-        AETHERKIRI_INTERNAL_ARTEMIS=1)
-endif()
+    # The Artemis provider links the official E-mote adapter where it is
+    # available. Its Cubism adapter calls the existing KiriKiri Live2D bridge.
+    if(AETHERKIRI_STANDALONE_ARTEMIS AND NOT AETHERKIRI_INTERNAL_ENABLED AND NOT BUILD_GPU_BRIDGE AND
+       EXISTS "${AETHERINTERNAL_CUBISM_ROOT}/Core" AND EXISTS "${AETHERINTERNAL_CUBISM_ROOT}/Framework")
+        if(NOT AETHERINTERNAL_REQUIRED_LIVE2D_HOST_API_VERSION EQUAL AETHERKIRI_LIVE2D_HOST_API_VERSION OR
+           NOT COMMAND aetherinternal_extend_live2d)
+            message(FATAL_ERROR "AetherInternal does not provide the required Live2D build contract")
+        endif()
+        get_target_property(krkr2plugin_sources krkr2plugin SOURCES)
+        list(REMOVE_ITEM krkr2plugin_sources krkrlive2d_stub.cpp)
+        set_property(TARGET krkr2plugin PROPERTY SOURCES "${krkr2plugin_sources}")
+        aetherinternal_extend_live2d(krkr2plugin)
+    endif()
+
+    if((AETHERKIRI_INTERNAL_ENABLED OR AETHERKIRI_STANDALONE_ARTEMIS) AND
+       COMMAND aetherinternal_extend_artemis)
+        aetherinternal_extend_artemis(aether_krkr2_runtime)
+        target_compile_definitions(aether_krkr2_runtime PRIVATE
+            AETHERKIRI_INTERNAL_ARTEMIS=1)
+    endif()
+    if(BUILD_NATIVE_HOST_ANDROID_ARTEMIS_GLES)
+        set(_artemis_provider "${AETHERINTERNAL_ARTEMIS_SOURCE_ROOT}/provider/ArtemisRuntimeProvider.cpp")
+        set(_cubism_renderer "${AETHERINTERNAL_LIVE2D_SOURCE_ROOT}/krkrlive2d_godot.cpp")
+        get_target_property(_cubism_sources krkr2plugin SOURCES)
+        if(NOT _cubism_renderer IN_LIST _cubism_sources)
+            message(FATAL_ERROR "Flutter Android Artemis GLES requires the pinned Cubism renderer")
+        endif()
+        # Intercept only the pinned provider's registration call. The engine
+        # still selects the provider using the original probes and priorities.
+        set_property(SOURCE "${_artemis_provider}" APPEND PROPERTY COMPILE_DEFINITIONS
+            engine_register_runtime_provider=aether_android_register_artemis_provider)
+        set_property(SOURCE "${_cubism_renderer}" TARGET_DIRECTORY krkr2plugin APPEND PROPERTY COMPILE_DEFINITIONS
+            TVPGodotGpuBridgeGet=TVPAndroidArtemisCubismGpuBridgeGet)
+    endif()
+endblock()
 
 # The AetherInternal extension functions above run find_package(OpenAL) in
 # this scope, creating a scope-local OpenAL::OpenAL copy. Sanitize its raw

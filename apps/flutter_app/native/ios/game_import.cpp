@@ -15,7 +15,7 @@ char *aether_ios_inspect_game(const char *path) {
     try {
         const auto &sessions = routing::RegisterProviders();
         const routing::LaunchCapabilities capabilities{
-            routing::RegisteredLaunchProviders(), sessions, {}, false};
+            routing::RegisteredLaunchProviders(), sessions, {}, true};
         const routing::LaunchEnvironment environment{
             aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
         const auto info = routing::InspectGameImport(environment, path);
@@ -42,7 +42,7 @@ char *aether_ios_launch_file_options(const char *path) {
     try {
         const auto &sessions = routing::RegisterProviders();
         const routing::LaunchCapabilities capabilities{
-            routing::RegisteredLaunchProviders(), sessions, {}, false};
+            routing::RegisteredLaunchProviders(), sessions, {}, true};
         const routing::LaunchEnvironment environment{
             aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
         const auto options = routing::GameLaunchFileOptions(environment, path);

@@ -20,6 +20,9 @@ current stable Rust and Java 17 or newer, run from the repository root:
 (cd apps/flutter_app && flutter pub get --enforce-lockfile)
 python3 .github/scripts/bootstrap-ci-vcpkg.py .devtools/vcpkg
 git submodule update --init --recursive packages/AetherUnzip
+git submodule update --init packages/AetherONScripterYuri
+git submodule update --init --recursive packages/AetherSystem3
+git submodule update --init --recursive packages/AetherSystem35
 git submodule update --init packages/ruffle
 rustup target add aarch64-apple-ios-sim x86_64-apple-ios
 apps/flutter_app/build_ios.sh --simulator --debug --no-pub
@@ -29,10 +32,11 @@ xcrun simctl launch booted org.github.krkr2.aetherFlutterIOSPreview
 
 **Import** opens Files for a game folder or compressed archive. The preview
 keeps an access bookmark and the shared native detector supplies the runtime
-and launch hint. Games can be managed in the library while their iOS players
-are being migrated. Flutter Host CI tests native import, video playback and
-interactive Flash playback in the simulator package. Device builds use the
-`aarch64-apple-ios` Rust target.
+and launch hint. ONScripterYuri, AliceSoft System 1–3 and System 3.5/3.9 run
+through the shared native session. The iOS simulator job exercises importing,
+playing and reopening all three providers with game-local saves, plus video
+and interactive Flash playback.
+Device builds use the `aarch64-apple-ios` Rust target.
 
 ### macOS playback preview
 
@@ -106,7 +110,9 @@ folders. The iOS host also discovers SWF files in the app's `Flash` folder in
 Files. Removing a Flash catalog entry keeps the SWF on disk.
 Both hosts play SWF files with sound, pause and restart. The player accepts
 hardware keyboard and pointer input, and treats the primary touch as a left
-click on iOS. Folder imports use the writable `savedata/flash` bank beside
+click on iOS. Open the gamepad button in the iOS player for on-screen arrows,
+action keys and the system keyboard. Text is sent to the game when submitted.
+Folder imports use the writable `savedata/flash` bank beside
 the SWF. File-only imports can use the app's save bank when the movie folder
 is unwritable.
 

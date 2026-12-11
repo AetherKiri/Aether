@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'game_controls.dart';
 import 'shell_model.dart';
 
 // Event values match engine_input_event_type_t in the shared engine API.
@@ -13,7 +14,8 @@ enum _Input {
   up(3),
   scroll(4),
   keyDown(5),
-  keyUp(6);
+  keyUp(6),
+  text(7);
 
   const _Input(this.value);
   final int value;
@@ -63,13 +65,14 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   };
 
   final _gameFocus = FocusNode();
-  final _heldKeys = <int>{};
+  late final _keys = HeldGameKeys(_sendKey);
   final _pointerButtons = <int, int>{};
 
   int? _textureId;
   Size? _frameSize;
   bool _busy = true;
   bool _paused = false;
+  bool _showControls = false;
 
   String _text(String english, String chinese) =>
       Localizations.localeOf(context).languageCode == 'zh' ? chinese : english;
@@ -125,6 +128,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
   Future<void> _closeGame() async {
     if (_busy || _textureId == null) return;
+    _keys.releaseAll();
     setState(() => _busy = true);
     try {
       await _platform.invokeMethod<void>('close');
@@ -142,7 +146,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   Future<void> _togglePause() async {
     if (_busy || _frameSize == null) return;
     final paused = !_paused;
-    if (paused) _releaseKeys();
+    if (paused) _keys.releaseAll();
     setState(() => _busy = true);
     try {
       await _platform.invokeMethod<void>('setPaused', paused);
@@ -243,6 +247,36 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     );
   }
 
+  void _sendKey(int code, bool pressed) =>
+      _sendInput(pressed ? _Input.keyDown : _Input.keyUp, {'key': code});
+
+  void _onPadKey(GamePadKey key, bool pressed) {
+    if (pressed) {
+      if (!_busy && !_paused && _frameSize != null) _keys.press(key, key.code);
+    } else {
+      _keys.release(key);
+    }
+  }
+
+  void _toggleControls() {
+    if (_showControls) _keys.releaseAll();
+    setState(() => _showControls = !_showControls);
+    _gameFocus.requestFocus();
+  }
+
+  Future<void> _typeText() async {
+    final texture = _textureId;
+    _keys.releaseAll();
+    final text = await showGameTextInput(context);
+    if (!mounted || texture != _textureId || _paused || _busy) return;
+    if (text != null) {
+      for (final unicode in gameTextCodePoints(text)) {
+        _sendInput(_Input.text, {'unicode': unicode});
+      }
+    }
+    _gameFocus.requestFocus();
+  }
+
   int? _virtualKey(LogicalKeyboardKey key) {
     final virtualKey = _virtualKeys[key];
     if (virtualKey != null) return virtualKey;
@@ -261,25 +295,18 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       return KeyEventResult.ignored;
     }
     if (event is KeyUpEvent) {
-      if (_heldKeys.remove(key)) _sendInput(_Input.keyUp, {'key': key});
+      _keys.release(event.physicalKey);
     } else if (event is KeyDownEvent) {
       if (HardwareKeyboard.instance.isMetaPressed) {
         return KeyEventResult.ignored;
       }
-      if (_heldKeys.add(key)) _sendInput(_Input.keyDown, {'key': key});
+      _keys.press(event.physicalKey, key);
     }
     return KeyEventResult.handled;
   }
 
   void _onFocusChanged(bool focused) {
-    if (!focused) _releaseKeys();
-  }
-
-  void _releaseKeys() {
-    for (final key in _heldKeys) {
-      _sendInput(_Input.keyUp, {'key': key});
-    }
-    _heldKeys.clear();
+    if (!focused) _keys.releaseAll();
   }
 
   Widget _gameView() {
@@ -471,6 +498,19 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
             onPressed: _busy || _frameSize == null ? null : _togglePause,
             icon: Icon(_paused ? Icons.play_arrow : Icons.pause, size: 20),
           ),
+          if (usesTouchGameControls(context))
+            IconButton(
+              color: Colors.white,
+              tooltip: _showControls
+                  ? _text('Hide game controls', '隐藏游戏按键')
+                  : _text('Show game controls', '显示游戏按键'),
+              onPressed: _busy || _paused || _frameSize == null
+                  ? null
+                  : _toggleControls,
+              isSelected: _showControls,
+              icon: const Icon(Icons.sports_esports_outlined, size: 20),
+              selectedIcon: const Icon(Icons.sports_esports, size: 20),
+            ),
         ],
       ),
     );
@@ -486,6 +526,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     final hasGame = _textureId != null;
     return Scaffold(
       backgroundColor: hasGame ? Colors.black : null,
+      resizeToAvoidBottomInset: false,
       body: Stack(
         fit: StackFit.expand,
         children: [
@@ -494,7 +535,25 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
           else
             _launchPanel(),
           if (hasGame)
-            Positioned(top: 12, left: 12, child: _playbackControls()),
+            Positioned(
+              top: 12,
+              left: 12,
+              child: SafeArea(child: _playbackControls()),
+            ),
+          if (_showControls &&
+              !_busy &&
+              !_paused &&
+              hasGame &&
+              _frameSize != null)
+            Positioned(
+              left: 8,
+              right: 8,
+              bottom: 6,
+              child: SafeArea(
+                top: false,
+                child: GameControlPad(onKey: _onPadKey, onTextInput: _typeText),
+              ),
+            ),
         ],
       ),
     );

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'astryx.dart';
+import 'game_controls.dart';
 
 enum _FlashInput {
   keyDown(1),
@@ -75,7 +76,7 @@ class _FlashPlayerPageState extends State<FlashPlayerPage> {
   };
 
   final _focus = FocusNode();
-  final _keys = <PhysicalKeyboardKey, int>{};
+  late final _keys = HeldGameKeys(_sendKey);
   final _pointers = <int, (int, Offset)>{};
   int? _primaryTouch;
   late final AppLifecycleListener _lifecycle;
@@ -87,6 +88,7 @@ class _FlashPlayerPageState extends State<FlashPlayerPage> {
   bool _busy = false;
   bool _paused = false;
   bool _changingPause = false;
+  bool _showControls = false;
 
   @override
   void initState() {
@@ -214,15 +216,51 @@ class _FlashPlayerPageState extends State<FlashPlayerPage> {
   }
 
   void _releaseInput() {
-    for (final code in _keys.values.toSet()) {
-      _send(_FlashInput.keyUp, code: code);
-    }
-    _keys.clear();
+    _keys.releaseAll();
     for (final (button, at) in _pointers.values) {
       _send(_FlashInput.pointerUp, code: button, at: at);
     }
     _pointers.clear();
     _primaryTouch = null;
+  }
+
+  void _sendKey(int code, bool pressed) =>
+      _send(pressed ? _FlashInput.keyDown : _FlashInput.keyUp, code: code);
+
+  void _sendText(String text) {
+    for (final unicode in gameTextCodePoints(text)) {
+      _send(_FlashInput.text, unicode: unicode);
+    }
+  }
+
+  void _onPadKey(GamePadKey key, bool pressed) {
+    if (pressed) {
+      if (!_foreground ||
+          _paused ||
+          _changingPause ||
+          _busy ||
+          _error != null) {
+        return;
+      }
+      if (_keys.press(key, key.code) && key == GamePadKey.space) _sendText(' ');
+    } else {
+      _keys.release(key);
+    }
+  }
+
+  void _toggleControls() {
+    if (_showControls) _releaseInput();
+    setState(() => _showControls = !_showControls);
+    _focus.requestFocus();
+  }
+
+  Future<void> _typeText() async {
+    final texture = _texture;
+    _releaseInput();
+    final text = await showGameTextInput(context);
+    if (!mounted || texture != _texture) return;
+    if (text != null) _sendText(text);
+    if (!_paused && !_busy) _focus.requestFocus();
   }
 
   int? _keyCode(LogicalKeyboardKey key) {
@@ -244,11 +282,9 @@ class _FlashPlayerPageState extends State<FlashPlayerPage> {
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent) {
-      final code = _keys.remove(event.physicalKey);
-      if (code != null && !_keys.containsValue(code)) {
-        _send(_FlashInput.keyUp, code: code);
-      }
-      return code == null ? KeyEventResult.ignored : KeyEventResult.handled;
+      return _keys.release(event.physicalKey)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
     }
     if (_paused ||
         _busy ||
@@ -258,17 +294,10 @@ class _FlashPlayerPageState extends State<FlashPlayerPage> {
       return KeyEventResult.ignored;
     }
     final code = _keyCode(event.logicalKey);
-    if (code != null && !_keys.containsKey(event.physicalKey)) {
-      if (!_keys.containsValue(code)) _send(_FlashInput.keyDown, code: code);
-      _keys[event.physicalKey] = code;
-    }
+    if (code != null) _keys.press(event.physicalKey, code);
     final input = event.character;
     if (input != null && !HardwareKeyboard.instance.isControlPressed) {
-      for (final unicode in input.runes.where(
-        (value) => value >= 32 && value != 127,
-      )) {
-        _send(_FlashInput.text, unicode: unicode);
-      }
+      _sendText(input);
     }
     return code != null || input != null
         ? KeyEventResult.handled
@@ -371,11 +400,26 @@ class _FlashPlayerPageState extends State<FlashPlayerPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Colors.black,
+    resizeToAvoidBottomInset: false,
     appBar: AppBar(
       backgroundColor: Colors.black,
       foregroundColor: Colors.white,
       title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       actions: [
+        if (usesTouchGameControls(context) &&
+            _texture != null &&
+            _error == null)
+          IconButton(
+            tooltip: _showControls
+                ? tr(context, 'Hide game controls', '隐藏游戏按键')
+                : tr(context, 'Show game controls', '显示游戏按键'),
+            onPressed: _busy || _paused || _changingPause
+                ? null
+                : _toggleControls,
+            isSelected: _showControls,
+            icon: const Icon(Icons.sports_esports_outlined),
+            selectedIcon: const Icon(Icons.sports_esports),
+          ),
         if (_texture != null && _error == null && !_busy)
           IconButton(
             tooltip: _paused
@@ -393,19 +437,36 @@ class _FlashPlayerPageState extends State<FlashPlayerPage> {
     ),
     body: SafeArea(
       top: false,
-      child: Center(
-        child: _error != null
-            ? Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  _error!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white),
-                ),
-              )
-            : _busy || _stage == null || _texture == null
-            ? const CircularProgressIndicator(color: Colors.white)
-            : _surface(_stage!, _texture!),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Center(
+            child: _error != null
+                ? Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      _error!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                  )
+                : _busy || _stage == null || _texture == null
+                ? const CircularProgressIndicator(color: Colors.white)
+                : _surface(_stage!, _texture!),
+          ),
+          if (_showControls &&
+              !_paused &&
+              !_changingPause &&
+              !_busy &&
+              _error == null &&
+              _texture != null)
+            Positioned(
+              left: 8,
+              right: 8,
+              bottom: 6,
+              child: GameControlPad(onKey: _onPadKey, onTextInput: _typeText),
+            ),
+        ],
       ),
     ),
   );

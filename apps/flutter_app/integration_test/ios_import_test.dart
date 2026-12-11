@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:aether_player/main.dart';
 import 'package:aether_player/shell_model.dart';
 import 'package:aether_player/media_library_page.dart';
 import 'package:aether_player/video_player_page.dart';
@@ -10,10 +11,84 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import 'alice_fixture.dart';
 import 'archive_fixture.dart';
 import 'cover_fixture.dart';
 import 'launch_file_fixture.dart';
 import 'save_transfer_fixture.dart';
+
+Future<(int, int, int) Function(Offset)> _sampleScreen(
+  IntegrationTestWidgetsFlutterBinding binding,
+  WidgetTester tester,
+  String name,
+) async {
+  await tester.pump();
+  final screenshot = await binding.takeScreenshot(name);
+  final codec = await ui.instantiateImageCodec(Uint8List.fromList(screenshot));
+  final image = (await codec.getNextFrame()).image;
+  final bytes = (await image.toByteData())!;
+  final width = image.width;
+  final dpr = tester.view.devicePixelRatio;
+  final scaleX = dpr * width / tester.view.physicalSize.width;
+  final scaleY = dpr * image.height / tester.view.physicalSize.height;
+  image.dispose();
+  codec.dispose();
+  return (point) {
+    final index =
+        ((point.dy * scaleY).round() * width + (point.dx * scaleX).round()) * 4;
+    return (
+      bytes.getUint8(index),
+      bytes.getUint8(index + 1),
+      bytes.getUint8(index + 2),
+    );
+  };
+}
+
+Future<void> _openRuntimeGame(
+  WidgetTester tester,
+  Finder play,
+  double aspectRatio,
+) async {
+  await tester.tap(play);
+  final texture = find.byType(Texture);
+  final deadline = DateTime.now().add(const Duration(seconds: 12));
+  while (texture.evaluate().isEmpty && DateTime.now().isBefore(deadline)) {
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    await tester.pump();
+  }
+  expect(texture, findsOneWidget);
+  await tester.pumpAndSettle();
+  expect(tester.getSize(texture).aspectRatio, closeTo(aspectRatio, 0.001));
+}
+
+Future<void> _exitRuntimeGame(WidgetTester tester, Finder play) async {
+  await tester.tap(find.byKey(const Key('exit-game')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('confirm-exit')));
+  await tester.pumpAndSettle();
+  expect(play, findsOneWidget);
+}
+
+Future<void> _expectRuntimeFrameColor(
+  IntegrationTestWidgetsFlutterBinding binding,
+  WidgetTester tester,
+  String name,
+  (int, int, int) expected,
+) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 5));
+  late (int, int, int) rgb;
+  do {
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    final sample = await _sampleScreen(binding, tester, name);
+    rgb = sample(tester.getCenter(find.byType(Texture)));
+    if ((rgb.$1 - expected.$1).abs() < 25 &&
+        (rgb.$2 - expected.$2).abs() < 25 &&
+        (rgb.$3 - expected.$3).abs() < 25) {
+      return;
+    }
+  } while (DateTime.now().isBefore(deadline));
+  fail('$name expected RGB $expected, got $rgb.');
+}
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -58,12 +133,14 @@ void main() {
   });
 
   testWidgets(
-    'iOS Flash plays in Flutter, maps touch and writes saves',
+    'iOS Flash handles touch, on-screen keys, text and saves',
     (tester) async {
       const interactive = String.fromEnvironment('AETHER_FLASH_SMOKE_TOUCH');
       const storage = String.fromEnvironment('AETHER_FLASH_SMOKE_SAVE');
+      const textMovie = String.fromEnvironment('AETHER_FLASH_SMOKE_TEXT');
       expect(interactive, isNotEmpty);
       expect(storage, isNotEmpty);
+      expect(textMovie, isNotEmpty);
       final root = await Directory.fromUri(
         Directory.systemTemp.uri.resolve('../Documents/Flash/'),
       ).create(recursive: true);
@@ -76,6 +153,9 @@ void main() {
       await File(
         '${folder.path}/Flash storage.swf',
       ).writeAsBytes(base64Decode(storage));
+      await File(
+        '${folder.path}/Flash edit field.swf',
+      ).writeAsBytes(base64Decode(textMovie));
 
       int? texture;
       addTearDown(() async {
@@ -106,30 +186,12 @@ void main() {
         (int, int, int)? rgb;
         do {
           await Future<void>.delayed(const Duration(milliseconds: 100));
-          await tester.pump();
-          final screenshot = await binding.takeScreenshot(
+          final sample = await _sampleScreen(
+            binding,
+            tester,
             green ? 'flash-button-pressed' : 'flash-button-ready',
           );
-          final codec = await ui.instantiateImageCodec(
-            Uint8List.fromList(screenshot),
-          );
-          final image = (await codec.getNextFrame()).image;
-          final bytes = (await image.toByteData())!;
-          final dpr = tester.view.devicePixelRatio;
-          final x =
-              (point.dx * dpr * image.width / tester.view.physicalSize.width)
-                  .round();
-          final y =
-              (point.dy * dpr * image.height / tester.view.physicalSize.height)
-                  .round();
-          final index = (y * image.width + x) * 4;
-          rgb = (
-            bytes.getUint8(index),
-            bytes.getUint8(index + 1),
-            bytes.getUint8(index + 2),
-          );
-          image.dispose();
-          codec.dispose();
+          rgb = sample(point);
           if (rgb.$1 < 110 &&
               (green
                   ? rgb.$2 > 190 && rgb.$3 < 70
@@ -186,6 +248,41 @@ void main() {
       expect(texture, isNot(firstTexture));
       expect(await snapshot(), containsPair('paused', false));
       await expectButtonColor(button, green: false);
+      await close();
+
+      await open('Flash edit field');
+      // Ruffle's fixture focuses an input field containing "abcd". Twelve W's
+      // move the final letters into this previously blank part of the stage.
+      Future<int> inkInTextField(String name) async {
+        final stage = tester.getRect(find.byType(Texture));
+        final sample = await _sampleScreen(binding, tester, name);
+        var ink = 0;
+        for (var y = 2; y < 18; y++) {
+          for (var x = 151; x < 162; x++) {
+            final rgb = sample(
+              stage.topLeft +
+                  Offset(x * stage.width / 500, y * stage.height / 375),
+            );
+            if (rgb.$1 < 180 && rgb.$2 < 180 && rgb.$3 < 180) ink++;
+          }
+        }
+        return ink;
+      }
+
+      await tester.tap(find.byTooltip('Show game controls'));
+      await tester.pumpAndSettle();
+      expect(await inkInTextField('flash-input-initial'), 0);
+      await tester.tap(find.byTooltip('Type text'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'WWWWWWWWWWWW');
+      await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+      await tester.pumpAndSettle();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(await inkInTextField('flash-input-committed'), greaterThan(5));
+      await tester.tap(find.byTooltip('Backspace'));
+      await tester.pumpAndSettle();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(await inkInTextField('flash-input-backspace'), 0);
       await close();
 
       await open('Flash storage');
@@ -423,8 +520,8 @@ void main() {
     expect(details, containsPair('title', 'ONS fixture'));
     expect(details, containsPair('runtime', 'onscripter'));
     expect(details, containsPair('metadataSignals', ['onscript-marker']));
-    expect(details, containsPair('canPlay', false));
-    expect(details, containsPair('routeReason', 'player_unavailable'));
+    expect(details, containsPair('canPlay', true));
+    expect(details, containsPair('routeReason', ''));
     await expectLater(
       runtimeChannel.invokeMethod<void>('inspect', {
         'path': '${scratch.path}/missing',
@@ -470,6 +567,259 @@ void main() {
       {'path': game.path, 'bookmark': bookmark},
     );
     expect(details, containsPair('runtime', 'onscripter'));
-    expect(details, containsPair('routeReason', 'player_unavailable'));
+    expect(details, containsPair('canPlay', true));
+    expect(details, containsPair('routeReason', ''));
   });
+
+  testWidgets(
+    'iOS ONS launches, responds to input and reads its existing save',
+    (tester) async {
+      const script = String.fromEnvironment('AETHER_ONS_INTERACTIVE_SCRIPT');
+      expect(script, isNotEmpty);
+      final root = await Directory.systemTemp.createTemp('aether-ios-ons-');
+      addTearDown(() => root.delete(recursive: true));
+      final game = await Directory('${root.path}/ONS Swift fixture').create();
+      await File('${game.path}/0.txt').writeAsBytes(base64Decode(script));
+      final save = File('${game.path}/savedata/save1.dat');
+      final previousShell = await ShellData.load();
+      addTearDown(previousShell.save);
+      addTearDown(() => runtimeChannel.invokeMethod<void>('close'));
+      await const ShellData(
+        appearance: (dark: false, backgroundEffects: false, language: 'en'),
+      ).save();
+
+      final providers = await runtimeChannel.invokeListMethod<String>(
+        'nativeSessions',
+      );
+      expect(providers, contains('onscripter'));
+      await tester.pumpWidget(
+        AetherPlayerApp(chooseFolder: () async => game.path),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('import-game')));
+      await tester.pumpAndSettle();
+      final play = find.byKey(ValueKey('play-${game.path}'));
+      final texture = find.byType(Texture);
+
+      await _openRuntimeGame(tester, play, 640 / 480);
+      await _expectRuntimeFrameColor(binding, tester, 'ons-initial', (
+        255,
+        255,
+        255,
+      ));
+      await expectLater(
+        runtimeChannel.invokeMethod<void>('createSaveArchive', {
+          'path': game.path,
+          'title': 'ONS Swift fixture',
+          'runtime': 'onscripter',
+        }),
+        throwsA(
+          isA<PlatformException>().having(
+            (error) => error.code,
+            'code',
+            'save_busy',
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const Key('pause-game')));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Resume'), findsOneWidget);
+      await tester.tapAt(tester.getCenter(texture));
+      expect(await save.exists(), isFalse);
+      await tester.tap(find.byKey(const Key('pause-game')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Show game controls'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Enter'));
+      await _expectRuntimeFrameColor(binding, tester, 'ons-after-input', (
+        255,
+        0,
+        0,
+      ));
+      expect(await save.length(), greaterThan(0));
+      await _exitRuntimeGame(tester, play);
+
+      await _openRuntimeGame(tester, play, 640 / 480);
+      await _expectRuntimeFrameColor(binding, tester, 'ons-after-reopen', (
+        255,
+        0,
+        0,
+      ));
+      expect(await save.length(), greaterThan(0));
+      await _exitRuntimeGame(tester, play);
+    },
+    timeout: const Timeout(Duration(seconds: 65)),
+  );
+
+  testWidgets(
+    'iOS System 3 renders UTF-8 dialogue, accepts touch and loads its local save',
+    (tester) async {
+      final game = await Directory.systemTemp.createTemp('System 3 - 中文 - ');
+      addTearDown(() => game.delete(recursive: true));
+      addTearDown(() => runtimeChannel.invokeMethod<void>('close'));
+      await writeSystem3Fixture(game);
+      final previousShell = await ShellData.load();
+      addTearDown(previousShell.save);
+      await const ShellData(
+        appearance: (dark: false, backgroundEffects: false, language: 'en'),
+      ).save();
+      final providers = await runtimeChannel.invokeListMethod<String>(
+        'nativeSessions',
+      );
+      expect(providers, containsAll(['onscripter', 'system3']));
+      final details = await runtimeChannel.invokeMapMethod<String, Object?>(
+        'inspect',
+        {'path': game.path},
+      );
+      expect(details, containsPair('runtime', 'system3'));
+      expect(details, containsPair('metadataSignals', ['system3-dat']));
+      expect(details, containsPair('canPlay', true));
+
+      final play = find.byKey(ValueKey('play-${game.path}'));
+      final texture = find.byType(Texture);
+      final saves = Directory('${game.path}/savedata/system3');
+      Future<List<File>> savedSlots() async => (await saves.exists())
+          ? (await saves.list(recursive: true).toList())
+                .whereType<File>()
+                .where((file) => file.uri.pathSegments.last == 'ASLEEP_A.DAT')
+                .toList()
+          : [];
+
+      Future<void> verifyDialogue(String name, {required bool green}) async {
+        final stage = tester.getRect(texture);
+        final deadline = DateTime.now().add(const Duration(seconds: 5));
+        do {
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          final sample = await _sampleScreen(binding, tester, name);
+          var ink = 0;
+          for (var y = 25; y < 400; y += 2) {
+            for (var x = 0; x < 640; x += 2) {
+              final rgb = sample(
+                stage.topLeft +
+                    Offset(x * stage.width / 640, y * stage.height / 400),
+              );
+              if (green
+                  ? rgb.$1 < 60 && rgb.$2 > 160 && rgb.$3 < 60
+                  : rgb.$1 > 160 && rgb.$2 < 60 && rgb.$3 < 60) {
+                ink++;
+              }
+            }
+          }
+          if (ink > 15) return;
+        } while (DateTime.now().isBefore(deadline));
+        fail(
+          'The System 3 texture did not display ${green ? 'green' : 'red'} dialogue.',
+        );
+      }
+
+      await tester.pumpWidget(
+        AetherPlayerApp(chooseFolder: () async => game.path),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('import-game')));
+      await tester.pumpAndSettle();
+      await _openRuntimeGame(tester, play, 640 / 400);
+      await verifyDialogue('system3-initial', green: true);
+
+      final pause = find.byKey(const Key('pause-game'));
+      await tester.tap(pause);
+      await tester.pumpAndSettle();
+      await tester.tapAt(tester.getCenter(texture));
+      expect(await savedSlots(), isEmpty);
+      await tester.tap(pause);
+      await tester.pumpAndSettle();
+      final touch = await tester.startGesture(tester.getCenter(texture));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await touch.up();
+      await verifyDialogue('system3-after-touch', green: false);
+      final slot = (await savedSlots()).single;
+      expect(await slot.length(), 9510);
+      expect(await File('${game.path}/ASLEEP_A.DAT').exists(), isFalse);
+      await _exitRuntimeGame(tester, play);
+
+      await _openRuntimeGame(tester, play, 640 / 400);
+      await verifyDialogue('system3-loaded', green: false);
+      expect((await savedSlots()).single.path, slot.path);
+      await _exitRuntimeGame(tester, play);
+    },
+    timeout: const Timeout(Duration(seconds: 65)),
+  );
+
+  testWidgets(
+    'iOS System 3.5 accepts the on-screen key and restores its native save',
+    (tester) async {
+      final game = await Directory.systemTemp.createTemp('System 3.5 - ');
+      addTearDown(() => game.delete(recursive: true));
+      addTearDown(() => runtimeChannel.invokeMethod<void>('close'));
+      await writeSystem35Fixture(game);
+      final previousShell = await ShellData.load();
+      addTearDown(previousShell.save);
+      await const ShellData(
+        appearance: (dark: false, backgroundEffects: false, language: 'en'),
+      ).save();
+      final providers = await runtimeChannel.invokeListMethod<String>(
+        'nativeSessions',
+      );
+      expect(providers, containsAll(['onscripter', 'system3', 'xsystem35']));
+      final details = await runtimeChannel.invokeMapMethod<String, Object?>(
+        'inspect',
+        {'path': game.path},
+      );
+      expect(details, containsPair('runtime', 'xsystem35'));
+      expect(
+        details,
+        containsPair('metadataSignals', ['system35-scenario-ald']),
+      );
+      expect(details, containsPair('canPlay', true));
+
+      final play = find.byKey(ValueKey('play-${game.path}'));
+      final saves = Directory('${game.path}/savedata/xsystem35');
+      Future<List<File>> savedSlots() async => (await saves.exists())
+          ? (await saves.list(recursive: true).toList())
+                .whereType<File>()
+                .where((file) => file.path.toLowerCase().endsWith('.asd'))
+                .toList()
+          : [];
+
+      await tester.pumpWidget(
+        AetherPlayerApp(chooseFolder: () async => game.path),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('import-game')));
+      await tester.pumpAndSettle();
+      await _openRuntimeGame(tester, play, 640 / 480);
+      await _expectRuntimeFrameColor(binding, tester, 'system35-initial', (
+        0,
+        255,
+        0,
+      ));
+      expect(await savedSlots(), isEmpty);
+      await tester.tap(find.byTooltip('Show game controls'));
+      await tester.pumpAndSettle();
+      final key = await tester.startGesture(
+        tester.getCenter(find.byTooltip('Enter')),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await key.up();
+      await _expectRuntimeFrameColor(binding, tester, 'system35-after-input', (
+        255,
+        0,
+        0,
+      ));
+      final slot = (await savedSlots()).single;
+      final initialSave = await slot.readAsBytes();
+      expect(initialSave, isNotEmpty);
+      await _exitRuntimeGame(tester, play);
+
+      await _openRuntimeGame(tester, play, 640 / 480);
+      await _expectRuntimeFrameColor(binding, tester, 'system35-loaded', (
+        255,
+        0,
+        0,
+      ));
+      expect(await slot.readAsBytes(), initialSave);
+      await _exitRuntimeGame(tester, play);
+    },
+    timeout: const Timeout(Duration(seconds: 65)),
+  );
 }

@@ -1,0 +1,216 @@
+import 'package:flutter/material.dart';
+
+import 'astryx.dart';
+
+bool usesTouchGameControls(BuildContext context) =>
+    switch (Theme.of(context).platform) {
+      TargetPlatform.iOS || TargetPlatform.android => true,
+      _ => false,
+    };
+
+// Match the key codes used by the native Providers and Flash session.
+enum GamePadKey {
+  left(37, Icons.arrow_back, 'Left', '左'),
+  up(38, Icons.arrow_upward, 'Up', '上'),
+  down(40, Icons.arrow_downward, 'Down', '下'),
+  right(39, Icons.arrow_forward, 'Right', '右'),
+  space(32, Icons.space_bar, 'Space', '空格'),
+  enter(13, Icons.keyboard_return, 'Enter', '回车'),
+  escape(27, Icons.close, 'Escape', '退出键'),
+  backspace(8, Icons.backspace_outlined, 'Backspace', '退格');
+
+  const GamePadKey(this.code, this.icon, this.label, this.chinese);
+
+  final int code;
+  final IconData icon;
+  final String label;
+  final String chinese;
+}
+
+// A hardware key and an on-screen key can hold the same native key at once.
+class HeldGameKeys {
+  HeldGameKeys(this.send);
+
+  final void Function(int code, bool pressed) send;
+  final _sources = <Object, int>{};
+
+  bool press(Object source, int code) {
+    if (_sources.containsKey(source)) return false;
+    final wasHeld = _sources.containsValue(code);
+    _sources[source] = code;
+    if (!wasHeld) send(code, true);
+    return !wasHeld;
+  }
+
+  bool release(Object source) {
+    final code = _sources.remove(source);
+    if (code == null) return false;
+    if (!_sources.containsValue(code)) send(code, false);
+    return true;
+  }
+
+  void releaseAll() {
+    final codes = _sources.values.toSet();
+    _sources.clear();
+    for (final code in codes) {
+      send(code, false);
+    }
+  }
+}
+
+Iterable<int> gameTextCodePoints(String text) =>
+    text.runes.where((value) => value >= 32 && value != 127);
+
+class GameControlPad extends StatelessWidget {
+  const GameControlPad({
+    super.key,
+    required this.onKey,
+    required this.onTextInput,
+  });
+
+  final void Function(GamePadKey key, bool pressed) onKey;
+  final VoidCallback onTextInput;
+
+  Widget _button(BuildContext context, GamePadKey key) => _PadButton(
+    label: tr(context, key.label, key.chinese),
+    icon: key.icon,
+    onKey: (pressed) => onKey(key, pressed),
+  );
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Material(
+      color: const Color(0xDC1A1D23),
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final key in [
+                  GamePadKey.left,
+                  GamePadKey.up,
+                  GamePadKey.down,
+                  GamePadKey.right,
+                ])
+                  _button(context, key),
+              ],
+            ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final key in [
+                  GamePadKey.space,
+                  GamePadKey.enter,
+                  GamePadKey.escape,
+                  GamePadKey.backspace,
+                ])
+                  _button(context, key),
+                IconButton(
+                  tooltip: tr(context, 'Type text', '输入文字'),
+                  color: Colors.white,
+                  onPressed: onTextInput,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 44,
+                    height: 44,
+                  ),
+                  icon: const Icon(Icons.keyboard, size: 21),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _PadButton extends StatelessWidget {
+  const _PadButton({
+    required this.label,
+    required this.icon,
+    required this.onKey,
+  });
+
+  final String label;
+  final IconData icon;
+  final ValueChanged<bool> onKey;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: label,
+    onTap: () {
+      onKey(true);
+      onKey(false);
+    },
+    child: Tooltip(
+      message: label,
+      excludeFromSemantics: true,
+      // Allow a key to be held without opening a tooltip over the game.
+      triggerMode: TooltipTriggerMode.manual,
+      child: ExcludeSemantics(
+        child: InkResponse(
+          onTapDown: (_) => onKey(true),
+          onTapUp: (_) => onKey(false),
+          onTapCancel: () => onKey(false),
+          onTap: () {},
+          canRequestFocus: false,
+          enableFeedback: false,
+          child: SizedBox.square(
+            dimension: 44,
+            child: Icon(icon, color: Colors.white, size: 20),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+Future<String?> showGameTextInput(BuildContext context) => showDialog<String>(
+  context: context,
+  builder: (context) => const _GameTextDialog(),
+);
+
+class _GameTextDialog extends StatefulWidget {
+  const _GameTextDialog();
+
+  @override
+  State<_GameTextDialog> createState() => _GameTextDialogState();
+}
+
+class _GameTextDialogState extends State<_GameTextDialog> {
+  final _text = TextEditingController();
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: Text(tr(context, 'Type text', '输入文字')),
+    content: TextField(
+      controller: _text,
+      autofocus: true,
+      textInputAction: TextInputAction.send,
+      decoration: InputDecoration(labelText: tr(context, 'Text', '文字')),
+      onSubmitted: (value) => Navigator.pop(context, value),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(tr(context, 'Cancel', '取消')),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, _text.text),
+        child: Text(tr(context, 'Send', '发送')),
+      ),
+    ],
+  );
+}

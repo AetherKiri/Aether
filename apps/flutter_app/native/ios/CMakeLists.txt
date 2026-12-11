@@ -19,6 +19,12 @@ target_link_options(AetherFlutterNative PRIVATE
     "LINKER:-exported_symbol,_aether_flash_catalog"
     "LINKER:-exported_symbol,_aether_video_catalog_free"
 )
+foreach(symbol IN ITEMS aether_runtime_playback_provider_count aether_runtime_playback_provider_at
+        aether_runtime_playback_create aether_runtime_playback_destroy aether_runtime_playback_close
+        aether_runtime_playback_open aether_runtime_playback_tick aether_runtime_playback_set_paused
+        aether_runtime_playback_input aether_runtime_playback_read_frame aether_runtime_playback_error)
+    target_link_options(AetherFlutterNative PRIVATE "LINKER:-u,_${symbol}" "LINKER:-exported_symbol,_${symbol}")
+endforeach()
 if(BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
     foreach(symbol IN ITEMS aether_archive_job_create aether_archive_job_destroy
             aether_archive_job_progress aether_archive_job_cancel aether_archive_job_inspect

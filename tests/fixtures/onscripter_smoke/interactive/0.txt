@@ -1,0 +1,15 @@
+*define
+caption "Aether ONScripter interactive smoke test"
+deletemenu
+game
+
+*start
+savefileexist %0,1
+if %0=1 loadgame 1
+bg "white",1
+click
+savegame 1
+
+bg "#ff0000",1
+delay 30000
+end

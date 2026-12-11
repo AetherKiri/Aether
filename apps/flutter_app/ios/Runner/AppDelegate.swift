@@ -7,7 +7,6 @@ import UniformTypeIdentifiers
     UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
   private let inspections = DispatchQueue(label: "org.github.krkr2.flutter.import")
   private let covers = DispatchQueue(label: "org.github.krkr2.flutter.cover")
-  private let saves = DispatchQueue(label: "org.github.krkr2.flutter.saves")
   private var pendingSelection: FlutterResult?
   private var pendingPathOnly = false
   private var pendingSaveExport = false
@@ -27,6 +26,7 @@ import UniformTypeIdentifiers
       name: "aether/runtime_player",
       binaryMessenger: registrar.messenger()
     )
+    let playback = RuntimePlayback(channel: channel, registry: registrar.textures())
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else {
         result(FlutterError(code: "host_unavailable", message: nil, details: nil))
@@ -63,10 +63,7 @@ import UniformTypeIdentifiers
           return
         }
         let restore = call.method == "restoreSaveArchive"
-        self.saves.async {
-          let reply = Self.exchangeSaves(arguments, restore: restore)
-          DispatchQueue.main.async { result(reply) }
-        }
+        playback.exchangeSaves({ Self.exchangeSaves(arguments, restore: restore) }, result: result)
       case "presentSaveArchive":
         guard let arguments = call.arguments as? [String: Any],
               let identifier = arguments["archiveId"] as? String else {
@@ -134,7 +131,7 @@ import UniformTypeIdentifiers
           DispatchQueue.main.async { result(answer) }
         }
       case "nativeSessions":
-        result([String]())
+        result(RuntimePlayback.providers())
       case "inspect":
         guard let arguments = call.arguments as? [String: String] else {
           result(Self.importError(nil))
@@ -156,12 +153,19 @@ import UniformTypeIdentifiers
         aether_archive_job_cancel(self.archiveJob)
         result(nil)
       case "open":
-        result(FlutterError(
-          code: "native_session_unavailable",
-          message: Self.localized(
-            "The iOS preview can import this game. Playback is coming in a later build.",
-            "此 iOS 预览可导入游戏，播放将随运行时接入。"),
-          details: nil))
+        guard let arguments = call.arguments as? [String: String] else {
+          result(Self.importError(nil))
+          return
+        }
+        playback.open(resolveLocation: { try Self.location(arguments) },
+                      selectedFile: arguments["launchFile"], storage: Self.appStorage(), result: result)
+      case "setPaused":
+        playback.setPaused(call.arguments as? Bool == true, result: result)
+      case "input":
+        if let input = call.arguments as? [String: NSNumber] { playback.input(input) }
+        result(nil)
+      case "close":
+        playback.close(result)
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -305,8 +309,7 @@ import UniformTypeIdentifiers
     }
     let identifier = UUID().uuidString
     guard let output = saveArchiveURL(identifier, previous: restore) else { return saveError("write_failed") }
-    let user = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("Aether ONS Preview", isDirectory: true)
+    let user = appStorage()
     let gameAccess = game.startAccessingSecurityScopedResource()
     defer { if gameAccess { game.stopAccessingSecurityScopedResource() } }
     let coordinator = NSFileCoordinator()
@@ -490,6 +493,11 @@ import UniformTypeIdentifiers
     var stale = false
     return try URL(resolvingBookmarkData: data, options: .withoutUI,
                    relativeTo: nil, bookmarkDataIsStale: &stale)
+  }
+
+  nonisolated private static func appStorage() -> URL {
+    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("Aether ONS Preview", isDirectory: true)
   }
 
   nonisolated private static func importError(_ error: Error?) -> FlutterError {

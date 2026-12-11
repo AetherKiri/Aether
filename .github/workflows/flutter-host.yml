@@ -30,6 +30,7 @@ on:
       - 'tests/native_video_catalog/**'
       - 'tests/native_video_session/**'
       - 'tests/native_flash_session/**'
+      - 'tests/native_runtime_playback/**'
       - 'cmake/**'
       - 'CMakeLists.txt'
       - '.gitmodules'
@@ -66,6 +67,7 @@ on:
       - 'tests/native_video_catalog/**'
       - 'tests/native_video_session/**'
       - 'tests/native_flash_session/**'
+      - 'tests/native_runtime_playback/**'
       - 'cmake/**'
       - 'CMakeLists.txt'
       - '.gitmodules'
@@ -194,6 +196,13 @@ jobs:
             if [[ "$status" != 77 ]]; then exit "$status"; fi
           fi
 
+      - name: Verify the shared ONS playback session
+        run: |
+          cmake --build out/flutter-native/macos/debug --target aether-runtime-playback-contract --parallel 3
+          out/flutter-native/macos/debug/bridge/native_host/aether-runtime-playback-contract \
+            tests/fixtures/onscripter_smoke/interactive/0.txt \
+            apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf
+
       - name: Test Apple save backup file coordination
         run: |
           swiftc bridge/native_host/apple/AppleSaveTransfer.swift \
@@ -261,9 +270,9 @@ jobs:
             fi
           done
           git submodule update --init --recursive --depth 1 \
-            packages/AetherUnzip
+            packages/AetherUnzip packages/AetherSystem3 packages/AetherSystem35
           git submodule update --init --depth 1 \
-            packages/ruffle
+            packages/AetherONScripterYuri packages/AetherSystemNNN packages/ruffle
           "$FLUTTER_BIN" precache --ios
           (cd apps/flutter_app && "$FLUTTER_BIN" pub get --enforce-lockfile)
           python3 .github/scripts/bootstrap-ci-vcpkg.py "$VCPKG_ROOT"

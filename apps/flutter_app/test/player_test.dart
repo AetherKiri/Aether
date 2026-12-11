@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:aether_player/main.dart';
+import 'package:aether_player/runtime_player.dart';
 import 'package:aether_player/shell_model.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:flutter/material.dart';
@@ -227,6 +228,55 @@ void main() {
     await tester.tap(find.text('Remove'));
     await tester.pumpAndSettle();
     expect((await ShellData.load()).games, isEmpty);
+  });
+
+  testWidgets('runtime controls use the shared key and Unicode events', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.iOS),
+        home: RuntimePlayerPage(
+          game: const GameEntry(
+            path: path,
+            title: 'ONS',
+            runtime: 'onscripter',
+          ),
+          onStarted: () {},
+          onFinished: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    await messenger.handlePlatformMessage(
+      runtimeChannel.name,
+      runtimeChannel.codec.encodeMethodCall(
+        const MethodCall('frameSize', {'width': 640, 'height': 480}),
+      ),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Left'), findsNothing);
+    await tester.tap(find.byTooltip('Show game controls'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Enter'));
+    await tester.tap(find.byTooltip('Type text'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '界');
+    await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+    await tester.pumpAndSettle();
+    expect(
+      calls
+          .where((call) => call.method == 'input')
+          .map((call) => call.arguments),
+      [
+        {'type': 5, 'key': 13},
+        {'type': 6, 'key': 13},
+        {'type': 7, 'unicode': 0x754c},
+      ],
+    );
   });
 
   testWidgets('details and rename preserve the imported game and its history', (

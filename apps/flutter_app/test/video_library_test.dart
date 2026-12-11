@@ -112,8 +112,9 @@ void main() {
       });
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
+        MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.iOS),
+          home: const Scaffold(
             body: MediaLibraryPage(
               bottomInset: 0,
               kind: MediaLibraryKind.flash,
@@ -153,8 +154,48 @@ void main() {
       await primary.up();
       await tester.pump();
       expect(inputs.map((event) => event['kind']), [3, 4, 3, 5]);
+
+      await tester.tap(find.byTooltip('Show game controls'));
+      await tester.pumpAndSettle();
+      inputs.clear();
+      final left = await tester.startGesture(
+        tester.getCenter(find.byTooltip('Left')),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowLeft);
+      await left.up();
+      await tester.pump();
+      expect(inputs.map((input) => (input['kind'], input['code'])), [(1, 37)]);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(inputs.map((input) => (input['kind'], input['code'])), [
+        (1, 37),
+        (2, 37),
+      ]);
+
+      await tester.tap(find.byTooltip('Type text'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, '中😀');
+      expect(inputs.where((event) => event['kind'] == 7), isEmpty);
+      await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+      await tester.pumpAndSettle();
+      expect(
+        inputs.where((event) => event['kind'] == 7).map((e) => e['unicode']),
+        [0x4e2d, 0x1f600],
+      );
+
+      inputs.clear();
+      final up = await tester.startGesture(
+        tester.getCenter(find.byTooltip('Up')),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
       await tester.tap(find.byTooltip('Pause'));
       await tester.pumpAndSettle();
+      await up.up();
+      expect(inputs.map((input) => (input['kind'], input['code'])), [
+        (1, 38),
+        (2, 38),
+      ]);
       expect(find.byTooltip('Play'), findsOneWidget);
       await tester.tap(find.byTooltip('Restart'));
       await tester.pumpAndSettle();

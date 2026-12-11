@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import 'alice_fixture.dart';
 import 'archive_fixture.dart';
 import 'cover_fixture.dart';
 import 'launch_file_fixture.dart';
@@ -92,9 +93,9 @@ void main() {
       final ons = await Directory('${scratch.path}/ONS').create();
       await File('${ons.path}/0.txt').writeAsBytes(base64Decode(encodedScript));
       final system3 = await Directory('${scratch.path}/System3').create();
-      await _writeSystem3Fixture(system3);
+      await writeSystem3Fixture(system3);
       final system35 = await Directory('${scratch.path}/System35').create();
-      await _writeSystem35Fixture(system35);
+      await writeSystem35Fixture(system35);
       final rfvp = await Directory('${scratch.path}/RFVP').create();
       final hcb = ByteData(24)
         ..setUint32(0, 8, Endian.little)
@@ -218,73 +219,4 @@ Future<void> _waitFor(WidgetTester tester, Finder finder) async {
     findsOneWidget,
     reason: 'Visible text: ${messages.join(" / ")}',
   );
-}
-
-Future<void> _writeSystem3Fixture(Directory directory) async {
-  // Minimal DRI archive matching the repository's System3 native contract.
-  final archive = Uint8List(768)
-    ..[0] = 2
-    ..[2] = 3
-    ..[4] = 4
-    ..[256] = 1
-    ..[257] = 1;
-  final script = [2, 0, ..."'Flutter fixture'A@".codeUnits, 2, 0];
-  archive.setRange(512, 512 + script.length, script);
-  await File('${directory.path}/ADISK.DAT').writeAsBytes(archive);
-  await File('${directory.path}/ACG.DAT').create();
-  await File(
-    '${directory.path}/system3.ini',
-  ).writeAsString('[config]\ngame=system3_generic\nencoding=utf8\n');
-}
-
-Future<void> _writeSystem35Fixture(Directory directory) async {
-  // The same minimal ALD scenario used by the shared native session test.
-  const page = [
-    0x53,
-    0x33,
-    0x35,
-    0x30,
-    16,
-    0,
-    0,
-    0,
-    38,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0x57,
-    0x57,
-    0x02,
-    0x80,
-    0x7f,
-    0x01,
-    0xe0,
-    0x7f,
-    0x58,
-    0x7f,
-    0x59,
-    0x43,
-    0x7f,
-    0x41,
-    0x7f,
-    0x40,
-    26,
-    0,
-    0,
-    0,
-  ];
-  final archive = Uint8List(1024)
-    ..[0] = 1
-    ..[3] = 2
-    ..[6] = 2
-    ..[256] = 1
-    ..[257] = 2
-    ..[512] = 16
-    ..[516] = page.length
-    ..setRange(528, 528 + page.length, page);
-  await File('${directory.path}/ADISK.ALD').writeAsBytes(archive);
 }

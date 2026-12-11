@@ -804,6 +804,7 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
         return;
     }
     event.key_code = [input[@"key"] intValue];
+    event.unicode_codepoint = [input[@"unicode"] unsignedIntValue];
     event.x = [input[@"x"] doubleValue];
     event.y = [input[@"y"] doubleValue];
     event.delta_y = [input[@"scroll"] doubleValue];

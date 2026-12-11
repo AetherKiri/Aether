@@ -6,12 +6,20 @@
 #include <vector>
 
 namespace aether::text {
-GameTextSettings GameTextSettings::Load(const std::filesystem::path& directory,
-                                       const std::string& engine) {
+std::vector<std::string> GameTextSettings::Encodings(const std::string& engine) {
     const std::vector<std::string> engines = {"onscripter", "yuris", "systemc",
         "rfvp", "bgi", "advhd", "escude", "softpal", "catsystem2", "entisgls"};
+    if(std::find(engines.begin(), engines.end(), engine) == engines.end()) return {};
+    if(engine == "entisgls") return {""};
+    if(engine == "onscripter" || engine == "rfvp") return {"", "CP932", "GBK", "BIG5", "CP949", "UTF-8"};
+    return {"", "CP932", "GBK", "GB18030", "BIG5", "CP949", "UTF-8"};
+}
+
+GameTextSettings GameTextSettings::Load(const std::filesystem::path& directory,
+                                       const std::string& engine) {
+    const auto encodings = Encodings(engine);
     GameTextSettings result;
-    if(std::find(engines.begin(), engines.end(), engine) == engines.end()) return result;
+    if(encodings.empty()) return result;
     const auto root = std::filesystem::canonical(directory);
     const auto path = root / "aether_config.json";
     if(!std::filesystem::exists(path)) return result;
@@ -25,11 +33,6 @@ GameTextSettings GameTextSettings::Load(const std::filesystem::path& directory,
         const auto& text = document.at("text");
         if(!text.is_object()) throw std::runtime_error("text must be an object");
         result.encoding = text.value("encoding", std::string{});
-        const std::vector<std::string> encodings = engine == "entisgls"
-            ? std::vector<std::string>{""}
-            : engine == "onscripter" || engine == "rfvp"
-                ? std::vector<std::string>{"", "CP932", "GBK", "BIG5", "CP949", "UTF-8"}
-                : std::vector<std::string>{"", "CP932", "GBK", "GB18030", "BIG5", "CP949", "UTF-8"};
         if(std::find(encodings.begin(), encodings.end(), result.encoding) == encodings.end())
             throw std::runtime_error("unsupported text encoding for " + engine + ": " + result.encoding);
         auto name = text.value("font_file", std::string{});

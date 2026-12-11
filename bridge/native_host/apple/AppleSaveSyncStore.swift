@@ -54,6 +54,24 @@ enum AetherSaveSyncStore {
         NSError(domain: "AetherSaveSync", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
+    static func cloudBankExists(_ folder: URL) throws -> Bool {
+        let attributes: [FileAttributeKey: Any]
+        do {
+            attributes = try fm.attributesOfItem(atPath: folder.path)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return false
+        }
+        guard attributes[.type] as? FileAttributeType == .typeDirectory else {
+            throw failure("The cloud save bank is not a regular directory.")
+        }
+        let url = URL(fileURLWithPath: folder.path)
+        let values = try url.resourceValues(forKeys: [.ubiquitousItemHasUnresolvedConflictsKey])
+        guard values.ubiquitousItemHasUnresolvedConflicts != true else {
+            throw failure("The cloud save directory has a conflict.")
+        }
+        return true
+    }
+
     static func snapshot(_ root: URL) throws -> Snapshot {
         guard fm.fileExists(atPath: root.path) else { throw failure("The save directory is unavailable.") }
         var result: Snapshot = [:]
@@ -123,20 +141,29 @@ enum AetherSaveSyncStore {
 
     /// Complete the download before replacing the local bank. A visible backup
     /// only lives across the final rename and is removed immediately on success.
-    static func replaceLocal(from remote: URL, to local: URL) throws {
+    static func replaceLocal(from remote: URL, to local: URL, commit: (() throws -> Void)? = nil) throws {
         try recoverLocal(local)
         let files = try snapshot(remote)
         let stage = try stage(remote, for: local, files: files)
         defer { try? fm.removeItem(at: stage) }
         let previous = previousDirectory(for: local)
         let existed = fm.fileExists(atPath: local.path)
-        if existed { try fm.moveItem(at: local, to: previous) }
+        if existed {
+            _ = try snapshot(local)
+            try fm.moveItem(at: local, to: previous)
+        }
         do { try fm.moveItem(at: stage, to: local) }
         catch {
             if existed { try fm.moveItem(at: previous, to: local) }
             throw error
         }
-        if existed { try fm.removeItem(at: previous) }
+        do { try commit?() }
+        catch {
+            try fm.moveItem(at: local, to: stage)
+            if existed { try fm.moveItem(at: previous, to: local) }
+            throw error
+        }
+        if existed { try? fm.removeItem(at: previous) } // Recover and prune a leftover on the next sync.
     }
 
     static func recoverLocal(_ local: URL) throws {
@@ -166,11 +193,18 @@ enum AetherSaveSyncStore {
     /// Only changed files are handed to iCloud. Unchanged saves are neither
     /// rewritten nor reuploaded; removed local files are removed remotely.
     static func upload(from local: URL, to remote: URL, previous: Snapshot?) throws -> Snapshot {
+        let remoteExists = try cloudBankExists(remote)
+        guard remoteExists || previous == nil else {
+            throw failure("The cloud save directory disappeared. Try again after reconnecting.")
+        }
         let files = try snapshot(local)
         let changed = files.filter { previous?[$0.key] != $0.value }
         let staging = try stage(local, for: local, files: changed, expected: files)
         defer { try? fm.removeItem(at: staging) }
-        try fm.createDirectory(at: remote, withIntermediateDirectories: true)
+        if !remoteExists {
+            try fm.createDirectory(at: remote.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.createDirectory(at: remote, withIntermediateDirectories: false)
+        }
         try cleanWork(in: remote, prefix: "Save Sync File-", recursive: true)
         let existing = try snapshot(remote) // rejects links before writing through them
         for name in changed.keys.sorted() {

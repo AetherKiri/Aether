@@ -5,9 +5,11 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include "aether/native_host/apple_game_cover.h"
+#include "aether/native_host/apple_game_text.h"
 #include "aether/native_host/apple_save_transfer.h"
 #include "aether/native_host/archive_import.h"
 #include "aether/native_host/launch_router.h"
+#include "aether/native_host/runtime_cache.h"
 #include "aether/native_host/runtime_session.h"
 #include "aether/native_host/save_exchange.h"
 
@@ -36,6 +38,28 @@ NSString *EngineError(engine_handle_t engine) {
 
 void Complete(FlutterResult reply, id value) {
     dispatch_async(dispatch_get_main_queue(), ^{ reply(value); });
+}
+
+id AccessShell(NSString *state) {
+    NSError *error = nil;
+    NSURL *directory = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory
+                                                            inDomain:NSUserDomainMask
+                                                   appropriateForURL:nil create:YES error:&error];
+    if (directory) {
+        NSURL *file = [directory URLByAppendingPathComponent:@"AstryxShell.json"];
+        if (state) {
+            if ([state writeToURL:file atomically:YES encoding:NSUTF8StringEncoding error:&error]) {
+                return nil;
+            }
+        } else {
+            NSString *contents = [NSString stringWithContentsOfURL:file encoding:NSUTF8StringEncoding error:&error];
+            if (contents) return contents;
+            if ([error.domain isEqualToString:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError) {
+                return [NSUserDefaults.standardUserDefaults stringForKey:@"AstryxShell"];
+            }
+        }
+    }
+    return [FlutterError errorWithCode:@"shell_storage" message:error.localizedDescription details:nil];
 }
 
 // A selected folder outside the sandbox can be revisited on later launches.
@@ -129,6 +153,12 @@ NSURL *AppStorage() {
     return [root URLByAppendingPathComponent:@"Aether ONS Preview" isDirectory:YES];
 }
 
+NSURL *ManagedLibrary() {
+    NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
+                                                          inDomains:NSUserDomainMask].firstObject;
+    return [support URLByAppendingPathComponent:@"Games" isDirectory:YES];
+}
+
 NSURL *SaveArchiveURL(NSString *identifier, BOOL previous) {
     if (![identifier isKindOfClass:NSString.class]) return nil;
     NSUUID *uuid = [[NSUUID alloc] initWithUUIDString:identifier];
@@ -214,9 +244,19 @@ id SaveExchange(NSDictionary *arguments, BOOL restore) {
     return result;
 }
 
+NSDictionary<NSString *, NSString *> *LaunchDetails(const routing::LaunchRoute &route) {
+    return @{
+        @"runtime": [NSString stringWithUTF8String:route.runtime.c_str()] ?: @"",
+        @"host": [NSString stringWithUTF8String:routing::LaunchHostName(route.host)] ?: @"",
+        @"reason": [NSString stringWithUTF8String:routing::LaunchReasonName(route.reason)] ?: @"",
+    };
+}
+
 FlutterError *RouteError(const routing::LaunchRoute &route) {
-    return PlayerError([NSString stringWithFormat:@"The Flutter preview cannot play this game (%s: %s).",
-        route.runtime.c_str(), routing::LaunchReasonName(route.reason)]);
+    return [FlutterError errorWithCode:@"runtime_player"
+        message:[NSString stringWithFormat:@"The Flutter preview cannot play this game (%s: %s).",
+            route.runtime.c_str(), routing::LaunchReasonName(route.reason)]
+        details:LaunchDetails(route)];
 }
 
 } // namespace
@@ -229,6 +269,7 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
     // The serial queue owns the engine, clock, pool, and input dispatch.
     dispatch_queue_t _queue;
     dispatch_queue_t _coverQueue;
+    dispatch_queue_t _shellQueue;
     dispatch_source_t _timer;
     std::unique_ptr<GameLocation> _folder;
     // Main owns the pointer. The serial worker borrows it until completion.
@@ -259,6 +300,7 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
                                                    binaryMessenger:registrar.messenger];
     player->_queue = dispatch_queue_create("org.github.krkr2.runtime-player", DISPATCH_QUEUE_SERIAL);
     player->_coverQueue = dispatch_queue_create("org.github.krkr2.game-cover", DISPATCH_QUEUE_SERIAL);
+    player->_shellQueue = dispatch_queue_create("org.github.krkr2.flutter.shell", DISPATCH_QUEUE_SERIAL);
     player->_frameLock = [[NSLock alloc] init];
     player->_active = YES;
     [registrar addMethodCallDelegate:player channel:player->_channel];
@@ -291,17 +333,64 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
 }
 
 - (void)handleMethodCall:(FlutterMethodCall *)call result:(FlutterResult)result {
-    if ([call.method isEqualToString:@"loadShell"]) {
-        result([NSUserDefaults.standardUserDefaults stringForKey:@"AstryxShell"]);
-    } else if ([call.method isEqualToString:@"saveShell"] &&
-               [call.arguments isKindOfClass:NSString.class]) {
-        [NSUserDefaults.standardUserDefaults setObject:call.arguments forKey:@"AstryxShell"];
-        result(nil);
+    if ([call.method isEqualToString:@"appVersion"]) {
+        NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+        NSString *build = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"];
+        result(version.length && build.length ? [NSString stringWithFormat:@"%@ (%@)", version, build] : version);
+    } else if ([call.method isEqualToString:@"loadShell"] || [call.method isEqualToString:@"saveShell"]) {
+        const BOOL reading = [call.method isEqualToString:@"loadShell"];
+        NSString *state = [call.arguments isKindOfClass:NSString.class] ? call.arguments : nil;
+        if (!reading && !state) {
+            result([FlutterError errorWithCode:@"invalid_settings" message:nil details:nil]);
+            return;
+        }
+        dispatch_async(_shellQueue, ^{ Complete(result, AccessShell(reading ? nil : state)); });
+    } else if ([call.method isEqualToString:@"exportDiagnostics"]) {
+        NSString *report = [call.arguments isKindOfClass:NSString.class] ? call.arguments : nil;
+        NSData *data = [report dataUsingEncoding:NSUTF8StringEncoding];
+        if (!data.length || data.length > 256 * 1024) {
+            result([FlutterError errorWithCode:@"invalid_diagnostics" message:nil details:nil]);
+            return;
+        }
+        [self presentExport:@"Aether-Diagnostics.json" type:UTTypeJSON
+            title:NSLocalizedString(@"Export Diagnostics", nil)
+            read:^NSData *(NSError **error) { return data; } result:result];
     } else if ([call.method isEqualToString:@"openExternalUrl"]) {
         NSString *value = [call.arguments isKindOfClass:NSString.class] ? call.arguments : nil;
         NSURL *url = value ? [NSURL URLWithString:value] : nil;
         result(@([url.scheme isEqualToString:@"https"] && url.host.length > 0 &&
                  [NSWorkspace.sharedWorkspace openURL:url]));
+    } else if ([call.method isEqualToString:@"cacheUsage"] || [call.method isEqualToString:@"clearRuntimeCache"] ||
+               [call.method isEqualToString:@"gameCacheUsage"] || [call.method isEqualToString:@"clearGameCache"]) {
+        const BOOL gameCache = [call.method isEqualToString:@"gameCacheUsage"] ||
+                               [call.method isEqualToString:@"clearGameCache"];
+        const BOOL clear = [call.method isEqualToString:@"clearRuntimeCache"] ||
+                           [call.method isEqualToString:@"clearGameCache"];
+        NSDictionary *arguments = [call.arguments isKindOfClass:NSDictionary.class] ? call.arguments : nil;
+        dispatch_async(_queue, ^{
+            if (self->_session.handle()) {
+                Complete(result, [FlutterError errorWithCode:@"cache_busy" message:nil details:nil]);
+                return;
+            }
+            NSURL *storage = AppStorage();
+            int64_t bytes = 0;
+            bool success;
+            if (gameCache) {
+                GameLocation game(arguments);
+                const char *path = game.location().fileSystemRepresentation;
+                NSURL *library = ManagedLibrary();
+                success = clear ? aether_runtime_cache_clear_game(storage.fileSystemRepresentation, path, library.fileSystemRepresentation)
+                                : aether_runtime_cache_measure_game(storage.fileSystemRepresentation, path, library.fileSystemRepresentation, &bytes);
+            } else {
+                success = clear ? aether_runtime_cache_clear(storage.fileSystemRepresentation)
+                                : aether_runtime_cache_measure(storage.fileSystemRepresentation, &bytes);
+            }
+            if (success) {
+                Complete(result, @(bytes));
+            } else {
+                Complete(result, [FlutterError errorWithCode:@"cache_file_access" message:nil details:nil]);
+            }
+        });
     } else if ([call.method isEqualToString:@"nativeSessions"]) {
         dispatch_async(_queue, ^{
             NSMutableArray<NSString *> *sessions = [NSMutableArray array];
@@ -340,21 +429,24 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
                [call.method isEqualToString:@"chooseArchive"] ||
                [call.method isEqualToString:@"chooseLaunchFile"] ||
                [call.method isEqualToString:@"chooseCover"] ||
+               [call.method isEqualToString:@"chooseGameFont"] ||
                [call.method isEqualToString:@"chooseSaveArchive"]) {
         const BOOL archive = [call.method isEqualToString:@"chooseArchive"];
         const BOOL launchFile = [call.method isEqualToString:@"chooseLaunchFile"];
         const BOOL cover = [call.method isEqualToString:@"chooseCover"];
+        const BOOL font = [call.method isEqualToString:@"chooseGameFont"];
         const BOOL save = [call.method isEqualToString:@"chooseSaveArchive"];
         NSDictionary *arguments = [call.arguments isKindOfClass:NSDictionary.class] ? call.arguments : @{};
         auto folder = std::make_shared<GameLocation>(arguments);
         NSOpenPanel *panel = [NSOpenPanel openPanel];
         panel.title = launchFile ? NSLocalizedString(@"Choose Launch File", nil) : NSLocalizedString(@"Import", nil);
         if (cover) panel.title = NSLocalizedString(@"Choose Cover", nil);
+        if (font) panel.title = NSLocalizedString(@"Choose Game Font", nil);
         if (save) {
             panel.title = NSLocalizedString(@"Choose Save Backup", nil);
             panel.allowedContentTypes = @[UTTypeZIP];
         }
-        panel.canChooseDirectories = !archive && !launchFile && !cover && !save;
+        panel.canChooseDirectories = !archive && !launchFile && !cover && !font && !save;
         panel.canChooseFiles = !panel.canChooseDirectories;
         if (launchFile) {
             panel.directoryURL = folder->location();
@@ -367,6 +459,13 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
         } else if (cover) {
             panel.directoryURL = folder->location();
             panel.allowedContentTypes = @[UTTypePNG, UTTypeJPEG, UTTypeWebP];
+        } else if (font) {
+            panel.directoryURL = folder->location();
+            NSMutableArray<UTType *> *types = [NSMutableArray array];
+            for (NSString *extension in @[@"ttf", @"otf"]) {
+                if (UTType *type = [UTType typeWithFilenameExtension:extension]) [types addObject:type];
+            }
+            panel.allowedContentTypes = types;
         }
         panel.allowsMultipleSelection = NO;
         void (^complete)(NSModalResponse) = ^(NSModalResponse response) {
@@ -397,12 +496,54 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
         } else {
             [panel beginWithCompletionHandler:complete];
         }
+    } else if (([call.method isEqualToString:@"gameTextSettings"] ||
+                [call.method isEqualToString:@"setGameEncoding"] ||
+                [call.method isEqualToString:@"importGameFont"] ||
+                [call.method isEqualToString:@"resetGameFont"] ||
+                [call.method isEqualToString:@"gameFontPreview"]) &&
+               [call.arguments isKindOfClass:NSDictionary.class]) {
+        NSDictionary *arguments = call.arguments;
+        NSString *method = call.method;
+        dispatch_async(_coverQueue, ^{
+            GameLocation game(arguments);
+            GameLocation font(@{
+                @"path": arguments[@"sourcePath"] ?: @"",
+                @"bookmark": arguments[@"sourceBookmark"] ?: [NSNull null],
+            });
+            NSURL *root = game.location();
+            NSString *encoding = arguments[@"encoding"];
+            const char *value = [method isEqualToString:@"importGameFont"]
+                ? font.location().fileSystemRepresentation
+                : ([encoding isKindOfClass:NSString.class] ? encoding.UTF8String : nullptr);
+            if (!root) {
+                Complete(result, [FlutterError errorWithCode:@"text_file_access" message:nil details:nil]);
+                return;
+            }
+            const auto json = routing::AppleGameText(root.fileSystemRepresentation, method.UTF8String, value ?: "");
+            NSData *data = [NSData dataWithBytes:json.data() length:json.size()];
+            NSDictionary *reply = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            if (!reply || reply[@"error"]) {
+                Complete(result, [FlutterError errorWithCode:reply[@"error"] ?: @"text_file_access" message:nil details:nil]);
+            } else if ([method isEqualToString:@"gameFontPreview"]) {
+                NSString *path = reply[@"path"];
+                NSData *fontData = path ? [NSData dataWithContentsOfFile:path] : nil;
+                if (fontData.length == 0 || fontData.length > 32u * 1024u * 1024u) {
+                    Complete(result, [FlutterError errorWithCode:@"text_font_missing" message:nil details:nil]);
+                } else {
+                    Complete(result, [FlutterStandardTypedData typedDataWithBytes:fontData]);
+                }
+            } else {
+                Complete(result, reply);
+            }
+        });
     } else if (([call.method isEqualToString:@"coverPreview"] ||
                 [call.method isEqualToString:@"saveCover"] ||
+                [call.method isEqualToString:@"saveCoverImage"] ||
                 [call.method isEqualToString:@"clearCover"]) &&
                [call.arguments isKindOfClass:NSDictionary.class]) {
         const BOOL preview = [call.method isEqualToString:@"coverPreview"];
         const BOOL clear = [call.method isEqualToString:@"clearCover"];
+        const BOOL networkImage = [call.method isEqualToString:@"saveCoverImage"];
         NSDictionary *arguments = call.arguments;
         dispatch_async(_coverQueue, ^{
             GameLocation game(arguments);
@@ -421,6 +562,17 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
             routing::GameCoverStatus status;
             if (clear) {
                 status = routing::ClearGameCover(root.fileSystemRepresentation);
+            } else if (networkImage) {
+                FlutterStandardTypedData *image = arguments[@"imageData"];
+                NSString *vndbId = arguments[@"vndbId"];
+                if (![image isKindOfClass:FlutterStandardTypedData.class] ||
+                    ![vndbId isKindOfClass:NSString.class] || image.data.length == 0) {
+                    status = routing::GameCoverStatus::InvalidImage;
+                } else {
+                    NSData *data = image.data;
+                    status = routing::StoreAppleCoverImage(root.fileSystemRepresentation,
+                        {static_cast<const char *>(data.bytes), data.length}, "vndb", vndbId.UTF8String);
+                }
             } else {
                 GameLocation image(@{
                     @"path": arguments[@"sourcePath"] ?: @"",
@@ -587,10 +739,19 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
         result([FlutterError errorWithCode:@"save_file_access" message:nil details:nil]);
         return;
     }
+    [self presentExport:path.lastPathComponent type:UTTypeZIP
+        title:NSLocalizedString(@"Export Save Backup", nil)
+        read:^NSData *(NSError **error) {
+            return [NSData dataWithContentsOfURL:source options:NSDataReadingMappedIfSafe error:error];
+        } result:result];
+}
+
+- (void)presentExport:(NSString *)name type:(UTType *)type title:(NSString *)title
+                 read:(NSData *(^)(NSError **))read result:(FlutterResult)result {
     NSSavePanel *panel = [NSSavePanel savePanel];
-    panel.allowedContentTypes = @[UTTypeZIP];
-    panel.nameFieldStringValue = path.lastPathComponent;
-    panel.title = NSLocalizedString(@"Export Save Backup", nil);
+    panel.allowedContentTypes = @[type];
+    panel.nameFieldStringValue = name;
+    panel.title = title;
     void (^finish)(NSModalResponse) = ^(NSModalResponse response) {
         NSURL *target = response == NSModalResponseOK ? panel.URL : nil;
         if (!target) {
@@ -603,7 +764,7 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
             NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
             [coordinator coordinateWritingItemAtURL:target options:NSFileCoordinatorWritingForReplacing
                     error:&coordinationError byAccessor:^(NSURL *destination) {
-                NSData *bytes = [NSData dataWithContentsOfURL:source options:NSDataReadingMappedIfSafe error:&transferError];
+                NSData *bytes = read(&transferError);
                 if (bytes) [bytes writeToURL:destination options:NSDataWritingAtomic error:&transferError];
             }];
             [target stopAccessingSecurityScopedResource];
@@ -634,10 +795,7 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
         const char *secret = [password isKindOfClass:NSString.class] ? password.UTF8String : nullptr;
         char *json;
         if (extract) {
-            NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
-                                                                 inDomains:NSUserDomainMask].firstObject;
-            NSURL *library = [support URLByAppendingPathComponent:@"Games" isDirectory:YES];
-            json = aether_archive_job_extract(job, path, library.fileSystemRepresentation, secret);
+            json = aether_archive_job_extract(job, path, ManagedLibrary().fileSystemRepresentation, secret);
         } else {
             json = aether_archive_job_inspect(job, path, secret);
         }
@@ -673,23 +831,19 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
         return;
     }
 
-    NSFileManager *files = NSFileManager.defaultManager;
     NSURL *appStorage = AppStorage();
-    NSURL *cache = [appStorage URLByAppendingPathComponent:@"cache" isDirectory:YES];
+    const auto cache = routing::PrepareRuntimeGameCache(appStorage.fileSystemRepresentation,
+        location.fileSystemRepresentation, ManagedLibrary().fileSystemRepresentation);
+    if (cache.empty()) {
+        Complete(result, PlayerError(@"The game cache is unavailable."));
+        return;
+    }
     NSURL *storage = appStorage;
     if (const auto local = routing::LocalGameWritablePath(route); !local.empty()) {
         storage = [NSURL fileURLWithFileSystemRepresentation:local.c_str()
                                                 isDirectory:YES relativeToURL:nil];
     }
-    NSError *error = nil;
-    if (![files createDirectoryAtURL:cache withIntermediateDirectories:YES
-                         attributes:nil error:&error]) {
-        Complete(result, PlayerError(error.localizedDescription));
-        return;
-    }
-
     NSString *storagePath = storage.path;
-    NSString *cachePath = cache.path;
     NSString *font = [NSBundle.mainBundle pathForResource:@"aetherkiri-runtime-cjk" ofType:@"otf"];
     if (font.length == 0) {
         Complete(result, PlayerError(@"The bundled runtime font is missing."));
@@ -700,7 +854,7 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
     description.struct_size = sizeof(description);
     description.api_version = ENGINE_API_VERSION;
     description.writable_path_utf8 = storagePath.UTF8String;
-    description.cache_path_utf8 = cachePath.UTF8String;
+    description.cache_path_utf8 = cache.c_str();
     if (_session.Create(description) != ENGINE_RESULT_OK) {
         Complete(result, PlayerError(EngineError(nullptr)));
         return;
@@ -717,7 +871,8 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
         engine_set_option(engine, &defaultFont) != ENGINE_RESULT_OK ||
         engine_open_game_async(engine, route.entry.c_str(),
                                route.startup_script.empty() ? nullptr : route.startup_script.c_str()) != ENGINE_RESULT_OK) {
-        FlutterError *failure = PlayerError(EngineError(engine));
+        FlutterError *failure = [FlutterError errorWithCode:@"runtime_player"
+            message:EngineError(engine) details:LaunchDetails(route)];
         [self closeSession];
         Complete(result, failure);
         return;
@@ -730,7 +885,7 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
     dispatch_source_set_timer(_timer, DISPATCH_TIME_NOW, NSEC_PER_SEC / 60, NSEC_PER_MSEC);
     __weak AetherNativePlayer *player = self;
     dispatch_source_set_event_handler(_timer, ^{ [player tick]; });
-    Complete(result, @{@"textureId": @(_textureId)});
+    Complete(result, @{@"textureId": @(_textureId), @"route": LaunchDetails(route)});
     dispatch_resume(_timer);
 }
 

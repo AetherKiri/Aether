@@ -1,12 +1,12 @@
 #include "aether/native_host/runtime_playback.h"
 
 #include "aether/native_host/launch_router.h"
+#include "aether/native_host/runtime_cache.h"
 #include "aether/native_host/runtime_session.h"
 
 #include <algorithm>
 #include <chrono>
 #include <exception>
-#include <filesystem>
 #include <limits>
 #include <new>
 #include <set>
@@ -22,6 +22,9 @@ struct aether_runtime_playback {
     Clock::time_point startup_deadline;
     bool paused = false;
     std::string error;
+    std::string launch_runtime;
+    const char *launch_host = nullptr;
+    const char *launch_reason = nullptr;
     std::vector<uint8_t> pixels;
     std::set<int32_t> held_keys;
     std::set<std::pair<int32_t, int32_t>> held_buttons;
@@ -74,9 +77,17 @@ extern "C" void aether_runtime_playback_close(aether_runtime_playback *player) {
 extern "C" bool aether_runtime_playback_open(aether_runtime_playback *player, const char *path,
                                              const char *selected_file, const char *app_storage,
                                              const char *default_font) {
+    return aether_runtime_playback_open_with_library(player, path, selected_file, app_storage,
+                                                      default_font, nullptr);
+}
+
+extern "C" bool aether_runtime_playback_open_with_library(
+    aether_runtime_playback *player, const char *path, const char *selected_file,
+    const char *app_storage, const char *default_font, const char *managed_library) {
     if (!player) return false;
     player->close();
     player->error.clear();
+    player->launch_host = nullptr;
     try {
         const auto &disk = aether::game_detection::DiskFiles();
         if (!path || (!disk.DirectoryExists(path) && !disk.FileExists(path))) {
@@ -95,14 +106,16 @@ extern "C" bool aether_runtime_playback_open(aether_runtime_playback *player, co
             routing::RegisteredLaunchProviders(), sessions, {}, true};
         const routing::LaunchEnvironment environment{disk, capabilities, {}, {}, {}};
         const auto route = routing::ResolveLaunch(environment, request);
+        player->launch_runtime = route.runtime;
+        player->launch_host = routing::LaunchHostName(route.host);
+        player->launch_reason = routing::LaunchReasonName(route.reason);
         if (route.host != routing::LaunchHost::Native) {
             return player->fail("Could not launch " + route.runtime + " (" +
                                 routing::LaunchReasonName(route.reason) + ").");
         }
 
-        const auto cache = std::filesystem::u8path(app_storage) / "cache";
-        std::filesystem::create_directories(cache);
-        const auto cache_path = cache.u8string();
+        const auto cache_path = routing::PrepareRuntimeGameCache(app_storage, path, managed_library);
+        if (cache_path.empty()) return player->fail("The game cache is unavailable.");
         const auto local_writable = routing::LocalGameWritablePath(route);
         engine_create_desc_t description{};
         description.struct_size = sizeof(description);
@@ -209,6 +222,13 @@ extern "C" const uint8_t *aether_runtime_playback_read_frame(aether_runtime_play
     if (engine_read_frame_rgba(engine, player->pixels.data(), player->pixels.size()) != ENGINE_RESULT_OK) return nullptr;
     *frame = next;
     return player->pixels.data();
+}
+
+extern "C" bool aether_runtime_playback_launch_info(const aether_runtime_playback *player,
+                                                     aether_runtime_launch_info *info) {
+    if (!player || !info || !player->launch_host) return false;
+    *info = {player->launch_runtime.c_str(), player->launch_host, player->launch_reason};
+    return true;
 }
 
 extern "C" const char *aether_runtime_playback_error(const aether_runtime_playback *player) {

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:aether_ios_tab_bar/aether_ios_tab_bar.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -9,12 +10,16 @@ import 'astryx.dart';
 import 'archive_import_dialog.dart';
 import 'game_details_page.dart';
 import 'library_page.dart';
+import 'runtime_cache.dart';
+import 'runtime_diagnostics.dart';
 import 'runtime_player.dart';
 import 'settings_page.dart';
 import 'shell_model.dart';
 import 'media_library_page.dart';
 
 void main() => runApp(const AetherPlayerApp());
+
+typedef _GamePlaybackEdit = ({GamePlaybackOverrides value, int revision});
 
 class AetherPlayerApp extends StatefulWidget {
   const AetherPlayerApp({super.key, this.chooseFolder});
@@ -26,35 +31,80 @@ class AetherPlayerApp extends StatefulWidget {
 }
 
 class _AetherPlayerAppState extends State<AetherPlayerApp> {
+  static const _phoneWidth = 700.0;
+  static const _flutterTabHeight = 44.0;
+  static const _flutterTabPadding = EdgeInsets.fromLTRB(8, 4, 8, 8);
   final _messenger = GlobalKey<ScaffoldMessengerState>();
+  final _diagnostics = RuntimeDiagnostics();
   final _coverRevisions = <String, int>{};
+  final _settingsStorage = PageStorageBucket();
+  final _paneKey = GlobalKey();
+  final _visitedPages = {ShellPage.games};
+  final _pendingGamePlayback = <String, _GamePlaybackEdit>{};
+  int _gamePlaybackRevision = 0;
   ShellData _data = const ShellData();
-  Appearance _appearance = defaultAppearance;
-  late Future<void> _saveTail;
-  int _appearanceRevision = 0;
   List<String> _nativeSessions = const [];
+  String? _appVersion;
+  RuntimeCacheStatus _runtimeCache = emptyCacheStatus;
+  ShellPreferences _preferences = const ShellData().preferences;
+  Future<void> _saveTail = Future.value();
+  Timer? _settingsSaveTimer;
+  Timer? _gamePlaybackTimer;
+  bool _settingsSaveFailed = false;
   ShellPage _page = ShellPage.games;
+  bool _settingsDetailsOpen = false;
   GameEntry? _playing;
   bool _railExpanded = false;
-  bool _settingsDetailsOpen = false;
   bool _loading = true;
+  bool _loadFailed = false;
   bool _busy = false;
+  bool _importing = false;
+  bool? _pendingCards;
+  int _displayRevision = 0;
   bool _nativeGlassAvailable = false;
   bool _frontCameraOnRight = false;
+  late final AppLifecycleListener _lifecycle;
   StreamSubscription<bool>? _cameraPosition;
   List<Uint8List>? _tabImages;
+
+  bool get _libraryBusy => _busy || _loading || _loadFailed;
+  bool get _settingsDetailActive =>
+      _page == ShellPage.settings && _settingsDetailsOpen;
 
   @override
   void initState() {
     super.initState();
-    _saveTail = _load();
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      saveSyncChannel.setMethodCallHandler((call) async {
+        if (call.method != 'warning') return;
+        if (call.arguments case final String message) {
+          _diagnostics.record('storage', 'sync_warning', failed: true);
+          _notify(message);
+        }
+      });
+    }
+    _lifecycle = AppLifecycleListener(
+      onInactive: () {
+        _flushPendingSettings();
+        if (_gamePlaybackTimer != null) _flushGamePlayback();
+      },
+    );
+    unawaited(_load());
     unawaited(_loadNativeSessions());
+    unawaited(_loadAppVersion());
     unawaited(_loadTabImages());
   }
 
   @override
   void dispose() {
+    _flushPendingSettings();
+    if (_gamePlaybackTimer != null) _flushGamePlayback();
+    _lifecycle.dispose();
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      saveSyncChannel.setMethodCallHandler(null);
+    }
     unawaited(_cameraPosition?.cancel());
+    _diagnostics.dispose();
     super.dispose();
   }
 
@@ -64,16 +114,34 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       if (mounted) {
         setState(() {
           _data = data;
-          if (_appearanceRevision == 0) _appearance = data.appearance;
+          _preferences = data.preferences;
+          _loadFailed = false;
+          _loading = false;
         });
       }
-    } on PlatformException catch (error) {
-      _notify(error.message ?? error.code);
-    } on FormatException {
-      _notify('The stored library settings could not be read.');
-    } finally {
-      if (mounted) setState(() => _loading = false);
+    } catch (error) {
+      debugPrint('Could not load the game library and settings: $error');
+      if (mounted) {
+        _diagnostics.record(
+          'library',
+          'library_read_failed',
+          failed: true,
+          data: {
+            'code': error is PlatformException ? error.code : 'invalid_library',
+          },
+        );
+        setState(() {
+          _loadFailed = true;
+          _loading = false;
+        });
+      }
     }
+  }
+
+  void _retryLoad() {
+    if (_loading) return;
+    setState(() => _loading = true);
+    unawaited(_load());
   }
 
   Future<void> _loadTabImages() async {
@@ -111,24 +179,86 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     }
   }
 
+  Future<void> _loadAppVersion() async {
+    try {
+      final version = await runtimeChannel.invokeMethod<String>('appVersion');
+      if (mounted) setState(() => _appVersion = version);
+    } on MissingPluginException {
+      // Platforms without a native host have no bundle version to report.
+    } on PlatformException catch (error) {
+      debugPrint('Could not read the app version: ${error.code}');
+    }
+  }
+
   void _notify(String message, {SnackBarAction? action}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      final context = _messenger.currentContext;
+      if (!mounted || context == null) return;
+      final media = MediaQuery.of(context);
+      final landscape =
+          Theme.of(context).platform == TargetPlatform.iOS &&
+          media.orientation == Orientation.landscape;
+      final width = context.size?.width ?? media.size.width;
+      final phone =
+          _playing == null &&
+          !_settingsDetailActive &&
+          !landscape &&
+          width - media.padding.horizontal < _phoneWidth;
+      final tabInset = switch ((phone, _tabImages != null)) {
+        (true, false) => _flutterTabHeight + _flutterTabPadding.vertical + 1,
+        (true, true) when media.viewInsets.bottom == 0 => IosTabBar.height,
+        _ => 0.0,
+      };
       _messenger.currentState
-        ?..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(message), action: action));
+        ?..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(message),
+            action: action,
+            behavior: SnackBarBehavior.floating,
+            margin: EdgeInsets.fromLTRB(16, 0, 16, 8 + tabInset),
+          ),
+        );
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  Future<bool> _navigate(ShellPage page) async {
-    if (_page != page) {
-      setState(() {
-        _page = page;
-        _settingsDetailsOpen = false;
-      });
+  void _navigate(ShellPage page) {
+    if (_page == page) return;
+    if (_settingsDetailActive) _messenger.currentState?.removeCurrentSnackBar();
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _page = page;
+      _visitedPages.add(page);
+    });
+  }
+
+  void _setSettingsDetailsOpen(bool open) {
+    if (!open) _messenger.currentState?.removeCurrentSnackBar();
+    setState(() => _settingsDetailsOpen = open);
+  }
+
+  Future<void> _runCacheOperation(RuntimeCacheOperation operation) async {
+    if (_runtimeCache.running != null) return;
+    setState(() {
+      _runtimeCache = (
+        bytes: null,
+        running: operation,
+        failed: null,
+        errorCode: null,
+      );
+    });
+    final status = await runRuntimeCache(operation);
+    if (!mounted) return;
+    if (status.failed != null) {
+      _diagnostics.record(
+        'storage',
+        'cache_failed',
+        failed: true,
+        data: {'operation': operation.name, 'code': status.errorCode},
+      );
     }
-    return true;
+    setState(() => _runtimeCache = status);
   }
 
   Future<bool> _confirm(
@@ -161,7 +291,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       false;
 
   Future<void> _import(BuildContext context) async {
-    if (_busy) return;
+    if (_libraryBusy) return;
     setState(() => _busy = true);
     try {
       Map<String, String>? folder;
@@ -199,22 +329,34 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         }
       }
       if (folder == null || !mounted || folder['path'] == null) return;
+      setState(() => _importing = true);
+      _diagnostics.record('library', 'import_started');
       final details = await runtimeChannel.invokeMapMethod<String, Object?>(
         'inspect',
         folder,
       );
-      if (details == null || !mounted) return;
+      if (!mounted) return;
       final path = folder['path']!;
       final old = _data.games.where((game) => game.path == path).firstOrNull;
       final game = GameEntry.fromJson({
-        ...details,
+        ...?details,
         ...folder,
         'lastPlayed': old?.lastPlayed ?? 0,
+        'playDurationSeconds': old?.playDurationSeconds ?? 0,
         'title': ?old?.title,
         'launchFile': ?old?.launchFile,
         'lastSaveBackup': ?old?.lastSaveBackup,
+        if ((_pendingGamePlayback[path]?.value ?? old?.playback)
+            case final playback?)
+          'playback': playback.toJson(),
       });
-      if (game == null) {
+      if (details == null || game == null) {
+        _diagnostics.record(
+          'library',
+          'import_failed',
+          failed: true,
+          data: {'code': 'no_game_metadata'},
+        );
         if (context.mounted) {
           _notify(
             tr(context, 'Could not read the game information.', '无法读取游戏信息。'),
@@ -227,11 +369,29 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
           games: [
             for (final entry in current.games)
               if (entry.path != path) entry,
-            game,
+            game.copyWith(
+              playDurationSeconds: current.games
+                  .where((entry) => entry.path == path)
+                  .firstOrNull
+                  ?.playDurationSeconds,
+            ),
           ],
         ),
       );
-      if (saved && old != null) _coverChanged(path);
+      if (!mounted) return;
+      if (saved) {
+        _diagnostics.record(
+          'library',
+          'import_completed',
+          data: {
+            'runtime': game.runtime,
+            'reason': details['routeReason'],
+            'canPlay': details['canPlay'],
+            'reimported': old != null,
+          },
+        );
+        if (old != null) _coverChanged(path);
+      }
       if (saved && details['canPlay'] == false && context.mounted) {
         _notify(
           tr(
@@ -242,9 +402,22 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         );
       }
     } on PlatformException catch (error) {
-      if (mounted) _notify(error.message ?? error.code);
+      if (mounted) {
+        _diagnostics.record(
+          'library',
+          'import_failed',
+          failed: true,
+          data: {'code': error.code},
+        );
+        _notify(error.message ?? error.code);
+      }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _importing = false;
+        });
+      }
     }
   }
 
@@ -252,8 +425,8 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     ShellData Function(ShellData) update, {
     bool notifyOnFailure = true,
   }) {
-    // The library and preferences share a document. Compute the next write
-    // only after the preceding write has settled.
+    // Settings and the library share a document. Build each write from the
+    // last successful one, including when a preference changes during a save.
     final write = _saveTail.then((_) async {
       try {
         final next = update(_data);
@@ -262,8 +435,25 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         _data = next;
         if (mounted) setState(() {});
         return true;
-      } on PlatformException catch (error) {
-        if (notifyOnFailure) _notify(error.message ?? error.code);
+      } catch (error) {
+        debugPrint('Could not save the game library and settings: $error');
+        if (mounted) {
+          _diagnostics.record(
+            'library',
+            'library_write_failed',
+            failed: true,
+            data: {
+              'code': error is PlatformException ? error.code : 'write_failed',
+            },
+          );
+        }
+        if (notifyOnFailure) {
+          _notify(
+            error is PlatformException
+                ? error.message ?? error.code
+                : 'Could not save the game library.',
+          );
+        }
         return false;
       }
     });
@@ -271,15 +461,45 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     return write;
   }
 
-  Future<void> _changeDisplay(bool cards) async {
-    if (_busy || _data.cards == cards) return;
-    setState(() => _busy = true);
-    await _save((current) => current.copyWith(cards: cards));
-    if (mounted) setState(() => _busy = false);
+  void _changeDisplay(bool cards) {
+    if (_loading || _loadFailed || (_pendingCards ?? _data.cards) == cards) {
+      return;
+    }
+    setState(() => _pendingCards = cards);
+    unawaited(_saveDisplay(cards));
   }
 
-  Future<void> _remove(BuildContext context, GameEntry game) async {
-    if (_busy) return;
+  Future<void> _saveDisplay(bool cards) async {
+    final revision = ++_displayRevision;
+    final saved = await _save(
+      (current) => revision != _displayRevision || current.cards == cards
+          ? current
+          : current.copyWith(cards: cards),
+      notifyOnFailure: false,
+    );
+    if (!mounted || revision != _displayRevision) return;
+    if (saved) {
+      setState(() => _pendingCards = null);
+    } else if (_messenger.currentContext case final context?
+        when context.mounted) {
+      _notify(
+        tr(
+          context,
+          'Could not save the library view. Your choice is still active.',
+          '无法保存游戏库视图，本次选择仍然生效。',
+        ),
+        action: SnackBarAction(
+          label: tr(context, 'Retry', '重试'),
+          onPressed: () {
+            if (revision == _displayRevision) unawaited(_saveDisplay(cards));
+          },
+        ),
+      );
+    }
+  }
+
+  Future<bool> _remove(BuildContext context, GameEntry game) async {
+    if (_libraryBusy) return false;
     final confirmed = await _confirm(
       context,
       tr(context, 'Remove from library?', '从游戏库移除？'),
@@ -290,14 +510,16 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       ),
       tr(context, 'Remove', '移除'),
     );
-    if (!mounted || !confirmed || _busy) return;
+    if (!mounted || !confirmed || _libraryBusy) return false;
     setState(() => _busy = true);
-    await _save(
+    final saved = await _save(
       (current) => current.copyWith(
         games: current.games.where((entry) => entry.path != game.path).toList(),
       ),
     );
     if (mounted) setState(() => _busy = false);
+    if (saved) _pendingGamePlayback.remove(game.path);
+    return saved;
   }
 
   void _coverChanged(String path) {
@@ -311,24 +533,52 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     );
   }
 
+  void _playGame(GameEntry game) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _playing = game);
+  }
+
   void _showGameDetails(BuildContext context, GameEntry game) {
-    Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (context) => GameDetailsPage(
-          game: game,
-          coverChanged: () => _coverChanged(game.path),
-          rename: (title) =>
-              _updateGame(game, (current) => current.copyWith(title: title)),
-          recordSaveBackup: (id) => _updateGame(
-            game,
-            (current) => current.copyWith(lastSaveBackup: id),
-          ),
-          setLaunchFile: (file) => _updateGame(
-            game,
-            (current) => current.copyWith(launchFile: file),
-          ),
-        ),
-      ),
+    FocusManager.instance.primaryFocus?.unfocus();
+    unawaited(
+      Navigator.of(context)
+          .push<void>(
+            MaterialPageRoute<void>(
+              builder: (context) => GameDetailsPage(
+                game: game.copyWith(
+                  playback: _pendingGamePlayback[game.path]?.value,
+                ),
+                diagnostics: _diagnostics,
+                appPlayback: _preferences.playback,
+                changePlayback: (value) =>
+                    _changeGamePlayback(game.path, value),
+                backgroundEffects: _preferences.appearance.backgroundEffects,
+                startGame: _nativeSessions.contains(game.runtime)
+                    ? (selected) {
+                        Navigator.of(context).pop();
+                        _playGame(selected);
+                      }
+                    : null,
+                removeGame: () => _remove(context, game),
+                coverChanged: () => _coverChanged(game.path),
+                rename: (title) => _updateGame(
+                  game,
+                  (current) => current.copyWith(title: title),
+                ),
+                recordSaveBackup: (id) => _updateGame(
+                  game,
+                  (current) => current.copyWith(lastSaveBackup: id),
+                ),
+                setLaunchFile: (file) => _updateGame(
+                  game,
+                  (current) => current.copyWith(launchFile: file),
+                ),
+              ),
+            ),
+          )
+          .whenComplete(() {
+            if (_gamePlaybackTimer != null) _flushGamePlayback();
+          }),
     );
   }
 
@@ -336,7 +586,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     GameEntry game,
     GameEntry Function(GameEntry) update,
   ) async {
-    if (_busy) return false;
+    if (_libraryBusy) return false;
     setState(() => _busy = true);
     try {
       return await _save(
@@ -352,41 +602,163 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
   }
 
   Future<void> _recordPlay(GameEntry game) async {
-    await _updateGame(game, (entry) => entry.played());
-  }
-
-  void _changeAppearance(Appearance value) {
-    if (value == _appearance) return;
-    setState(() => _appearance = value);
-    unawaited(_persistAppearance(value, ++_appearanceRevision));
-  }
-
-  Future<void> _persistAppearance(Appearance value, int revision) async {
-    final saved = await _save((current) {
-      if (revision != _appearanceRevision || current.appearance == value) {
-        return current;
-      }
-      return current.copyWith(appearance: value);
-    }, notifyOnFailure: false);
-    final messengerContext = _messenger.currentContext;
-    if (saved ||
-        revision != _appearanceRevision ||
-        messengerContext == null ||
-        !messengerContext.mounted) {
-      return;
-    }
-    _notify(
-      tr(messengerContext, 'Could not save settings.', '无法保存设置。'),
-      action: SnackBarAction(
-        label: tr(messengerContext, 'Retry', '重试'),
-        onPressed: () => unawaited(_persistAppearance(value, revision)),
+    await _save(
+      (current) => current.copyWith(
+        games: [
+          for (final entry in current.games)
+            if (entry.path == game.path) entry.played() else entry,
+        ],
       ),
     );
   }
 
+  Future<bool> _recordPlayTime(GameEntry game, int seconds) => _save(
+    (current) => current.copyWith(
+      games: [
+        for (final entry in current.games)
+          if (entry.path == game.path)
+            entry.copyWith(
+              playDurationSeconds: entry.playDurationSeconds + seconds,
+            )
+          else
+            entry,
+      ],
+    ),
+    notifyOnFailure: false,
+  );
+
+  void _reportPlayTimeFailure(VoidCallback retry) {
+    final context = _messenger.currentContext;
+    if (!mounted || context == null) return;
+    _notify(
+      tr(context, 'Could not save play time.', '无法保存游玩时长。'),
+      action: SnackBarAction(
+        label: tr(context, 'Retry', '重试'),
+        onPressed: retry,
+      ),
+    );
+  }
+
+  void _changeGamePlayback(String path, GamePlaybackOverrides value) {
+    _pendingGamePlayback[path] = (
+      value: value,
+      revision: ++_gamePlaybackRevision,
+    );
+    _gamePlaybackTimer?.cancel();
+    _gamePlaybackTimer = Timer(
+      const Duration(milliseconds: 200),
+      _flushGamePlayback,
+    );
+  }
+
+  void _flushGamePlayback() {
+    _gamePlaybackTimer?.cancel();
+    _gamePlaybackTimer = null;
+    if (_pendingGamePlayback.isEmpty) return;
+    final pending = Map.of(_pendingGamePlayback);
+    unawaited(_saveGamePlayback(pending));
+  }
+
+  Future<void> _saveGamePlayback(Map<String, _GamePlaybackEdit> pending) async {
+    final saved = await _save(
+      (current) => current.copyWith(
+        games: [
+          for (final game in current.games)
+            if (pending[game.path] case final updated?)
+              game.copyWith(playback: updated.value)
+            else
+              game,
+        ],
+      ),
+      notifyOnFailure: false,
+    );
+    if (saved) {
+      for (final entry in pending.entries) {
+        if (_pendingGamePlayback[entry.key] == entry.value) {
+          _pendingGamePlayback.remove(entry.key);
+        }
+      }
+    } else if (mounted && _gamePlaybackTimer == null) {
+      final context = _messenger.currentContext;
+      if (context == null || !context.mounted) return;
+      _notify(
+        tr(context, 'Could not save game settings.', '无法保存游戏设置。'),
+        action: SnackBarAction(
+          label: tr(context, 'Retry', '重试'),
+          onPressed: _flushGamePlayback,
+        ),
+      );
+    }
+  }
+
+  void _changeSettings({
+    bool? dark,
+    bool? backgroundEffects,
+    String? language,
+    GameScaling? scaling,
+    bool? touchControls,
+    double? keyboardOpacity,
+  }) {
+    final (appearance: appearance, playback: playback) = _preferences;
+    final next = (
+      appearance: (
+        dark: dark ?? appearance.dark,
+        backgroundEffects: backgroundEffects ?? appearance.backgroundEffects,
+        language: language ?? appearance.language,
+      ),
+      playback: (
+        scaling: scaling ?? playback.scaling,
+        touchControls: touchControls ?? playback.touchControls,
+        keyboardOpacity: keyboardOpacity ?? playback.keyboardOpacity,
+      ),
+    );
+    if (next == _preferences) return;
+    setState(() => _preferences = next);
+    _settingsSaveTimer?.cancel();
+    _settingsSaveTimer = Timer(
+      const Duration(milliseconds: 200),
+      _flushSettings,
+    );
+  }
+
+  void _flushSettings() {
+    _settingsSaveTimer?.cancel();
+    _settingsSaveTimer = null;
+    unawaited(_saveSettings());
+  }
+
+  void _flushPendingSettings() {
+    if (_settingsSaveTimer != null) _flushSettings();
+  }
+
+  Future<void> _saveSettings() async {
+    late ShellPreferences attempted;
+    final saved = await _save((current) {
+      attempted = _preferences;
+      return attempted == current.preferences
+          ? current
+          : current.copyWith(preferences: attempted);
+    }, notifyOnFailure: false);
+    if (!mounted || attempted != _preferences) return;
+    setState(() => _settingsSaveFailed = !saved);
+    final context = _messenger.currentContext;
+    if (!saved &&
+        _page != ShellPage.settings &&
+        context != null &&
+        context.mounted) {
+      _notify(
+        tr(context, 'Could not save settings.', '无法保存设置。'),
+        action: SnackBarAction(
+          label: tr(context, 'Retry', '重试'),
+          onPressed: _flushSettings,
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final appearance = _appearance;
+    final (appearance: appearance, playback: playback) = _preferences;
     return MaterialApp(
       title: 'Aether Flutter Preview',
       debugShowCheckedModeBanner: false,
@@ -399,6 +771,14 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       home: Builder(
         builder: (context) {
           final game = _playing;
+          final gamePlayback = game == null
+              ? null
+              : _pendingGamePlayback[game.path]?.value ??
+                    _data.games
+                        .where((entry) => entry.path == game.path)
+                        .firstOrNull
+                        ?.playback ??
+                    game.playback;
           return Stack(
             fit: StackFit.expand,
             children: [
@@ -413,7 +793,13 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                 RuntimePlayerPage(
                   key: ValueKey(game.path),
                   game: game,
+                  diagnostics: _diagnostics,
+                  preferences: gamePlayback?.resolve(playback) ?? playback,
+                  controlLayout:
+                      gamePlayback?.controlLayout ?? GameControlLayout.standard,
                   onStarted: () => unawaited(_recordPlay(game)),
+                  savePlayTime: (seconds) => _recordPlayTime(game, seconds),
+                  onPlayTimeSaveFailure: _reportPlayTimeFailure,
                   onFinished: (message) {
                     setState(() => _playing = null);
                     if (message != null) _notify(message);
@@ -425,6 +811,58 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       ),
     );
   }
+
+  Widget _tabContent(
+    BuildContext context,
+    ShellPage page,
+    Appearance appearance,
+    double bottomInset,
+  ) => switch (page) {
+    ShellPage.settings => SettingsPage(
+      active: page == _page && _playing == null,
+      detailsOpen: _settingsDetailsOpen,
+      onDetailsChanged: _setSettingsDetailsOpen,
+      value: appearance,
+      changed: _loading || _loadFailed ? null : _changeSettings,
+      playback: _preferences.playback,
+      loading: _loading,
+      retryLoad: _loadFailed ? _retryLoad : null,
+      retrySave: _settingsSaveFailed ? _flushSettings : null,
+      storage: _settingsStorage,
+      appVersion: _appVersion,
+      diagnostics: _diagnostics,
+      showLibrary: () => _navigate(ShellPage.games),
+      runtimeCache: _runtimeCache,
+      runCacheOperation: (operation) =>
+          unawaited(_runCacheOperation(operation)),
+      notify: _notify,
+      games: _data.games.length,
+      nativeSessions: _nativeSessions,
+      bottomInset: bottomInset,
+    ),
+    ShellPage.videos || ShellPage.flash => MediaLibraryPage(
+      kind: page == ShellPage.flash
+          ? MediaLibraryKind.flash
+          : MediaLibraryKind.video,
+      bottomInset: bottomInset,
+      playback: _preferences.playback,
+    ),
+    ShellPage.games => LibraryPage(
+      games: _data.games,
+      bottomInset: bottomInset,
+      cards: _pendingCards ?? _data.cards,
+      busy: _libraryBusy,
+      loading: _loading,
+      importing: _importing,
+      retryLoad: _loadFailed ? _retryLoad : null,
+      importGame: () => unawaited(_import(context)),
+      changeDisplay: _changeDisplay,
+      play: _playGame,
+      details: (game) => _showGameDetails(context, game),
+      coverRevision: (game) => _coverRevisions[game.path] ?? 0,
+      remove: (game) => unawaited(_remove(context, game)),
+    ),
+  };
 
   Widget _shell(BuildContext context, Appearance appearance) {
     final palette = AstryxPalette.of(context);
@@ -447,57 +885,31 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         bottom: false,
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final phone = !landscape && constraints.maxWidth < 700;
+            final phone = !landscape && constraints.maxWidth < _phoneWidth;
             final tabImages = _tabImages;
             final glass = phone && tabImages != null;
             final showGlass = glass && !keyboardVisible;
-            final hideBottomBar =
-                phone && _page == ShellPage.settings && _settingsDetailsOpen;
+            final hideBottomBar = phone && _settingsDetailActive;
             final bottomInset = showGlass
-                ? (hideBottomBar
+                ? hideBottomBar
                       ? MediaQuery.paddingOf(context).bottom
-                      : IosTabBar.height)
+                      : IosTabBar.height
                 : 0.0;
             final bottomBarDuration = reduceMotion
                 ? Duration.zero
                 : const Duration(milliseconds: 180);
-            final content = _page == ShellPage.settings
-                ? SettingsPage(
-                    value: appearance,
-                    changed: _changeAppearance,
-                    games: _data.games.length,
-                    nativeSessions: _nativeSessions,
-                    bottomInset: bottomInset,
-                    detailsOpen: _settingsDetailsOpen,
-                    onDetailsChanged: (open) {
-                      if (_page == ShellPage.settings &&
-                          open != _settingsDetailsOpen) {
-                        setState(() => _settingsDetailsOpen = open);
-                      }
-                    },
-                  )
-                : _page == ShellPage.videos || _page == ShellPage.flash
-                ? MediaLibraryPage(
-                    key: ValueKey(_page),
-                    kind: _page == ShellPage.flash
-                        ? MediaLibraryKind.flash
-                        : MediaLibraryKind.video,
-                    bottomInset: bottomInset,
-                  )
-                : LibraryPage(
-                    page: _page,
-                    games: _data.games,
-                    bottomInset: bottomInset,
-                    cards: _data.cards,
-                    busy: _busy || _loading,
-                    importGame: () => unawaited(_import(context)),
-                    changeDisplay: (value) => unawaited(_changeDisplay(value)),
-                    play: (game) => setState(() => _playing = game),
-                    details: (game) => _showGameDetails(context, game),
-                    coverRevision: (game) => _coverRevisions[game.path] ?? 0,
-                    remove: (game) => unawaited(_remove(context, game)),
-                  );
+            final tabDuration = reduceMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 240);
+            final tabExtent = phone
+                ? constraints.maxWidth
+                : constraints.maxHeight;
+            final tabDistance = (24 / tabExtent).clamp(0.0, 0.05);
+            final tabOffset = phone
+                ? Offset(tabDistance, 0)
+                : Offset(0, tabDistance);
             final pane = ClipRRect(
+              key: _paneKey,
               borderRadius: BorderRadius.circular(phone || landscape ? 0 : 28),
               child: ColoredBox(
                 color: landscape ? Colors.transparent : palette.surface,
@@ -505,26 +917,39 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                   fit: StackFit.expand,
                   children: [
                     if (showBackdrop && !landscape) const AstryxBackdrop(),
-                    AnimatedSwitcher(
-                      duration: reduceMotion
-                          ? Duration.zero
-                          : const Duration(milliseconds: 200),
-                      switchInCurve: Curves.easeOutCubic,
-                      layoutBuilder: (current, _) =>
-                          current ?? const SizedBox.shrink(),
-                      transitionBuilder: (child, animation) => FadeTransition(
-                        opacity: animation.drive(Tween(begin: 0.65, end: 1.0)),
-                        child: SlideTransition(
-                          position: animation.drive(
-                            Tween(
-                              begin: const Offset(0, 0.012),
-                              end: Offset.zero,
+                    IndexedStack(
+                      index: _page.index,
+                      sizing: StackFit.expand,
+                      children: [
+                        for (final page in ShellPage.values)
+                          AnimatedSlide(
+                            key: ValueKey(page),
+                            offset:
+                                tabOffset *
+                                (page.index - _page.index).sign.toDouble(),
+                            duration: tabDuration,
+                            curve: Curves.easeOutCubic,
+                            child: AnimatedOpacity(
+                              opacity: page == _page ? 1 : .58,
+                              duration: tabDuration,
+                              curve: Curves.easeOutCubic,
+                              child: TickerMode(
+                                enabled: page == _page,
+                                child: ExcludeFocus(
+                                  excluding: page != _page,
+                                  child: _visitedPages.contains(page)
+                                      ? _tabContent(
+                                          context,
+                                          page,
+                                          appearance,
+                                          bottomInset,
+                                        )
+                                      : const SizedBox.shrink(),
+                                ),
+                              ),
                             ),
                           ),
-                          child: child,
-                        ),
-                      ),
-                      child: KeyedSubtree(key: ValueKey(_page), child: content),
+                      ],
                     ),
                   ],
                 ),
@@ -536,40 +961,11 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                 children: [
                   pane,
                   if (showGlass)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      child: IgnorePointer(
-                        ignoring: hideBottomBar,
-                        child: ExcludeSemantics(
-                          excluding: hideBottomBar,
-                          child: AnimatedSlide(
-                            offset: hideBottomBar
-                                ? const Offset(0, 1)
-                                : Offset.zero,
-                            duration: bottomBarDuration,
-                            curve: Curves.easeOutCubic,
-                            child: IosTabBar(
-                              labels: [
-                                for (final page in ShellPage.values)
-                                  page.title(context),
-                              ],
-                              icons: tabImages
-                                  .take(ShellPage.values.length)
-                                  .toList(),
-                              selectedIcons: tabImages
-                                  .skip(ShellPage.values.length)
-                                  .toList(),
-                              selectedIndex: _page.index,
-                              dark: palette.dark,
-                              deferSelection: false,
-                              onSelected: (index) =>
-                                  _navigate(ShellPage.values[index]),
-                            ),
-                          ),
-                        ),
-                      ),
+                    _glassBottomNav(
+                      context,
+                      tabImages,
+                      hidden: hideBottomBar,
+                      duration: bottomBarDuration,
                     ),
                 ],
               );
@@ -688,11 +1084,11 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                 Expanded(
                   child: Opacity(
                     opacity: labelOpacity,
-                    child: const Text(
+                    child: Text(
                       'Aether',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 20),
+                      style: Theme.of(context).textTheme.titleLarge,
                     ),
                   ),
                 ),
@@ -708,7 +1104,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
             selected: page == _page,
             background: page == _page ? palette.subtle : Colors.transparent,
             padding: EdgeInsets.symmetric(horizontal: landscape ? 12 : 10),
-            onPressed: () => unawaited(_navigate(page)),
+            onPressed: () => _navigate(page),
             child: Row(
               children: [
                 AstryxIcon(
@@ -724,12 +1120,9 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                         page.title(context),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: page == _page
-                              ? FontWeight.w600
-                              : FontWeight.w400,
-                        ),
+                        style: page == _page
+                            ? Theme.of(context).textTheme.titleMedium
+                            : Theme.of(context).textTheme.bodyLarge,
                       ),
                     ),
                   ),
@@ -762,6 +1155,41 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     );
   }
 
+  Widget _glassBottomNav(
+    BuildContext context,
+    List<Uint8List> images, {
+    required bool hidden,
+    required Duration duration,
+  }) => Positioned(
+    left: 0,
+    right: 0,
+    bottom: 0,
+    child: IgnorePointer(
+      ignoring: hidden,
+      child: ExcludeSemantics(
+        excluding: hidden,
+        child: AnimatedSlide(
+          offset: hidden ? const Offset(0, 1) : Offset.zero,
+          duration: duration,
+          curve: Curves.easeOutCubic,
+          child: IosTabBar(
+            labels: [for (final page in ShellPage.values) page.title(context)],
+            icons: images.take(ShellPage.values.length).toList(),
+            selectedIcons: images.skip(ShellPage.values.length).toList(),
+            selectedIndex: _page.index,
+            dark: AstryxPalette.of(context).dark,
+            deferSelection: false,
+            onSelected: (index) async {
+              if (_settingsDetailActive) return false;
+              _navigate(ShellPage.values[index]);
+              return true;
+            },
+          ),
+        ),
+      ),
+    ),
+  );
+
   Widget _bottomNav(BuildContext context) {
     final palette = AstryxPalette.of(context);
     return Column(
@@ -769,9 +1197,9 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       children: [
         const Divider(),
         Padding(
-          padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+          padding: _flutterTabPadding,
           child: NavigationBar(
-            height: 44,
+            height: _flutterTabHeight,
             animationDuration: MediaQuery.disableAnimationsOf(context)
                 ? Duration.zero
                 : const Duration(milliseconds: 200),
@@ -781,7 +1209,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
             labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
             selectedIndex: _page.index,
             onDestinationSelected: (index) =>
-                unawaited(_navigate(ShellPage.values[index])),
+                _navigate(ShellPage.values[index]),
             destinations: [
               for (final page in ShellPage.values)
                 NavigationDestination(

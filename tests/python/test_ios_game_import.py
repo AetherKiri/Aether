@@ -123,7 +123,10 @@ class IOSGameImportTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("xcrun"), "Requires Swift")
     def test_save_sync_replacement_and_recovery(self):
         executable = self.root / "sync-tests"
-        subprocess.run(["xcrun", "swiftc", "-swift-version", "5", str(REPO / "bridge/godot_extension/src/apple_save_sync_store.swift"),
+        subprocess.run(["xcrun", "swiftc", "-swift-version", "5", str(REPO / "bridge/native_host/apple/AppleSaveSyncStore.swift"),
+                        str(REPO / "bridge/native_host/apple/AppleSaveSync.swift"),
+                        str(REPO / "bridge/native_host/apple/AppleSaveSyncGame.swift"),
+                        str(REPO / "bridge/godot_extension/src/apple_save_sync_bridge.swift"),
                         str(REPO / "tests/ios/SaveSyncStoreTests.swift"), "-o", str(executable)], check=True)
         subprocess.run([str(executable)], check=True)
 

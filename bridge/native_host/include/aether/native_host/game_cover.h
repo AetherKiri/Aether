@@ -21,5 +21,8 @@ GameCoverStatus ClearGameCover(const std::string &game_path);
 // The adapter supplies a decoded and re-encoded PNG and its SHA-256 prefix.
 GameCoverStatus SaveGameCover(const std::string &game_path, std::string_view png,
                              std::string_view digest_prefix);
+GameCoverStatus SaveGameCover(const std::string &game_path, std::string_view png,
+                              std::string_view digest_prefix, std::string_view source,
+                              std::string_view vndb_id);
 
 } // namespace aether::native_host

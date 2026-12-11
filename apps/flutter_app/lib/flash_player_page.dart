@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'astryx.dart';
 import 'game_controls.dart';
+import 'shell_model.dart';
 
 enum _FlashInput {
   keyDown(1),
@@ -26,11 +27,13 @@ class FlashPlayerPage extends StatefulWidget {
     required this.channel,
     required this.title,
     required this.location,
+    required this.preferences,
   });
 
   final MethodChannel channel;
   final String title;
   final Map<String, String> location;
+  final PlaybackPreferences preferences;
 
   @override
   State<FlashPlayerPage> createState() => _FlashPlayerPageState();
@@ -378,7 +381,10 @@ class _FlashPlayerPageState extends State<FlashPlayerPage> {
                 );
               }
             },
-            child: Texture(textureId: texture),
+            child: Texture(
+              textureId: texture,
+              filterQuality: widget.preferences.scaling.filter,
+            ),
           ),
         );
       },
@@ -406,7 +412,8 @@ class _FlashPlayerPageState extends State<FlashPlayerPage> {
       foregroundColor: Colors.white,
       title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       actions: [
-        if (usesTouchGameControls(context) &&
+        if (widget.preferences.touchControls &&
+            usesTouchGameControls(context) &&
             _texture != null &&
             _error == null)
           IconButton(
@@ -454,7 +461,8 @@ class _FlashPlayerPageState extends State<FlashPlayerPage> {
                 ? const CircularProgressIndicator(color: Colors.white)
                 : _surface(_stage!, _texture!),
           ),
-          if (_showControls &&
+          if (widget.preferences.touchControls &&
+              _showControls &&
               !_paused &&
               !_changingPause &&
               !_busy &&
@@ -464,7 +472,11 @@ class _FlashPlayerPageState extends State<FlashPlayerPage> {
               left: 8,
               right: 8,
               bottom: 6,
-              child: GameControlPad(onKey: _onPadKey, onTextInput: _typeText),
+              child: GameControlPad(
+                opacity: widget.preferences.keyboardOpacity,
+                onKey: _onPadKey,
+                onTextInput: _typeText,
+              ),
             ),
         ],
       ),

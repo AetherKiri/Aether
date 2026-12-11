@@ -1,6 +1,7 @@
 #include "game_import.h"
 
 #include "aether/native_host/apple_game_cover.h"
+#include "aether/native_host/apple_game_text.h"
 #include "aether/native_host/launch_router.h"
 #include "aether/native_host/runtime_session.h"
 
@@ -108,6 +109,18 @@ const char *aether_ios_save_cover(const char *root, const void *png, size_t leng
     }
 }
 
+const char *aether_ios_save_cover_image(const char *root, const void *image, size_t length,
+                                       const char *source, const char *vndb_id) {
+    using namespace aether::native_host;
+    if (!root || !image || !length || !source) return GameCoverStatusName(GameCoverStatus::InvalidImage);
+    try {
+        return GameCoverStatusName(StoreAppleCoverImage(
+            root, {static_cast<const char *>(image), length}, source, vndb_id ? vndb_id : ""));
+    } catch (...) {
+        return GameCoverStatusName(GameCoverStatus::FileError);
+    }
+}
+
 const char *aether_ios_clear_cover(const char *root) {
     using namespace aether::native_host;
     if (!root) return GameCoverStatusName(GameCoverStatus::FileError);
@@ -116,6 +129,11 @@ const char *aether_ios_clear_cover(const char *root) {
     } catch (...) {
         return GameCoverStatusName(GameCoverStatus::FileError);
     }
+}
+
+char *aether_ios_game_text(const char *root, const char *action, const char *value) {
+    if (!root || !action) return nullptr;
+    return strdup(aether::native_host::AppleGameText(root, action, value ? value : "").c_str());
 }
 
 void aether_ios_free_import(char *result) {

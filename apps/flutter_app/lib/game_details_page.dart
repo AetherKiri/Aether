@@ -1,29 +1,51 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'astryx.dart';
+import 'game_controls.dart';
 import 'game_cover_image.dart';
+import 'game_playback_settings.dart';
 import 'game_save_actions.dart';
+import 'game_text_settings_panel.dart';
+import 'runtime_cache.dart';
+import 'runtime_diagnostics.dart';
 import 'shell_model.dart';
+import 'vndb_cover_search_page.dart';
+
+enum _CoverSource { local, vndb, photos }
 
 class GameDetailsPage extends StatefulWidget {
   const GameDetailsPage({
     super.key,
     required this.game,
+    this.diagnostics,
     required this.rename,
     required this.setLaunchFile,
     required this.coverChanged,
     required this.recordSaveBackup,
+    required this.backgroundEffects,
+    required this.startGame,
+    required this.removeGame,
+    required this.appPlayback,
+    required this.changePlayback,
   });
 
   final GameEntry game;
+  final RuntimeDiagnostics? diagnostics;
   final Future<bool> Function(String) rename;
   final Future<bool> Function(String) setLaunchFile;
   final VoidCallback coverChanged;
   final Future<bool> Function(String) recordSaveBackup;
+  final bool backgroundEffects;
+  final ValueChanged<GameEntry>? startGame;
+  final Future<bool> Function() removeGame;
+  final PlaybackPreferences appPlayback;
+  final ValueChanged<GamePlaybackOverrides> changePlayback;
 
   @override
   State<GameDetailsPage> createState() => _GameDetailsPageState();
@@ -32,8 +54,10 @@ class GameDetailsPage extends StatefulWidget {
 class _GameDetailsPageState extends State<GameDetailsPage> {
   late String _title = widget.game.title;
   late String _launchFile = widget.game.launchFile ?? '';
+  late Future<Uint8List?> _cover = readGameCover(widget.game);
+  late GamePlaybackOverrides _playback = widget.game.playback;
   bool _saving = false;
-  int _coverRevision = 0;
+  bool _coverBusy = false;
   bool _canSelectLaunchFile = false;
   List<String> _suggestions = const [];
 
@@ -153,11 +177,94 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
     ),
   );
 
-  Future<void> _changeCover({required bool clear}) async {
-    setState(() => _saving = true);
+  Future<void> _chooseCoverSource() async {
+    final source = await showModalBottomSheet<_CoverSource>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+                child: Text(
+                  tr(context, 'Choose cover source', '选择封面来源'),
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+              for (final (source, icon, label) in [
+                (
+                  _CoverSource.local,
+                  Icons.folder_outlined,
+                  tr(context, 'Browse local files', '本地文件'),
+                ),
+                (
+                  _CoverSource.vndb,
+                  Icons.search,
+                  tr(context, 'Search VNDB', 'VNDB 搜索'),
+                ),
+                if (defaultTargetPlatform == TargetPlatform.iOS)
+                  (
+                    _CoverSource.photos,
+                    Icons.photo_library_outlined,
+                    tr(context, 'Browse photos', '相册'),
+                  ),
+              ])
+                ListTile(
+                  leading: Icon(icon),
+                  title: Text(label),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.pop(context, source),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || source == null) return;
+    if (source == _CoverSource.vndb) {
+      final saved = await Navigator.of(context).push<bool>(
+        MaterialPageRoute<bool>(
+          builder: (context) =>
+              VndbCoverSearchPage(game: widget.game.copyWith(title: _title)),
+        ),
+      );
+      if (mounted && saved == true) _refreshCover();
+    } else {
+      await _changeCover(source);
+    }
+  }
+
+  void _refreshCover() {
+    widget.coverChanged();
+    final preview = readGameCover(widget.game);
+    setState(() {
+      _cover = preview;
+    });
+  }
+
+  Future<void> _changeCover([_CoverSource? source]) async {
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _coverBusy = true;
+    });
     try {
       final args = widget.game.folder;
-      if (!clear) {
+      if (source == _CoverSource.photos) {
+        final saved = await runtimeChannel.invokeMethod<bool>(
+          'chooseCoverPhoto',
+          args,
+        );
+        if (saved != true) return;
+      } else if (source == _CoverSource.local) {
         final picked = await runtimeChannel.invokeMapMethod<String, String>(
           'chooseCover',
           args,
@@ -167,13 +274,11 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
         if (picked['bookmark'] case final bookmark?) {
           args['sourceBookmark'] = bookmark;
         }
+        await runtimeChannel.invokeMethod<void>('saveCover', args);
+      } else {
+        await runtimeChannel.invokeMethod<void>('clearCover', args);
       }
-      await runtimeChannel.invokeMethod<void>(
-        clear ? 'clearCover' : 'saveCover',
-        args,
-      );
-      widget.coverChanged();
-      if (mounted) setState(() => _coverRevision++);
+      if (mounted) _refreshCover();
     } on PlatformException catch (error) {
       if (!mounted) return;
       final message = switch (error.code) {
@@ -186,6 +291,16 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
           context,
           'The game configuration could not be read.',
           '无法读取游戏配置。',
+        ),
+        'cover_photo_read' => tr(
+          context,
+          'Could not read this photo. Try another.',
+          '无法读取这张照片，请试试其他照片。',
+        ),
+        'cover_photo_unavailable' => tr(
+          context,
+          'The photo picker is unavailable.',
+          '相册选择器不可用。',
         ),
         _ =>
           error.message ??
@@ -203,7 +318,12 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
         );
       }
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _coverBusy = false;
+        });
+      }
     }
   }
 
@@ -222,151 +342,471 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
     });
   }
 
+  Future<void> _remove() async {
+    if (await widget.removeGame() && mounted) Navigator.pop(context);
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = AstryxPalette.of(context);
+    final size = MediaQuery.sizeOf(context);
+    final bottom = MediaQuery.paddingOf(context).bottom;
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
-        appBar: AppBar(title: Text(tr(context, 'Game details', '游戏详情'))),
-        body: Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
-            child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        backgroundColor: palette.surface,
+        body: FutureBuilder<Uint8List?>(
+          future: _cover,
+          builder: (context, snapshot) {
+            final bytes = snapshot.data;
+            final artwork = bytes != null && bytes.isNotEmpty
+                ? MemoryImage(bytes)
+                : null;
+            return Stack(
               children: [
-                Card(
-                  color: palette.surface,
-                  elevation: 0,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Column(
-                      children: [
-                        ListTile(
-                          title: Text(
-                            _title,
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                          subtitle: Text(widget.game.engineLabel),
-                          trailing: TextButton(
-                            onPressed: _saving ? null : _rename,
-                            child: Text(tr(context, 'Rename', '重命名')),
-                          ),
-                        ),
-                        const Divider(indent: 16, endIndent: 16),
-                        ListTile(
-                          title: Text(tr(context, 'Location', '位置')),
-                          subtitle: SelectableText(widget.game.path),
-                        ),
-                        ListTile(
-                          title: Text(tr(context, 'Launch file', '启动文件')),
-                          subtitle: Text(
-                            _launchFile.isEmpty
-                                ? tr(context, 'Detect automatically', '目录自动检测')
-                                : _launchFile,
-                          ),
-                        ),
-                        if (_canSelectLaunchFile)
-                          Align(
-                            alignment: AlignmentDirectional.centerStart,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
+                if (widget.backgroundEffects && artwork != null)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: 420,
+                    child: ClipRect(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Opacity(
+                            opacity: palette.dark ? 0.3 : 0.35,
+                            child: ImageFiltered(
+                              imageFilter: ui.ImageFilter.blur(
+                                sigmaX: 22,
+                                sigmaY: 22,
                               ),
-                              child: Wrap(
-                                children: [
-                                  TextButton(
-                                    onPressed: _saving
-                                        ? null
-                                        : () => _changeLaunchFile(reset: false),
-                                    child: Text(
-                                      tr(
-                                        context,
-                                        'Change launch file',
-                                        '切换启动文件',
-                                      ),
-                                    ),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  image: DecorationImage(
+                                    image: artwork,
+                                    fit: BoxFit.cover,
                                   ),
-                                  if (_launchFile.isNotEmpty)
-                                    TextButton(
-                                      onPressed: _saving
-                                          ? null
-                                          : () =>
-                                                _changeLaunchFile(reset: true),
-                                      child: Text(
-                                        tr(
-                                          context,
-                                          'Restore auto-detection',
-                                          '恢复自动检测',
-                                        ),
-                                      ),
-                                    ),
-                                ],
+                                ),
                               ),
                             ),
                           ),
-                      ],
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [Colors.transparent, palette.surface],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-                if (defaultTargetPlatform == TargetPlatform.macOS ||
-                    defaultTargetPlatform == TargetPlatform.iOS)
-                  GameSaveActions(
-                    game: widget.game.copyWith(
-                      title: _title,
-                      launchFile: _launchFile,
-                    ),
-                    busy: _saving,
-                    onBusyChanged: (busy) => setState(() => _saving = busy),
-                    recordSaveBackup: widget.recordSaveBackup,
-                  ),
-                Card(
-                  color: palette.surface,
-                  elevation: 0,
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Wrap(
-                          children: [
-                            TextButton(
-                              onPressed: _saving
-                                  ? null
-                                  : () => _changeCover(clear: false),
-                              child: Text(tr(context, 'Set cover', '设置封面')),
-                            ),
-                            TextButton(
-                              onPressed: _saving
-                                  ? null
-                                  : () => _changeCover(clear: true),
-                              child: Text(tr(context, 'Clear cover', '清除封面')),
-                            ),
-                          ],
+                SafeArea(
+                  bottom: false,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: size.height < 500 ? 4 : 12,
                         ),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 280),
-                          child: AspectRatio(
-                            aspectRatio: 5 / 4,
-                            child: GameCoverImage(
-                              game: widget.game,
-                              iconSize: 42,
-                              revision: _coverRevision,
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: AstryxButton(
+                            label: tr(context, 'Back to games', '返回游戏库'),
+                            onPressed: _saving
+                                ? null
+                                : () => Navigator.maybePop(context),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const AstryxIcon('back', size: 20),
+                                const SizedBox(width: 8),
+                                Text(tr(context, 'Games', '游戏库')),
+                              ],
                             ),
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                      const Divider(),
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final width = math.min(
+                              constraints.maxWidth,
+                              1100.0,
+                            );
+                            final wide = width >= 708;
+                            final gap = wide ? 24.0 : 20.0;
+                            final contentWidth = width - 2 * gap;
+                            final columnWidth = wide
+                                ? (contentWidth - gap) / 2
+                                : contentWidth;
+                            final coverHeight = size.shortestSide < 600
+                                ? size.height * 0.60
+                                : math.max(160.0, size.height - 133);
+                            final galleryHeight = artwork != null
+                                ? coverHeight
+                                : math.min(coverHeight, wide ? 280.0 : 200.0);
+                            return SingleChildScrollView(
+                              key: const PageStorageKey('game-details-scroll'),
+                              padding: EdgeInsets.only(
+                                top: gap,
+                                bottom: gap + bottom,
+                              ),
+                              child: Center(
+                                child: Flex(
+                                  direction: wide
+                                      ? Axis.horizontal
+                                      : Axis.vertical,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    SizedBox(
+                                      width: columnWidth,
+                                      child: _gallery(
+                                        artwork,
+                                        galleryHeight,
+                                        wide: wide,
+                                      ),
+                                    ),
+                                    SizedBox(width: gap, height: gap),
+                                    SizedBox(
+                                      width: columnWidth,
+                                      child: _information(artwork != null),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
-            ),
-          ),
+            );
+          },
         ),
       ),
     );
   }
+
+  Widget _gallery(
+    MemoryImage? artwork,
+    double maxHeight, {
+    required bool wide,
+  }) {
+    final palette = AstryxPalette.of(context);
+    return Center(
+      child: ConstrainedBox(
+        key: const Key('game-details-cover'),
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: artwork == null
+              ? AspectRatio(
+                  aspectRatio: wide ? 4 / 5 : 2,
+                  child: ColoredBox(
+                    color: palette.subtle,
+                    child: Center(
+                      child: AstryxIcon(
+                        'library',
+                        size: 40,
+                        color: palette.secondary,
+                      ),
+                    ),
+                  ),
+                )
+              : Image(
+                  image: artwork,
+                  fit: BoxFit.contain,
+                  excludeFromSemantics: true,
+                ),
+        ),
+      ),
+    );
+  }
+
+  Widget _information(bool hasCover) {
+    final palette = AstryxPalette.of(context);
+    final typography = Theme.of(context).textTheme;
+    final lastPlayed = widget.game.lastPlayed > 0
+        ? MaterialLocalizations.of(context).formatShortDate(
+            DateTime.fromMillisecondsSinceEpoch(widget.game.lastPlayed),
+          )
+        : null;
+    final duration = widget.game.playDurationSeconds;
+    final playHistory = [
+      ?lastPlayed,
+      if (duration > 0) _playDuration(duration),
+    ];
+    final start = widget.startGame;
+    final selected = widget.game.copyWith(
+      title: _title,
+      playback: _playback,
+      launchFile: _launchFile == (widget.game.launchFile ?? '')
+          ? null
+          : _launchFile,
+    );
+    final savesSupported =
+        defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.iOS;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(
+            _title,
+            key: const Key('game-details-title'),
+            style: typography.headlineMedium,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Semantics(
+          label: tr(context, 'Play history', '游玩记录'),
+          child: Text(
+            playHistory.isEmpty
+                ? tr(context, 'Never played', '尚未游玩')
+                : playHistory.join(' · '),
+            style: typography.bodySmall,
+          ),
+        ),
+        const SizedBox(height: 20),
+        AstryxButton(
+          key: const Key('game-details-start'),
+          primary: true,
+          onPressed: _saving || start == null ? null : () => start(selected),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              AstryxIcon(
+                'play',
+                size: 20,
+                color: _saving || start == null
+                    ? palette.secondary
+                    : palette.onAccent,
+              ),
+              const SizedBox(width: 8),
+              Flexible(child: Text(tr(context, 'Start game', '开始游戏'))),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        _section(
+          'information',
+          tr(context, 'Game information', '游戏信息'),
+          _gameInformation(),
+          initiallyExpanded: true,
+        ),
+        if (start != null)
+          _section(
+            'rendering',
+            tr(context, 'Graphics & rendering', '画面与渲染'),
+            gameGraphicsSettings(context, _playback, _changePlayback),
+          ),
+        if (start != null && usesTouchGameControls(context))
+          _section(
+            'controls',
+            tr(context, 'Game controls', '游戏控制'),
+            gameControlSettings(
+              context,
+              widget.appPlayback,
+              _playback,
+              _changePlayback,
+            ),
+          ),
+        if (savesSupported)
+          _section(
+            'saves',
+            tr(context, 'Saves', '存档'),
+            GameSaveActions(
+              game: selected,
+              diagnostics: widget.diagnostics,
+              busy: _saving,
+              onBusyChanged: (busy) => setState(() => _saving = busy),
+              recordSaveBackup: widget.recordSaveBackup,
+            ),
+            initiallyExpanded: true,
+          ),
+        if (savesSupported && start != null)
+          _section(
+            'cache',
+            tr(context, 'Cache', '缓存'),
+            GameCacheActions(game: selected),
+            initiallyExpanded: true,
+          ),
+        _section('cover', tr(context, 'Cover', '封面'), _coverActions(hasCover)),
+        const Divider(),
+      ],
+    );
+  }
+
+  String _playDuration(int seconds) {
+    if (seconds < 60) return tr(context, '${seconds}s', '$seconds 秒');
+    final hours = seconds ~/ 3600;
+    final minutes = (seconds ~/ 60) % 60;
+    if (hours == 0) return tr(context, '${minutes}m', '$minutes 分钟');
+    return minutes == 0
+        ? tr(context, '${hours}h', '$hours 小时')
+        : tr(context, '${hours}h ${minutes}m', '$hours 小时 $minutes 分钟');
+  }
+
+  void _changePlayback(GamePlaybackOverrides value) {
+    if (_playback == value) return;
+    setState(() => _playback = value);
+    widget.changePlayback(value);
+  }
+
+  Widget _section(
+    String id,
+    String title,
+    Widget body, {
+    bool initiallyExpanded = false,
+  }) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const Divider(),
+      ExpansionTile(
+        key: PageStorageKey('game-details-$id'),
+        initiallyExpanded: initiallyExpanded,
+        maintainState: true,
+        shape: const Border(),
+        collapsedShape: const Border(),
+        tilePadding: EdgeInsets.zero,
+        childrenPadding: const EdgeInsets.only(bottom: 16),
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+        title: Text(title, style: Theme.of(context).textTheme.titleLarge),
+        children: [body],
+      ),
+    ],
+  );
+
+  Widget _field(String title, String value, {Widget? action}) => LayoutBuilder(
+    builder: (context, constraints) => Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 4),
+              Text(value, style: Theme.of(context).textTheme.bodySmall),
+            ],
+          ),
+        ),
+        if (action != null) ...[
+          const SizedBox(width: 12),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth * .55),
+            child: action,
+          ),
+        ],
+      ],
+    ),
+  );
+
+  Widget _gameInformation() {
+    final palette = AstryxPalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        _field(
+          tr(context, 'Game name', '游戏名称'),
+          _title,
+          action: AstryxButton(
+            onPressed: _saving ? null : _rename,
+            child: Text(tr(context, 'Rename', '重命名')),
+          ),
+        ),
+        _field(tr(context, 'Runtime', '游戏引擎'), widget.game.engineLabel),
+        _field(
+          tr(context, 'Launch file', '启动文件'),
+          _launchFile.isEmpty
+              ? tr(context, 'Detect automatically', '目录自动检测')
+              : _launchFile,
+          action: _canSelectLaunchFile
+              ? AstryxButton(
+                  onPressed: _saving
+                      ? null
+                      : () => _changeLaunchFile(reset: false),
+                  child: Text(tr(context, 'Change launch file', '切换启动文件')),
+                )
+              : null,
+        ),
+        if (_canSelectLaunchFile && _launchFile.isNotEmpty)
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: AstryxButton(
+              onPressed: _saving ? null : () => _changeLaunchFile(reset: true),
+              child: Text(tr(context, 'Restore auto-detection', '恢复自动检测')),
+            ),
+          ),
+        ExpansionTile(
+          key: const PageStorageKey('game-details-location'),
+          shape: const Border(),
+          collapsedShape: const Border(),
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: const EdgeInsets.only(bottom: 8),
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          visualDensity: VisualDensity.compact,
+          title: Text(
+            tr(context, 'Location', '位置'),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          children: [
+            SelectableText(
+              widget.game.path,
+              key: const PageStorageKey('game-details-location-text'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+        if (widget.startGame != null && widget.game.runtime == 'onscripter')
+          GameTextSettingsPanel(
+            game: widget.game,
+            busy: _saving,
+            onBusyChanged: (busy) => setState(() => _saving = busy),
+          ),
+        AstryxButton(
+          background: palette.subtle,
+          onPressed: _saving ? null : _remove,
+          child: Text(tr(context, 'Remove from library', '从游戏库移除')),
+        ),
+      ],
+    );
+  }
+
+  Widget _coverActions(bool hasCover) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: 12,
+    children: [
+      if (!hasCover)
+        Text(
+          tr(context, 'No cover set', '未设置封面'),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      AstryxButton(
+        background: AstryxPalette.of(context).subtle,
+        onPressed: _saving ? null : _chooseCoverSource,
+        child: Text(tr(context, 'Set cover', '设置封面')),
+      ),
+      if (hasCover)
+        AstryxButton(
+          background: AstryxPalette.of(context).subtle,
+          onPressed: _saving ? null : _changeCover,
+          child: Text(tr(context, 'Clear cover', '清除封面')),
+        ),
+      if (_coverBusy) const LinearProgressIndicator(),
+    ],
+  );
 }
 
 class _RenameGameDialog extends StatefulWidget {

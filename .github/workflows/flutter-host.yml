@@ -14,6 +14,7 @@ on:
       - 'bridge/game_detection/**'
       - 'bridge/game_hooks/**'
       - 'bridge/native_host/**'
+      - 'bridge/godot_extension/src/apple_save_sync_bridge.swift'
       - 'bridge/flash_runtime/**'
       - 'bridge/siglus_runtime/cmake/BuildSiglusRs.cmake'
       - 'apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf'
@@ -27,10 +28,12 @@ on:
       - 'tests/fixtures/onscripter_smoke/**'
       - 'tests/fixtures/video_playback/**'
       - 'tests/native_save_archive/**'
+      - 'tests/ios/SaveSyncStoreTests.swift'
       - 'tests/native_video_catalog/**'
       - 'tests/native_video_session/**'
       - 'tests/native_flash_session/**'
       - 'tests/native_runtime_playback/**'
+      - 'tests/native_runtime_cache/**'
       - 'cmake/**'
       - 'CMakeLists.txt'
       - '.gitmodules'
@@ -51,6 +54,7 @@ on:
       - 'bridge/game_detection/**'
       - 'bridge/game_hooks/**'
       - 'bridge/native_host/**'
+      - 'bridge/godot_extension/src/apple_save_sync_bridge.swift'
       - 'bridge/flash_runtime/**'
       - 'bridge/siglus_runtime/cmake/BuildSiglusRs.cmake'
       - 'apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf'
@@ -64,10 +68,12 @@ on:
       - 'tests/fixtures/onscripter_smoke/**'
       - 'tests/fixtures/video_playback/**'
       - 'tests/native_save_archive/**'
+      - 'tests/ios/SaveSyncStoreTests.swift'
       - 'tests/native_video_catalog/**'
       - 'tests/native_video_session/**'
       - 'tests/native_flash_session/**'
       - 'tests/native_runtime_playback/**'
+      - 'tests/native_runtime_cache/**'
       - 'cmake/**'
       - 'CMakeLists.txt'
       - '.gitmodules'
@@ -153,11 +159,12 @@ jobs:
           test -x 'apps/flutter_app/build/macos/Build/Products/Debug/Aether Flutter Preview.app/Contents/MacOS/Aether Flutter Preview'
           test -f 'apps/flutter_app/build/macos/Build/Products/Debug/Aether Flutter Preview.app/Contents/Frameworks/libaether_flash_session.dylib'
 
-      - name: Verify native save archives and video
+      - name: Verify native save archives, cache and video
         run: |
-          cmake --build out/flutter-native/macos/debug --target aether-native-save-archive-contract aether-native-save-location-contract aether-video-catalog-contract aether-video-session-contract --parallel 3
+          cmake --build out/flutter-native/macos/debug --target aether-native-save-archive-contract aether-native-save-location-contract aether-runtime-cache-contract aether-video-catalog-contract aether-video-session-contract --parallel 3
           out/flutter-native/macos/debug/bridge/native_host/aether-native-save-archive-contract
           out/flutter-native/macos/debug/bridge/native_host/aether-native-save-location-contract
+          out/flutter-native/macos/debug/bridge/native_host/aether-runtime-cache-contract
           out/flutter-native/macos/debug/bridge/native_host/aether-video-catalog-contract
           ALSOFT_DRIVERS=null out/flutter-native/macos/debug/bridge/native_host/aether-video-session-contract \
             tests/fixtures/video_playback/ios_resume.mp4
@@ -203,17 +210,17 @@ jobs:
             tests/fixtures/onscripter_smoke/interactive/0.txt \
             apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf
 
-      - name: Test Apple save backup file coordination
+      - name: Verify Apple save transfer and automatic sync
         run: |
           swiftc bridge/native_host/apple/AppleSaveTransfer.swift \
             tests/native_save_archive/CloudArchiveContract.swift -o "$RUNNER_TEMP/cloud-save-contract"
           "$RUNNER_TEMP/cloud-save-contract"
-      - name: Archive the macOS preview
-        working-directory: apps/flutter_app
-        run: |
-          ditto -c -k --keepParent \
-            'build/macos/Build/Products/Debug/Aether Flutter Preview.app' \
-            "$RUNNER_TEMP/Aether-Flutter-Preview-macOS-arm64.zip"
+          swiftc -swift-version 5 bridge/native_host/apple/AppleSaveSync.swift \
+            bridge/native_host/apple/AppleSaveSyncStore.swift \
+            bridge/native_host/apple/AppleSaveSyncGame.swift \
+            bridge/godot_extension/src/apple_save_sync_bridge.swift \
+            tests/ios/SaveSyncStoreTests.swift -o "$RUNNER_TEMP/auto-save-sync-contract"
+          "$RUNNER_TEMP/auto-save-sync-contract"
 
       - name: Exercise the real Flutter texture and native sessions
         working-directory: apps/flutter_app

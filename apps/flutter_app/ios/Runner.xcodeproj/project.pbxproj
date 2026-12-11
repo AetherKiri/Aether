@@ -17,6 +17,9 @@
 		A37E1201000000000000004B /* FlashPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E1201000000000000004A /* FlashPlayback.swift */; };
 		A37E1201000000000000004D /* aetherkiri-runtime-cjk.otf in Resources */ = {isa = PBXBuildFile; fileRef = A37E1201000000000000004C /* aetherkiri-runtime-cjk.otf */; };
 		A37E1201000000000000004F /* RuntimePlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E1201000000000000004E /* RuntimePlayback.swift */; };
+		A37E12010000000000000051 /* AppleSaveSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000050 /* AppleSaveSync.swift */; };
+		A37E12010000000000000053 /* AppleSaveSyncStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000052 /* AppleSaveSyncStore.swift */; };
+		A37E12010000000000000055 /* AppleSaveSyncGame.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000054 /* AppleSaveSyncGame.swift */; };
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
@@ -65,6 +68,9 @@
 		A37E1201000000000000004A /* FlashPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/FlashPlayback.swift; sourceTree = SOURCE_ROOT; };
 		A37E1201000000000000004C /* aetherkiri-runtime-cjk.otf */ = {isa = PBXFileReference; lastKnownFileType = file; path = ../../godot_app/assets/fonts/aetherkiri-runtime-cjk.otf; sourceTree = SOURCE_ROOT; };
 		A37E1201000000000000004E /* RuntimePlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimePlayback.swift; sourceTree = "<group>"; };
+		A37E12010000000000000050 /* AppleSaveSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/native_host/apple/AppleSaveSync.swift; sourceTree = SOURCE_ROOT; };
+		A37E12010000000000000052 /* AppleSaveSyncStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/native_host/apple/AppleSaveSyncStore.swift; sourceTree = SOURCE_ROOT; };
+		A37E12010000000000000054 /* AppleSaveSyncGame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/native_host/apple/AppleSaveSyncGame.swift; sourceTree = SOURCE_ROOT; };
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
@@ -166,6 +172,9 @@
 				A37E1201000000000000004A /* FlashPlayback.swift */,
 				A37E1201000000000000004C /* aetherkiri-runtime-cjk.otf */,
 				A37E1201000000000000004E /* RuntimePlayback.swift */,
+				A37E12010000000000000050 /* AppleSaveSync.swift */,
+				A37E12010000000000000052 /* AppleSaveSyncStore.swift */,
+				A37E12010000000000000054 /* AppleSaveSyncGame.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -422,6 +431,9 @@
 				A37E12010000000000000049 /* VideoPlayback.swift in Sources */,
 				A37E1201000000000000004B /* FlashPlayback.swift in Sources */,
 				A37E1201000000000000004F /* RuntimePlayback.swift in Sources */,
+				A37E12010000000000000051 /* AppleSaveSync.swift in Sources */,
+				A37E12010000000000000053 /* AppleSaveSyncStore.swift in Sources */,
+				A37E12010000000000000055 /* AppleSaveSyncGame.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);

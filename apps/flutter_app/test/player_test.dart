@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:aether_player/game_controls.dart';
+import 'package:aether_player/game_save_actions.dart';
 import 'package:aether_player/main.dart';
 import 'package:aether_player/runtime_player.dart';
 import 'package:aether_player/shell_model.dart';
@@ -15,13 +17,20 @@ void main() {
   const path = '/test/ons';
   const importButton = Key('import-game');
   const playButton = Key('play-$path');
+  const detailTitle = Key('game-details-title');
+  final detailBack = find.byTooltip('Back to games');
   final calls = <MethodCall>[];
   String? stored;
-  var externalLinkOpens = true;
-  Completer<void>? pendingSave;
-  var failNextSave = false;
   String? pickedLaunchFile;
   Uint8List? cover;
+  var photoPicked = false;
+  var externalLinkOpens = true;
+  Future<void> Function()? beforeShellSave;
+  FutureOr<int> Function()? measureCache;
+  FutureOr<int> Function()? clearCache;
+  Future<Map<String, int>>? pendingOpen;
+  Future<Map<String, Object?>?>? pendingInspect;
+  FutureOr<bool?> Function()? exportDiagnostics;
 
   setUp(() {
     final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -32,30 +41,43 @@ void main() {
     binding.platformDispatcher.localeTestValue = const Locale('en');
     calls.clear();
     stored = null;
-    externalLinkOpens = true;
-    pendingSave = null;
-    failNextSave = false;
     pickedLaunchFile = null;
     cover = null;
+    photoPicked = false;
+    externalLinkOpens = true;
+    beforeShellSave = null;
+    measureCache = null;
+    clearCache = null;
+    pendingOpen = null;
+    pendingInspect = null;
+    exportDiagnostics = null;
     messenger.setMockMethodCallHandler(runtimeChannel, (call) async {
       calls.add(call);
       switch (call.method) {
+        case 'appVersion':
+          return '0.1.0 (7)';
+        case 'exportDiagnostics':
+          return exportDiagnostics?.call();
+        case 'nativeSessions':
+          return ['onscripter', 'system3', 'xsystem35'];
+        case 'cacheUsage':
+          return measureCache?.call() ?? 0;
+        case 'clearRuntimeCache':
+          return clearCache?.call() ?? 0;
+        case 'gameCacheUsage':
+          return 2048;
+        case 'clearGameCache':
+          return 0;
         case 'loadShell':
           return stored;
         case 'saveShell':
-          final pending = pendingSave;
-          pendingSave = null;
-          await pending?.future;
-          if (failNextSave) {
-            failNextSave = false;
-            throw PlatformException(code: 'shell_storage');
-          }
+          await beforeShellSave?.call();
           stored = call.arguments as String;
           return null;
-        case 'openExternalUrl':
-          return externalLinkOpens;
         case 'chooseFolder':
           return {'path': path, 'bookmark': 'opaque-bookmark'};
+        case 'openExternalUrl':
+          return externalLinkOpens;
         case 'chooseArchive':
           return {'path': '/test/game.zip', 'bookmark': 'archive-bookmark'};
         case 'inspectArchive':
@@ -72,6 +94,7 @@ void main() {
             'bookmark': 'game-bookmark',
           };
         case 'inspect':
+          if (pendingInspect case final pending?) return pending;
           return {'title': 'ONS fixture', 'runtime': 'onscripter'};
         case 'launchFileOptions':
           return {
@@ -90,6 +113,10 @@ void main() {
           return cover;
         case 'chooseCover':
           return {'path': '/photos/new.png', 'bookmark': 'image-bookmark'};
+        case 'chooseCoverPhoto':
+          if (!photoPicked) return null;
+          cover = base64Decode(blueCover);
+          return true;
         case 'saveCover':
           cover = base64Decode(blueCover);
           return null;
@@ -111,7 +138,15 @@ void main() {
             'archivePath': '/test/cloud.zip',
           };
         case 'open':
-          return {'textureId': 7};
+          if (pendingOpen case final pending?) return pending;
+          return {
+            'textureId': 7,
+            'route': {
+              'runtime': 'onscripter',
+              'host': 'native',
+              'reason': 'native_requested',
+            },
+          };
       }
       return null;
     });
@@ -230,6 +265,254 @@ void main() {
     expect((await ShellData.load()).games, isEmpty);
   });
 
+  testWidgets(
+    'tab slides retarget during a switch and respect reduced motion',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 740));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final platform = tester.binding.platformDispatcher;
+      platform.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures();
+      await const ShellData(
+        appearance: (dark: false, backgroundEffects: false, language: ''),
+      ).save();
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+
+      final settingsTab = find.byKey(const Key('nav-settings'));
+      final gamesTab = find.byKey(const Key('nav-games'));
+      final settingsRow = find.byKey(const Key('settings-appearance'));
+      double settingsX() => tester.getTopLeft(settingsRow).dx;
+
+      await tester.tap(settingsTab);
+      await tester.pump();
+      final start = settingsX();
+      await tester.pump(const Duration(milliseconds: 70));
+      final middle = settingsX();
+      await tester.pumpAndSettle();
+      final end = settingsX();
+      expect(start - end, greaterThan(15));
+      expect(middle, inExclusiveRange(end, start));
+
+      await tester.tap(gamesTab);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 55));
+      await tester.tap(settingsTab);
+      await tester.pump();
+      expect(settingsX(), inExclusiveRange(end, start));
+      await tester.pumpAndSettle();
+      expect(settingsX(), end);
+
+      platform.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+        disableAnimations: true,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(gamesTab);
+      await tester.pump();
+      await tester.tap(settingsTab);
+      await tester.pump();
+      expect(settingsX(), end);
+    },
+  );
+
+  testWidgets('preserves the library filter, search and scroll across tabs', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 740));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await ShellData(
+      cards: false,
+      games: [
+        for (var index = 1; index <= 24; index++)
+          GameEntry(
+            path: '/test/episode-$index',
+            title: 'Episode $index',
+            runtime: 'onscripter',
+            lastPlayed: index,
+          ),
+      ],
+    ).save();
+    await tester.pumpWidget(const AetherPlayerApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Recently played'));
+    final search = find.byKey(const Key('search-games'));
+    await tester.enterText(search, 'Episode');
+    await tester.pumpAndSettle();
+    final results = find.byType(CustomScrollView);
+    final scroll = tester.widget<CustomScrollView>(results).controller!;
+    await tester.drag(results, const Offset(0, -520));
+    await tester.pumpAndSettle();
+    final offset = scroll.offset;
+    expect(offset, greaterThan(0));
+
+    await tester.tap(find.byKey(const Key('nav-settings')));
+    await tester.pumpAndSettle();
+    expect(search, findsNothing);
+    await tester.tap(find.byKey(const Key('nav-games')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, 'Episode');
+    expect(tester.widget<CustomScrollView>(results).controller!.offset, offset);
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<ChoiceChip>(
+            find.widgetWithText(ChoiceChip, 'Recently played'),
+          )
+          .selected,
+      isTrue,
+    );
+    expect(find.text('Episode 24'), findsOneWidget);
+  });
+
+  testWidgets('applies the latest library layout while a write is pending', (
+    tester,
+  ) async {
+    final firstWrite = Completer<void>();
+    var writes = 0;
+    beforeShellSave = () async {
+      if (++writes == 1) await firstWrite.future;
+    };
+    await tester.pumpWidget(const AetherPlayerApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('library-view-list')));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(CustomScrollView),
+        matching: find.byType(SliverList),
+      ),
+      findsOneWidget,
+    );
+    expect((await ShellData.load()).cards, isTrue);
+    await tester.tap(find.byKey(const Key('library-view-cards')));
+    await tester.pumpAndSettle();
+    expect(find.byType(SliverGrid), findsOneWidget);
+
+    firstWrite.complete();
+    await tester.pumpAndSettle();
+    expect(writes, 2);
+    expect(find.byType(SliverGrid), findsOneWidget);
+    expect((await ShellData.load()).cards, isTrue);
+  });
+
+  testWidgets('shows import progress and reports an empty inspection result', (
+    tester,
+  ) async {
+    final inspection = Completer<Map<String, Object?>?>();
+    pendingInspect = inspection.future;
+    await tester.pumpWidget(const AetherPlayerApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(importButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Game folder'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.text('Identifying and adding game…'), findsOneWidget);
+    expect(find.text('No games added yet'), findsNothing);
+
+    inspection.complete(null);
+    await tester.pumpAndSettle();
+    expect(find.text('Identifying and adding game…'), findsNothing);
+    expect(find.text('Could not read the game information.'), findsOneWidget);
+    expect((await ShellData.load()).games, isEmpty);
+  });
+
+  testWidgets('shows playback diagnostics, marks issues and retries export', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(402, 874));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await const ShellData(
+      games: [
+        GameEntry(
+          path: path,
+          title: 'Private game title',
+          runtime: 'onscripter',
+        ),
+      ],
+    ).save();
+    await tester.pumpWidget(const AetherPlayerApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(playButton));
+    await tester.pump();
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    await messenger.handlePlatformMessage(
+      runtimeChannel.name,
+      runtimeChannel.codec.encodeMethodCall(
+        const MethodCall('frameSize', {'width': 640, 'height': 480}),
+      ),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('playback-diagnostics')));
+    await tester.pumpAndSettle();
+    expect(find.text('640 × 480'), findsOneWidget);
+    expect(find.textContaining('First frame ·'), findsOneWidget);
+    await tester.tap(find.text('Mark issue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Marked #1'), findsOneWidget);
+    expect(find.byType(Texture), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('exit-game')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirm-exit')));
+    await tester.pumpAndSettle();
+    final failed = Completer<Map<String, int>>();
+    pendingOpen = failed.future;
+    await tester.tap(find.byKey(playButton));
+    await tester.pump();
+    failed.completeError(
+      PlatformException(
+        code: 'runtime_player',
+        message: 'Could not access /test/private-game',
+        details: {
+          'runtime': 'onscripter',
+          'host': 'none',
+          'reason': 'provider_unavailable',
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('nav-settings')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('settings-diagnostics')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('settings-open-diagnostics')));
+    await tester.pumpAndSettle();
+    expect(find.text('Game launch failed'), findsOneWidget);
+    expect(find.text('Issue marked'), findsOneWidget);
+    await tester.tap(find.text('Warnings only'));
+    await tester.pumpAndSettle();
+    expect(find.text('Issue marked'), findsNothing);
+
+    final export = find.byKey(const Key('export-diagnostics'));
+    exportDiagnostics = () => null;
+    await tester.tap(export);
+    await tester.pumpAndSettle();
+    expect(find.text('Diagnostics exported.'), findsNothing);
+    exportDiagnostics = () => throw PlatformException(code: 'write_failed');
+    await tester.tap(export);
+    await tester.pumpAndSettle();
+    expect(find.text('Could not export diagnostics.'), findsOneWidget);
+    exportDiagnostics = () => true;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('Diagnostics exported.'), findsOneWidget);
+    final json =
+        calls.lastWhere((call) => call.method == 'exportDiagnostics').arguments
+            as String;
+    expect(json, contains('provider_unavailable'));
+    expect(json, contains('native_requested'));
+    expect(json, contains('issue_marked'));
+    expect(json, isNot(contains('private-game')));
+    expect(json, isNot(contains('Private game title')));
+  });
+
   testWidgets('runtime controls use the shared key and Unicode events', (
     tester,
   ) async {
@@ -292,6 +575,7 @@ void main() {
           launchFile: 'Data.PART.XP3',
           metadataSignals: ['xp3-entry'],
           lastPlayed: 42,
+          playDurationSeconds: 3780,
         ),
       ],
     ).save();
@@ -302,10 +586,17 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Game details'));
     await tester.pumpAndSettle();
-    expect(find.text(path), findsOneWidget);
+    expect(find.text(path), findsNothing);
+    final location = find.text('Location');
+    await tester.ensureVisible(location);
+    await tester.tap(location);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(SelectableText, path), findsOneWidget);
     expect(find.text('Data.PART.XP3'), findsOneWidget);
-    expect(find.text('Original title'), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(detailTitle)).data, 'Original title');
+    expect(find.textContaining('1h 3m'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Rename'));
     await tester.tap(find.text('Rename'));
     await tester.pumpAndSettle();
     final title = find.widgetWithText(TextField, 'Title');
@@ -326,9 +617,10 @@ void main() {
       'launchFile': 'Data.PART.XP3',
       'metadataSignals': ['xp3-entry'],
       'lastPlayed': 42,
+      'playDurationSeconds': 3780,
     });
-    expect(find.text('巡音'), findsOneWidget);
-    await tester.pageBack();
+    expect(tester.widget<Text>(find.byKey(detailTitle)).data, '巡音');
+    await tester.tap(detailBack);
     await tester.pumpAndSettle();
     expect(find.text('巡音'), findsOneWidget);
 
@@ -339,6 +631,7 @@ void main() {
     final reimported = (await ShellData.load()).games.single;
     expect(reimported.title, '巡音');
     expect(reimported.lastPlayed, 42);
+    expect(reimported.playDurationSeconds, 3780);
     expect(reimported.launchFile, 'Data.PART.XP3');
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -346,6 +639,180 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('巡音'), findsOneWidget);
   });
+
+  testWidgets('keeps primary actions reachable with enlarged text', (
+    tester,
+  ) async {
+    final binding = tester.binding;
+    await binding.setSurfaceSize(const Size(360, 640));
+    addTearDown(() => binding.setSurfaceSize(null));
+    binding.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(binding.platformDispatcher.clearTextScaleFactorTestValue);
+    await const ShellData(
+      games: [
+        GameEntry(
+          path: path,
+          title: 'A game with a long title that needs several lines',
+          runtime: 'onscripter',
+        ),
+      ],
+    ).save();
+    await tester.pumpWidget(const AetherPlayerApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Manage game'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Game details'));
+    await tester.pumpAndSettle();
+    final start = find.byKey(const Key('game-details-start'));
+    await tester.ensureVisible(start);
+    expect(start.hitTestable(), findsOneWidget);
+    await tester.tap(detailBack);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('nav-settings')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('settings-appearance')));
+    await tester.pumpAndSettle();
+    final darkMode = find.byKey(const Key('theme-dark'));
+    await tester.ensureVisible(darkMode);
+    await tester.tap(darkMode);
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(darkMode)).brightness, Brightness.dark);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'game details keep the expanded sections across rotation',
+    (tester) async {
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.binding.setSurfaceSize(const Size(402, 874));
+      await const ShellData(
+        games: [
+          GameEntry(path: path, title: 'ONS fixture', runtime: 'onscripter'),
+        ],
+      ).save();
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Manage game'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Game details'));
+      await tester.pumpAndSettle();
+
+      final gallery = find.byKey(const Key('game-details-cover'));
+      final title = find.byKey(detailTitle);
+      expect(
+        tester.getBottomLeft(gallery).dy,
+        lessThan(tester.getTopLeft(title).dy),
+      );
+      final information = find.text('Game information');
+      await tester.ensureVisible(information);
+      await tester.tap(information);
+      await tester.pumpAndSettle();
+      expect(find.text('Rename'), findsNothing);
+
+      await tester.binding.setSurfaceSize(const Size(874, 402));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopRight(gallery).dx,
+        lessThan(tester.getTopLeft(title).dx),
+      );
+      expect(find.text('Rename'), findsNothing);
+      final play = find.byKey(const Key('game-details-start'));
+      await tester.ensureVisible(play);
+      await tester.tap(play);
+      await tester.pump();
+      expect(calls.lastWhere((call) => call.method == 'open').arguments, {
+        'path': path,
+        'runtime': 'onscripter',
+      });
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'game detail preferences persist and override the app during native playback',
+    (tester) async {
+      await const ShellData(
+        playback: (
+          scaling: GameScaling.linear,
+          touchControls: false,
+          keyboardOpacity: 1,
+        ),
+        games: [
+          GameEntry(path: path, title: 'ONS fixture', runtime: 'onscripter'),
+          GameEntry(
+            path: '/test/alice',
+            title: 'Other game',
+            runtime: 'system3',
+          ),
+        ],
+      ).save();
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Manage game').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Game details'));
+      await tester.pumpAndSettle();
+
+      Future<void> tapVisible(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> choose(String key, String value) async {
+        await tapVisible(find.byKey(Key(key)));
+        await tapVisible(find.text(value).last);
+      }
+
+      await tapVisible(find.text('Graphics & rendering'));
+      await choose('game-scaling-filter', 'Nearest');
+      await tapVisible(find.text('Game controls'));
+      await choose('game-touch-controls', 'Show');
+      await choose('game-control-layout', 'Action keys');
+      final slider = tester.widget<Slider>(
+        find.byKey(const Key('game-keyboard-opacity')),
+      );
+      slider.onChanged!(0.55);
+      await tester.pump(const Duration(milliseconds: 210));
+      await tester.pumpAndSettle();
+      final library = await ShellData.load();
+      expect(library.games.first.playback, (
+        scaling: GameScaling.nearest,
+        touchControls: true,
+        keyboardOpacity: 0.55,
+        controlLayout: GameControlLayout.actions,
+      ));
+      expect(library.games.last.playback, emptyGamePlayback);
+      expect(library.playback.touchControls, isFalse);
+
+      await tapVisible(find.byKey(const Key('clear-game-cache')));
+      expect(
+        calls.lastWhere((call) => call.method == 'clearGameCache').arguments,
+        {'path': path},
+      );
+      expect(find.text('0 B'), findsOneWidget);
+      expect(
+        calls.where((call) => call.method == 'clearRuntimeCache'),
+        isEmpty,
+      );
+
+      final start = find.byKey(const Key('game-details-start'));
+      await tester.ensureVisible(start);
+      await tester.tap(start);
+      await tester.pump();
+      final player = tester.widget<RuntimePlayerPage>(
+        find.byType(RuntimePlayerPage),
+      );
+      expect(
+        player.preferences,
+        library.games.first.playback.resolve(library.playback),
+      );
+      expect(player.controlLayout, GameControlLayout.actions);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+  );
 
   testWidgets('selects, validates and resets a game launch file', (
     tester,
@@ -371,6 +838,7 @@ void main() {
 
     await details();
     final change = find.text('Change launch file');
+    await tester.ensureVisible(change);
     await tester.tap(change);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Script.HCB'));
@@ -392,7 +860,7 @@ void main() {
     );
     expect((await ShellData.load()).games.single.launchFile, 'Script.HCB');
 
-    await tester.pageBack();
+    await tester.tap(detailBack);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(playButton));
     await tester.pump();
@@ -406,12 +874,13 @@ void main() {
     await tester.pumpWidget(const AetherPlayerApp());
     await tester.pumpAndSettle();
     await details();
+    await tester.ensureVisible(find.text('Restore auto-detection'));
     await tester.tap(find.text('Restore auto-detection'));
     await tester.pumpAndSettle();
     expect(find.text('Detect automatically'), findsOneWidget);
     expect((await ShellData.load()).games.single.launchFile, '');
 
-    await tester.pageBack();
+    await tester.tap(detailBack);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(importButton));
     await tester.pumpAndSettle();
@@ -448,12 +917,18 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Game details'));
       await tester.pumpAndSettle();
+      final section = find.text('Cover');
+      await tester.ensureVisible(section);
+      await tester.tap(section);
+      await tester.pumpAndSettle();
     }
 
     await openDetails();
     await tester.ensureVisible(find.text('Set cover'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Set cover'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Browse local files'));
     await tester.pumpAndSettle();
     expect(currentImage(), cover);
     expect(calls.lastWhere((call) => call.method == 'saveCover').arguments, {
@@ -462,7 +937,7 @@ void main() {
       'sourcePath': '/photos/new.png',
       'sourceBookmark': 'image-bookmark',
     });
-    await tester.pageBack();
+    await tester.tap(detailBack);
     await tester.pumpAndSettle();
     expect(currentImage(), cover);
 
@@ -472,10 +947,191 @@ void main() {
     await tester.tap(find.text('Clear cover'));
     await tester.pumpAndSettle();
     expect(image, findsNothing);
-    await tester.pageBack();
+    await tester.tap(detailBack);
     await tester.pumpAndSettle();
     expect(image, findsNothing);
   });
+
+  testWidgets(
+    'iOS offers local files, VNDB search and the photo library as cover sources',
+    (tester) async {
+      await const ShellData(
+        games: [
+          GameEntry(
+            path: path,
+            title: 'Aether novel',
+            runtime: 'onscripter',
+            bookmark: 'opaque-bookmark',
+          ),
+        ],
+      ).save();
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Manage game'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Game details'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Cover'));
+      await tester.tap(find.text('Cover'));
+      await tester.pumpAndSettle();
+
+      Future<void> showSources() async {
+        final setCover = find.text('Set cover');
+        await tester.ensureVisible(setCover);
+        await tester.tap(setCover);
+        await tester.pumpAndSettle();
+      }
+
+      await showSources();
+      expect(find.text('Browse local files'), findsOneWidget);
+      expect(find.text('Browse photos'), findsOneWidget);
+      expect(calls.where((call) => call.method == 'chooseCover'), isEmpty);
+      await tester.tap(find.text('Search VNDB'));
+      await tester.pumpAndSettle();
+      final query = tester.widget<TextField>(
+        find.byKey(const Key('vndb-cover-query')),
+      );
+      expect(query.controller?.text, 'Aether novel');
+      expect(find.text('Search'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await showSources();
+      await tester.tap(find.text('Browse photos'));
+      await tester.pumpAndSettle();
+      expect(find.text('No cover set'), findsOneWidget);
+      photoPicked = true;
+      await showSources();
+      await tester.tap(find.text('Browse photos'));
+      await tester.pumpAndSettle();
+      expect(find.text('Clear cover'), findsOneWidget);
+      expect(
+        calls.lastWhere((call) => call.method == 'chooseCoverPhoto').arguments,
+        {'path': path, 'bookmark': 'opaque-bookmark'},
+      );
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'iOS auto sync confirms enabling and keeps the previous setting on failure',
+    (tester) async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final changes = <Map<Object?, Object?>>[];
+      final enabling = Completer<bool>();
+      messenger.setMockMethodCallHandler(saveSyncChannel, (call) async {
+        if (call.method == 'enabled') return false;
+        changes.add(call.arguments as Map<Object?, Object?>);
+        if (changes.length == 1) return enabling.future;
+        return changes.last['enabled'];
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(saveSyncChannel, null),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: GameSaveActions(
+              game: const GameEntry(
+                path: path,
+                title: 'Game',
+                runtime: 'onscripter',
+                bookmark: 'game-bookmark',
+              ),
+              busy: false,
+              onBusyChanged: (_) {},
+              recordSaveBackup: (_) async => true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final toggle = find.byKey(const Key('automatic-save-sync'));
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(changes, isEmpty);
+
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Enable sync'));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+      expect(tester.widget<SwitchListTile>(toggle).onChanged, isNull);
+      expect(changes.single, {
+        'path': path,
+        'bookmark': 'game-bookmark',
+        'title': 'Game',
+        'runtime': 'onscripter',
+        'enabled': true,
+      });
+      enabling.completeError(PlatformException(code: 'save_sync_failed'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Could not change automatic sync. Try again.'),
+        findsOneWidget,
+      );
+      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Enable sync'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(changes.last['enabled'], isFalse);
+      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+      expect(find.byType(AlertDialog), findsNothing);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'can cancel a launch while iCloud saves are being prepared',
+    (tester) async {
+      final opening = Completer<Map<String, int>>();
+      pendingOpen = opening.future;
+      final results = <String?>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RuntimePlayerPage(
+            game: const GameEntry(
+              path: path,
+              title: 'Game',
+              runtime: 'onscripter',
+            ),
+            onStarted: () => fail('The pending game should never start'),
+            onFinished: results.add,
+          ),
+        ),
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      await messenger.handlePlatformMessage(
+        runtimeChannel.name,
+        runtimeChannel.codec.encodeMethodCall(
+          const MethodCall('saveSyncPreparing'),
+        ),
+        (_) {},
+      );
+      await tester.pump();
+      expect(find.text('Preparing iCloud saves…'), findsOneWidget);
+      expect(
+        calls.singleWhere((call) => call.method == 'open').arguments,
+        containsPair('runtime', 'onscripter'),
+      );
+      await tester.tap(find.byKey(const Key('cancel-sync-launch')));
+      await tester.pump();
+      expect(calls.where((call) => call.method == 'close'), hasLength(1));
+      opening.completeError(PlatformException(code: 'launch_cancelled'));
+      await tester.pump();
+      expect(results, [null]);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+  );
 
   testWidgets(
     'exports and restores saves and remembers the previous backup',
@@ -555,7 +1211,7 @@ void main() {
         'previous-backup',
       );
 
-      await tester.pageBack();
+      await tester.tap(detailBack);
       await tester.pumpAndSettle();
       await details();
       await tapAction('Export previous saves');
@@ -697,7 +1353,7 @@ void main() {
       await tester.tap(find.byKey(const Key('about-link-qq')));
       await tester.pumpAndSettle();
       expect(find.text('Could not open link'), findsOneWidget);
-      expect(find.text(links['qq']!), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       Object? copied;
@@ -712,6 +1368,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(copied, {'text': links['qq']});
       expect(find.text('Could not open link'), findsNothing);
+      expect(find.text('Link copied.'), findsOneWidget);
     },
     variant: const TargetPlatformVariant({
       TargetPlatform.iOS,
@@ -720,7 +1377,62 @@ void main() {
   );
 
   testWidgets(
-    'applies and saves settings while preserving iOS edge back',
+    'shows bundle version and copies the visible diagnostics summary',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(402, 874));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+      final settings = find.byKey(const Key('nav-settings'));
+      final back = find.byKey(const Key('settings-back'));
+      await tester.tap(settings);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('settings-about')));
+      await tester.pumpAndSettle();
+      expect(find.text('0.1.0 (7)'), findsOneWidget);
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('settings-diagnostics')));
+      await tester.pumpAndSettle();
+      final text = tester
+          .widget<SelectableText>(
+            find.byKey(const Key('settings-diagnostics-summary')),
+          )
+          .data;
+      expect(text, startsWith('Aether 0.1.0 (7)'));
+      expect(text, contains('AliceSoft System 3.5/3.9'));
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      Object? copied;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = call.arguments;
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tester.tap(find.byKey(const Key('settings-copy-diagnostics')));
+      await tester.pumpAndSettle();
+      expect(copied, {'text': text});
+      expect(find.text('Diagnostics copied.'), findsOneWidget);
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(find.text('Diagnostics copied.'), findsNothing);
+
+      await tester.tap(find.byKey(const Key('settings-storage')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('settings-open-library')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(importButton), findsOneWidget);
+      await tester.tap(settings);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('settings-open-library')), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'applies preferences immediately and retains the settings page after switching tabs',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1100, 720));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -731,16 +1443,20 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Appearance'), findsOneWidget);
       expect(find.byKey(const Key('save-settings')), findsNothing);
-      await tester.tap(find.byKey(const Key('edit-theme')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('theme-dark')));
-      await tester.pumpAndSettle();
-      final anchor = find.byKey(const Key('edit-theme'));
-      expect(Theme.of(tester.element(anchor)).brightness, Brightness.dark);
-
-      expect(find.byKey(const Key('save-settings')), findsNothing);
-      expect(find.byKey(const Key('cancel-settings')), findsNothing);
-      expect((jsonDecode(stored!) as Map)['dark'], true);
+      final dark = find.byKey(const Key('theme-dark'));
+      await tester.tap(dark);
+      await tester.pump();
+      expect(Theme.of(tester.element(dark)).brightness, Brightness.dark);
+      expect(stored, isNull);
+      await tester.tap(find.byKey(const Key('nav-games')));
+      await tester.pump();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        Theme.of(tester.element(find.byKey(importButton))).brightness,
+        Brightness.dark,
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      expect((await ShellData.load()).appearance.dark, isTrue);
       await tester.pumpWidget(const AetherPlayerApp(key: Key('relaunch')));
       await tester.pumpAndSettle();
       expect(
@@ -789,13 +1505,13 @@ void main() {
       );
       await tester.tap(find.byKey(const Key('settings-appearance')));
       await tester.pumpAndSettle();
-      expect(find.byType(NavigationBar), findsNothing);
       final background = find.byKey(const Key('background-effects'));
       expect(tester.widget<CupertinoSwitch>(background).value, isTrue);
       await tester.tap(background);
       await tester.pumpAndSettle();
       expect(tester.widget<CupertinoSwitch>(background).value, isFalse);
 
+      expect(find.byType(NavigationBar), findsNothing);
       final edge = Offset(2, tester.getCenter(background).dy);
       final originalPosition = tester.getTopLeft(background);
       final shortDrag = await tester.startGesture(edge);
@@ -816,16 +1532,16 @@ void main() {
       await tester.dragFrom(edge, const Offset(330, 0));
       await tester.pumpAndSettle();
       expect(background, findsNothing);
-      expect(find.byType(NavigationBar), findsOneWidget);
+      final bar = find.byType(NavigationBar);
+      expect(tester.widget<NavigationBar>(bar).selectedIndex, 3);
       expect(find.byKey(const Key('settings-appearance')), findsOneWidget);
-      expect(find.byKey(const Key('save-settings')), findsNothing);
       await tester.tap(find.byKey(const Key('settings-appearance')));
       await tester.pumpAndSettle();
-      expect(tester.widget<CupertinoSwitch>(background).value, isFalse);
       await tester.tap(find.byKey(const Key('settings-back')));
       await tester.pumpAndSettle();
-      expect(find.byType(NavigationBar), findsOneWidget);
-      expect((await ShellData.load()).appearance.backgroundEffects, false);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect((await ShellData.load()).appearance.backgroundEffects, isFalse);
+      expect(tester.widget<NavigationBar>(bar).selectedIndex, 3);
 
       const landscapeSize = Size(780, 370);
       const landscapeInsets = FakeViewPadding(left: 62, right: 62, bottom: 21);
@@ -848,52 +1564,193 @@ void main() {
     variant: const TargetPlatformVariant({TargetPlatform.iOS}),
   );
 
-  testWidgets('serializes settings and library writes and retries a failure', (
+  testWidgets('keeps cache cleanup running across tabs and retries failure', (
     tester,
   ) async {
-    await tester.binding.setSurfaceSize(const Size(1100, 720));
+    await tester.binding.setSurfaceSize(const Size(402, 874));
     addTearDown(() => tester.binding.setSurfaceSize(null));
+    final measurement = Completer<int>();
+    measureCache = () => measurement.future;
+    final cleanup = Completer<int>();
+    clearCache = () => cleanup.future;
+    final settings = find.byKey(const Key('nav-settings'));
+    final clear = find.byKey(const Key('clear-runtime-cache'));
+    final retry = find.byKey(const Key('retry-runtime-cache'));
     await tester.pumpWidget(const AetherPlayerApp());
     await tester.pumpAndSettle();
-
-    Future<void> tapKey(String key) async {
-      await tester.tap(find.byKey(Key(key)));
-      await tester.pumpAndSettle();
-    }
-
-    await tapKey('nav-settings');
-    await tapKey('edit-theme');
-    final firstWrite = Completer<void>();
-    pendingSave = firstWrite;
-    await tapKey('theme-dark');
-    final editor = find.byKey(const Key('edit-theme'));
-    expect(Theme.of(tester.element(editor)).brightness, Brightness.dark);
-    expect(stored, isNull);
-
-    await tapKey('nav-games');
-    await tapKey('import-game');
-    await tester.tap(find.text('Game folder'));
+    await tester.tap(settings);
     await tester.pumpAndSettle();
-    await tapKey('nav-settings');
-    await tapKey('edit-theme');
-    await tapKey('theme-light');
-    expect(Theme.of(tester.element(editor)).brightness, Brightness.light);
-    firstWrite.complete();
-    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('settings-storage')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.text('Calculating usage…'), findsOneWidget);
+    expect(clear, findsNothing);
 
-    final saved = await ShellData.load();
-    expect(saved.appearance.dark, isFalse);
-    expect(saved.games.single.path, path);
-
-    failNextSave = true;
-    await tapKey('theme-dark');
-    expect(Theme.of(tester.element(editor)).brightness, Brightness.dark);
-    expect((await ShellData.load()).appearance.dark, isFalse);
-    expect(find.text('Could not save settings.'), findsOneWidget);
-    await tester.tap(find.text('Retry'));
+    measurement.complete(2048);
     await tester.pumpAndSettle();
-    final retried = await ShellData.load();
-    expect(retried.appearance.dark, isTrue);
-    expect(retried.games.single.path, path);
+    expect(find.text('2.0 KiB'), findsOneWidget);
+    await tester.tap(clear);
+    await tester.pump();
+    expect(find.text('Clearing cache…'), findsOneWidget);
+    expect(find.text('0 B'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('settings-back')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.tap(find.byKey(const Key('nav-games')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(importButton), findsOneWidget);
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('settings-storage')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.text('Clearing cache…'), findsOneWidget);
+    expect(calls.where((call) => call.method == 'cacheUsage'), hasLength(1));
+    expect(
+      calls.where((call) => call.method == 'clearRuntimeCache'),
+      hasLength(1),
+    );
+
+    cleanup.completeError(PlatformException(code: 'cache_file_access'));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not clear the cache.'), findsOneWidget);
+    expect(find.text('0 B'), findsNothing);
+    clearCache = () => 0;
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(find.text('0 B'), findsOneWidget);
+    expect(retry, findsNothing);
+    expect(
+      calls.where((call) => call.method == 'clearRuntimeCache'),
+      hasLength(2),
+    );
   });
+
+  testWidgets(
+    'serializes preference and library writes and retries the latest preference',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1100, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final firstSave = Completer<void>();
+      var attempts = 0;
+      beforeShellSave = () async {
+        attempts++;
+        if (attempts == 1) await firstSave.future;
+        if (attempts == 3) throw PlatformException(code: 'shell_storage');
+      };
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+      final settings = find.byKey(const Key('nav-settings'));
+      await tester.tap(settings);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('theme-dark')));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(attempts, 1);
+
+      await tester.tap(find.byKey(const Key('nav-games')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('library-view-list')));
+      await tester.pumpAndSettle();
+      await tester.tap(settings);
+      await tester.pumpAndSettle();
+      final background = find.byKey(const Key('background-effects'));
+      await tester.tap(background);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(tester.widget<CupertinoSwitch>(background).value, isFalse);
+      expect(attempts, 1);
+
+      firstSave.complete();
+      await tester.pumpAndSettle();
+      final retry = find.byKey(const Key('retry-settings'));
+      expect(retry, findsOneWidget);
+      expect(tester.widget<CupertinoSwitch>(background).value, isFalse);
+      expect((await ShellData.load()).cards, isFalse);
+      expect((await ShellData.load()).appearance.backgroundEffects, isTrue);
+
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(retry, findsNothing);
+      final data = await ShellData.load();
+      expect(data.cards, isFalse);
+      expect(data.appearance.dark, isTrue);
+      expect(data.appearance.backgroundEffects, isFalse);
+    },
+  );
+
+  testWidgets(
+    'applies saved scaling and touch control preferences to gameplay',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(402, 874));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await const ShellData(
+        games: [GameEntry(path: path, title: 'ONS', runtime: 'onscripter')],
+      ).save();
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('nav-settings')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('settings-display')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('game-scaling-nearest')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('settings-back')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('settings-appearance')));
+      await tester.pumpAndSettle();
+
+      final opacity = find.byKey(const Key('keyboard-opacity'));
+      await tester.ensureVisible(opacity);
+      final changeOpacity = tester.widget<Slider>(opacity).onChanged!;
+      changeOpacity(0.4);
+      changeOpacity(0.7);
+      changeOpacity(0.55);
+      await tester.pump();
+      expect(tester.widget<Slider>(opacity).value, 0.55);
+      expect(find.text('55%'), findsOneWidget);
+
+      final toggle = find.byKey(const Key('touch-controls-enabled'));
+      await tester.tap(toggle);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(opacity, findsNothing);
+      expect((await ShellData.load()).playback.touchControls, isFalse);
+      await tester.tap(toggle);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(tester.widget<Slider>(opacity).value, 0.55);
+      expect((await ShellData.load()).playback, (
+        scaling: GameScaling.nearest,
+        touchControls: true,
+        keyboardOpacity: 0.55,
+      ));
+
+      await tester.tap(find.byKey(const Key('settings-back')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('nav-games')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(playButton));
+      await tester.pump();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      await messenger.handlePlatformMessage(
+        runtimeChannel.name,
+        runtimeChannel.codec.encodeMethodCall(
+          const MethodCall('frameSize', {'width': 640, 'height': 480}),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<Texture>(find.byType(Texture)).filterQuality,
+        FilterQuality.none,
+      );
+      await tester.tap(find.byTooltip('Show game controls'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<GameControlPad>(find.byType(GameControlPad)).opacity,
+        0.55,
+      );
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+  );
 }

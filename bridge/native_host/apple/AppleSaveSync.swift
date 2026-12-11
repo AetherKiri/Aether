@@ -3,25 +3,80 @@ import Foundation
 import UIKit
 #endif
 
-private final class AetherCloudSaveSync: @unchecked Sendable {
+final class AppleSaveSyncCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+
+    func check() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        if cancelled { throw CancellationError() }
+    }
+}
+
+final class AetherCloudSaveSync: @unchecked Sendable {
+    enum Action: String, Sendable {
+        case enable, start, stop, disable, flush
+
+        var preparesBank: Bool { self == .enable || self == .start }
+    }
+
+    struct Event: Sendable {
+        enum Status: String, Sendable {
+            case ready, disabled, stopped, flushed, error
+            case syncError = "sync_error"
+        }
+
+        let status: Status
+        var downloaded: Bool? = nil
+        var error: String? = nil
+    }
+
     static let shared = AetherCloudSaveSync()
+    static var containerIdentifier: String? {
+        let value = Bundle.main.object(forInfoDictionaryKey: "AetherSaveCloudContainer") as? String
+        guard let value, value.hasPrefix("iCloud."), value.count > 7 else { return nil }
+        return value
+    }
     private let worker = DispatchQueue(label: "org.aether.save-sync", qos: .utility)
     private let lock = NSLock()
-    private var result: String?
-    private var busy = false
+    private var preparing = false
     private var timer: DispatchSourceTimer?
     private var local: URL?
     private var remote: URL?
     private var uploaded: AetherSaveSyncStore.Snapshot?
     private var lastError = ""
     private var account: NSObjectProtocol?
+    private let identity: @Sendable () -> NSObjectProtocol?
+    private let cloudContainer: @Sendable () -> URL?
 
-    func begin(_ action: String, path: String, game: String) -> Bool {
-        guard ["enable", "start", "stop", "disable", "flush"].contains(action) else { return false }
+    init(identity: @escaping @Sendable () -> NSObjectProtocol? = { FileManager.default.ubiquityIdentityToken },
+         cloudContainer: @escaping @Sendable () -> URL? = {
+             guard let identifier = AetherCloudSaveSync.containerIdentifier else { return nil }
+             return FileManager.default.url(forUbiquityContainerIdentifier: identifier)
+         }) {
+        self.identity = identity
+        self.cloudContainer = cloudContainer
+    }
+
+    // Callbacks run on the worker. Each accepted command emits its own result;
+    // a running watcher can additionally emit sync errors to its start caller.
+    func begin(_ action: Action, path: String = "", game: String = "",
+               cancellation: AppleSaveSyncCancellation? = nil,
+               commitEnable: (@Sendable () throws -> Void)? = nil,
+               receive: @escaping @Sendable (Event) -> Void) -> Bool {
         lock.lock()
-        if busy && action != "stop" && action != "disable" && action != "flush" { lock.unlock(); return false }
-        if action == "enable" || action == "start" { busy = true; result = nil }
-        lock.unlock()
+        defer { lock.unlock() }
+        if action.preparesBank {
+            guard !preparing else { return false }
+            preparing = true
+        }
 #if os(iOS)
         let background = AetherSaveSyncBackgroundTask()
 #endif
@@ -29,16 +84,29 @@ private final class AetherCloudSaveSync: @unchecked Sendable {
 #if os(iOS)
             defer { background.finish() }
 #endif
-            if action == "stop" || action == "disable" || action == "flush" {
-                if action != "disable" { self.check() }
-                if action != "flush" {
+            if !action.preparesBank {
+                switch action {
+                case .disable:
                     self.reset()
-                    if action == "disable" { self.finish(["status": "disabled"]) }
+                    receive(Event(status: .disabled))
+                case .stop:
+                    let failure = self.check(reportRepeatedErrors: true)
+                    self.reset()
+                    receive(failure ?? Event(status: .stopped))
+                case .flush:
+                    receive(self.check(reportRepeatedErrors: true) ?? Event(status: .flushed))
+                case .enable, .start:
+                    break
                 }
                 return
             }
             self.reset()
+            let reply: Event
             do {
+                guard path.hasPrefix("/"), !game.isEmpty, !game.hasPrefix("."),
+                      !game.contains("/"), !game.contains("\\"), !game.contains("\0") else {
+                    throw AetherSaveSyncStore.failure("Invalid game save path.")
+                }
                 let fm = FileManager.default
 #if os(iOS)
                 let gamesDirectory: URL? = fm.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Games", isDirectory: true)
@@ -46,45 +114,66 @@ private final class AetherCloudSaveSync: @unchecked Sendable {
                 let gamesDirectory: URL? = nil
 #endif
                 let bank = try AetherSaveSyncStore.Bank(path: path, game: game, gamesDirectory: gamesDirectory)
-                guard let identifier = Bundle.main.object(forInfoDictionaryKey: "AetherSaveCloudContainer") as? String,
-                      let account = fm.ubiquityIdentityToken,
-                      let container = fm.url(forUbiquityContainerIdentifier: identifier) else {
+                guard let account = identity(), let container = cloudContainer() else {
                     throw AetherSaveSyncStore.failure("iCloud Drive is unavailable. Sign in to iCloud and enable iCloud Drive for Aether.")
                 }
                 let local = bank.local
                 let remote = bank.remote(in: container)
+                try cancellation?.check()
                 try AetherSaveSyncStore.recoverLocal(local)
                 var downloaded = false
-                if fm.fileExists(atPath: remote.path) {
+                if try AetherSaveSyncStore.cloudBankExists(remote) {
                     // Do not nest file read coordination inside a directory
                     // write lock: iCloud providers can otherwise deadlock.
                     try self.coordinated(remote, writing: true) { cloud in
+                        guard try AetherSaveSyncStore.cloudBankExists(cloud) else {
+                            throw AetherSaveSyncStore.failure("The cloud save directory disappeared. Try again.")
+                        }
                         try AetherSaveSyncStore.cleanWork(in: cloud, prefix: "Save Sync File-", recursive: true)
                     }
                     try self.materialize(remote)
                     try self.coordinated(remote, writing: false) { cloud in
-                        try AetherSaveSyncStore.replaceLocal(from: cloud, to: local)
+                        guard try AetherSaveSyncStore.cloudBankExists(cloud) else {
+                            throw AetherSaveSyncStore.failure("The cloud save directory disappeared. Try again.")
+                        }
+                        try AetherSaveSyncStore.replaceLocal(from: cloud, to: local, commit: {
+                            try cancellation?.check()
+                            try commitEnable?()
+                        })
                         downloaded = true
                     }
                 } else {
                     try self.coordinated(remote, writing: true) { cloud in
-                        guard !fm.fileExists(atPath: cloud.path) else { throw AetherSaveSyncStore.failure("Cloud saves appeared during setup. Please retry to download them.") }
+                        guard try !AetherSaveSyncStore.cloudBankExists(cloud) else {
+                            throw AetherSaveSyncStore.failure("Cloud saves appeared during setup. Please retry to download them.")
+                        }
+                        try cancellation?.check()
                         try fm.createDirectory(at: local, withIntermediateDirectories: true)
                         _ = try AetherSaveSyncStore.upload(from: local, to: cloud, previous: nil)
                     }
+                    try commitEnable?()
                 }
                 self.account = account
                 self.local = local; self.remote = remote
-                self.uploaded = try AetherSaveSyncStore.snapshot(local)
+                self.uploaded = action == .start ? try AetherSaveSyncStore.snapshot(local) : nil
                 self.lastError = ""
-                if action == "start" {
+                if action == .start {
                     let timer = DispatchSource.makeTimerSource(queue: self.worker)
                     timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(100))
-                    timer.setEventHandler { [weak self] in self?.check() }
+                    timer.setEventHandler { [weak self] in
+                        if let failure = self?.check() { receive(failure) }
+                    }
                     self.timer = timer; timer.resume()
                 }
-                self.finish(["status": "ready", "downloaded": downloaded])
-            } catch { self.finish(["status": "error", "error": error.localizedDescription]) }
+                reply = Event(status: .ready, downloaded: downloaded)
+            } catch {
+                self.reset()
+                reply = Event(status: .error, error: error.localizedDescription)
+            }
+            self.lock.lock()
+            self.preparing = false
+            self.lock.unlock()
+            receive(reply)
         }
         return true
     }
@@ -121,39 +210,28 @@ private final class AetherCloudSaveSync: @unchecked Sendable {
         }
     }
 
-    private func check() {
-        guard let local, let remote else { return }
+    private func check(reportRepeatedErrors: Bool = false) -> Event? {
+        guard let local, let remote else { return nil }
         do {
-            guard let currentAccount = FileManager.default.ubiquityIdentityToken,
+            guard let currentAccount = identity(),
                   account?.isEqual(currentAccount) == true else {
                 reset()
                 throw AetherSaveSyncStore.failure("The iCloud account changed. Restart the game to reconnect.")
             }
             let current = try AetherSaveSyncStore.snapshot(local)
-            guard current != uploaded else { return }
+            guard current != uploaded else { return nil }
             try coordinated(remote, writing: true) { cloud in
                 self.uploaded = try AetherSaveSyncStore.upload(from: local, to: cloud, previous: self.uploaded)
             }
             lastError = ""
+            return nil
         } catch {
-            if error.localizedDescription != lastError {
-                lastError = error.localizedDescription
-                finish(["status": "sync_error", "error": lastError])
-            }
             // Keep the previous fingerprint so the next second retries.
+            let message = error.localizedDescription
+            guard reportRepeatedErrors || message != lastError else { return nil }
+            lastError = message
+            return Event(status: .syncError, error: message)
         }
-    }
-
-    private func finish(_ value: [String: Any]) {
-        let data = try? JSONSerialization.data(withJSONObject: value)
-        lock.lock(); defer { lock.unlock() }
-        result = data.flatMap { String(data: $0, encoding: .utf8) }
-        busy = false
-    }
-    func takeResult() -> UnsafeMutablePointer<CChar>? {
-        lock.lock(); defer { lock.unlock() }
-        let value = result; result = nil
-        return value.map { strdup($0) }
     }
 }
 
@@ -176,11 +254,3 @@ private final class AetherSaveSyncBackgroundTask: @unchecked Sendable {
     }
 }
 #endif
-
-@_cdecl("aether_cloud_save_sync_begin")
-public func aetherCloudSaveSyncBegin(_ action: UnsafePointer<CChar>?, _ path: UnsafePointer<CChar>?, _ game: UnsafePointer<CChar>?) -> Int32 {
-    guard let action, let path, let game else { return 0 }
-    return AetherCloudSaveSync.shared.begin(String(cString: action), path: String(cString: path), game: String(cString: game)) ? 1 : 0
-}
-@_cdecl("aether_cloud_save_sync_take_result")
-public func aetherCloudSaveSyncTakeResult() -> UnsafeMutablePointer<CChar>? { AetherCloudSaveSync.shared.takeResult() }

@@ -1,12 +1,90 @@
 import 'dart:convert';
+import 'dart:ui' show FilterQuality;
 
 import 'package:flutter/services.dart';
 
 const runtimeChannel = MethodChannel('aether/runtime_player');
+const saveSyncChannel = MethodChannel('aether/save_sync');
 
 typedef Appearance = ({bool dark, bool backgroundEffects, String language});
 
 const defaultAppearance = (dark: false, backgroundEffects: true, language: '');
+
+enum GameScaling {
+  linear(FilterQuality.low),
+  nearest(FilterQuality.none);
+
+  const GameScaling(this.filter);
+
+  final FilterQuality filter;
+}
+
+typedef PlaybackPreferences = ({
+  GameScaling scaling,
+  bool touchControls,
+  double keyboardOpacity,
+});
+
+const defaultPlaybackPreferences = (
+  scaling: GameScaling.linear,
+  touchControls: true,
+  keyboardOpacity: 1.0,
+);
+
+enum GameControlLayout { standard, directions, actions }
+
+typedef GamePlaybackOverrides = ({
+  GameScaling? scaling,
+  bool? touchControls,
+  double? keyboardOpacity,
+  GameControlLayout? controlLayout,
+});
+
+const emptyGamePlayback = (
+  scaling: null,
+  touchControls: null,
+  keyboardOpacity: null,
+  controlLayout: null,
+);
+
+extension GamePlaybackSettings on GamePlaybackOverrides {
+  PlaybackPreferences resolve(PlaybackPreferences app) => (
+    scaling: scaling ?? app.scaling,
+    touchControls: touchControls ?? app.touchControls,
+    keyboardOpacity: keyboardOpacity ?? app.keyboardOpacity,
+  );
+
+  Map<String, Object> toJson() => {
+    'scaling': ?scaling?.name,
+    'touchControls': ?touchControls,
+    'keyboardOpacity': ?keyboardOpacity,
+    'controlLayout': ?controlLayout?.name,
+  };
+}
+
+GamePlaybackOverrides _readGamePlayback(Object? data) {
+  if (data is! Map) return emptyGamePlayback;
+  return (
+    scaling: GameScaling.values
+        .where((value) => value.name == data['scaling'])
+        .firstOrNull,
+    touchControls: data['touchControls'] is bool
+        ? data['touchControls'] as bool
+        : null,
+    keyboardOpacity: switch (data['keyboardOpacity']) {
+      final num value when value.isFinite => value.toDouble().clamp(0.2, 1.0),
+      _ => null,
+    },
+    controlLayout: GameControlLayout.values
+        .where((value) => value.name == data['controlLayout'])
+        .firstOrNull,
+  );
+}
+
+typedef ShellPreferences = ({
+  Appearance appearance,
+  PlaybackPreferences playback,
+});
 
 String runtimeDisplayName(String runtime) => switch (runtime) {
   'onscripter' => 'ONScripterYuri',
@@ -25,6 +103,8 @@ class GameEntry {
     this.lastSaveBackup,
     this.metadataSignals = const [],
     this.lastPlayed = 0,
+    this.playDurationSeconds = 0,
+    this.playback = emptyGamePlayback,
   });
 
   final String path;
@@ -35,6 +115,8 @@ class GameEntry {
   final String? lastSaveBackup;
   final List<String> metadataSignals;
   final int lastPlayed;
+  final int playDurationSeconds;
+  final GamePlaybackOverrides playback;
 
   String get engineLabel => runtimeDisplayName(runtime);
 
@@ -51,6 +133,8 @@ class GameEntry {
     'lastSaveBackup': ?lastSaveBackup,
     if (metadataSignals.isNotEmpty) 'metadataSignals': metadataSignals,
     'lastPlayed': lastPlayed,
+    if (playDurationSeconds > 0) 'playDurationSeconds': playDurationSeconds,
+    if (playback != emptyGamePlayback) 'playback': playback.toJson(),
   };
 
   GameEntry played() =>
@@ -59,8 +143,10 @@ class GameEntry {
   GameEntry copyWith({
     String? title,
     int? lastPlayed,
+    int? playDurationSeconds,
     String? launchFile,
     String? lastSaveBackup,
+    GamePlaybackOverrides? playback,
   }) => GameEntry(
     path: path,
     title: title ?? this.title,
@@ -70,6 +156,8 @@ class GameEntry {
     lastSaveBackup: lastSaveBackup ?? this.lastSaveBackup,
     metadataSignals: metadataSignals,
     lastPlayed: lastPlayed ?? this.lastPlayed,
+    playDurationSeconds: playDurationSeconds ?? this.playDurationSeconds,
+    playback: playback ?? this.playback,
   );
 
   static GameEntry? fromJson(Object? value) {
@@ -102,6 +190,11 @@ class GameEntry {
           final int lastPlayed => lastPlayed,
           _ => 0,
         },
+        playDurationSeconds: switch (value['playDurationSeconds']) {
+          final int seconds when seconds > 0 => seconds,
+          _ => 0,
+        },
+        playback: _readGamePlayback(value['playback']),
       );
     }
     return null;
@@ -111,20 +204,25 @@ class GameEntry {
 class ShellData {
   const ShellData({
     this.appearance = defaultAppearance,
+    this.playback = defaultPlaybackPreferences,
     this.cards = true,
     this.games = const [],
   });
 
   final Appearance appearance;
+  final PlaybackPreferences playback;
   final bool cards;
   final List<GameEntry> games;
+  ShellPreferences get preferences =>
+      (appearance: appearance, playback: playback);
 
   ShellData copyWith({
-    Appearance? appearance,
+    ShellPreferences? preferences,
     bool? cards,
     List<GameEntry>? games,
   }) => ShellData(
-    appearance: appearance ?? this.appearance,
+    appearance: preferences?.appearance ?? appearance,
+    playback: preferences?.playback ?? playback,
     cards: cards ?? this.cards,
     games: games ?? this.games,
   );
@@ -147,6 +245,19 @@ class ShellData {
           _ => '',
         },
       ),
+      playback: (
+        scaling: data['gameScaling'] == 'nearest'
+            ? GameScaling.nearest
+            : GameScaling.linear,
+        touchControls: data['touchControls'] != false,
+        keyboardOpacity: switch (data['keyboardOpacity']) {
+          final num opacity when opacity.isFinite => opacity.toDouble().clamp(
+            0.2,
+            1.0,
+          ),
+          _ => defaultPlaybackPreferences.keyboardOpacity,
+        },
+      ),
       cards: data['cards'] != false,
       games: games is List
           ? games.map(GameEntry.fromJson).nonNulls.toList()
@@ -160,6 +271,9 @@ class ShellData {
       'dark': appearance.dark,
       'backgroundEffects': appearance.backgroundEffects,
       'language': appearance.language,
+      'gameScaling': playback.scaling.name,
+      'touchControls': playback.touchControls,
+      'keyboardOpacity': playback.keyboardOpacity,
       'cards': cards,
       'games': games.map((game) => game.toJson()).toList(),
     }),

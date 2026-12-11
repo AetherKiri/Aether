@@ -88,6 +88,35 @@ Future<void> exerciseGameCover() async {
   await image.delete();
   expect(await dimensions(), (width: 5, height: 4));
 
+  Future<void> online(String id, Uint8List bytes) =>
+      runtimeChannel.invokeMethod<void>('saveCoverImage', {
+        ...arguments,
+        'vndbId': id,
+        'imageData': bytes,
+      });
+  await online('v33', base64Decode(redCover));
+  final onlineDocument = jsonDecode(await config.readAsString()) as Map;
+  expect(onlineDocument['cover']['source'], 'vndb');
+  expect(onlineDocument['cover']['vndb_id'], 'v33');
+  expect(onlineDocument['rendering'], document['rendering']);
+  expect(await dimensions(), (width: 3, height: 2));
+  for (final (id, bytes) in [
+    ('invalid-id', base64Decode(blueCover)),
+    ('v33', Uint8List.fromList([1, 2, 3])),
+  ]) {
+    await expectLater(
+      online(id, bytes),
+      throwsA(
+        isA<PlatformException>().having(
+          (error) => error.code,
+          'code',
+          'invalid_cover_image',
+        ),
+      ),
+    );
+    expect(jsonDecode(await config.readAsString()), onlineDocument);
+  }
+
   await runtimeChannel.invokeMethod<void>('clearCover', arguments);
   final cleared = jsonDecode(await config.readAsString()) as Map;
   expect(cleared['cover']['path'], '');

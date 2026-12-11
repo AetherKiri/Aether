@@ -1,5 +1,25 @@
 import Foundation
 
+private final class SyncEvents: @unchecked Sendable {
+    private let lock = NSLock()
+    private let available = DispatchSemaphore(value: 0)
+    private var events = [AetherCloudSaveSync.Event]()
+
+    func record(_ event: AetherCloudSaveSync.Event) {
+        lock.lock()
+        events.append(event)
+        lock.unlock()
+        available.signal()
+    }
+
+    func next() -> AetherCloudSaveSync.Event {
+        precondition(available.wait(timeout: .now() + 5) == .success, "No save sync callback")
+        lock.lock()
+        defer { lock.unlock() }
+        return events.removeFirst()
+    }
+}
+
 @main struct SaveSyncStoreTests {
     static func check(_ value: Bool) { precondition(value) }
 
@@ -56,11 +76,13 @@ import Foundation
         let local = root.appendingPathComponent("local/Games/游戏/savedata")
         let remote = root.appendingPathComponent("aether/Games/游戏/savedata")
         let other = root.appendingPathComponent("aether/Games/another/savedata")
+        try check(!AetherSaveSyncStore.cloudBankExists(remote))
         try fm.createDirectory(at: local, withIntermediateDirectories: true)
         try fm.createDirectory(at: other, withIntermediateDirectories: true)
         try Data([99]).write(to: other.appendingPathComponent("slot"))
         try Data([1,2,3]).write(to: local.appendingPathComponent("slot"))
         var uploaded = try AetherSaveSyncStore.upload(from: local, to: remote, previous: nil)
+        try check(AetherSaveSyncStore.cloudBankExists(remote))
         let unchanged = try remote.appendingPathComponent("slot").resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
         _ = try AetherSaveSyncStore.upload(from: local, to: remote, previous: uploaded)
         let still = try remote.appendingPathComponent("slot").resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
@@ -103,6 +125,157 @@ import Foundation
                                                   game: "CLANNAD", gamesDirectory: siglusGame.deletingLastPathComponent())
             check(bank.remote(in: root).path == root.appendingPathComponent("Documents/Games/CLANNAD/\(name)").path)
         }
-        print("SAVE_SYNC_STORE_OK: upload, unchanged files, nested saves, deletions, replace, game isolation, links, cleanup, RealLive bank")
+
+        let invalidBank = root.appendingPathComponent("not-a-directory")
+        try Data([5]).write(to: invalidBank)
+        do { _ = try AetherSaveSyncStore.cloudBankExists(invalidBank); preconditionFailure("File accepted as a cloud bank") }
+        catch { precondition((error as NSError).domain == "AetherSaveSync") }
+        let linkedBank = root.appendingPathComponent("linked-bank")
+        try fm.createSymbolicLink(at: linkedBank, withDestinationURL: other)
+        do { _ = try AetherSaveSyncStore.upload(from: local, to: linkedBank, previous: nil); preconditionFailure("Linked cloud bank accepted") }
+        catch { precondition((error as NSError).domain == "AetherSaveSync") }
+        let deletedBank = root.appendingPathComponent("deleted-bank")
+        do { _ = try AetherSaveSyncStore.upload(from: local, to: deletedBank, previous: uploaded); preconditionFailure("Deleted cloud bank recreated") }
+        catch { precondition((error as NSError).domain == "AetherSaveSync") }
+        check(!fm.fileExists(atPath: deletedBank.path))
+        let danglingBank = root.appendingPathComponent("dangling-bank")
+        try fm.createSymbolicLink(at: danglingBank, withDestinationURL: deletedBank)
+        do { _ = try AetherSaveSyncStore.cloudBankExists(danglingBank); preconditionFailure("Dangling cloud link accepted") }
+        catch { precondition((error as NSError).domain == "AetherSaveSync") }
+        try check(Data(contentsOf: other.appendingPathComponent("slot")) == Data([99]))
+
+        try verifyCommandResults()
+        try verifyManagedGameSync(in: root)
+        print("SAVE_SYNC_STORE_OK: upload, unchanged files, nested saves, deletions, replace, game isolation, invalid banks, recovery")
+    }
+
+    static func verifyManagedGameSync(in root: URL) throws {
+        let fm = FileManager.default
+        let managed = root.appendingPathComponent("Preview/Games")
+        let location = managed.appendingPathComponent("Test Game")
+        let cloud = root.appendingPathComponent("Test Container")
+        let remote = cloud.appendingPathComponent("Documents/Games/Test Game/savedata")
+        try fm.createDirectory(at: location, withIntermediateDirectories: true)
+        try fm.createDirectory(at: remote, withIntermediateDirectories: true)
+        guard let game = AppleSaveSyncGame(location, inside: managed) else {
+            preconditionFailure("Managed game is not eligible")
+        }
+        check(AppleSaveSyncGame(managed, inside: managed) == nil)
+        check(AppleSaveSyncGame(remote, inside: managed) == nil)
+        try check(!game.enabled())
+        let config = location.appendingPathComponent("aether_config.json")
+        try Data(#"{"cover":{"path":"cover.png"},"saves":{"other":true}}"#.utf8).write(to: config)
+        try fm.createDirectory(at: game.saves, withIntermediateDirectories: true)
+        let localSlot = game.saves.appendingPathComponent("slot")
+        let cloudSlot = remote.appendingPathComponent("slot")
+        try Data([1]).write(to: localSlot)
+        try Data([2]).write(to: cloudSlot)
+
+        let sync = AetherCloudSaveSync(identity: { "test-account" as NSString }, cloudContainer: { cloud })
+        let events = SyncEvents()
+        check(sync.begin(.enable, path: game.saves.path, game: game.name, commitEnable: {
+            throw AetherSaveSyncStore.failure("Injected config write failure")
+        }) { events.record($0) })
+        check(events.next().status == .error)
+        try check(Data(contentsOf: localSlot) == Data([1]))
+        try check(!game.enabled())
+
+        let cancelled = AppleSaveSyncCancellation()
+        cancelled.cancel()
+        check(sync.begin(.start, path: game.saves.path, game: game.name, cancellation: cancelled) { events.record($0) })
+        check(events.next().status == .error)
+        try check(Data(contentsOf: localSlot) == Data([1]))
+
+        check(sync.begin(.enable, path: game.saves.path, game: game.name,
+                         commitEnable: { try game.setEnabled(true) }) { events.record($0) })
+        let enabled = events.next()
+        check(enabled.status == .ready && enabled.downloaded == true)
+        try check(game.enabled())
+        try check(Data(contentsOf: localSlot) == Data([2]))
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: config)) as? [String: Any]
+        check((json?["cover"] as? [String: String])?["path"] == "cover.png")
+        check((json?["saves"] as? [String: Bool])?["other"] == true)
+
+        check(sync.begin(.start, path: game.saves.path, game: game.name) { events.record($0) })
+        check(events.next().status == .ready)
+        try Data([3, 3]).write(to: localSlot)
+        check(sync.begin(.flush) { events.record($0) })
+        check(events.next().status == .flushed)
+        try check(Data(contentsOf: cloudSlot) == Data([3, 3]))
+        try Data([4, 4, 4]).write(to: localSlot)
+        check(sync.begin(.stop) { events.record($0) })
+        check(events.next().status == .stopped)
+        try check(Data(contentsOf: cloudSlot) == Data([4, 4, 4]))
+        try game.setEnabled(false)
+        try check(!game.enabled())
+
+        let freshLocation = managed.appendingPathComponent("First Upload")
+        try fm.createDirectory(at: freshLocation, withIntermediateDirectories: false)
+        guard let fresh = AppleSaveSyncGame(freshLocation, inside: managed) else {
+            preconditionFailure("Second managed game is not eligible")
+        }
+        try fm.createDirectory(at: fresh.saves, withIntermediateDirectories: false)
+        try Data([5]).write(to: fresh.saves.appendingPathComponent("slot"))
+        check(sync.begin(.enable, path: fresh.saves.path, game: fresh.name,
+                         commitEnable: { try fresh.setEnabled(true) }) { events.record($0) })
+        let initialized = events.next()
+        check(initialized.status == .ready && initialized.downloaded == false)
+        try check(fresh.enabled())
+        let firstUpload = cloud.appendingPathComponent("Documents/Games/First Upload/savedata/slot")
+        try check(Data(contentsOf: firstUpload) == Data([5]))
+        try check(Data(contentsOf: cloudSlot) == Data([4, 4, 4]))
+        print("SAVE_SYNC_MANAGED_GAME_OK: config, rollback, cancellation, start, flush, stop and first upload")
+    }
+
+    static func verifyCommandResults() throws {
+        let service = AetherCloudSaveSync()
+        let events = SyncEvents()
+        let allowSetup = DispatchSemaphore(value: 0)
+        check(service.begin(.flush) { event in
+            events.record(event)
+            precondition(allowSetup.wait(timeout: .now() + 5) == .success)
+        })
+        check(events.next().status == .flushed)
+        check(service.begin(.start, path: "relative/savedata", game: "Game") { events.record($0) })
+        check(!service.begin(.enable, path: "relative/savedata", game: "Other") { events.record($0) })
+        check(service.begin(.flush) { events.record($0) })
+        check(service.begin(.disable) { events.record($0) })
+        allowSetup.signal()
+        let failed = events.next()
+        check(failed.status == .error && failed.error == "Invalid game save path.")
+        check(events.next().status == .flushed)
+        check(events.next().status == .disabled)
+        check(service.begin(.stop) { events.record($0) })
+        check(events.next().status == .stopped)
+
+        func legacyBegin(_ command: String) -> Int32 {
+            command.withCString { action in
+                "relative/savedata".withCString { path in
+                    "Game".withCString { game in aetherCloudSaveSyncBegin(action, path, game) }
+                }
+            }
+        }
+        func legacyResult() throws -> [String: Any] {
+            let deadline = Date().addingTimeInterval(5)
+            while Date() < deadline {
+                if let text = aetherCloudSaveSyncTakeResult() {
+                    defer { free(text) }
+                    let result = try JSONSerialization.jsonObject(with: Data(String(cString: text).utf8))
+                    guard let payload = result as? [String: Any] else {
+                        preconditionFailure("Godot save sync result is not a JSON dictionary")
+                    }
+                    return payload
+                }
+                Thread.sleep(forTimeInterval: 0.005)
+            }
+            preconditionFailure("No Godot save sync result")
+        }
+        check(legacyBegin("unknown") == 0)
+        check(legacyBegin("start") == 1)
+        try check(legacyResult()["status"] as? String == "error")
+        check(legacyBegin("disable") == 1)
+        try check(legacyResult()["status"] as? String == "disabled")
+        check(aetherCloudSaveSyncTakeResult() == nil)
+        print("SAVE_SYNC_COMMANDS_OK: ordered callbacks and Godot poll compatibility")
     }
 }

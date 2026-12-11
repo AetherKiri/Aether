@@ -16,6 +16,17 @@ typedef enum aether_runtime_playback_state {
     AETHER_RUNTIME_FAILED = 3,
 } aether_runtime_playback_state;
 
+// Strings are borrowed from the player until the next open or destruction.
+// Available once the most recent open reached the shared launch router.
+typedef struct aether_runtime_launch_info {
+    const char *runtime;
+    const char *host;
+    const char *reason;
+} aether_runtime_launch_info;
+
+bool aether_runtime_playback_launch_info(const aether_runtime_playback *player,
+                                         aether_runtime_launch_info *info);
+
 size_t aether_runtime_playback_provider_count(void);
 const char *aether_runtime_playback_provider_at(size_t index);
 
@@ -26,6 +37,9 @@ void aether_runtime_playback_close(aether_runtime_playback *player);
 bool aether_runtime_playback_open(aether_runtime_playback *player, const char *path,
                                  const char *selected_file, const char *app_storage,
                                  const char *default_font);
+bool aether_runtime_playback_open_with_library(aether_runtime_playback *player, const char *path,
+                                              const char *selected_file, const char *app_storage,
+                                              const char *default_font, const char *managed_library);
 aether_runtime_playback_state aether_runtime_playback_tick(aether_runtime_playback *player);
 bool aether_runtime_playback_set_paused(aether_runtime_playback *player, bool paused);
 void aether_runtime_playback_input(aether_runtime_playback *player, const engine_input_event_t *event);

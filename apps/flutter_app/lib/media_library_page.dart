@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'astryx.dart';
 import 'flash_player_page.dart';
+import 'shell_model.dart';
 import 'video_player_page.dart';
 
 const flashChannel = MethodChannel('aether/flash_library');
@@ -35,10 +36,12 @@ class MediaLibraryPage extends StatefulWidget {
     super.key,
     required this.bottomInset,
     this.kind = MediaLibraryKind.video,
+    this.playback = defaultPlaybackPreferences,
   });
 
   final double bottomInset;
   final MediaLibraryKind kind;
+  final PlaybackPreferences playback;
 
   @override
   State<MediaLibraryPage> createState() => _MediaLibraryPageState();
@@ -55,6 +58,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   bool _canPlay = false;
   bool _loading = true;
   bool _busy = false;
+  bool _searchPending = false;
   String? _loadError;
 
   bool get _flash => widget.kind == MediaLibraryKind.flash;
@@ -88,6 +92,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   }
 
   Future<void> _refresh() async {
+    _debounce?.cancel();
     final request = ++_request;
     try {
       final entries = await _channel.invokeListMethod<Map<Object?, Object?>>(
@@ -102,12 +107,14 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
         _entries = entries?.map(_Entry.new).toList() ?? const [];
         _loadError = null;
         _loading = false;
+        _searchPending = false;
       });
     } on MissingPluginException {
       if (!mounted || request != _request) return;
       setState(() {
         _available = false;
         _loading = false;
+        _searchPending = false;
       });
     } on PlatformException catch (error) {
       if (!mounted || request != _request) return;
@@ -115,14 +122,25 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
         _entries = const [];
         _loadError = error.code;
         _loading = false;
+        _searchPending = false;
       });
     }
   }
 
   void _queryChanged() {
     _debounce?.cancel();
-    setState(() {});
+    _request++;
+    setState(() {
+      _searchPending = true;
+      _loadError = null;
+    });
     _debounce = Timer(const Duration(milliseconds: 180), _refresh);
+  }
+
+  void _clearSearch() {
+    _search.clear();
+    _queryChanged();
+    unawaited(_refresh());
   }
 
   void _changeFolder(_Entry? entry) {
@@ -135,6 +153,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
       }
       _search.clear();
       _entries = const [];
+      _searchPending = false;
       _loading = true;
       _loadError = null;
     });
@@ -204,34 +223,27 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
         children: [
           const AstryxIcon('plus', size: 18),
           const SizedBox(width: 6),
-          Text(tr(context, 'Import', '导入')),
+          Text(
+            tr(context, 'Import', '导入'),
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
         ],
       ),
     ),
   );
 
-  Widget _searchField() => TextField(
+  Widget _searchField() => astryxSearchField(
+    context,
     key: Key(_flash ? 'search-flash' : 'search-videos'),
     controller: _search,
+    hint: _flash
+        ? tr(context, 'Search Flash games…', '搜索 Flash 游戏…')
+        : tr(context, 'Search videos…', '搜索视频…'),
     onChanged: (_) => _queryChanged(),
-    decoration: InputDecoration(
-      isDense: true,
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-      hintText: _flash
-          ? tr(context, 'Search Flash games…', '搜索 Flash 游戏…')
-          : tr(context, 'Search videos…', '搜索视频…'),
-      prefixIcon: const Icon(Icons.search),
-      suffixIcon: _search.text.isEmpty
-          ? null
-          : IconButton(
-              tooltip: tr(context, 'Clear search', '清空搜索'),
-              icon: const Icon(Icons.close),
-              onPressed: () {
-                _search.clear();
-                _queryChanged();
-              },
-            ),
-    ),
+    onSubmitted: (_) {
+      if (_debounce?.isActive == true) unawaited(_refresh());
+    },
+    onClear: _clearSearch,
   );
 
   Widget _entryTile(_Entry entry) => ListTile(
@@ -252,6 +264,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
                       channel: flashChannel,
                       title: entry.name,
                       location: entry.location,
+                      preferences: widget.playback,
                     )
                   : VideoPlayerPage(
                       title: entry.name,
@@ -277,37 +290,61 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
         : const Icon(Icons.chevron_right),
   );
 
-  Widget _empty() => Align(
-    alignment: Alignment.topCenter,
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-      child: Text(
-        !_available
-            ? _flash
-                  ? tr(
-                      context,
-                      'The Flash library is unavailable on this platform.',
-                      '此平台暂未接入 Flash 库。',
-                    )
-                  : tr(
-                      context,
-                      'Videos are unavailable on this platform.',
-                      '此平台暂未接入视频库。',
-                    )
-            : _loadError != null
-            ? _message(_loadError!)
-            : _search.text.trim().isNotEmpty
-            ? _flash
-                  ? tr(context, 'No matching Flash games.', '没有匹配的 Flash 游戏。')
-                  : tr(context, 'No matching videos.', '没有匹配的视频。')
-            : _flash
-            ? tr(context, 'No Flash games yet.', '暂无 Flash 游戏。')
-            : tr(context, 'No videos yet.', '暂无视频。'),
-        textAlign: TextAlign.center,
-        style: TextStyle(color: AstryxPalette.of(context).secondary),
+  Widget _empty() {
+    final searching = _search.text.trim().isNotEmpty;
+    final error = _loadError;
+    final description = !_available
+        ? _flash
+              ? tr(
+                  context,
+                  'The Flash library is unavailable on this platform.',
+                  '此平台暂未接入 Flash 库。',
+                )
+              : tr(
+                  context,
+                  'Videos are unavailable on this platform.',
+                  '此平台暂未接入视频库。',
+                )
+        : error != null
+        ? _message(error)
+        : searching
+        ? _flash
+              ? tr(context, 'No matching Flash games.', '没有匹配的 Flash 游戏。')
+              : tr(context, 'No matching videos.', '没有匹配的视频。')
+        : _flash
+        ? tr(context, 'No Flash games yet.', '尚未添加 Flash 游戏。')
+        : tr(context, 'No videos yet.', '尚未添加视频。');
+    return Align(
+      alignment: Alignment.topCenter,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 12,
+          children: [
+            Text(
+              description,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if (error != null)
+              TextButton(
+                onPressed: () {
+                  setState(() => _loading = true);
+                  unawaited(_refresh());
+                },
+                child: Text(tr(context, 'Retry', '重试')),
+              )
+            else if (searching)
+              TextButton(
+                onPressed: _clearSearch,
+                child: Text(tr(context, 'Clear search', '清空搜索')),
+              ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -325,11 +362,11 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
           child: Row(
             children: [
               Expanded(
-                child: Text(
-                  _flash ? 'Flash' : tr(context, 'Videos', '视频'),
-                  style: const TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w600,
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    _flash ? 'Flash' : tr(context, 'Videos', '视频'),
+                    style: Theme.of(context).textTheme.headlineSmall,
                   ),
                 ),
               ),
@@ -363,6 +400,10 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
             padding: EdgeInsets.fromLTRB(16, compact ? 8 : 12, 16, 4),
             child: _searchField(),
           ),
+        if (_searchPending)
+          LinearProgressIndicator(
+            semanticsLabel: tr(context, 'Searching', '正在搜索'),
+          ),
         if (_folders.isNotEmpty)
           Row(
             children: [
@@ -380,8 +421,9 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
           child: _loading
               ? const Center(child: CircularProgressIndicator())
               : _entries.isEmpty
-              ? _empty()
+              ? (_searchPending ? const SizedBox.shrink() : _empty())
               : ListView.builder(
+                  primary: false,
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: EdgeInsets.only(bottom: widget.bottomInset + 16),

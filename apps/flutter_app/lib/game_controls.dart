@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'astryx.dart';
+import 'shell_model.dart';
 
 bool usesTouchGameControls(BuildContext context) =>
     switch (Theme.of(context).platform) {
@@ -66,10 +67,14 @@ class GameControlPad extends StatelessWidget {
     super.key,
     required this.onKey,
     required this.onTextInput,
+    required this.opacity,
+    this.layout = GameControlLayout.standard,
   });
 
   final void Function(GamePadKey key, bool pressed) onKey;
   final VoidCallback onTextInput;
+  final double opacity;
+  final GameControlLayout layout;
 
   Widget _button(BuildContext context, GamePadKey key) => _PadButton(
     label: tr(context, key.label, key.chinese),
@@ -79,14 +84,18 @@ class GameControlPad extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Center(
-    child: Material(
-      color: const Color(0xDC1A1D23),
-      borderRadius: BorderRadius.circular(12),
-      child: Padding(
-        padding: const EdgeInsets.all(4),
-        child: Wrap(
-          alignment: WrapAlignment.center,
-          children: [
+    child: Opacity(opacity: opacity, child: _pad(context)),
+  );
+
+  Widget _pad(BuildContext context) => Material(
+    color: const Color(0xDC1A1D23),
+    borderRadius: BorderRadius.circular(12),
+    child: Padding(
+      padding: const EdgeInsets.all(4),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        children: [
+          if (layout != GameControlLayout.actions)
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -99,30 +108,30 @@ class GameControlPad extends StatelessWidget {
                   _button(context, key),
               ],
             ),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final key in [
-                  GamePadKey.space,
-                  GamePadKey.enter,
-                  GamePadKey.escape,
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final key in [
+                if (layout != GameControlLayout.directions) GamePadKey.space,
+                GamePadKey.enter,
+                GamePadKey.escape,
+                if (layout != GameControlLayout.directions)
                   GamePadKey.backspace,
-                ])
-                  _button(context, key),
-                IconButton(
-                  tooltip: tr(context, 'Type text', '输入文字'),
-                  color: Colors.white,
-                  onPressed: onTextInput,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 44,
-                    height: 44,
-                  ),
-                  icon: const Icon(Icons.keyboard, size: 21),
+              ])
+                _button(context, key),
+              IconButton(
+                tooltip: tr(context, 'Type text', '输入文字'),
+                color: Colors.white,
+                onPressed: onTextInput,
+                constraints: const BoxConstraints.tightFor(
+                  width: 44,
+                  height: 44,
                 ),
-              ],
-            ),
-          ],
-        ),
+                icon: const Icon(Icons.keyboard, size: 21),
+              ),
+            ],
+          ),
+        ],
       ),
     ),
   );

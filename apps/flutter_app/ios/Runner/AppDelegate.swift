@@ -1,13 +1,16 @@
 import Flutter
+import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate,
-    UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+    UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate, PHPickerViewControllerDelegate {
   private let inspections = DispatchQueue(label: "org.github.krkr2.flutter.import")
   private let covers = DispatchQueue(label: "org.github.krkr2.flutter.cover")
+  private let shellStorage = DispatchQueue(label: "org.github.krkr2.flutter.shell", qos: .utility)
   private var pendingSelection: FlutterResult?
+  private var coverPhoto: (picker: PHPickerViewController, game: [String: String], reply: FlutterResult)?
   private var pendingPathOnly = false
   private var pendingSaveExport = false
   private var pickerDirectoryScope: URL?
@@ -26,24 +29,52 @@ import UniformTypeIdentifiers
       name: "aether/runtime_player",
       binaryMessenger: registrar.messenger()
     )
-    let playback = RuntimePlayback(channel: channel, registry: registrar.textures())
+    let saveSync = FlutterMethodChannel(name: "aether/save_sync", binaryMessenger: registrar.messenger())
+    let playback = RuntimePlayback(channel: channel, saveSyncChannel: saveSync, registry: registrar.textures())
+    saveSync.setMethodCallHandler { call, result in
+      guard call.method == "enabled" || call.method == "setEnabled" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard let values = call.arguments as? [String: Any] else {
+        result(Self.saveError("save_sync_unavailable"))
+        return
+      }
+      let flag = values["enabled"] as? Bool
+      guard call.method == "enabled" || flag != nil else {
+        result(Self.saveError("save_sync_unavailable"))
+        return
+      }
+      let location = values.compactMapValues { $0 as? String }
+      playback.automaticSaveSync(resolveLocation: { try Self.gameLocation(location) }, runtime: location["runtime"],
+                                 enabled: call.method == "setEnabled" ? flag : nil, result: result)
+    }
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else {
         result(FlutterError(code: "host_unavailable", message: nil, details: nil))
         return
       }
-      let defaults = UserDefaults.standard
-      let key = "AstryxShell"
       switch call.method {
-      case "loadShell":
-        result(defaults.string(forKey: key))
-      case "saveShell":
-        if let state = call.arguments as? String {
-          defaults.set(state, forKey: key)
-          result(nil)
-        } else {
+      case "appVersion":
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        result(version.isEmpty ? nil : (build.isEmpty ? version : "\(version) (\(build))"))
+      case "loadShell", "saveShell":
+        let state = call.arguments as? String
+        guard call.method == "loadShell" || state != nil else {
           result(FlutterError(code: "invalid_settings", message: nil, details: nil))
+          return
         }
+        self.shellStorage.async { Self.accessShell(state, result: result) }
+      case "chooseFolder":
+        self.chooseLocation([.folder], result: result)
+      case "exportDiagnostics":
+        guard let report = call.arguments as? String, !report.isEmpty,
+              report.utf8.count <= 256 * 1024 else {
+          result(FlutterError(code: "invalid_diagnostics", message: nil, details: nil))
+          return
+        }
+        self.exportDiagnostics(report, result: result)
       case "openExternalUrl":
         guard let value = call.arguments as? String, let url = URL(string: value),
               url.scheme == "https", let host = url.host, !host.isEmpty else {
@@ -51,19 +82,30 @@ import UniformTypeIdentifiers
           return
         }
         UIApplication.shared.open(url, options: [:]) { result($0) }
-      case "chooseFolder":
-        self.chooseLocation([.folder], result: result)
       case "chooseArchive":
         self.chooseLocation([.data], result: result)
       case "chooseSaveArchive":
         self.chooseLocation([.zip], result: result)
+      case "cacheUsage", "clearRuntimeCache":
+        let clear = call.method == "clearRuntimeCache"
+        playback.performWhileIdle({ Self.manageRuntimeCache(clear: clear) },
+                                  busyCode: "cache_busy", result: result)
+      case "gameCacheUsage", "clearGameCache":
+        guard let arguments = call.arguments as? [String: String] else {
+          result(Self.saveError("cache_file_access"))
+          return
+        }
+        let clear = call.method == "clearGameCache"
+        playback.performWhileIdle({ Self.manageGameCache(arguments, clear: clear) },
+                                  busyCode: "cache_busy", result: result)
       case "createSaveArchive", "restoreSaveArchive":
         guard let arguments = call.arguments as? [String: String] else {
           result(Self.saveError("save_location_unavailable"))
           return
         }
         let restore = call.method == "restoreSaveArchive"
-        playback.exchangeSaves({ Self.exchangeSaves(arguments, restore: restore) }, result: result)
+        playback.performWhileIdle({ Self.exchangeSaves(arguments, restore: restore) },
+                                  busyCode: "save_busy", result: result)
       case "presentSaveArchive":
         guard let arguments = call.arguments as? [String: Any],
               let identifier = arguments["archiveId"] as? String else {
@@ -97,6 +139,39 @@ import UniformTypeIdentifiers
         let arguments = call.arguments as? [String: String] ?? [:]
         let directory = try? Self.location(arguments)
         self.chooseLocation([.png, .jpeg, .webP], directory: directory, result: result)
+      case "chooseGameFont":
+        let arguments = call.arguments as? [String: String] ?? [:]
+        let directory = try? Self.location(arguments)
+        let types = ["ttf", "otf"].compactMap { UTType(filenameExtension: $0) }
+        self.chooseLocation(types, directory: directory, result: result)
+      case "gameTextSettings", "setGameEncoding", "importGameFont", "resetGameFont", "gameFontPreview":
+        guard let arguments = call.arguments as? [String: String] else {
+          result(Self.saveError("text_file_access"))
+          return
+        }
+        let method = call.method
+        self.covers.async {
+          let answer = Self.processGameText(arguments, method: method)
+          DispatchQueue.main.async { result(answer) }
+        }
+      case "chooseCoverPhoto":
+        guard let arguments = call.arguments as? [String: String] else {
+          result(Self.saveError("cover_file_error"))
+          return
+        }
+        self.chooseCoverPhoto(arguments, result: result)
+      case "saveCoverImage":
+        guard let arguments = call.arguments as? [String: Any],
+              let data = arguments["imageData"] as? FlutterStandardTypedData,
+              let id = arguments["vndbId"] as? String else {
+          result(Self.saveError("invalid_cover_image"))
+          return
+        }
+        let game = arguments.compactMapValues { $0 as? String }
+        self.covers.async {
+          let answer = Self.storeCoverImage(game, data: data.data, source: "vndb", id: id)
+          DispatchQueue.main.async { result(answer) }
+        }
       case "coverPreview", "saveCover", "clearCover":
         guard let arguments = call.arguments as? [String: String] else {
           result(Self.importError(nil))
@@ -157,8 +232,9 @@ import UniformTypeIdentifiers
           result(Self.importError(nil))
           return
         }
-        playback.open(resolveLocation: { try Self.location(arguments) },
-                      selectedFile: arguments["launchFile"], storage: Self.appStorage(), result: result)
+        playback.open(resolveLocation: { try Self.gameLocation(arguments) },
+                      selectedFile: arguments["launchFile"], runtime: arguments["runtime"],
+                      storage: Self.appStorage(), result: result)
       case "setPaused":
         playback.setPaused(call.arguments as? Bool == true, result: result)
       case "input":
@@ -172,6 +248,28 @@ import UniformTypeIdentifiers
     }
   }
 
+  private static func accessShell(_ state: String?, result: @escaping FlutterResult) {
+    let answer: Any?
+    do {
+      let directory = try FileManager.default.url(for: .applicationSupportDirectory,
+                                                   in: .userDomainMask, appropriateFor: nil, create: true)
+      let file = directory.appendingPathComponent("AstryxShell.json")
+      if let state {
+        try Data(state.utf8).write(to: file, options: .atomic)
+        answer = nil
+      } else {
+        do {
+          answer = try String(contentsOf: file, encoding: .utf8)
+        } catch CocoaError.fileReadNoSuchFile {
+          answer = UserDefaults.standard.string(forKey: "AstryxShell")
+        }
+      }
+    } catch {
+      answer = FlutterError(code: "shell_storage", message: error.localizedDescription, details: nil)
+    }
+    DispatchQueue.main.async { result(answer) }
+  }
+
   private func filePresenter() -> UIViewController? {
     let window = UIApplication.shared.connectedScenes
       .compactMap { $0 as? UIWindowScene }
@@ -183,7 +281,7 @@ import UniformTypeIdentifiers
 
   private func chooseLocation(_ types: [UTType], directory: URL? = nil,
                               pathOnly: Bool = false, result: @escaping FlutterResult) {
-    guard pendingSelection == nil, let presenter = filePresenter() else {
+    guard pendingSelection == nil, coverPhoto == nil, let presenter = filePresenter() else {
       result(Self.importError(nil))
       return
     }
@@ -227,7 +325,64 @@ import UniformTypeIdentifiers
   }
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    if let selection = coverPhoto, presentationController.presentedViewController === selection.picker {
+      coverPhoto = nil
+      selection.reply(nil)
+      return
+    }
     finishSelection(nil)
+  }
+
+  private func chooseCoverPhoto(_ game: [String: String], result: @escaping FlutterResult) {
+    guard pendingSelection == nil, coverPhoto == nil, let presenter = filePresenter() else {
+      result(Self.saveError("cover_photo_unavailable"))
+      return
+    }
+    var configuration = PHPickerConfiguration()
+    configuration.filter = .images
+    configuration.selectionLimit = 1
+    configuration.preferredAssetRepresentationMode = .compatible
+    let picker = PHPickerViewController(configuration: configuration)
+    picker.delegate = self
+    picker.modalPresentationStyle = .formSheet
+    picker.presentationController?.delegate = self
+    coverPhoto = (picker, game, result)
+    presenter.present(picker, animated: true)
+  }
+
+  func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+    guard let selection = coverPhoto, selection.picker === picker else { return }
+    coverPhoto = nil
+    picker.dismiss(animated: true)
+    guard let provider = results.first?.itemProvider else {
+      selection.reply(nil)
+      return
+    }
+    guard let type = provider.registeredTypeIdentifiers.first(where: {
+      UTType($0)?.conforms(to: .image) == true
+    }) else {
+      selection.reply(Self.saveError("cover_photo_read"))
+      return
+    }
+    let worker = covers
+    _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
+      let data: Data
+      do {
+        guard let url, let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size > 0, size <= 64 * 1024 * 1024 else {
+          DispatchQueue.main.async { selection.reply(Self.saveError("cover_photo_read", error)) }
+          return
+        }
+        data = try Data(contentsOf: url)
+      } catch {
+        DispatchQueue.main.async { selection.reply(Self.saveError("cover_photo_read", error)) }
+        return
+      }
+      worker.async {
+        let failure = Self.storeCoverImage(selection.game, data: data, source: "photos")
+        DispatchQueue.main.async { selection.reply(failure ?? true) }
+      }
+    }
   }
 
   private func finishSelection(_ value: Any?) {
@@ -242,18 +397,47 @@ import UniformTypeIdentifiers
 
   private func presentSaveArchive(_ identifier: String, previous: Bool,
                                   result: @escaping FlutterResult) {
-    guard pendingSelection == nil, let presenter = filePresenter(),
-          let archive = Self.saveArchiveURL(identifier, previous: previous),
+    guard let archive = Self.saveArchiveURL(identifier, previous: previous),
           FileManager.default.fileExists(atPath: archive.path) else {
       result(Self.saveError("save_file_access"))
       return
     }
+    presentFileExport(archive, result: result)
+  }
+
+  private func presentFileExport(_ file: URL, result: @escaping FlutterResult) {
+    guard pendingSelection == nil, coverPhoto == nil, let presenter = filePresenter() else {
+      result(Self.saveError("export_busy"))
+      return
+    }
     pendingSelection = result
     pendingSaveExport = true
-    let picker = UIDocumentPickerViewController(forExporting: [archive], asCopy: true)
+    let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
     picker.delegate = self
     picker.presentationController?.delegate = self
     presenter.present(picker, animated: true)
+  }
+
+  private func exportDiagnostics(_ report: String, result: @escaping FlutterResult) {
+    let worker = shellStorage
+    worker.async {
+      let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      let file = directory.appendingPathComponent("Aether-Diagnostics.json")
+      do {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        try report.write(to: file, atomically: true, encoding: .utf8)
+      } catch {
+        try? FileManager.default.removeItem(at: directory)
+        DispatchQueue.main.async { result(Self.saveError("write_failed", error)) }
+        return
+      }
+      DispatchQueue.main.async {
+        self.presentFileExport(file) { reply in
+          worker.async { try? FileManager.default.removeItem(at: directory) }
+          result(reply)
+        }
+      }
+    }
   }
 
   private func cloudSaveArchive(upload: Bool, title: String, identifier: String?,
@@ -303,9 +487,17 @@ import UniformTypeIdentifiers
   }
 
   nonisolated private static func exchangeSaves(_ arguments: [String: String], restore: Bool) -> Any {
-    guard let title = arguments["title"], let runtime = arguments["runtime"],
-          let game = try? location(arguments) else {
+    guard let title = arguments["title"], let runtime = arguments["runtime"] else {
       return saveError("save_location_unavailable")
+    }
+    let game: URL
+    do {
+      guard let location = try gameLocation(arguments) else { return saveError("save_location_unavailable") }
+      game = location
+    } catch CocoaError.fileReadNoSuchFile {
+      return saveError("game_directory_missing")
+    } catch {
+      return saveError("save_location_unavailable", error)
     }
     let identifier = UUID().uuidString
     guard let output = saveArchiveURL(identifier, previous: restore) else { return saveError("write_failed") }
@@ -416,10 +608,52 @@ import UniformTypeIdentifiers
         return String(cString: aether_ios_clear_cover(path))
       }
     }
+    return coverWriteResult(value)
+  }
+
+  nonisolated private static func storeCoverImage(_ game: [String: String], data: Data,
+                                                  source: String, id: String = "") -> Any? {
+    let value = withLocation(game, writing: true) { root in
+      root.withUnsafeFileSystemRepresentation { path in
+        data.withUnsafeBytes { bytes in
+          String(cString: aether_ios_save_cover_image(path, bytes.baseAddress, bytes.count, source, id))
+        }
+      }
+    }
+    return coverWriteResult(value)
+  }
+
+  nonisolated private static func coverWriteResult(_ value: Any?) -> Any? {
     if let error = value as? String {
-      return error.isEmpty ? nil : FlutterError(code: error, message: nil, details: nil)
+      return error.isEmpty ? nil : Self.saveError(error)
     }
     return value
+  }
+
+  nonisolated private static func processGameText(_ game: [String: String], method: String) -> Any {
+    func update(_ source: URL?) -> Any {
+      withLocation(game, writing: method != "gameTextSettings" && method != "gameFontPreview") { root in
+        let value = source?.path ?? game["encoding"] ?? ""
+        guard let reply = decodeJSON(aether_ios_game_text(root.path, method, value)) as? [String: Any] else {
+          return saveError("text_file_access")
+        }
+        if let code = reply["error"] as? String { return saveError(code) }
+        if method == "gameFontPreview" {
+          guard let path = reply["path"] as? String,
+                let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+                !data.isEmpty, data.count <= 32 * 1024 * 1024
+          else { return saveError("text_font_missing") }
+          return FlutterStandardTypedData(bytes: data)
+        }
+        return reply
+      }
+    }
+    if method == "importGameFont" {
+      var source = ["path": game["sourcePath"] ?? ""]
+      source["bookmark"] = game["sourceBookmark"]
+      return withLocation(source) { update($0) }
+    }
+    return update(nil)
   }
 
   private func processArchive(_ arguments: [String: String], extract: Bool,
@@ -435,9 +669,7 @@ import UniformTypeIdentifiers
           let password = arguments["password"] ?? ""
           let json: UnsafeMutablePointer<CChar>?
           if extract {
-            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            let library = documents.appendingPathComponent("Games", isDirectory: true)
-            json = aether_archive_job_extract(job, location, library.path, password)
+            json = aether_archive_job_extract(job, location, Self.managedLibrary.path, password)
           } else {
             json = aether_archive_job_inspect(job, location, password)
           }
@@ -488,16 +720,76 @@ import UniformTypeIdentifiers
 
   nonisolated private static func location(_ arguments: [String: String]) throws -> URL? {
     guard let path = arguments["path"], !path.isEmpty else { return nil }
-    guard let encoded = arguments["bookmark"] else { return URL(fileURLWithPath: path) }
+    let stored = URL(fileURLWithPath: path)
+    if let managed = managedGameLocation(stored) { return managed }
+    guard let encoded = arguments["bookmark"] else { return stored }
     guard let data = Data(base64Encoded: encoded) else { return nil }
     var stale = false
     return try URL(resolvingBookmarkData: data, options: .withoutUI,
                    relativeTo: nil, bookmarkDataIsStale: &stale)
   }
 
+  nonisolated private static func gameLocation(_ arguments: [String: String]) throws -> URL? {
+    if let path = arguments["path"], !path.isEmpty,
+       let managed = managedGameLocation(URL(fileURLWithPath: path)) {
+      var isDirectory: ObjCBool = false
+      guard FileManager.default.fileExists(atPath: managed.path, isDirectory: &isDirectory),
+            isDirectory.boolValue else { throw CocoaError(.fileReadNoSuchFile) }
+      return managed
+    }
+    return try location(arguments)
+  }
+
+  // The device's application-container UUID can change across installations.
+  // Only rebase the app-owned Documents/Games layout. Other locations keep
+  // using their original security-scoped bookmarks.
+  nonisolated private static func managedGameLocation(_ stored: URL) -> URL? {
+    var path = stored.standardizedFileURL.path
+    if path.hasPrefix("/private/") { path.removeFirst("/private".count) }
+    let components = path.split(separator: "/").map(String.init)
+    let sandbox = ["var", "mobile", "Containers", "Data", "Application"]
+    guard components.count >= 9, Array(components.prefix(5)) == sandbox,
+          UUID(uuidString: components[5]) != nil,
+          components[6] == "Documents", components[7] == "Games",
+          let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+    else { return nil }
+    return components.dropFirst(7).reduce(documents) { $0.appendingPathComponent($1) }
+  }
+
   nonisolated private static func appStorage() -> URL {
     FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("Aether ONS Preview", isDirectory: true)
+  }
+
+  nonisolated static var managedLibrary: URL {
+    FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("Games", isDirectory: true)
+  }
+
+  nonisolated private static func manageRuntimeCache(clear: Bool) -> Any {
+    var bytes: Int64 = 0
+    let path = appStorage().path
+    let success = clear ? aether_runtime_cache_clear(path) : aether_runtime_cache_measure(path, &bytes)
+    if success { return bytes }
+    return FlutterError(code: "cache_file_access", message: nil, details: nil)
+  }
+
+  nonisolated private static func manageGameCache(_ arguments: [String: String], clear: Bool) -> Any {
+    do {
+      guard let game = try location(arguments) else { return saveError("cache_file_access") }
+      let scoped = game.startAccessingSecurityScopedResource()
+      defer { if scoped { game.stopAccessingSecurityScopedResource() } }
+      var bytes: Int64 = 0
+      let storage = appStorage().path
+      let library = managedLibrary.path
+      let success = clear
+        ? aether_runtime_cache_clear_game(storage, game.path, library)
+        : aether_runtime_cache_measure_game(storage, game.path, library, &bytes)
+      if success { return bytes }
+      return saveError("cache_file_access")
+    } catch {
+      return saveError("cache_file_access", error)
+    }
   }
 
   nonisolated private static func importError(_ error: Error?) -> FlutterError {

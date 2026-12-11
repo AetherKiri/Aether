@@ -16,6 +16,7 @@ import 'archive_fixture.dart';
 import 'cover_fixture.dart';
 import 'launch_file_fixture.dart';
 import 'save_transfer_fixture.dart';
+import 'text_settings_fixture.dart';
 
 Future<(int, int, int) Function(Offset)> _sampleScreen(
   IntegrationTestWidgetsFlutterBinding binding,
@@ -497,6 +498,10 @@ void main() {
     await exerciseGameCover();
   });
 
+  testWidgets('iOS reads and writes portable ONS text settings', (_) async {
+    await exerciseGameText();
+  });
+
   testWidgets('iOS uses shared validation for hand-picked launch files', (
     _,
   ) async {
@@ -569,6 +574,118 @@ void main() {
     expect(details, containsPair('runtime', 'onscripter'));
     expect(details, containsPair('canPlay', true));
     expect(details, containsPair('routeReason', ''));
+  });
+
+  testWidgets('iOS measures and clears the cache of one native session', (
+    _,
+  ) async {
+    final scratch = await Directory.systemTemp.createTemp('aether-cache-game-');
+    addTearDown(() => scratch.delete(recursive: true));
+    final caches = Directory.fromUri(
+      Directory.systemTemp.uri.resolve(
+        '../Library/Application%20Support/Aether%20ONS%20Preview/cache/games/',
+      ),
+    );
+
+    Future<Set<String>> paths() async => (await caches.exists())
+        ? caches
+              .list()
+              .where((item) => item is Directory)
+              .map((item) => item.path)
+              .toSet()
+        : {};
+
+    Future<Map<String, String>> createGame(String name, int size) async {
+      final game = await Directory('${scratch.path}/$name').create();
+      await File(
+        '${game.path}/0.txt',
+      ).writeAsString('*define\ngame\n*start\nend\n');
+      final previous = await paths();
+      final arguments = {'path': game.path};
+      final reply = await runtimeChannel.invokeMapMethod<String, Object?>(
+        'open',
+        {...arguments, 'runtime': 'onscripter'},
+      );
+      expect(reply?['textureId'], isA<int>());
+      final created = (await paths()).difference(previous).single;
+      await runtimeChannel.invokeMethod<void>('close');
+      addTearDown(
+        () => runtimeChannel.invokeMethod<void>('clearGameCache', arguments),
+      );
+      await File('$created/fixture.cache').writeAsBytes(List.filled(size, 0));
+      return arguments;
+    }
+
+    addTearDown(() => runtimeChannel.invokeMethod<void>('close'));
+    final first = await createGame('First', 17);
+    final second = await createGame('Second', 25);
+    final save = await File(
+      '${first['path']}/savedata/slot1',
+    ).create(recursive: true);
+    await save.writeAsString('save');
+    expect(await runtimeChannel.invokeMethod<int>('gameCacheUsage', first), 17);
+    expect(
+      await runtimeChannel.invokeMethod<int>('gameCacheUsage', second),
+      25,
+    );
+    expect(await runtimeChannel.invokeMethod<int>('clearGameCache', first), 0);
+    expect(await runtimeChannel.invokeMethod<int>('gameCacheUsage', first), 0);
+    expect(
+      await runtimeChannel.invokeMethod<int>('gameCacheUsage', second),
+      25,
+    );
+    expect(await save.readAsString(), 'save');
+  });
+
+  testWidgets('iOS backs up managed games after a sandbox move', (_) async {
+    final library = await Directory.fromUri(
+      Directory.systemTemp.uri.resolve('../Documents/Games/'),
+    ).create(recursive: true);
+    final game = await library.createTemp('存档测试 ');
+    addTearDown(() async {
+      if (await game.exists()) await game.delete(recursive: true);
+    });
+    final name = game.uri.pathSegments.where((part) => part.isNotEmpty).last;
+    final arguments = {
+      'path':
+          '/private/var/mobile/Containers/Data/Application/'
+          '10000000-0000-0000-0000-000000000000/Documents/Games/$name',
+      'bookmark': 'expired-bookmark',
+      'title': name,
+      'runtime': 'onscripter',
+    };
+    final saves = await Directory('${game.path}/savedata').create();
+    await File('${saves.path}/save1.dat').writeAsString('test checkpoint');
+    final result = (await runtimeChannel.invokeMapMethod<String, Object?>(
+      'createSaveArchive',
+      arguments,
+    ))!;
+    addTearDown(
+      () => runtimeChannel.invokeMethod<void>(
+        'discardSaveExport',
+        result['archiveId'],
+      ),
+    );
+    expect(result, containsPair('count', 1));
+    expect(
+      await File(result['archivePath'] as String).length(),
+      greaterThan(0),
+    );
+
+    await game.delete(recursive: true);
+    final missingGame = isA<PlatformException>().having(
+      (error) => error.code,
+      'code',
+      'game_directory_missing',
+    );
+    await expectLater(
+      runtimeChannel.invokeMethod<void>('createSaveArchive', arguments),
+      throwsA(missingGame),
+    );
+    await expectLater(
+      saveSyncChannel.invokeMethod<bool>('enabled', arguments),
+      throwsA(missingGame),
+    );
   });
 
   testWidgets(

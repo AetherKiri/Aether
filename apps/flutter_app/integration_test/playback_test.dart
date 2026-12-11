@@ -6,6 +6,7 @@ import 'package:aether_player/astryx.dart';
 import 'package:aether_player/main.dart';
 import 'package:aether_player/shell_model.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -14,6 +15,7 @@ import 'archive_fixture.dart';
 import 'cover_fixture.dart';
 import 'launch_file_fixture.dart';
 import 'save_transfer_fixture.dart';
+import 'text_settings_fixture.dart';
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -29,6 +31,10 @@ void main() {
 
   testWidgets('macOS discovers and edits a portable local cover', (_) async {
     await exerciseGameCover();
+  });
+
+  testWidgets('macOS reads and writes portable ONS text settings', (_) async {
+    await exerciseGameText();
   });
 
   testWidgets('macOS uses shared validation for hand-picked launch files', (
@@ -130,6 +136,10 @@ void main() {
         await runtimeChannel.invokeListMethod<String>('nativeSessions'),
         containsAll(['onscripter', 'system3', 'xsystem35']),
       );
+      expect(
+        await runtimeChannel.invokeMethod<int>('cacheUsage'),
+        isNonNegative,
+      );
       for (final game in [...games, ...games]) {
         chosenFolder = game.folder.path;
         debugPrint(
@@ -146,6 +156,16 @@ void main() {
         expect(
           tester.getSize(texture).aspectRatio,
           closeTo(game.frameRatio, 0.001),
+        );
+        await expectLater(
+          runtimeChannel.invokeMethod<int>('clearRuntimeCache'),
+          throwsA(
+            isA<PlatformException>().having(
+              (error) => error.code,
+              'code',
+              'cache_busy',
+            ),
+          ),
         );
 
         final pause = find.byKey(const Key('pause-game'));

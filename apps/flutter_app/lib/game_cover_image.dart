@@ -4,6 +4,19 @@ import 'package:flutter/services.dart';
 import 'astryx.dart';
 import 'shell_model.dart';
 
+Future<Uint8List?> readGameCover(GameEntry game, {bool small = false}) async {
+  try {
+    return await runtimeChannel.invokeMethod<Uint8List>('coverPreview', {
+      ...game.folder,
+      if (small) 'small': '1',
+    });
+  } on MissingPluginException {
+    return null;
+  } on PlatformException {
+    return null;
+  }
+}
+
 class GameCoverImage extends StatefulWidget {
   const GameCoverImage({
     super.key,
@@ -23,7 +36,10 @@ class GameCoverImage extends StatefulWidget {
 }
 
 class _GameCoverImageState extends State<GameCoverImage> {
-  late Future<Uint8List?> _preview = _readCover();
+  late Future<Uint8List?> _preview = readGameCover(
+    widget.game,
+    small: widget.small,
+  );
 
   @override
   void didUpdateWidget(GameCoverImage oldWidget) {
@@ -32,20 +48,7 @@ class _GameCoverImageState extends State<GameCoverImage> {
         oldWidget.game.bookmark != widget.game.bookmark ||
         oldWidget.small != widget.small ||
         oldWidget.revision != widget.revision) {
-      _preview = _readCover();
-    }
-  }
-
-  Future<Uint8List?> _readCover() async {
-    try {
-      return await runtimeChannel.invokeMethod<Uint8List>('coverPreview', {
-        ...widget.game.folder,
-        if (widget.small) 'small': '1',
-      });
-    } on MissingPluginException {
-      return null;
-    } on PlatformException {
-      return null;
+      _preview = readGameCover(widget.game, small: widget.small);
     }
   }
 

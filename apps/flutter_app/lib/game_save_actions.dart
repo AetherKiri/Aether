@@ -1,19 +1,25 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'astryx.dart';
+import 'runtime_diagnostics.dart';
 import 'shell_model.dart';
 
 class GameSaveActions extends StatefulWidget {
   const GameSaveActions({
     super.key,
     required this.game,
+    this.diagnostics,
     required this.busy,
     required this.onBusyChanged,
     required this.recordSaveBackup,
   });
 
   final GameEntry game;
+  final RuntimeDiagnostics? diagnostics;
   final bool busy;
   final ValueChanged<bool> onBusyChanged;
   final Future<bool> Function(String) recordSaveBackup;
@@ -24,7 +30,106 @@ class GameSaveActions extends StatefulWidget {
 
 class _GameSaveActionsState extends State<GameSaveActions> {
   bool _transferringSaves = false;
+  bool? _autoSyncEnabled;
+  bool _syncUpdating = false;
+  String? _syncReadError;
   late String? _previousSave = widget.game.lastSaveBackup;
+
+  bool get _saveActionsBusy => widget.busy || _syncUpdating;
+
+  @override
+  void initState() {
+    super.initState();
+    if (defaultTargetPlatform == TargetPlatform.iOS) unawaited(_loadAutoSync());
+  }
+
+  void _recordFailure(String operation, String code) {
+    widget.diagnostics?.record(
+      'storage',
+      'save_failed',
+      failed: true,
+      data: {
+        'runtime': widget.game.runtime,
+        'operation': operation,
+        'code': code,
+      },
+    );
+  }
+
+  Future<void> _loadAutoSync() async {
+    try {
+      final enabled = await saveSyncChannel.invokeMethod<bool>(
+        'enabled',
+        _saveArguments,
+      );
+      if (mounted) {
+        setState(() {
+          _autoSyncEnabled = enabled;
+          _syncReadError = null;
+        });
+      }
+    } on MissingPluginException {
+      // A build without an automatic sync host can still exchange ZIP backups.
+    } on PlatformException catch (error) {
+      if (mounted) {
+        _recordFailure('read_icloud_sync', error.code);
+        setState(() => _syncReadError = error.code);
+      }
+    }
+  }
+
+  Future<void> _setAutoSync(bool enabled) async {
+    if (_saveActionsBusy) return;
+    if (enabled) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(
+            tr(context, 'Enable automatic iCloud sync?', '开启 iCloud 自动同步？'),
+          ),
+          content: Text(
+            tr(
+              context,
+              'If iCloud already has saves for this game, its saves will replace this game’s local saves. Otherwise this game’s local saves will be uploaded.',
+              '如果 iCloud 已有此游戏的存档，云端存档会替换本地存档。否则会把此游戏的本地存档上传到 iCloud。',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(tr(context, 'Cancel', '取消')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(tr(context, 'Enable sync', '开启同步')),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true || _saveActionsBusy) return;
+    }
+    setState(() => _syncUpdating = true);
+    try {
+      final stored = await saveSyncChannel.invokeMethod<bool>('setEnabled', {
+        ..._saveArguments,
+        'enabled': enabled,
+      });
+      if (stored != enabled) throw PlatformException(code: 'save_sync_failed');
+      if (mounted) setState(() => _autoSyncEnabled = stored);
+    } on PlatformException catch (error) {
+      if (mounted) {
+        _recordFailure('configure_icloud_sync', error.code);
+        _notice(_saveError(error));
+      }
+    } on MissingPluginException {
+      if (mounted) {
+        _recordFailure('configure_icloud_sync', 'host_unavailable');
+        _notice(tr(context, 'Automatic sync is unavailable.', '当前无法使用自动同步。'));
+      }
+    } finally {
+      if (mounted) setState(() => _syncUpdating = false);
+    }
+  }
 
   void _notice(String message) {
     final messenger = ScaffoldMessenger.of(context);
@@ -39,7 +144,14 @@ class _GameSaveActionsState extends State<GameSaveActions> {
     'launchFile': ?widget.game.launchFile,
   };
 
+  String get _missingGameMessage => tr(
+    context,
+    'Game folder not found. Import the game again to access its saves.',
+    '找不到游戏目录。请重新导入游戏后再操作存档。',
+  );
+
   String _saveError(PlatformException error) => switch (error.code) {
+    'game_directory_missing' => _missingGameMessage,
     'no_saves' => tr(
       context,
       'This game has no saves to export.',
@@ -87,6 +199,18 @@ class _GameSaveActionsState extends State<GameSaveActions> {
       'Close the game before transferring saves.',
       '请先退出游戏再传输存档。',
     ),
+    'save_sync_busy' => tr(
+      context,
+      'Wait for the current save operation to finish.',
+      '请等当前存档操作完成。',
+    ),
+    'save_sync_failed' =>
+      error.message ??
+          tr(
+            context,
+            'Could not change automatic sync. Try again.',
+            '无法更改自动同步设置，请重试。',
+          ),
     _ =>
       error.message ??
           tr(context, 'Could not transfer the save backup.', '无法传输存档备份。'),
@@ -98,8 +222,11 @@ class _GameSaveActionsState extends State<GameSaveActions> {
     if (mounted) setState(() => _previousSave = id);
   }
 
-  Future<void> _transferSaves(Future<void> Function() transfer) async {
-    if (widget.busy) return;
+  Future<void> _transferSaves(
+    String operation,
+    Future<void> Function() transfer,
+  ) async {
+    if (_saveActionsBusy) return;
     setState(() => _transferringSaves = true);
     widget.onBusyChanged(true);
     try {
@@ -108,9 +235,13 @@ class _GameSaveActionsState extends State<GameSaveActions> {
       if (error.details case {'archiveId': final String id} when mounted) {
         await _rememberSaveBackup(id);
       }
-      if (mounted) _notice(_saveError(error));
+      if (mounted) {
+        _recordFailure(operation, error.code);
+        _notice(_saveError(error));
+      }
     } on MissingPluginException {
       if (mounted) {
+        _recordFailure(operation, 'host_unavailable');
         _notice(tr(context, 'Save transfer is unavailable.', '当前无法传输存档。'));
       }
     } finally {
@@ -146,10 +277,12 @@ class _GameSaveActionsState extends State<GameSaveActions> {
   }
 
   Future<void> _exportSaves() => _transferSaves(
+    'export_backup',
     () => _usingSaveExport((id) => _presentSave(id, previous: false)),
   );
 
   Future<void> _uploadSaves() => _transferSaves(
+    'icloud_drive_upload',
     () => _usingSaveExport((id) async {
       final copied = await runtimeChannel.invokeMethod<bool>(
         'uploadSaveArchiveToICloud',
@@ -163,7 +296,7 @@ class _GameSaveActionsState extends State<GameSaveActions> {
     }),
   );
 
-  Future<void> _restoreSaves() => _transferSaves(() async {
+  Future<void> _restoreSaves() => _transferSaves('restore_backup', () async {
     final picked = await runtimeChannel.invokeMapMethod<String, String>(
       'chooseSaveArchive',
     );
@@ -171,22 +304,23 @@ class _GameSaveActionsState extends State<GameSaveActions> {
     await _confirmRestore(picked['path'], bookmark: picked['bookmark']);
   });
 
-  Future<void> _downloadSaves() => _transferSaves(() async {
-    final downloaded = await runtimeChannel.invokeMapMethod<String, String>(
-      'downloadSaveArchiveFromICloud',
-      {'title': widget.game.title},
-    );
-    if (downloaded case {
-      'archiveId': final String id,
-      'archivePath': final String path,
-    }) {
-      try {
-        if (mounted) await _confirmRestore(path);
-      } finally {
-        await runtimeChannel.invokeMethod<void>('discardSaveExport', id);
-      }
-    }
-  });
+  Future<void> _downloadSaves() =>
+      _transferSaves('icloud_drive_restore', () async {
+        final downloaded = await runtimeChannel.invokeMapMethod<String, String>(
+          'downloadSaveArchiveFromICloud',
+          {'title': widget.game.title},
+        );
+        if (downloaded case {
+          'archiveId': final String id,
+          'archivePath': final String path,
+        }) {
+          try {
+            if (mounted) await _confirmRestore(path);
+          } finally {
+            await runtimeChannel.invokeMethod<void>('discardSaveExport', id);
+          }
+        }
+      });
 
   Future<void> _confirmRestore(String? path, {String? bookmark}) async {
     if (path == null) return;
@@ -226,76 +360,114 @@ class _GameSaveActionsState extends State<GameSaveActions> {
   @override
   Widget build(BuildContext context) {
     final backup = _previousSave;
-    return Card(
-      color: AstryxPalette.of(context).surface,
-      elevation: 0,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+    final palette = AstryxPalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        Text(
+          tr(context, 'Only this game’s saves are included.', '仅处理当前游戏的存档。'),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        AstryxButton(
+          background: palette.subtle,
+          onPressed: _saveActionsBusy ? null : _exportSaves,
+          child: Text(tr(context, 'Export saves', '导出存档')),
+        ),
+        if (_autoSyncEnabled case final enabled?)
+          SwitchListTile.adaptive(
+            key: const Key('automatic-save-sync'),
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              tr(context, 'Automatic iCloud sync', 'iCloud 自动同步'),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            subtitle: Text(
+              _syncUpdating
+                  ? tr(context, 'Updating sync settings…', '正在更新同步设置…')
+                  : tr(
+                      context,
+                      'Sync this game’s saves during play and when you exit.',
+                      '游玩期间和退出游戏时同步存档。',
+                    ),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            value: enabled,
+            onChanged: _saveActionsBusy
+                ? null
+                : (value) => unawaited(_setAutoSync(value)),
+          ),
+        if (_syncReadError case final code?)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              code == 'game_directory_missing'
+                  ? _missingGameMessage
+                  : tr(
+                      context,
+                      'Could not read automatic sync settings.',
+                      '无法读取自动同步设置。',
+                    ),
+            ),
+            trailing: TextButton(
+              onPressed: _loadAutoSync,
+              child: Text(tr(context, 'Retry', '重试')),
+            ),
+          ),
+        AstryxButton(
+          background: palette.subtle,
+          onPressed: _saveActionsBusy ? null : _restoreSaves,
+          child: Text(tr(context, 'Restore from backup', '从备份恢复')),
+        ),
+        MenuAnchor(
+          menuChildren: [
+            MenuItemButton(
+              onPressed: _uploadSaves,
               child: Text(
-                tr(context, 'Saves', '存档'),
-                style: Theme.of(context).textTheme.titleSmall,
+                tr(context, 'Back up to iCloud Drive', '备份到 iCloud Drive'),
               ),
             ),
-            Wrap(
-              children: [
-                TextButton(
-                  onPressed: widget.busy ? null : _exportSaves,
-                  child: Text(tr(context, 'Export saves', '导出存档')),
-                ),
-                TextButton(
-                  onPressed: widget.busy ? null : _restoreSaves,
-                  child: Text(tr(context, 'Restore from backup', '从备份恢复')),
-                ),
-                MenuAnchor(
-                  menuChildren: [
-                    MenuItemButton(
-                      onPressed: _uploadSaves,
-                      child: Text(
-                        tr(
-                          context,
-                          'Back up to iCloud Drive',
-                          '备份到 iCloud Drive',
-                        ),
-                      ),
-                    ),
-                    MenuItemButton(
-                      onPressed: _downloadSaves,
-                      child: Text(
-                        tr(
-                          context,
-                          'Restore from iCloud Drive',
-                          '从 iCloud Drive 恢复',
-                        ),
-                      ),
-                    ),
-                  ],
-                  builder: (_, controller, _) => TextButton(
-                    onPressed: widget.busy ? null : controller.open,
-                    child: const Text('iCloud Drive'),
-                  ),
-                ),
-                if (backup != null)
-                  TextButton(
-                    onPressed: widget.busy
-                        ? null
-                        : () => _transferSaves(
-                            () => _presentSave(backup, previous: true),
-                          ),
-                    child: Text(
-                      tr(context, 'Export previous saves', '导出恢复前的存档'),
-                    ),
-                  ),
-              ],
+            MenuItemButton(
+              onPressed: _downloadSaves,
+              child: Text(
+                tr(context, 'Restore from iCloud Drive', '从 iCloud Drive 恢复'),
+              ),
             ),
-            if (_transferringSaves) const LinearProgressIndicator(),
           ],
+          builder: (_, controller, _) => SizedBox(
+            width: double.infinity,
+            child: AstryxButton(
+              background: palette.subtle,
+              onPressed: _saveActionsBusy ? null : controller.open,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Flexible(child: Text('iCloud Drive')),
+                  const SizedBox(width: 8),
+                  Icon(
+                    Icons.keyboard_arrow_down,
+                    size: 18,
+                    color: palette.secondary,
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
-      ),
+        if (backup != null)
+          AstryxButton(
+            background: palette.subtle,
+            onPressed: _saveActionsBusy
+                ? null
+                : () => _transferSaves(
+                    'export_previous_backup',
+                    () => _presentSave(backup, previous: true),
+                  ),
+            child: Text(tr(context, 'Export previous saves', '导出恢复前的存档')),
+          ),
+        if (_transferringSaves || _syncUpdating)
+          const LinearProgressIndicator(),
+      ],
     );
   }
 }

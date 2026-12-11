@@ -10,7 +10,9 @@ target_link_options(AetherFlutterNative PRIVATE
     "LINKER:-exported_symbol,_aether_ios_cover_preview"
     "LINKER:-exported_symbol,_aether_ios_read_cover_image"
     "LINKER:-exported_symbol,_aether_ios_save_cover"
+    "LINKER:-exported_symbol,_aether_ios_save_cover_image"
     "LINKER:-exported_symbol,_aether_ios_clear_cover"
+    "LINKER:-exported_symbol,_aether_ios_game_text"
     "LINKER:-exported_symbol,_aether_ios_free_import"
     "LINKER:-u,_aether_video_catalog"
     "LINKER:-u,_aether_flash_catalog"
@@ -21,8 +23,12 @@ target_link_options(AetherFlutterNative PRIVATE
 )
 foreach(symbol IN ITEMS aether_runtime_playback_provider_count aether_runtime_playback_provider_at
         aether_runtime_playback_create aether_runtime_playback_destroy aether_runtime_playback_close
-        aether_runtime_playback_open aether_runtime_playback_tick aether_runtime_playback_set_paused
-        aether_runtime_playback_input aether_runtime_playback_read_frame aether_runtime_playback_error)
+        aether_runtime_playback_open aether_runtime_playback_open_with_library
+        aether_runtime_playback_tick aether_runtime_playback_set_paused
+        aether_runtime_playback_input aether_runtime_playback_read_frame aether_runtime_playback_error
+        aether_runtime_playback_launch_info
+        aether_runtime_cache_measure aether_runtime_cache_clear
+        aether_runtime_cache_measure_game aether_runtime_cache_clear_game)
     target_link_options(AetherFlutterNative PRIVATE "LINKER:-u,_${symbol}" "LINKER:-exported_symbol,_${symbol}")
 endforeach()
 if(BUILD_NATIVE_HOST_ARCHIVE_IMPORT)

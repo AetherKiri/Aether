@@ -207,8 +207,9 @@ if(APPLE)
             src/apple_app_icon.swift
             src/apple_native_file_picker.swift
             ../native_host/apple/AppleSaveTransfer.swift
-            src/apple_save_sync_store.swift
-            src/apple_save_sync.swift
+            ../native_host/apple/AppleSaveSyncStore.swift
+            ../native_host/apple/AppleSaveSync.swift
+            src/apple_save_sync_bridge.swift
             src/apple_storekit.swift
             ../ios_game_import/GameImportStore.swift
             ../ios_game_import/GameImportHost.swift)
@@ -228,8 +229,9 @@ if(APPLE)
             src/apple_app_icon.swift
             src/apple_native_file_picker.swift
             ../native_host/apple/AppleSaveTransfer.swift
-            src/apple_save_sync_store.swift
-            src/apple_save_sync.swift
+            ../native_host/apple/AppleSaveSyncStore.swift
+            ../native_host/apple/AppleSaveSync.swift
+            src/apple_save_sync_bridge.swift
             src/apple_storekit.swift)
         set_property(TARGET aether_kiri_godot_swift PROPERTY
             Swift_LANGUAGE_VERSION 5)

@@ -88,6 +88,15 @@ cover in the game's `aether_config.json`. Clearing the cover suppresses
 automatic discovery for that game. Editing the cover requires write access to
 the game folder.
 
+**Settings → Diagnostics → Open logs** shows recent import, launch, playback
+and storage events. Filter warnings or use the export button to save a JSON
+report through the system file picker. The in-game bug button shows the
+selected runtime, frame size and time to first frame. **Mark issue** adds the
+current playback state to the timeline. The preview keeps 240 structured
+events in memory and includes their sequence numbers and timestamps in the
+report. The report includes runtime IDs and error codes without game paths,
+bookmarks, typed input or save contents.
+
 **Game details → Saves** on macOS and iOS exports a portable ZIP and restores
 a ZIP made by either preview or Godot. The system file picker can use a local
 folder or a location such as iCloud Drive. Restore validates the selected
@@ -95,6 +104,28 @@ game and archive, preserves unrelated slots, and keeps the pre-restore saves
 available through **Export previous saves**. The **iCloud Drive** menu
 remembers an authorized backup folder and can upload or download the same
 `<game-name>-<hash>/saves.zip` used by Godot.
+
+On iOS, a device build with iCloud Documents can also enable **Automatic iCloud
+sync** under **Game details → Saves** for supported native games inside the app's
+`Documents/Games` folder. This uses the same `saves.icloud_auto_sync` game flag
+and `Documents/Games/<game-folder-name>/savedata` cloud directory as Godot.
+Before launch it downloads an existing cloud bank or initializes one from the
+local saves. During play it checks for changes, flushes on backgrounding and
+checks again after the native engine closes.
+
+For a signed test build, associate the preview App ID with the desired iCloud
+Documents container and use a provisioning profile that grants that container.
+Set these Runner build settings in Xcode or an override `.xcconfig` loaded via
+`XCODE_XCCONFIG_FILE` when running `build_ios.sh`:
+
+```xcconfig
+AETHER_SAVE_CLOUD_CONTAINER = iCloud.your.registered.container
+AETHER_SAVE_SYNC_ENTITLEMENTS = Runner/AutomaticSaveSync.entitlements
+```
+
+Use the same authorized container as Godot to test cross-host sync. The default
+preview signing configuration leaves the automatic switch unavailable. Local
+contracts use a temporary container to verify save exchange and rollback.
 
 **Videos** on macOS and iOS opens the system picker for a video file or
 folder. The preview remembers imported locations and supports folder

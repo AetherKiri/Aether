@@ -1,10 +1,15 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'astryx.dart';
+import 'game_controls.dart';
+import 'runtime_cache.dart';
+import 'runtime_diagnostics.dart';
+import 'runtime_diagnostics_page.dart';
 import 'shell_model.dart';
 
 enum _Section {
@@ -52,22 +57,54 @@ enum _AboutLink {
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
     super.key,
+    required this.active,
+    required this.detailsOpen,
+    required this.onDetailsChanged,
     required this.value,
+    required this.playback,
     required this.changed,
+    required this.loading,
+    required this.retryLoad,
+    required this.retrySave,
+    required this.storage,
+    required this.appVersion,
+    required this.diagnostics,
+    required this.showLibrary,
+    required this.runtimeCache,
+    required this.runCacheOperation,
+    required this.notify,
     required this.games,
     required this.nativeSessions,
     required this.bottomInset,
-    required this.detailsOpen,
-    required this.onDetailsChanged,
   });
 
+  final bool active;
+  final bool detailsOpen;
+  final ValueChanged<bool> onDetailsChanged;
   final Appearance value;
-  final ValueChanged<Appearance> changed;
+  final PlaybackPreferences playback;
+  final void Function({
+    bool? dark,
+    bool? backgroundEffects,
+    String? language,
+    GameScaling? scaling,
+    bool? touchControls,
+    double? keyboardOpacity,
+  })?
+  changed;
+  final bool loading;
+  final VoidCallback? retryLoad;
+  final VoidCallback? retrySave;
+  final PageStorageBucket storage;
+  final String? appVersion;
+  final RuntimeDiagnostics diagnostics;
+  final VoidCallback showLibrary;
+  final RuntimeCacheStatus runtimeCache;
+  final ValueChanged<RuntimeCacheOperation> runCacheOperation;
+  final void Function(String, {SnackBarAction? action}) notify;
   final int games;
   final List<String> nativeSessions;
   final double bottomInset;
-  final bool detailsOpen;
-  final ValueChanged<bool> onDetailsChanged;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -75,20 +112,42 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   static const _detailKey = ValueKey('settings-detail');
-  static const _menuLabelStyle = TextStyle(
-    fontSize: 16,
-    fontWeight: FontWeight.w400,
-  );
+  static const _locationKey = ValueKey('settings-location');
   final _navigator = GlobalKey<NavigatorState>();
-  _Section _section = _Section.appearance;
-  String? _editor;
+  late _Section _section;
+
+  @override
+  void initState() {
+    super.initState();
+    final section = widget.storage.readState(context, identifier: _locationKey);
+    _section = section is _Section ? section : _Section.appearance;
+    if (_section == _Section.storage && widget.detailsOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.detailsOpen && _section == _Section.storage) {
+          _refreshCache();
+        }
+      });
+    }
+  }
+
+  void _select(_Section section, {required bool details}) {
+    setState(() => _section = section);
+    widget.storage.writeState(context, section, identifier: _locationKey);
+    if (widget.detailsOpen != details) widget.onDetailsChanged(details);
+    if (section == _Section.storage && details) _refreshCache();
+  }
+
+  void _refreshCache() {
+    if (widget.runtimeCache.failed == null) {
+      widget.runCacheOperation(RuntimeCacheOperation.measure);
+    }
+  }
 
   String _t(String en, String zh) => tr(context, en, zh);
   String _label(_Section item) => _t(item.english, item.chinese);
-  bool get _mobilePreview => switch (Theme.of(context).platform) {
-    TargetPlatform.android || TargetPlatform.iOS => true,
-    _ => false,
-  };
+  String get _availableRuntimes => widget.nativeSessions.isEmpty
+      ? _t('No runtimes reported', '未报告可用引擎')
+      : widget.nativeSessions.map(runtimeDisplayName).join(' · ');
   Iterable<_AboutLink> get _aboutLinks {
     final platform = Theme.of(context).platform;
     return platform == TargetPlatform.iOS || platform == TargetPlatform.macOS
@@ -111,30 +170,67 @@ class _SettingsPageState extends State<SettingsPage> {
       opened = false;
     }
     if (opened || !mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(_t('Could not open link', '无法打开链接')),
-        content: SelectableText(link.url),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text(_t('Close', '关闭')),
-          ),
-          TextButton(
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: link.url));
-              if (dialogContext.mounted) Navigator.pop(dialogContext);
-            },
-            child: Text(_t('Copy link', '复制链接')),
-          ),
-        ],
+    final copied = _t('Link copied.', '链接已复制。');
+    widget.notify(
+      _t('Could not open link', '无法打开链接'),
+      action: SnackBarAction(
+        label: _t('Copy link', '复制链接'),
+        onPressed: () => unawaited(_copy(link.url, copied)),
       ),
     );
   }
 
+  Future<void> _copy(String value, String success) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: value));
+    } on PlatformException {
+      if (mounted) {
+        widget.notify(
+          _t('Could not copy to the clipboard.', '无法复制到剪贴板。'),
+          action: SnackBarAction(
+            label: _t('Retry', '重试'),
+            onPressed: () => unawaited(_copy(value, success)),
+          ),
+        );
+      }
+      return;
+    }
+    if (mounted) widget.notify(success);
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Column(
+    children: [
+      if (widget.loading)
+        LinearProgressIndicator(
+          semanticsLabel: _t('Loading settings', '正在读取设置'),
+        )
+      else if (widget.retryLoad != null || widget.retrySave != null)
+        MaterialBanner(
+          content: Text(
+            widget.retryLoad != null
+                ? _t(
+                    'Could not load settings and the game library.',
+                    '无法读取设置和游戏库。',
+                  )
+                : _t(
+                    'Could not save settings. Your changes are still active.',
+                    '无法保存设置，本次修改仍然生效。',
+                  ),
+          ),
+          actions: [
+            TextButton(
+              key: const Key('retry-settings'),
+              onPressed: widget.retryLoad ?? widget.retrySave,
+              child: Text(_t('Retry', '重试')),
+            ),
+          ],
+        ),
+      Expanded(child: _layout()),
+    ],
+  );
+
+  Widget _layout() {
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact =
@@ -145,13 +241,14 @@ class _SettingsPageState extends State<SettingsPage> {
         final menu = _menu(narrow, compact);
         if (narrow) {
           return NavigatorPopHandler<Object?>(
+            enabled: widget.active,
             onPopWithResult: (_) => _navigator.currentState?.maybePop(),
             child: Navigator(
               key: _navigator,
               pages: [
                 MaterialPage<void>(
                   key: const ValueKey('settings-menu'),
-                  child: menu,
+                  child: PageStorage(bucket: widget.storage, child: menu),
                 ),
                 if (widget.detailsOpen)
                   MaterialPage<void>(
@@ -164,7 +261,10 @@ class _SettingsPageState extends State<SettingsPage> {
                           if (widget.value.backgroundEffects &&
                               !MediaQuery.disableAnimationsOf(context))
                             const AstryxBackdrop(),
-                          _detail(narrow, compact),
+                          PageStorage(
+                            bucket: widget.storage,
+                            child: _detail(narrow, compact),
+                          ),
                         ],
                       ),
                     ),
@@ -172,17 +272,24 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
               onDidRemovePage: (page) {
                 if (page.key != _detailKey) return;
-                setState(() => _editor = null);
-                widget.onDetailsChanged(false);
+                _select(_section, details: false);
               },
             ),
           );
         }
         return Row(
           children: [
-            SizedBox(width: compact ? 164 : 256, child: menu),
+            SizedBox(
+              width: compact ? 164 : 256,
+              child: PageStorage(bucket: widget.storage, child: menu),
+            ),
             const VerticalDivider(width: 1, thickness: 1),
-            Expanded(child: _detail(narrow, compact)),
+            Expanded(
+              child: PageStorage(
+                bucket: widget.storage,
+                child: _detail(narrow, compact),
+              ),
+            ),
           ],
         );
       },
@@ -191,7 +298,10 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _menu(bool narrow, bool compact) {
     final palette = AstryxPalette.of(context);
+    final typography = Theme.of(context).textTheme;
     return ListView(
+      key: const PageStorageKey('settings-menu-list'),
+      primary: false,
       padding: EdgeInsets.fromLTRB(
         compact ? 8 : (narrow ? 20 : 12),
         compact ? 12 : (narrow ? 24 : 16),
@@ -201,9 +311,9 @@ class _SettingsPageState extends State<SettingsPage> {
       children: [
         Padding(
           padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 16),
-          child: Text(
-            _t('Settings', '设置'),
-            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
+          child: Semantics(
+            header: true,
+            child: Text(_t('Settings', '设置'), style: typography.headlineSmall),
           ),
         ),
         SizedBox(height: compact ? 10 : 16),
@@ -221,18 +331,14 @@ class _SettingsPageState extends State<SettingsPage> {
             background: !narrow && _section == item
                 ? palette.selected
                 : Colors.transparent,
-            onPressed: () {
-              setState(() {
-                _section = item;
-                _editor = null;
-              });
-              if (narrow) widget.onDetailsChanged(true);
-            },
+            onPressed: () => _select(item, details: true),
             child: Row(
               children: [
                 AstryxIcon(item.icon),
                 SizedBox(width: compact ? 10 : 16),
-                Expanded(child: Text(_label(item), style: _menuLabelStyle)),
+                Expanded(
+                  child: Text(_label(item), style: typography.bodyLarge),
+                ),
                 if (narrow)
                   AstryxIcon(
                     'chevron_right',
@@ -259,7 +365,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   Expanded(
                     child: Text(
                       _t(link.english, link.chinese),
-                      style: _menuLabelStyle,
+                      style: typography.bodyLarge,
                     ),
                   ),
                   if (!compact)
@@ -273,7 +379,8 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _detail(bool narrow, bool compact) => ListView(
-    key: ValueKey(_section),
+    key: PageStorageKey('settings-${_section.name}-list'),
+    primary: false,
     padding: EdgeInsets.fromLTRB(
       16,
       compact ? 12 : 16,
@@ -292,66 +399,61 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             const SizedBox(width: 8),
           ],
-          Text(
-            _label(_section),
-            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(
+                _label(_section),
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+            ),
           ),
         ],
       ),
       const SizedBox(height: 16),
       ...switch (_section) {
         _Section.appearance => _appearance(),
-        _Section.display => [
-          _heading(_t('Graphics & rendering', '画面与渲染')),
-          _row(
-            _t('Rendering backend', '渲染后端'),
-            _t('Native frame · Flutter texture', '原生帧 · Flutter 纹理'),
-          ),
-          _row(
-            _t('Aspect ratio', '画面比例'),
-            _t('Fit window, preserve original aspect ratio', '适配窗口并保留游戏原始比例'),
-          ),
-        ],
+        _Section.display => _display(),
         _Section.compatibility => [
           _heading(_t('Runtime compatibility', '运行时兼容性')),
-          _row(
-            _t('Game detection', '游戏识别方式'),
-            _mobilePreview ? _t('Pending', '待接入') : _t('Native', '原生'),
-          ),
-          _row(
-            _t('Available runtimes', '已接入的引擎'),
-            widget.nativeSessions.isEmpty
-                ? _t('No players in this build', '当前构建尚未接入播放器')
-                : widget.nativeSessions.map(runtimeDisplayName).join(' · '),
-          ),
+          _row(_t('Game detection', '游戏识别方式'), _t('Native', '原生')),
+          _row(_t('Available runtimes', '已接入的引擎'), _availableRuntimes),
         ],
         _Section.storage => [
           _heading(_t('Storage', '存储')),
+          _cacheRow(),
           _row(
             _t('Game library', '游戏库'),
-            _t('${widget.games} folders', '${widget.games} 个文件夹'),
+            _t(
+              widget.games == 1 ? '1 game' : '${widget.games} games',
+              '${widget.games} 部游戏',
+            ),
           ),
           _row(
             _t('Imported files', '导入文件'),
-            _t('Game files stay in their original folders.', '游戏文件保留在原文件夹。'),
-          ),
-        ],
-        _Section.diagnostics => [
-          _heading(_t('Diagnostics & logs', '诊断与日志')),
-          _row(
-            _t('Runtime log', '运行时日志'),
             _t(
-              _mobilePreview
-                  ? 'Playback diagnostics will be available with the native player.'
-                  : 'Launch decisions and runtime errors appear in the macOS Console.',
-              _mobilePreview
-                  ? '接入原生播放器后可使用运行时诊断。'
-                  : '启动路由和运行时错误可在 macOS「控制台」中查看。',
+              'The app opens imported folders in place and extracts archives to its Games folder.',
+              '目录导入会使用原文件夹，压缩包会解压到应用的 Games 文件夹。',
+            ),
+          ),
+          _row(
+            _t('Save backups', '存档备份'),
+            _t(
+              'Open a game’s details to export or restore its saves, including from iCloud Drive.',
+              '在游戏详情中导出或恢复存档，也可以使用 iCloud Drive。',
+            ),
+            action: TextButton(
+              key: const Key('settings-open-library'),
+              onPressed: widget.showLibrary,
+              child: Text(_t('Open library', '打开游戏库')),
             ),
           ),
         ],
+        _Section.diagnostics => _diagnostics(),
         _Section.about => [
           _heading('Aether'),
+          if (widget.appVersion case final version?)
+            _row(_t('App version', '应用版本'), version),
           _row(
             _t('Interface', '界面版本'),
             _t('Astryx · Flutter preview', 'Astryx · Flutter 预览版'),
@@ -392,34 +494,23 @@ class _SettingsPageState extends State<SettingsPage> {
   List<Widget> _appearance() {
     final value = widget.value;
     final palette = AstryxPalette.of(context);
-    final language = switch (value.language) {
-      'zh' => '简体中文',
-      'en' => 'English',
-      _ => _t('System', '跟随系统'),
-    };
+    final changed = widget.changed;
     return [
-      _heading(
-        _t('Appearance', '外观'),
-        _t(
-          'Make every story feel at home with an interface that suits you.',
-          '选择适合你的界面，让每一段故事都有舒适的开始。',
-        ),
-      ),
-      _editable(
-        'theme',
+      _heading(_t('Appearance', '外观')),
+      _row(
         _t('Theme', '主题'),
-        value.dark ? 'Dark' : 'Light',
-        astryxChoice(
+        null,
+        editor: astryxChoice(
           context,
           keyPrefix: 'theme',
           value: value.dark ? 'dark' : 'light',
-          height: 36,
-          options: const [('light', Text('Light')), ('dark', Text('Dark'))],
-          onChanged: (mode) => widget.changed((
-            dark: mode == 'dark',
-            backgroundEffects: value.backgroundEffects,
-            language: value.language,
-          )),
+          options: [
+            ('light', Text(_t('Light', '浅色'))),
+            ('dark', Text(_t('Dark', '深色'))),
+          ],
+          onChanged: changed == null
+              ? null
+              : (mode) => changed(dark: mode == 'dark'),
         ),
       ),
       _row(
@@ -440,20 +531,17 @@ class _SettingsPageState extends State<SettingsPage> {
               thumbColor: palette.onAccent,
               inactiveThumbColor: palette.surface,
               focusColor: palette.focus,
-              onChanged: (enabled) => widget.changed((
-                dark: value.dark,
-                backgroundEffects: enabled,
-                language: value.language,
-              )),
+              onChanged: changed == null
+                  ? null
+                  : (enabled) => changed(backgroundEffects: enabled),
             ),
           ),
         ),
       ),
-      _editable(
-        'language',
+      _row(
         _t('Language', '界面语言'),
-        language,
-        DropdownButton<String>(
+        null,
+        action: DropdownButton<String>(
           key: const Key('language-select'),
           value: value.language,
           items: [
@@ -461,91 +549,237 @@ class _SettingsPageState extends State<SettingsPage> {
             const DropdownMenuItem(value: 'zh', child: Text('简体中文')),
             const DropdownMenuItem(value: 'en', child: Text('English')),
           ],
-          onChanged: (language) {
-            if (language == null) return;
-            widget.changed((
-              dark: value.dark,
-              backgroundEffects: value.backgroundEffects,
-              language: language,
-            ));
-          },
+          onChanged: changed == null
+              ? null
+              : (language) {
+                  if (language == null) return;
+                  changed(language: language);
+                },
         ),
       ),
       _row(_t('Interface version', '界面版本'), 'Astryx'),
+      if (usesTouchGameControls(context)) ..._gameControls(),
     ];
   }
 
-  Widget _heading(String title, [String? summary]) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 16),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          title,
-          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+  List<Widget> _gameControls() {
+    final value = widget.playback;
+    final changed = widget.changed;
+    final palette = AstryxPalette.of(context);
+    final opacity = '${(value.keyboardOpacity * 100).round()}%';
+    final label = _t('Virtual keyboard opacity', '虚拟键盘不透明度');
+    return [
+      _heading(_t('Game controls', '游戏控制')),
+      _row(
+        _t('Game controls button', '游戏按键入口'),
+        _t(
+          'Show the button for on-screen keys during gameplay.',
+          '游玩时显示可打开虚拟键盘的按键入口。',
         ),
-        if (summary != null) ...[const SizedBox(height: 4), _summary(summary)],
-      ],
+        action: Semantics(
+          label: _t('Game controls button', '游戏按键入口'),
+          child: CupertinoSwitch(
+            key: const Key('touch-controls-enabled'),
+            value: value.touchControls,
+            activeTrackColor: palette.accent,
+            inactiveTrackColor: palette.inputBorder,
+            thumbColor: palette.onAccent,
+            inactiveThumbColor: palette.surface,
+            focusColor: palette.focus,
+            onChanged: changed == null
+                ? null
+                : (enabled) => changed(touchControls: enabled),
+          ),
+        ),
+      ),
+      if (value.touchControls)
+        _row(
+          label,
+          null,
+          action: Text(opacity),
+          editor: Semantics(
+            label: label,
+            child: Slider(
+              key: const Key('keyboard-opacity'),
+              min: 0.2,
+              max: 1.0,
+              divisions: 16,
+              value: value.keyboardOpacity,
+              label: opacity,
+              onChanged: changed == null
+                  ? null
+                  : (opacity) => changed(keyboardOpacity: opacity),
+            ),
+          ),
+        ),
+    ];
+  }
+
+  List<Widget> _display() {
+    final changed = widget.changed;
+    return [
+      _heading(_t('Graphics & rendering', '画面与渲染')),
+      _row(
+        _t('Game scaling', '游戏画面缩放算法'),
+        _t(
+          'Use nearest-neighbor scaling to retain hard pixel edges.',
+          '最近邻缩放会保留像素画的硬边。',
+        ),
+        editor: astryxChoice(
+          context,
+          keyPrefix: 'game-scaling',
+          value: widget.playback.scaling.name,
+          options: [
+            (GameScaling.linear.name, Text(_t('Linear', '线性'))),
+            (GameScaling.nearest.name, Text(_t('Nearest', '最近邻'))),
+          ],
+          onChanged: changed == null
+              ? null
+              : (mode) => changed(scaling: GameScaling.values.byName(mode)),
+        ),
+      ),
+      _row(
+        _t('Rendering backend', '渲染后端'),
+        _t('Native frame · Flutter texture', '原生帧 · Flutter 纹理'),
+      ),
+      _row(
+        _t('Aspect ratio', '画面比例'),
+        _t('Fit window, preserve original aspect ratio', '适配窗口并保留游戏原始比例'),
+      ),
+    ];
+  }
+
+  List<Widget> _diagnostics() {
+    final version = widget.appVersion ?? _t('Version unavailable', '无法读取版本');
+    final summary = [
+      'Aether $version',
+      '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+      _availableRuntimes,
+    ].join('\n');
+    return [
+      _heading(_t('Diagnostics & logs', '诊断与日志')),
+      _row(
+        _t('Diagnostics summary', '诊断摘要'),
+        null,
+        editor: SelectableText(
+          summary,
+          key: const Key('settings-diagnostics-summary'),
+        ),
+        action: TextButton(
+          key: const Key('settings-copy-diagnostics'),
+          onPressed: () =>
+              unawaited(_copy(summary, _t('Diagnostics copied.', '诊断摘要已复制。'))),
+          child: Text(_t('Copy', '复制')),
+        ),
+      ),
+      _row(
+        _t('Diagnostic logs', '诊断日志'),
+        _t(
+          'View and export recent import and playback events from this run.',
+          '查看并导出本次运行的导入和播放事件。',
+        ),
+        action: TextButton(
+          key: const Key('settings-open-diagnostics'),
+          onPressed: () =>
+              Navigator.of(context, rootNavigator: true).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => RuntimeDiagnosticsPage(
+                    log: widget.diagnostics,
+                    appVersion: widget.appVersion,
+                    runtimes: widget.nativeSessions,
+                  ),
+                ),
+              ),
+          child: Text(_t('Open logs', '查看日志')),
+        ),
+      ),
+    ];
+  }
+
+  Widget _cacheRow() {
+    final (
+      bytes: bytes,
+      running: running,
+      failed: failed,
+      errorCode: errorCode,
+    ) = widget.runtimeCache;
+    final status = runtimeCacheText(context, widget.runtimeCache);
+    final Widget? action;
+    if (running != null) {
+      action = const SizedBox.square(
+        dimension: 18,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+    } else if (failed != null && errorCode != 'unavailable') {
+      action = TextButton(
+        key: const Key('retry-runtime-cache'),
+        onPressed: () => widget.runCacheOperation(failed),
+        child: Text(_t('Retry', '重试')),
+      );
+    } else if (bytes != null && bytes > 0) {
+      action = TextButton(
+        key: const Key('clear-runtime-cache'),
+        onPressed: () => widget.runCacheOperation(RuntimeCacheOperation.clear),
+        child: Text(_t('Clear cache', '清理缓存')),
+      );
+    } else {
+      action = null;
+    }
+    return Semantics(
+      liveRegion: true,
+      child: _row(_t('Game cache', '游戏运行缓存'), status, action: action),
+    );
+  }
+
+  Widget _heading(String title) => Padding(
+    padding: const EdgeInsets.only(top: 20, bottom: 4),
+    child: Semantics(
+      header: true,
+      child: Text(title, style: Theme.of(context).textTheme.titleLarge),
     ),
   );
 
-  Widget _summary(String summary) => Text(
-    summary,
-    style: TextStyle(fontSize: 14, color: AstryxPalette.of(context).secondary),
-  );
+  Widget _summary(String summary) =>
+      Text(summary, style: Theme.of(context).textTheme.bodySmall);
 
-  Widget _row(
-    String title,
-    String? summary, {
-    Widget? action,
-    Widget? editor,
-  }) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      if (summary != null) _summary(summary),
-                    ],
-                  ),
+  Widget _row(String title, String? summary, {Widget? action, Widget? editor}) {
+    final style = Theme.of(context).textTheme.titleMedium!;
+    final stackAction =
+        MediaQuery.textScalerOf(context).scale(style.fontSize!) > 22;
+    final label = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 4,
+      children: [
+        Text(title, style: style),
+        if (summary != null) _summary(summary),
+      ],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 12,
+            children: [
+              if (action == null || stackAction)
+                label
+              else
+                Row(
+                  spacing: 16,
+                  children: [
+                    Expanded(child: label),
+                    action,
+                  ],
                 ),
-                if (action != null) ...[const SizedBox(width: 16), action],
-              ],
-            ),
-            if (editor != null) ...[const SizedBox(height: 16), editor],
-          ],
+              if (action != null && stackAction) action,
+              ?editor,
+            ],
+          ),
         ),
-      ),
-      const Divider(),
-    ],
-  );
-
-  Widget _editable(String id, String title, String summary, Widget editor) {
-    final expanded = id == _editor;
-    return _row(
-      title,
-      expanded ? null : summary,
-      editor: expanded ? editor : null,
-      action: AstryxButton(
-        key: Key('edit-$id'),
-        onPressed: () => setState(() => _editor = expanded ? null : id),
-        child: Text(expanded ? _t('Close', '收起') : _t('Edit', '编辑')),
-      ),
+        const Divider(),
+      ],
     );
   }
 }

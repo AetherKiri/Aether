@@ -6,6 +6,7 @@ import UIKit
 final class RuntimePlayback {
   private let queue = DispatchQueue(label: "org.github.krkr2.flutter.runtime", qos: .userInitiated)
   private let channel: FlutterMethodChannel
+  private let saveSyncChannel: FlutterMethodChannel
   private weak var registry: FlutterTextureRegistry?
   private let player = aether_runtime_playback_create()
   private var timer: DispatchSourceTimer?
@@ -16,9 +17,20 @@ final class RuntimePlayback {
   private var foreground: Bool
   private var userPaused = false
   private var observers: [NSObjectProtocol] = []
+  private var preparingSync: AppleSaveSyncCancellation?
+  private var trackingSync: AppleSaveSyncCancellation?
+  private var configuringSync: AppleSaveSyncGame?
+  private var pendingSyncReads: [FlutterResult] = []
+  private var finishingSync = false
 
-  init(channel: FlutterMethodChannel, registry: FlutterTextureRegistry) {
+  private var canStartStorageWork: Bool {
+    timer == nil && preparingSync == nil && configuringSync == nil && !finishingSync
+  }
+
+  init(channel: FlutterMethodChannel, saveSyncChannel: FlutterMethodChannel,
+       registry: FlutterTextureRegistry) {
     self.channel = channel
+    self.saveSyncChannel = saveSyncChannel
     self.registry = registry
     foreground = UIApplication.shared.applicationState == .active
     let notifications = NotificationCenter.default
@@ -36,6 +48,8 @@ final class RuntimePlayback {
     for observer in observers { NotificationCenter.default.removeObserver(observer) }
     timer?.cancel()
     aether_runtime_playback_destroy(player)
+    preparingSync?.cancel()
+    if preparingSync != nil || trackingSync != nil { _ = AetherCloudSaveSync.shared.begin(.stop) { _ in } }
     scope?.stopAccessingSecurityScopedResource()
     unregisterTexture()
   }
@@ -46,20 +60,138 @@ final class RuntimePlayback {
     }
   }
 
-  func open(resolveLocation: @escaping () throws -> URL?, selectedFile: String?,
+  func open(resolveLocation: @escaping () throws -> URL?, selectedFile: String?, runtime: String?,
             storage: URL, result: @escaping FlutterResult) {
     queue.async {
-      let reply: Any
-      do {
-        if let location = try resolveLocation() {
-          reply = self.openSession(location, selectedFile: selectedFile, storage: storage)
-        } else {
-          reply = self.error("The game location is unavailable. Import it again to renew access.")
-        }
-      } catch {
-        reply = self.error(error.localizedDescription)
+      guard self.canStartStorageWork else {
+        self.complete(result, self.syncError("save_sync_busy"))
+        return
       }
-      DispatchQueue.main.async { result(reply) }
+      do {
+        guard let location = try resolveLocation() else {
+          self.complete(result, self.error("The game location is unavailable. Import it again to renew access."))
+          return
+        }
+        if let game = self.syncGame(location, runtime: runtime), try game.enabled() {
+          self.prepareSync(game, location: location, selectedFile: selectedFile, storage: storage, result: result)
+          return
+        }
+        self.complete(result, self.openSession(location, selectedFile: selectedFile, storage: storage))
+      } catch CocoaError.fileReadNoSuchFile {
+        self.complete(result, self.error("Game folder not found. Import the game again to restore access."))
+      } catch {
+        self.complete(result, self.error(error.localizedDescription))
+      }
+    }
+  }
+
+  func automaticSaveSync(resolveLocation: @escaping () throws -> URL?, runtime: String?,
+                         enabled: Bool?, result: @escaping FlutterResult) {
+    queue.async {
+      do {
+        guard let location = try resolveLocation(), let game = self.syncGame(location, runtime: runtime) else {
+          self.complete(result, enabled == nil ? nil : self.syncError("save_sync_unavailable"))
+          return
+        }
+        if let enabled {
+          guard self.canStartStorageWork else {
+            self.complete(result, self.syncError("save_sync_busy"))
+            return
+          }
+          if enabled, try !game.enabled() {
+            self.configuringSync = game
+            let started = AetherCloudSaveSync.shared.begin(.enable, path: game.saves.path, game: game.name,
+                                                           commitEnable: { try game.setEnabled(true) }) { event in
+              self.queue.async {
+                self.finishSyncConfiguration()
+                self.complete(result, event.status == .ready ? true : self.syncError("save_sync_failed", event.error))
+              }
+            }
+            if !started {
+              self.finishSyncConfiguration()
+              self.complete(result, self.syncError("save_sync_busy"))
+            }
+            return
+          }
+          if !enabled { try game.setEnabled(false) }
+          self.complete(result, enabled)
+        } else if self.configuringSync?.directory == game.directory {
+          self.pendingSyncReads.append(result)
+        } else {
+          self.complete(result, try game.enabled())
+        }
+      } catch CocoaError.fileReadNoSuchFile {
+        self.complete(result, self.syncError("game_directory_missing"))
+      } catch {
+        self.complete(result, self.syncError("save_sync_failed", error.localizedDescription))
+      }
+    }
+  }
+
+  private func finishSyncConfiguration() {
+    guard let game = configuringSync else { return }
+    configuringSync = nil
+    let reads = pendingSyncReads
+    pendingSyncReads.removeAll()
+    guard !reads.isEmpty else { return }
+    let status: Any
+    do { status = try game.enabled() }
+    catch { status = syncError("save_sync_failed", error.localizedDescription) }
+    for read in reads { complete(read, status) }
+  }
+
+  private func syncGame(_ location: URL, runtime: String?) -> AppleSaveSyncGame? {
+    guard AetherCloudSaveSync.containerIdentifier != nil,
+          let runtime, Self.providers().contains(runtime) else { return nil }
+    return AppleSaveSyncGame(location, inside: AppDelegate.managedLibrary)
+  }
+
+  private func prepareSync(_ game: AppleSaveSyncGame, location: URL, selectedFile: String?, storage: URL,
+                           result: @escaping FlutterResult) {
+    let request = AppleSaveSyncCancellation()
+    preparingSync = request
+    let started = AetherCloudSaveSync.shared.begin(.start, path: game.saves.path, game: game.name,
+                                                   cancellation: request) { [weak self] event in
+      guard let self else { return }
+      self.queue.async {
+        if event.status == .syncError {
+          if self.trackingSync === request { self.notifySyncFailure(event) }
+          return
+        }
+        guard self.preparingSync === request else { return }
+        self.preparingSync = nil
+        do { try request.check() } catch {
+          if event.status == .ready { _ = AetherCloudSaveSync.shared.begin(.disable) { _ in } }
+          self.complete(result, self.syncError("launch_cancelled"))
+          return
+        }
+        guard event.status == .ready else {
+          self.complete(result, self.syncError("save_sync_failed", event.error))
+          return
+        }
+        self.trackingSync = request
+        self.complete(result, self.openSession(location, selectedFile: selectedFile, storage: storage))
+      }
+    }
+    if started {
+      DispatchQueue.main.async { [channel] in channel.invokeMethod("saveSyncPreparing", arguments: nil) }
+    } else {
+      preparingSync = nil
+      complete(result, syncError("save_sync_busy"))
+    }
+  }
+
+  private func complete(_ result: @escaping FlutterResult, _ value: Any?) {
+    DispatchQueue.main.async { result(value) }
+  }
+
+  private func syncError(_ code: String, _ message: String? = nil) -> FlutterError {
+    FlutterError(code: code, message: message, details: nil)
+  }
+
+  private func notifySyncFailure(_ event: AetherCloudSaveSync.Event) {
+    if let message = event.error {
+      DispatchQueue.main.async { [saveSyncChannel] in saveSyncChannel.invokeMethod("warning", arguments: message) }
     }
   }
 
@@ -74,15 +206,17 @@ final class RuntimePlayback {
 
   func close(_ result: @escaping FlutterResult) {
     queue.async {
+      self.preparingSync?.cancel()
       self.closeSession()
       DispatchQueue.main.async { result(nil) }
     }
   }
 
-  func exchangeSaves(_ operation: @escaping () -> Any, result: @escaping FlutterResult) {
+  func performWhileIdle(_ operation: @escaping () -> Any, busyCode: String,
+                        result: @escaping FlutterResult) {
     queue.async {
-      let reply = self.timer == nil
-        ? operation() : FlutterError(code: "save_busy", message: nil, details: nil)
+      let reply = self.canStartStorageWork
+        ? operation() : FlutterError(code: busyCode, message: nil, details: nil)
       DispatchQueue.main.async { result(reply) }
     }
   }
@@ -110,6 +244,9 @@ final class RuntimePlayback {
     queue.async {
       self.foreground = active
       _ = self.updatePause()
+      if !active && self.trackingSync != nil {
+        _ = AetherCloudSaveSync.shared.begin(.flush) { [weak self] event in self?.notifySyncFailure(event) }
+      }
     }
   }
 
@@ -119,22 +256,35 @@ final class RuntimePlayback {
   }
 
   private func openSession(_ location: URL, selectedFile: String?, storage: URL) -> Any {
-    closeSession()
-    guard let registry, let player else { return error("Could not create the game session.") }
+    guard let registry, let player else {
+      closeSession()
+      return error("Could not create the game session.")
+    }
     if location.startAccessingSecurityScopedResource() { scope = location }
     let font = Bundle.main.path(forResource: "aetherkiri-runtime-cjk", ofType: "otf")
     var started = false
+    var route: [String: String]?
     var coordinationError: NSError?
     NSFileCoordinator().coordinate(readingItemAt: location, options: [], error: &coordinationError) { readable in
-      started = aether_runtime_playback_open(player, readable.path, selectedFile ?? "", storage.path, font ?? "")
+      started = aether_runtime_playback_open_with_library(player, readable.path, selectedFile ?? "",
+        storage.path, font ?? "", AppDelegate.managedLibrary.path)
+      var info = aether_runtime_launch_info()
+      if aether_runtime_playback_launch_info(player, &info),
+         let runtime = info.runtime, let host = info.host, let reason = info.reason {
+        route = [
+          "runtime": String(cString: runtime),
+          "host": String(cString: host),
+          "reason": String(cString: reason),
+        ]
+      }
     }
     guard started else {
-      let failure = error(coordinationError?.localizedDescription)
+      let failure = error(coordinationError?.localizedDescription, route: route)
       closeSession()
       return failure
     }
     guard aether_runtime_playback_set_paused(player, !foreground) else {
-      let failure = error()
+      let failure = error(route: route)
       closeSession()
       return failure
     }
@@ -147,13 +297,26 @@ final class RuntimePlayback {
     timer.setEventHandler { [weak self] in self?.tick() }
     self.timer = timer
     timer.activate()
-    return ["textureId": id]
+    var reply: [String: Any] = ["textureId": id]
+    if let route { reply["route"] = route }
+    return reply
   }
 
   private func closeSession() {
     timer?.cancel()
     timer = nil
     aether_runtime_playback_close(player)
+    if trackingSync != nil {
+      trackingSync = nil
+      finishingSync = true
+      _ = AetherCloudSaveSync.shared.begin(.stop) { [weak self] event in
+        guard let self else { return }
+        self.queue.async {
+          self.finishingSync = false
+          self.notifySyncFailure(event)
+        }
+      }
+    }
     scope?.stopAccessingSecurityScopedResource()
     scope = nil
     unregisterTexture()
@@ -202,9 +365,9 @@ final class RuntimePlayback {
     }
   }
 
-  private func error(_ message: String? = nil) -> FlutterError {
+  private func error(_ message: String? = nil, route: [String: String]? = nil) -> FlutterError {
     let detail = aether_runtime_playback_error(player).map { String(cString: $0) }
     return FlutterError(code: "runtime_player", message: message ?? detail ?? "Could not play the game.",
-                        details: nil)
+                        details: route)
   }
 }

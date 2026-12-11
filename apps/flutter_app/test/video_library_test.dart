@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:aether_player/media_library_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -288,6 +290,46 @@ void main() {
     await tester.pumpAndSettle();
     expect(queries.last, {'query': ''});
     expect(find.text('Clips'), findsOneWidget);
+  });
+
+  testWidgets('ignores a stale media result during the search debounce', (
+    tester,
+  ) async {
+    Map<String, Object> entry(String name) => {
+      'source': 'videos',
+      'relative': '$name.mp4',
+      'name': name,
+      'fileName': '$name.mp4',
+      'isDirectory': false,
+      'removable': false,
+    };
+    final stale = Completer<List<Map<String, Object>>>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'playbackAvailable') return true;
+      final query = (call.arguments as Map)['query'];
+      return switch (query) {
+        'old' => stale.future,
+        'new' => [entry('Latest result')],
+        _ => [entry('Existing video')],
+      };
+    });
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: MediaLibraryPage(bottomInset: 0))),
+    );
+    await tester.pumpAndSettle();
+    final search = find.byKey(const Key('search-videos'));
+    await tester.enterText(search, 'old');
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.enterText(search, 'new');
+    stale.complete([entry('Stale result')]);
+    await tester.pump();
+    expect(find.text('Stale result'), findsNothing);
+    expect(find.text('Existing video'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(find.text('Latest result'), findsOneWidget);
+    expect(find.text('Existing video'), findsNothing);
   });
 
   testWidgets('opens a video by its catalog location and closes the texture', (

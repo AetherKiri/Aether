@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'game_controls.dart';
+import 'game_play_time.dart';
+import 'runtime_diagnostics.dart';
 import 'shell_model.dart';
 
 // Event values match engine_input_event_type_t in the shared engine API.
@@ -27,11 +30,21 @@ class RuntimePlayerPage extends StatefulWidget {
     required this.game,
     required this.onStarted,
     required this.onFinished,
+    this.diagnostics,
+    this.savePlayTime,
+    this.onPlayTimeSaveFailure,
+    this.preferences = defaultPlaybackPreferences,
+    this.controlLayout = GameControlLayout.standard,
   });
 
   final GameEntry game;
+  final RuntimeDiagnostics? diagnostics;
+  final PlaybackPreferences preferences;
+  final GameControlLayout controlLayout;
   final VoidCallback onStarted;
   final ValueChanged<String?> onFinished;
+  final Future<bool> Function(int seconds)? savePlayTime;
+  final void Function(VoidCallback retry)? onPlayTimeSaveFailure;
 
   @override
   State<RuntimePlayerPage> createState() => _RuntimePlayerPageState();
@@ -67,25 +80,66 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   final _gameFocus = FocusNode();
   late final _keys = HeldGameKeys(_sendKey);
   final _pointerButtons = <int, int>{};
+  GamePlayTime? _playTime;
+  Timer? _playCheckpoint;
+  late final AppLifecycleListener _lifecycle;
+  bool _foreground = false;
+  bool _closing = false;
 
   int? _textureId;
   Size? _frameSize;
   bool _busy = true;
   bool _paused = false;
   bool _showControls = false;
+  bool _preparingSync = false;
+  bool _cancellingLaunch = false;
+  bool _showDiagnostics = false;
+  int _issueMarkers = 0;
+  final _launchClock = Stopwatch();
+  int? _firstFrameMs;
+  Map<String, String> _route = const {};
 
   String _text(String english, String chinese) =>
       Localizations.localeOf(context).languageCode == 'zh' ? chinese : english;
 
+  void _record(
+    String name, {
+    bool failed = false,
+    Map<String, Object?> data = const {},
+  }) => widget.diagnostics?.record(
+    'playback',
+    name,
+    failed: failed,
+    data: {'requestedRuntime': widget.game.runtime, ..._route, ...data},
+  );
+
   @override
   void initState() {
     super.initState();
+    _foreground =
+        WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    _lifecycle = AppLifecycleListener(
+      onStateChange: (state) {
+        _foreground = state == AppLifecycleState.resumed;
+        _updatePlayClock();
+      },
+    );
+    if (widget.savePlayTime case final save?) {
+      _playTime = GamePlayTime(
+        save: save,
+        onFailure: widget.onPlayTimeSaveFailure,
+      );
+    }
     _platform.setMethodCallHandler(_onNativeEvent);
     unawaited(_openGame());
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
+    _playCheckpoint?.cancel();
+    _playTime?.pause();
     _platform.setMethodCallHandler(null);
     _gameFocus.dispose();
     super.dispose();
@@ -94,7 +148,13 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   Future<void> _onNativeEvent(MethodCall call) async {
     if (!mounted) return;
     switch (call.method) {
+      case 'saveSyncPreparing':
+        if (_textureId == null) {
+          _record('sync_preparing');
+          setState(() => _preparingSync = true);
+        }
       case 'frameSize':
+        if (_cancellingLaunch) return;
         final firstFrame = _frameSize == null;
         final size = call.arguments as Map<Object?, Object?>;
         setState(() {
@@ -104,37 +164,150 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
           );
         });
         _gameFocus.requestFocus();
-        if (firstFrame) widget.onStarted();
+        if (firstFrame) {
+          _launchClock.stop();
+          _firstFrameMs = _launchClock.elapsedMilliseconds;
+        }
+        _record(
+          firstFrame ? 'first_frame' : 'frame_resized',
+          data: {
+            'width': size['width'],
+            'height': size['height'],
+            if (firstFrame) 'elapsedMs': _firstFrameMs,
+          },
+        );
+        if (firstFrame) {
+          widget.onStarted();
+          _updatePlayClock();
+          if (_playTime case final time?) {
+            _playCheckpoint = Timer.periodic(
+              const Duration(seconds: 30),
+              (_) => time.checkpoint(),
+            );
+          }
+        }
       case 'ended':
-        widget.onFinished(call.arguments as String?);
+        _closing = true;
+        _updatePlayClock();
+        final message = call.arguments as String?;
+        if (message == null) {
+          _record('exited');
+        } else if (_firstFrameMs == null) {
+          _record(
+            'launch_failed',
+            failed: true,
+            data: {
+              'code': 'no_first_frame',
+              'elapsedMs': _launchClock.elapsedMilliseconds,
+            },
+          );
+        } else {
+          _record(
+            'session_failed',
+            failed: true,
+            data: {'code': 'runtime_player'},
+          );
+        }
+        widget.onFinished(message);
     }
   }
 
   Future<void> _openGame() async {
+    _launchClock.start();
+    _record(
+      'launch_requested',
+      data: {
+        'manualEntry': widget.game.launchFile?.isNotEmpty == true,
+        'scaling': widget.preferences.scaling.name,
+      },
+    );
     try {
-      final result = await _platform.invokeMapMethod<String, Object?>(
-        'open',
-        widget.game.launchArguments,
-      );
-      if (!mounted) return;
+      final result = await _platform.invokeMapMethod<String, Object?>('open', {
+        ...widget.game.launchArguments,
+        if (defaultTargetPlatform == TargetPlatform.iOS)
+          'runtime': widget.game.runtime,
+      });
+      if (!mounted || _cancellingLaunch) return;
+      _route = RuntimeDiagnostics.route(result?['route']);
+      final texture = result?['textureId'];
+      if (texture is! int) {
+        _record(
+          'launch_failed',
+          failed: true,
+          data: {'code': 'invalid_texture'},
+        );
+        widget.onFinished(_text('Could not open the game.', '无法打开游戏。'));
+        return;
+      }
+      _record(_route.isEmpty ? 'session_opened' : 'route_resolved');
       setState(() {
-        _textureId = result!['textureId'] as int;
+        _textureId = texture;
         _busy = false;
       });
+    } on MissingPluginException {
+      if (!mounted || _cancellingLaunch) return;
+      _record(
+        'launch_failed',
+        failed: true,
+        data: {'code': 'host_unavailable'},
+      );
+      widget.onFinished(_text('Game playback is unavailable.', '当前平台无法播放游戏。'));
     } on PlatformException catch (error) {
-      if (mounted) widget.onFinished(error.message ?? error.code);
+      if (!mounted || _cancellingLaunch) return;
+      _route = RuntimeDiagnostics.route(error.details);
+      _record('launch_failed', failed: true, data: {'code': error.code});
+      final message = switch (error.code) {
+        'save_sync_busy' => _text(
+          'Wait for the current save operation to finish.',
+          '请等当前存档操作完成。',
+        ),
+        'save_sync_failed' =>
+          error.message ??
+              _text(
+                'Could not sync this game’s iCloud saves.',
+                '无法同步此游戏的 iCloud 存档。',
+              ),
+        _ => error.message ?? error.code,
+      };
+      widget.onFinished(message);
+    }
+  }
+
+  Future<void> _cancelLaunch() async {
+    if (_cancellingLaunch) return;
+    setState(() => _cancellingLaunch = true);
+    try {
+      await _platform.invokeMethod<void>('close');
+      if (mounted) {
+        _record('launch_cancelled');
+        widget.onFinished(null);
+      }
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      setState(() => _cancellingLaunch = false);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error.message ?? error.code)));
     }
   }
 
   Future<void> _closeGame() async {
     if (_busy || _textureId == null) return;
     _keys.releaseAll();
+    _closing = true;
+    _updatePlayClock();
     setState(() => _busy = true);
     try {
       await _platform.invokeMethod<void>('close');
-      if (mounted) widget.onFinished(null);
+      if (mounted) {
+        _record('exited');
+        widget.onFinished(null);
+      }
     } on PlatformException catch (error) {
       if (mounted) {
+        _record('close_failed', failed: true, data: {'code': error.code});
+        _closing = false;
+        _updatePlayClock();
         setState(() => _busy = false);
         ScaffoldMessenger.of(
           context,
@@ -150,16 +323,29 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     setState(() => _busy = true);
     try {
       await _platform.invokeMethod<void>('setPaused', paused);
-      if (mounted && _textureId != null) setState(() => _paused = paused);
+      if (mounted && _textureId != null) {
+        _record(paused ? 'paused' : 'resumed');
+        setState(() => _paused = paused);
+        _updatePlayClock();
+      }
       if (!paused) _gameFocus.requestFocus();
     } on PlatformException catch (error) {
       if (mounted) {
+        _record('pause_failed', failed: true, data: {'code': error.code});
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(error.message ?? error.code)));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _updatePlayClock() {
+    if (_frameSize != null && _foreground && !_paused && !_closing) {
+      _playTime?.resume();
+    } else {
+      _playTime?.pause();
     }
   }
 
@@ -362,7 +548,10 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
                   sendPointer(_Input.scroll, event, 0);
                 }
               },
-              child: Texture(textureId: _textureId!),
+              child: Texture(
+                textureId: _textureId!,
+                filterQuality: widget.preferences.scaling.filter,
+              ),
             ),
           );
         },
@@ -384,6 +573,9 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
   Widget _launchPanel() {
     final colors = _playerTheme(Theme.of(context).brightness).colorScheme;
+    final progress = _preparingSync
+        ? _text('Preparing iCloud saves…', '正在准备 iCloud 存档…')
+        : _text('Launching visual novel...', '正在启动视觉小说...');
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(20),
@@ -419,10 +611,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
                         backgroundColor: colors.onSurface.withValues(
                           alpha: 0.08,
                         ),
-                        semanticsLabel: _text(
-                          'Launching visual novel...',
-                          '正在启动视觉小说...',
-                        ),
+                        semanticsLabel: progress,
                       ),
                     ),
                     Icon(
@@ -435,12 +624,18 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
               ),
               const SizedBox(height: 18),
               Text(
-                _text('Launching visual novel...', '正在启动视觉小说...'),
+                progress,
                 style: const TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w600,
                 ),
               ),
+              if (_preparingSync)
+                TextButton(
+                  key: const Key('cancel-sync-launch'),
+                  onPressed: _cancellingLaunch ? null : _cancelLaunch,
+                  child: Text(_text('Cancel launch', '取消启动')),
+                ),
             ],
           ),
         ),
@@ -498,7 +693,8 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
             onPressed: _busy || _frameSize == null ? null : _togglePause,
             icon: Icon(_paused ? Icons.play_arrow : Icons.pause, size: 20),
           ),
-          if (usesTouchGameControls(context))
+          if (widget.preferences.touchControls &&
+              usesTouchGameControls(context))
             IconButton(
               color: Colors.white,
               tooltip: _showControls
@@ -511,7 +707,106 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
               icon: const Icon(Icons.sports_esports_outlined, size: 20),
               selectedIcon: const Icon(Icons.sports_esports, size: 20),
             ),
+          if (widget.diagnostics != null)
+            IconButton(
+              key: const Key('playback-diagnostics'),
+              tooltip: _showDiagnostics
+                  ? _text('Hide runtime diagnostics', '隐藏运行时调试信息')
+                  : _text('Show runtime diagnostics', '显示运行时调试信息'),
+              color: Colors.white,
+              isSelected: _showDiagnostics,
+              onPressed: () {
+                setState(() => _showDiagnostics = !_showDiagnostics);
+                _gameFocus.requestFocus();
+              },
+              icon: const Icon(Icons.bug_report_outlined, size: 20),
+              selectedIcon: const Icon(Icons.bug_report, size: 20),
+            ),
         ],
+      ),
+    );
+  }
+
+  Widget _diagnosticsPanel() {
+    final size = _frameSize;
+    final firstFrameMs = _firstFrameMs;
+    final runtime = runtimeDisplayName(
+      _route['runtime'] ?? widget.game.runtime,
+    );
+    final format = _text(
+      'Native RGBA · Flutter texture',
+      '原生 RGBA · Flutter 纹理',
+    );
+    return Material(
+      color: const Color(0xF01A1D23),
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 300,
+          maxHeight: MediaQuery.sizeOf(context).height * .45,
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(12),
+          child: Theme(
+            data: _playerTheme(Brightness.dark),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              spacing: 6,
+              children: [
+                Text(
+                  runtime,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(format, style: const TextStyle(color: Colors.white70)),
+                if (size != null)
+                  Text(
+                    '${size.width.toInt()} × ${size.height.toInt()}',
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                if (firstFrameMs != null)
+                  Text(
+                    _text(
+                      'First frame · $firstFrameMs ms',
+                      '首帧 · $firstFrameMs 毫秒',
+                    ),
+                    style: const TextStyle(color: Colors.white70),
+                  ),
+                if (_route['reason'] case final reason?)
+                  Text(reason, style: const TextStyle(color: Colors.white70)),
+                TextButton.icon(
+                  onPressed: () {
+                    setState(() => _issueMarkers++);
+                    _record(
+                      'issue_marked',
+                      data: {
+                        'marker': _issueMarkers,
+                        'paused': _paused,
+                        'width': size?.width.toInt(),
+                        'height': size?.height.toInt(),
+                        'firstFrameMs': firstFrameMs,
+                      },
+                    );
+                    _gameFocus.requestFocus();
+                  },
+                  icon: Icon(
+                    _issueMarkers > 0 ? Icons.check : Icons.flag_outlined,
+                    size: 18,
+                  ),
+                  label: Text(
+                    _issueMarkers > 0
+                        ? _text('Marked #$_issueMarkers', '已标记 #$_issueMarkers')
+                        : _text('Mark issue', '标记问题'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -540,7 +835,21 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
               left: 12,
               child: SafeArea(child: _playbackControls()),
             ),
-          if (_showControls &&
+          if (hasGame && _showDiagnostics)
+            Positioned(
+              top: 66,
+              left: 12,
+              right: 12,
+              child: SafeArea(
+                bottom: false,
+                child: Align(
+                  alignment: AlignmentDirectional.topStart,
+                  child: _diagnosticsPanel(),
+                ),
+              ),
+            ),
+          if (widget.preferences.touchControls &&
+              _showControls &&
               !_busy &&
               !_paused &&
               hasGame &&
@@ -551,7 +860,12 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
               bottom: 6,
               child: SafeArea(
                 top: false,
-                child: GameControlPad(onKey: _onPadKey, onTextInput: _typeText),
+                child: GameControlPad(
+                  opacity: widget.preferences.keyboardOpacity,
+                  layout: widget.controlLayout,
+                  onKey: _onPadKey,
+                  onTextInput: _typeText,
+                ),
               ),
             ),
         ],

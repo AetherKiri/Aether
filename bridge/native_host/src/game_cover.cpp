@@ -2,6 +2,7 @@
 
 #include "aether/game_detection.h"
 #include "path_utils.h"
+#include "staged_game_file.h"
 
 #if defined(__APPLE__) || defined(__linux__)
 #include "archive_publish.h"
@@ -10,7 +11,6 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -105,46 +105,10 @@ std::string DiscoverCover(const std::string &root) {
     return best_name.empty() ? "" : Join(root, best_name);
 }
 
-class StagedCoverWrite {
-public:
-    explicit StagedCoverWrite(const fs::path &root) {
-        static std::atomic<uint64_t> next{0};
-        for (int attempt = 0; attempt < 32; ++attempt) {
-            auto candidate = root / (".aether-cover-stage-" + std::to_string(next++));
-            std::error_code error;
-            if (fs::create_directory(candidate, error)) {
-                directory_ = std::move(candidate);
-                break;
-            }
-            if (error && error != std::errc::file_exists) break;
-        }
-    }
-
-    ~StagedCoverWrite() {
-        if (directory_.empty()) return;
-        std::error_code error;
-        fs::remove(file(), error);
-        fs::remove(directory_, error);
-    }
-
-    fs::path file() const { return directory_ / "data"; }
-
-    bool Write(std::string_view data) const {
-        if (directory_.empty()) return false;
-        std::ofstream output(file(), std::ios::binary);
-        output.write(data.data(), static_cast<std::streamsize>(data.size()));
-        output.close();
-        return static_cast<bool>(output);
-    }
-
-private:
-    fs::path directory_;
-};
-
 bool PublishImage(const fs::path &root, const fs::path &destination, std::string_view png) {
     // Publish the complete image without replacing an unrelated file that
     // happens to have the same name.
-    StagedCoverWrite staged(root);
+    StagedGameFile staged(root);
     if (!staged.Write(png)) return false;
     std::error_code error;
 #if defined(__APPLE__) || defined(__linux__)
@@ -163,7 +127,8 @@ bool PublishImage(const fs::path &root, const fs::path &destination, std::string
     return existing && std::equal(png.begin(), png.end(), std::istreambuf_iterator<char>(existing), {});
 }
 
-GameCoverStatus UpdateCover(const std::string &game_path, std::string_view png, std::string_view digest) {
+GameCoverStatus UpdateCover(const std::string &game_path, std::string_view png, std::string_view digest,
+                            std::string_view source, std::string_view vndb_id) {
     const auto game_root = GameRoot(game_path);
     if (game_root.empty()) return GameCoverStatus::FileError;
     std::lock_guard<std::mutex> lock(configuration_mutex);
@@ -178,9 +143,9 @@ GameCoverStatus UpdateCover(const std::string &game_path, std::string_view png, 
 
     auto &cover = document["cover"];
     cover["path"] = relative;
-    cover["source"] = relative.empty() ? "" : "local";
-    cover["vndb_id"] = "";
-    StagedCoverWrite staged(root);
+    cover["source"] = std::string(source);
+    cover["vndb_id"] = std::string(vndb_id);
+    StagedGameFile staged(root);
     if (!staged.Write(document.dump(2) + "\n")) return GameCoverStatus::FileError;
     std::error_code error;
     fs::rename(staged.file(), config, error);
@@ -212,16 +177,29 @@ const char *GameCoverStatusName(GameCoverStatus status) {
 }
 
 GameCoverStatus ClearGameCover(const std::string &game_path) {
-    return UpdateCover(game_path, {}, {});
+    return UpdateCover(game_path, {}, {}, {}, {});
 }
 
 GameCoverStatus SaveGameCover(const std::string &game_path, std::string_view png, std::string_view digest_prefix) {
+    return SaveGameCover(game_path, png, digest_prefix, "local", {});
+}
+
+GameCoverStatus SaveGameCover(const std::string &game_path, std::string_view png, std::string_view digest_prefix,
+                              std::string_view source, std::string_view vndb_id) {
     constexpr std::string_view signature("\x89PNG\r\n\x1a\n", 8);
     if (png.substr(0, signature.size()) != signature || digest_prefix.size() != 16 ||
         digest_prefix.find_first_not_of("0123456789abcdef") != digest_prefix.npos) {
         return GameCoverStatus::InvalidImage;
     }
-    return UpdateCover(game_path, png, digest_prefix);
+    if (source == "vndb") {
+        if (vndb_id.size() < 2 || vndb_id.size() > 20 || vndb_id[0] != 'v' ||
+            vndb_id[1] == '0' || vndb_id.find_first_not_of("0123456789", 1) != vndb_id.npos) {
+            return GameCoverStatus::InvalidImage;
+        }
+    } else if ((source != "local" && source != "photos") || !vndb_id.empty()) {
+        return GameCoverStatus::InvalidImage;
+    }
+    return UpdateCover(game_path, png, digest_prefix, source, vndb_id);
 }
 
 } // namespace aether::native_host

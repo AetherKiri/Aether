@@ -1,4 +1,7 @@
 #include "aether/native_host/runtime_playback.h"
+#if defined(__APPLE__)
+#include "aether/native_host/apple_game_text.h"
+#endif
 
 #include <chrono>
 #include <filesystem>
@@ -68,6 +71,13 @@ int main(int argc, char **argv) {
         fs::copy_file(argv[1], game / "0.txt");
         const auto save = game / "savedata" / "save1.dat";
         const auto game_path = game.u8string();
+#if defined(__APPLE__)
+        const auto encoding = aether::native_host::AppleGameText(game_path, "setGameEncoding", "UTF-8");
+        Require(encoding.find("\"encoding\":\"UTF-8\"") != std::string::npos, "Could not set portable ONS encoding.");
+        const auto font = aether::native_host::AppleGameText(
+            game_path, "importGameFont", fs::canonical(fs::u8path(argv[2])).u8string());
+        Require(font.find("\"fontAvailable\":true") != std::string::npos, "Could not import the portable ONS font.");
+#endif
         const auto storage = (scratch.path / "support").u8string();
         std::unique_ptr<aether_runtime_playback, decltype(&aether_runtime_playback_destroy)> player{
             aether_runtime_playback_create(), aether_runtime_playback_destroy};

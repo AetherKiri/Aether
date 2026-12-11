@@ -159,6 +159,17 @@ endif()
 set(AETHERKIRI_ELIQ_DIR "${_aetherkiri_eliq_default_dir}"
     CACHE PATH "path to an AetherELIQ runtime checkout")
 unset(_aetherkiri_eliq_default_dir)
+
+set(AETHERKIRI_ARTEMIS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/packages/AetherArtemis"
+    CACHE PATH "path to an AetherArtemis runtime checkout")
+if(EXISTS "${AETHERKIRI_ARTEMIS_DIR}/CMakeLists.txt")
+    if(NOT DEFINED AETHERARTEMIS_BUILD_TESTS)
+        set(AETHERARTEMIS_BUILD_TESTS OFF)
+    endif()
+    add_subdirectory("${AETHERKIRI_ARTEMIS_DIR}"
+        "${CMAKE_BINARY_DIR}/packages/AetherArtemis")
+endif()
+
 include(cmake/AetherKiriRuntimes.cmake)
 if(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
     add_compile_definitions(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
@@ -284,7 +295,6 @@ if(AETHERKIRI_ENABLE_INTERNAL)
            NOT COMMAND aetherinternal_extend_catsystem2 OR
            NOT COMMAND aetherinternal_extend_catsystem2_tests OR
            NOT COMMAND aetherinternal_add_catsystem2_probe OR
-           NOT COMMAND aetherinternal_add_artemis_tests OR
            NOT COMMAND aetherinternal_extend_artemis OR
            NOT COMMAND aetherinternal_extend_text_translation OR
            NOT COMMAND aetherinternal_extend_godot_extension OR

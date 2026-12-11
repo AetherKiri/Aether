@@ -10,9 +10,9 @@
 #if defined(AETHERKIRI_INTERNAL_CATSYSTEM2)
 extern "C" void AetherInternalRegisterCatSystem2Runtime(void);
 #endif
-#if defined(AETHERKIRI_INTERNAL_ARTEMIS) && \
+#if defined(AETHERARTEMIS_RUNTIME) && \
     defined(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
-extern "C" void AetherInternalRegisterArtemisRuntime(void);
+extern "C" void AetherRegisterArtemisRuntime(void);
 #endif
 #if defined(AETHERKIRI_INTERNAL_WA2) && defined(AETHERKIRI_ENABLE_WA2_RUNTIME)
 extern "C" void AetherInternalRegisterWa2Runtime(void);
@@ -24,9 +24,9 @@ void RegisterPrivateRuntimes() {
 #if defined(AETHERKIRI_INTERNAL_CATSYSTEM2)
   AetherInternalRegisterCatSystem2Runtime();
 #endif
-#if defined(AETHERKIRI_INTERNAL_ARTEMIS) && \
+#if defined(AETHERARTEMIS_RUNTIME) && \
     defined(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
-  AetherInternalRegisterArtemisRuntime();
+  AetherRegisterArtemisRuntime();
 #endif
 #if defined(AETHERKIRI_INTERNAL_WA2) && defined(AETHERKIRI_ENABLE_WA2_RUNTIME)
   AetherInternalRegisterWa2Runtime();

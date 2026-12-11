@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 project(Tests LANGUAGES CXX)
 
-find_package(Catch2 3 REQUIRED)
+find_package(Catch2 3 CONFIG REQUIRED)
+list(APPEND CMAKE_MODULE_PATH "${Catch2_DIR}")
 
 include(CTest)
 include(Catch)
@@ -10,15 +11,8 @@ set(TEST_CONFIG_DIR "${CMAKE_CURRENT_BINARY_DIR}")
 set(TEST_FILES_PATH ${CMAKE_CURRENT_SOURCE_DIR}/test_files)
 configure_file(test_config.h.in test_config.h)
 
-if(AETHERKIRI_INTERNAL_ENABLED AND
-   COMMAND aetherinternal_add_artemis_tests)
-    # The private test suite also builds when the KiriKiri2 runtime is off.
-    if(NOT TARGET aether_openal_device_follower)
-        add_subdirectory("${AETHERKIRI_KRKR_DIR}/core/sound/openal"
-            "${CMAKE_BINARY_DIR}/packages/AetherKrkr/core/sound/openal")
-    endif()
-    aetherinternal_add_artemis_tests(
-        "${CMAKE_SOURCE_DIR}/bridge/krkr2_runtime/src/artemis_lua_symbol_prefix.h")
+if(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME AND COMMAND aetherartemis_add_tests)
+    aetherartemis_add_tests()
 endif()
 
 # The standalone KiriKiri tests compile the runtime-neutral transform hook.

@@ -89,12 +89,20 @@ if(AETHERKIRI_INTERNAL_ENABLED)
             AETHERKIRI_INTERNAL_CATSYSTEM2=1)
     endif()
 
-    if(COMMAND aetherinternal_extend_artemis)
+endif()
+
+if(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
+    if(AETHERKIRI_INTERNAL_ENABLED AND
+       COMMAND aetherinternal_extend_artemis)
         aetherinternal_extend_artemis(aether_krkr2_runtime)
         target_compile_definitions(aether_krkr2_runtime PRIVATE
-            AETHERKIRI_INTERNAL_ARTEMIS=1)
+            AETHERARTEMIS_RUNTIME=1)
+    elseif(COMMAND aetherartemis_extend_krkr2_runtime)
+        aetherartemis_extend_krkr2_runtime(aether_krkr2_runtime
+            PUBLIC_ROOT "${CMAKE_SOURCE_DIR}")
+        target_compile_definitions(aether_krkr2_runtime PRIVATE
+            AETHERARTEMIS_RUNTIME=1)
     endif()
-
 endif()
 
 # The AetherInternal extension functions above run find_package(OpenAL) in
@@ -117,17 +125,13 @@ if(APPLE)
     endif()
 endif()
 
-if(TARGET aetherinternal_artemis_lua)
+if(TARGET aetherartemis_lua)
     set(AETHERKIRI_ARTEMIS_LUA_PREFIX_HEADER
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/artemis_lua_symbol_prefix.h")
+        "${AETHERKIRI_ARTEMIS_DIR}/third_party/lua/artemis_lua_symbol_prefix.h")
     if(MSVC)
-        target_compile_options(aetherinternal_artemis_lua PRIVATE
-            "/FI${AETHERKIRI_ARTEMIS_LUA_PREFIX_HEADER}")
         target_compile_options(aether_krkr2_runtime PRIVATE
             "/FI${AETHERKIRI_ARTEMIS_LUA_PREFIX_HEADER}")
     else()
-        target_compile_options(aetherinternal_artemis_lua PRIVATE
-            -include "${AETHERKIRI_ARTEMIS_LUA_PREFIX_HEADER}")
         target_compile_options(aether_krkr2_runtime PRIVATE
             -include "${AETHERKIRI_ARTEMIS_LUA_PREFIX_HEADER}")
     endif()

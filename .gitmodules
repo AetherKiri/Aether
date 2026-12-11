@@ -3,6 +3,9 @@
 	url = git@github.com:AetherKiri/AetherInternal.git
 	branch = main
 	ignore = dirty
+[submodule "packages/AetherArtemis"]
+	path = packages/AetherArtemis
+	url = https://github.com/AetherKiri/AetherArtemis.git
 [submodule "packages/AetherELIQ"]
 	path = packages/AetherELIQ
 	url = git@github.com:AetherKiri/AetherELIQ.git

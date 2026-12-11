@@ -44,6 +44,7 @@ git config --local submodule.packages/ReMajiro.url https://github.com/AetherKiri
 "${checkout_git[@]}" submodule update --init --recursive --depth 1 \
     packages/AetherInternal \
     packages/AetherKrkr \
+    packages/AetherArtemis \
     packages/AetherMAGES \
     packages/AetherN2System \
     packages/AetherMinori \

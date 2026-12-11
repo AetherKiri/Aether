@@ -108,7 +108,7 @@ public final class UnityGameActivity extends Activity {
                 }
                 File nativeDir = new File(super.getApplicationInfo().nativeLibraryDir);
                 File libraries = new File(code,"lib"); GameImport.mkdir(libraries);
-                String generation = version.startsWith("2017.") ? "2017" : "2018";
+                String generation = libraryTag(version);
                 for (String name : new String[]{"main", "unity", "il2cpp", "emuimport", "aetherunitycompat"}) {
                     String staged = name.equals("main") || name.equals("unity") ? "aetherunity" + generation + name : name;
                     File link = new File(libraries, "lib" + name + ".so");
@@ -116,6 +116,12 @@ public final class UnityGameActivity extends Activity {
                     if (!library.isFile()) throw new IOException("Missing bundled player library " + library.getName());
                     if (Files.isSymbolicLink(link.toPath()) && !Files.readSymbolicLink(link.toPath()).equals(library.toPath())) Files.delete(link.toPath());
                     if (!Files.isSymbolicLink(link.toPath())) Files.createSymbolicLink(link.toPath(),library.toPath());
+                }
+                File cubism = new File(nativeDir, "libLive2DCubismCore.so");
+                if (cubism.isFile()) {
+                    File link = new File(libraries, "libLive2DCubismCore.so");
+                    if (Files.isSymbolicLink(link.toPath()) && !Files.readSymbolicLink(link.toPath()).equals(cubism.toPath())) Files.delete(link.toPath());
+                    if (!Files.isSymbolicLink(link.toPath())) Files.createSymbolicLink(link.toPath(), cubism.toPath());
                 }
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
@@ -183,9 +189,24 @@ public final class UnityGameActivity extends Activity {
         if (player == null) return null;
         try { return player.getClass().getMethod(name,type).invoke(player,value); } catch (ReflectiveOperationException e) { fail(e); return null; }
     }
+    private static String libraryTag(String version) {
+        if ("2017.4.8f1".equals(version)) return "2017";
+        if ("2018.2.19f1".equals(version)) return "2018";
+        int patch = version.indexOf('f');
+        return (patch > 0 ? version.substring(0, patch) : version).replace('.', '_');
+    }
     private void call(String name) {
         if (player == null) return;
         try { player.getClass().getMethod(name).invoke(player); } catch (ReflectiveOperationException e) { fail(e); }
+    }
+    private void callIfPresent(String name) {
+        if (player == null) return;
+        try {
+            player.getClass().getMethod(name).invoke(player);
+        } catch (NoSuchMethodException ignored) {
+        } catch (ReflectiveOperationException e) {
+            fail(e);
+        }
     }
     private void window() {
         if (player == null) return;
@@ -201,8 +222,8 @@ public final class UnityGameActivity extends Activity {
             });
         }
     }
-    @Override protected void onStart() { super.onStart(); call("start"); }
-    @Override protected void onStop() { call("stop"); super.onStop(); }
+    @Override protected void onStart() { super.onStart(); callIfPresent("start"); }
+    @Override protected void onStop() { callIfPresent("stop"); super.onStop(); }
     @Override protected void onResume() { super.onResume(); resumed=true; call("resume"); window(); }
     @Override protected void onPause() { resumed=false; window(); call("pause"); super.onPause(); }
     @Override public void onWindowFocusChanged(boolean focus) { super.onWindowFocusChanged(focus); call("windowFocusChanged",boolean.class,focus); window(); }

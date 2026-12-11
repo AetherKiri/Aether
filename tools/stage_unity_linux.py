@@ -9,18 +9,26 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from stage_aether_unity import compiler_source, digest
-from unity_legacy_sdk import RELEASES, download
+from unity_legacy_sdk import download, extract_pkg
 from unity_linux_guest import install_guest
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "packages/AetherUnity"
 LINUX_MODULES = {
-    "2017.4.8f1": "dd4d872bbf77c83c390d1f4d7ec8f63a8790c90f3dd20e506d26102989f342d9",
-    "2018.2.19f1": "97f807a20867eaca57cbb66b0cc320758167d60defd4aa2030df4d22036a7621",
+    "2017.4.8f1": ("5ab7f4878ef1", "exe", "linux64_withgfx_nondevelopment_mono",
+                   "dd4d872bbf77c83c390d1f4d7ec8f63a8790c90f3dd20e506d26102989f342d9"),
+    "2018.2.19f1": ("06990f28ba00", "exe", "linux64_withgfx_nondevelopment_mono",
+                    "97f807a20867eaca57cbb66b0cc320758167d60defd4aa2030df4d22036a7621"),
+    "2020.3.20f1": ("41c4e627c95f", "pkg", "linux64_withgfx_nondevelopment_mono",
+                    "6c943a615ac724e6be9ed12651a3570c9031192a3e2e8003f1180e27d64f7908"),
+    "2021.3.15f1": ("e8e88683f834", "pkg", "linux64_player_nondevelopment_mono",
+                    "06e3eff86a4ddf7e2dd8f13486434c00ff481f42cfa09e70d0cd49cddab268c6"),
+    "2021.3.45f1": ("0da89fac8e79", "pkg", "linux64_player_nondevelopment_mono",
+                    "1a98b8dd33adbc9e7e523cf5d001643a9e6137d22b5a98d63bdfa4fd71518532"),
 }
 
 
-def configure_mono(config, drawing_soname):
+def configure_mono(config, drawing_soname, has_cubism=False):
     xml = ET.parse(config)
     library = "libAetherUnityCompatibility.so"
     apis = {
@@ -36,6 +44,12 @@ def configure_mono(config, drawing_soname):
             mapping = ET.SubElement(xml.getroot(), "dllmap", dll="i:" + spelling)
             for symbol in symbols:
                 ET.SubElement(mapping, "dllentry", dll=library, name=symbol, target=symbol)
+    for module in ("libwebp", "libwebpdecoder", "libwebpdemux", "nekonyanproc"):
+        for spelling in (module, module + ".dll"):
+            ET.SubElement(xml.getroot(), "dllmap", dll="i:" + spelling, target=library)
+    if has_cubism:
+        for spelling in ("Live2DCubismCore", "Live2DCubismCore.dll", "libLive2DCubismCore"):
+            ET.SubElement(xml.getroot(), "dllmap", dll="i:" + spelling, target="libLive2DCubismCore.so")
     for name in ("gdiplus", "gdiplus.dll", "libgdiplus", "libgdiplus.so.0"):
         mapping = ET.SubElement(xml.getroot(), "dllmap", dll="i:" + name, target=drawing_soname)
         ET.SubElement(mapping, "dllentry", name="GdipCreateBitmapFromScan0",
@@ -44,29 +58,50 @@ def configure_mono(config, drawing_soname):
 
 
 def install_players(destination, cache, drawing_soname):
-    seven = shutil.which("7zz") or shutil.which("7z")
-    if not seven:
-        raise RuntimeError("7-Zip is required to unpack the Unity Linux build modules")
-    tools = [destination / "emuimport", destination / "aether-unity-host", *sorted(destination.rglob("libAetherUnity*.so"))]
+    has_cubism = (destination / "lib/libLive2DCubismCore.so").is_file()
+    tools = [destination / "emuimport", destination / "aether-unity-host", *sorted((destination / "lib").glob("lib*.so"))]
     recipe = digest(Path(__file__)) + "".join(digest(path) for path in tools)
-    for version, checksum in LINUX_MODULES.items():
-        package = download(cache, RELEASES[version][0],
-                           f"TargetSupportInstaller/UnitySetup-Linux-Support-for-Editor-{version}.exe", checksum)
-        variation = "linux64_withgfx_nondevelopment_mono"
+    for version, (revision, kind, variation, checksum) in LINUX_MODULES.items():
+        modern = not version.startswith(("2017.", "2018."))
         with tempfile.TemporaryDirectory(dir=cache) as work:
-            subprocess.run([seven, "x", "-y", "-bso0", "-bsp0", "-o" + work, package,
-                            "*/Variations/" + variation + "/*"], check=True)
-            player, = Path(work).rglob(variation)
+            if kind == "pkg":
+                package = download(cache, revision,
+                                   f"MacEditorTargetInstaller/UnitySetup-Linux-Mono-Support-for-Editor-{version}.pkg", checksum)
+                extract_pkg(package, work, (f"*Variations/{variation}/*",))
+            else:
+                seven = shutil.which("7zz") or shutil.which("7z")
+                if not seven:
+                    raise RuntimeError("7-Zip is required to unpack the Unity Linux build modules")
+                package = download(cache, revision,
+                                   f"TargetSupportInstaller/UnitySetup-Linux-Support-for-Editor-{version}.exe", checksum)
+                subprocess.run([seven, "x", "-y", "-bso0", "-bsp0", "-o" + work, package,
+                                "*/Variations/" + variation + "/*"], check=True)
+            player, = [p for p in Path(work).rglob(variation) if p.is_dir()]
             kit = destination / version
             kit.mkdir()
             shutil.copy2(player / "LinuxPlayer", kit)
             (kit / "LinuxPlayer").chmod(0o755)
+            unity_so = player / "UnityPlayer.so"
+            if unity_so.is_file():
+                shutil.copy2(unity_so, kit)
+                (kit / "UnityPlayer.so").chmod(0o755)
             # Keep the game's original desktop managed assemblies, including its class-library profile.
-            # Only the platform libraries and default resources come from the SDK.
+            # Only the platform libraries, default resources, and (for 2020+) Linux engine bindings come from the SDK.
             for name in ("Resources", "Mono", "MonoBleedingEdge", "Plugins"):
-                shutil.copytree(player / "Data" / name, kit / "Data" / name)
+                src = player / "Data" / name
+                if src.is_dir():
+                    shutil.copytree(src, kit / "Data" / name)
+            if modern:
+                managed_dest = kit / "Data/Managed"
+                managed_dest.mkdir(parents=True, exist_ok=True)
+                for dll in sorted((player / "Data/Managed").glob("UnityEngine*.dll")):
+                    shutil.copy2(dll, managed_dest / dll.name)
+                if not (managed_dest / "UnityEngine.CoreModule.dll").is_file():
+                    raise RuntimeError(f"Missing Linux UnityEngine.CoreModule.dll for {version}")
+                if not (kit / "UnityPlayer.so").is_file() or not (kit / "Data/MonoBleedingEdge/x86_64/libmonobdwgc-2.0.so").is_file():
+                    raise RuntimeError(f"Incomplete Linux Unity {version} runtime")
             for config in (kit / "Data").glob("Mono*/etc/mono/config"):
-                configure_mono(config, drawing_soname)
+                configure_mono(config, drawing_soname, has_cubism)
             (kit / "pack-id").write_text(checksum + recipe + "\n")
 
 
@@ -115,6 +150,21 @@ def stage(destination, cache, prefix=None):
         build_component(PACKAGE / "runtime", ["AetherUnityCompatibility", "AetherUnityDrawing"], compat,
                         [*flags, "-DAETHER_UNITY_COMPONENT=desktop-compat"], env)
         binaries.extend(sorted(compat.glob("libAetherUnity*.so")))
+        cubism = ROOT / "packages/AetherInternal/third_party/cubism/Core/lib/linux/x86_64/libLive2DCubismCore.a"
+        if cubism.is_file():
+            shim = compat / "cubism_alias.c"
+            shim.write_text(
+                "extern const int *csmGetRenderOrders(const void *model);\n"
+                '__attribute__((visibility("default"))) const int *csmGetDrawableRenderOrders(const void *model) {\n'
+                "    return csmGetRenderOrders(model);\n"
+                "}\n"
+            )
+            cubism_so = compat / "libLive2DCubismCore.so"
+            cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+            subprocess.run([cc, "-O2", "-fPIC", "-shared", "-Wl,-soname,libLive2DCubismCore.so,-z,defs",
+                            str(shim), "-Wl,--whole-archive", str(cubism), "-Wl,--no-whole-archive",
+                            "-lm", "-o", str(cubism_so)], check=True)
+            binaries.append(cubism_so)
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination) as temp:
         staged = Path(temp) / "aether-unity"

@@ -160,6 +160,8 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
         if (Exists(destination) && ![Files() removeItemAtPath:destination error:&error]) return error.localizedDescription;
         if (!CopyImport(Child(engine, module), destination, &error)) return error.localizedDescription;
     }
+    // Modern format-22 profiles convert BuildSettings together with their shaders in EmuImportLegacyMetal.
+    if (profile.length) return nil;
 #else
     if (profile.length) {
         NSString *engine = Child(Child(Resources(), @"managed"), profile);
@@ -272,6 +274,11 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
             map(alias, steam.fileSystemRepresentation);
         for (const char *alias : {"user32", "user32.dll", "kernel32", "kernel32.dll", "gdiplus", "gdiplus.dll", "libgdiplus"})
             map(alias, compat.fileSystemRepresentation);
+        NSString *cubism = Child(frameworks, @"AetherUnityCubism.framework/AetherUnityCubism");
+        if (Exists(cubism)) {
+            for (const char *alias : {"Live2DCubismCore", "Live2DCubismCore.dll", "libLive2DCubismCore"})
+                map(alias, cubism.fileSystemRepresentation);
+        }
         map("libc", "/usr/lib/libSystem.B.dylib");
         NSString *plugins = Child(data, @"Plugins");
         for (NSString *relative in [Files() enumeratorAtPath:plugins]) {

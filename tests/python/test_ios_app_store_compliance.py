@@ -43,14 +43,16 @@ class IOSAppStoreComplianceTests(unittest.TestCase):
         entries = {
             "Payload/Aether.app/Info.plist": plistlib.dumps({"CFBundleIdentifier": "org.aether.test"}),
         }
-        for fw in ("UnityFramework", "AetherUnity2017", "AetherUnity2018", "AetherUnityManaged"):
+        for fw in ("UnityFramework", "AetherUnity2017", "AetherUnity2018", "AetherUnity2020_3_20",
+                   "AetherUnity2021_3_15", "AetherUnity2021_3_45", "AetherUnityManaged"):
             entries[f"Payload/Aether.app/Frameworks/{fw}.framework/Info.plist"] = plistlib.dumps({"CFBundleName": fw})
             entries[f"Payload/Aether.app/Frameworks/{fw}.framework/PrivacyInfo.xcprivacy"] = minimal_privacy_manifest()
         result = self.run_verifier(entries)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_missing_unity_framework_privacy_manifest_fails(self):
-        for missing in ("AetherUnity2017", "AetherUnity2018", "AetherUnityManaged", "UnityFramework"):
+        for missing in ("AetherUnity2017", "AetherUnity2018", "AetherUnity2020_3_20",
+                        "AetherUnity2021_3_15", "AetherUnity2021_3_45", "AetherUnityManaged", "UnityFramework"):
             with self.subTest(missing=missing):
                 entries = {
                     "Payload/Aether.app/Info.plist": plistlib.dumps({"CFBundleIdentifier": "org.aether.test"}),
@@ -72,6 +74,19 @@ class IOSAppStoreComplianceTests(unittest.TestCase):
         result = self.run_verifier(entries)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("must declare NSPrivacyAccessedAPITypes", result.stderr)
+
+    def test_invalid_framework_bundle_identifier_fails(self):
+        entries = {
+            "Payload/Aether.app/Info.plist": plistlib.dumps({"CFBundleIdentifier": "org.aether.test"}),
+            "Payload/Aether.app/Frameworks/AetherUnity2021_3_45.framework/Info.plist": plistlib.dumps({
+                "CFBundleIdentifier": "org.aetherkiri.aetherunity2021_3_45",
+                "CFBundleName": "AetherUnity2021_3_45",
+            }),
+            "Payload/Aether.app/Frameworks/AetherUnity2021_3_45.framework/PrivacyInfo.xcprivacy": minimal_privacy_manifest(),
+        }
+        result = self.run_verifier(entries)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid CFBundleIdentifier", result.stderr)
 
     def test_upload_script_does_not_wait_on_build_status(self):
         text = UPLOAD_SCRIPT.read_text()

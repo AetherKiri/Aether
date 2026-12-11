@@ -3,6 +3,7 @@
 #import <Metal/Metal.h>
 #include <algorithm>
 #include <cmath>
+#include <csignal>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -11,12 +12,17 @@
 #include "../../packages/AetherUnity/_poc/native/emuimport/bcdec.h"
 #include "UnityAppController.h"
 #include "RegisterFeatures.h"
+#if __has_include("RegisterMonoModules.h")
 #include "RegisterMonoModules.h"
+#endif
 #include "Unity/UnityInterface.h"
 
 void UnityInitTrampoline();
 extern bool _unityAppReady;
 extern "C" void AetherUnitySetGameWindow(UIWindow *);
+#ifdef AETHER_UNITY_MODERN_TRAMPOLINE
+extern "C" void UnitySetExecuteMachHeader(const void *header);
+#endif
 const char *AppControllerClassName = "UnityAppController";
 static __weak UIWindowScene *hostScene;
 
@@ -247,6 +253,16 @@ extern "C" bool AetherUnityDecompressBCTexture(int srcFormat, int dstFormat,
     return true;
 }
 
+#ifdef AETHER_UNITY_MODERN_TRAMPOLINE
+extern "C" int AetherUnityGetTextureFormat(int) asm("__Z16GetTextureFormat14GraphicsFormat");
+extern "C" bool AetherUnityDecompressBCGraphicsTexture(int srcGfx, int dstGfx, int sw, int sh, const void *src,
+                                                       int dw, int dh, void *dst) {
+    return AetherUnityDecompressBCTexture(AetherUnityGetTextureFormat(srcGfx),
+                                          AetherUnityGetTextureFormat(dstGfx),
+                                          sw, sh, src, dw, dh, dst);
+}
+#endif
+
 // Used only by the render-surface allocator in the legacy Unity player.
 // Depth/stencil and multisample attachments require GPU-private storage on
 // current Metal devices. Unity can still explicitly select memoryless storage.
@@ -293,18 +309,35 @@ extern "C" UIWindow *AetherUnityCreatePlayerWindow(void) {
 }
 - (UnityAppController *)appController { return _controller; }
 - (void)setHostWindow:(UIWindow *)window { hostScene = window.windowScene; }
-- (void)setExecuteHeader:(const void *)header {}
+- (void)setExecuteHeader:(const void *)header {
+#ifdef AETHER_UNITY_MODERN_TRAMPOLINE
+    UnitySetExecuteMachHeader(header);
+#endif
+}
 - (void)runEmbeddedWithArgc:(int)argc argv:(char **)argv appLaunchOpts:(NSDictionary *)options {
+#ifndef AETHER_UNITY_MODERN_TRAMPOLINE
     UnityInitStartupTime();
+#endif
     UnityInitTrampoline();
     UnityInitRuntime(argc, argv);
+#ifndef AETHER_UNITY_MODERN_TRAMPOLINE
     RegisterMonoModules();
+#endif
     RegisterFeatures();
+#ifdef AETHER_UNITY_MODERN_TRAMPOLINE
+    std::signal(SIGPIPE, SIG_IGN);
+#endif
     _controller = [UnityAppController new];
     UIApplication *app = UIApplication.sharedApplication;
     [_controller application:app didFinishLaunchingWithOptions:options];
     AetherUnitySetGameWindow(_controller.window);
+#ifdef AETHER_UNITY_MODERN_TRAMPOLINE
+    [_controller applicationWillEnterForeground:app];
+#endif
     [_controller applicationDidBecomeActive:app];
+#if defined(AETHER_UNITY_MODERN_TRAMPOLINE) && defined(UNITY_VERSION_VER) && UNITY_VERSION_VER >= 2021
+    UnitySendEmbeddedLaunchEvent(1);
+#endif
 }
 - (void)showUnityWindow { [_controller.window makeKeyAndVisible]; }
 - (void)pause:(BOOL)pause { if (_unityAppReady) UnityPause(pause); }

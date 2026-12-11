@@ -1,15 +1,19 @@
 """Install and verify pinned Unity players for Apple platforms."""
+import fnmatch
 import hashlib
 import json
+import lzma
 import os
 from pathlib import Path
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 
 # Unity Editor release archive, macOS Mono playback support and iOS Build Support.
 # The small Windows-hosted Mac target module contains the Intel macOS player.
@@ -19,6 +23,23 @@ RELEASES = {
     "2018.2.19f1": ("06990f28ba00", "Mac-Mono", "7fa4fa57e97afb6189d55afe9322171a7dce891534786d828c24b1e2c1ad7719",
                     "a6b244bb6ef0a67f208323838a78f172294f346b32f5cc915198532e8d1ffd9e"),
 }
+
+# Official iOS Build Support SDKs linked against AetherUnityManaged.framework.
+IOS_RELEASES = {
+    "2017.4.8f1": ("5ab7f4878ef1", "d75f13736bf15db19d1f64ea4d4ddef552be6ef17c1cbf048fc6e975baece0d2"),
+    "2018.2.19f1": ("06990f28ba00", "a6b244bb6ef0a67f208323838a78f172294f346b32f5cc915198532e8d1ffd9e"),
+    "2020.3.20f1": ("41c4e627c95f", "cc3f9da8301ef602f86ead4916c4806da28757708626542fb38a4a54ee06ba9c"),
+    "2021.3.15f1": ("e8e88683f834", "9a0c818b97b3502a764092f02c28de38c77bcde1b03943cb5662c89ac5a7b4fa"),
+    "2021.3.45f1": ("0da89fac8e79", "6e622388f2daeb59192ea30b93f2f1d623afa21123913ca29847b54776ad823e"),
+}
+
+
+def ios_framework_name(version):
+    if version == "2017.4.8f1":
+        return "AetherUnity2017"
+    if version == "2018.2.19f1":
+        return "AetherUnity2018"
+    return "AetherUnity" + version.split("f", 1)[0].replace(".", "_")
 
 # The 2018.3 Mac target includes its platform-managed engine assemblies beside
 # the player. Keep the device SDK list independent of macOS playback support.
@@ -345,19 +366,190 @@ def install_mac_players(helpers, resources, cache, presentation):
     (resources / "legacy-players.plist").write_bytes(plistlib.dumps(catalog))
 
 
+def _stream_pkg_payload(source, destination):
+    header = source.read(4)
+    if header != b"pbzx":
+        destination.write(header)
+        shutil.copyfileobj(source, destination)
+        return
+    source.read(8)
+    while chunk := source.read(16):
+        _, length = struct.unpack(">QQ", chunk)
+        if length > 128 << 20:
+            raise ValueError("Invalid macOS installer chunk size")
+        data = source.read(length)
+        if len(data) != length:
+            raise ValueError("Truncated macOS installer payload")
+        destination.write(lzma.decompress(data) if data.startswith(b"\xfd7zXZ\x00") else data)
+
+
+def extract_pkg(package, destination, patterns):
+    """Extract matching regular files from a Unity macOS .pkg (XAR + pbzx/gzip + CPIO) portably."""
+    destination = Path(destination).resolve()
+
+    def iter_payload(stream, offset, length):
+        stream.seek(offset)
+        end = offset + length
+        head = stream.read(4)
+        if head == b"pbzx":
+            stream.read(8)
+            while stream.tell() < end:
+                chunk = stream.read(16)
+                if len(chunk) < 16:
+                    break
+                _, comp = struct.unpack(">QQ", chunk)
+                if comp > 128 << 20:
+                    raise ValueError("Invalid installer chunk size")
+                data = stream.read(comp)
+                if len(data) != comp:
+                    raise ValueError("Truncated installer payload")
+                yield lzma.decompress(data) if data.startswith(b"\xfd7zXZ\x00") else data
+        elif head[:2] == b"\x1f\x8b":
+            stream.seek(offset)
+            dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            remaining = length
+            while remaining > 0:
+                chunk = stream.read(min(remaining, 1 << 20))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+                out = dec.decompress(chunk)
+                if out:
+                    yield out
+            out = dec.flush()
+            if out:
+                yield out
+        else:
+            yield head
+            remaining = length - len(head)
+            while remaining > 0:
+                chunk = stream.read(min(remaining, 1 << 20))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+                yield chunk
+
+    class _ChunkReader:
+        def __init__(self, chunks):
+            self.chunks = iter(chunks)
+            self.buf = bytearray()
+            self.pos = 0
+
+        def read(self, count):
+            while len(self.buf) - self.pos < count:
+                if self.pos:
+                    del self.buf[:self.pos]
+                    self.pos = 0
+                try:
+                    self.buf.extend(next(self.chunks))
+                except StopIteration:
+                    break
+            take = min(count, len(self.buf) - self.pos)
+            data = bytes(self.buf[self.pos:self.pos + take])
+            self.pos += take
+            return data
+
+        def skip(self, count):
+            while count > 0:
+                avail = len(self.buf) - self.pos
+                if avail >= count:
+                    self.pos += count
+                    return
+                count -= avail
+                self.buf.clear()
+                self.pos = 0
+                try:
+                    self.buf.extend(next(self.chunks))
+                except StopIteration:
+                    return
+
+    with open(package, "rb") as stream:
+        magic, hdr_size, _, toc_comp, _, _ = struct.unpack(">4sHHQQI", stream.read(28))
+        if magic != b"xar!":
+            raise ValueError(f"Unsupported Unity installer package: {package}")
+        stream.seek(hdr_size)
+        toc = ET.fromstring(zlib.decompress(stream.read(toc_comp)))
+        heap_base = hdr_size + toc_comp
+
+        def find_payload(elem):
+            for child in elem.findall("file"):
+                if child.findtext("type") == "directory":
+                    found = find_payload(child)
+                    if found:
+                        return found
+                elif child.findtext("name") == "Payload":
+                    data = child.find("data")
+                    return heap_base + int(data.findtext("offset")), int(data.findtext("length"))
+            return None
+
+        payload = find_payload(toc.find("toc"))
+        if not payload:
+            raise ValueError(f"Missing Payload in Unity installer package: {package}")
+        reader = _ChunkReader(iter_payload(stream, payload[0], payload[1]))
+        extracted = 0
+        while True:
+            cpio_magic = reader.read(6)
+            if not cpio_magic:
+                break
+            if cpio_magic == b"070707":
+                rest = reader.read(70)
+                mode = int(rest[12:18], 8)
+                namesize = int(rest[53:59], 8)
+                filesize = int(rest[59:70], 8)
+                name = reader.read(namesize).rstrip(b"\x00").decode("utf-8", "replace")
+                file_pad = 0
+            elif cpio_magic in (b"070701", b"070702"):
+                rest = reader.read(104)
+                mode = int(rest[8:16], 16)
+                filesize = int(rest[48:56], 16)
+                namesize = int(rest[88:96], 16)
+                name = reader.read(namesize).rstrip(b"\x00").decode("utf-8", "replace")
+                name_pad = (4 - ((110 + namesize) % 4)) % 4
+                if name_pad:
+                    reader.skip(name_pad)
+                file_pad = (4 - (filesize % 4)) % 4
+            else:
+                raise ValueError(f"Unsupported CPIO archive format in {package}: {cpio_magic!r}")
+            if name == "TRAILER!!!":
+                break
+            want = (mode & 0o170000) == 0o100000 and any(fnmatch.fnmatch(name, pat) for pat in patterns)
+            if want:
+                rel = name.lstrip("./")
+                out = (destination / rel).resolve()
+                if not out.is_relative_to(destination):
+                    raise ValueError(f"Unsafe installer member path: {name}")
+                out.parent.mkdir(parents=True, exist_ok=True)
+                data = reader.read(filesize)
+                if len(data) != filesize:
+                    raise ValueError(f"Truncated installer member: {name}")
+                out.write_bytes(data)
+                if mode & 0o111:
+                    out.chmod(0o755)
+                extracted += 1
+            else:
+                reader.skip(filesize)
+            if file_pad:
+                reader.skip(file_pad)
+        if not extracted:
+            raise ValueError(f"No matching Unity player files extracted from {package}")
+
+
 def ios_sdks(cache):
-    """Prepare device-only player, IL2CPP library, headers and Xcode trampoline in the build cache."""
+    """Prepare device-only player, IL2CPP headers and Xcode trampoline in the build cache."""
     result = {}
-    for version, (revision, _, _, checksum) in RELEASES.items():
+    for version, (revision, checksum) in IOS_RELEASES.items():
+        modern = not version.startswith(("2017.", "2018."))
         dest = cache / "ios-sdk" / version
         libraries = dest / "Trampoline/Libraries"
         stamp = dest / ".source-sha256"
-        archives = ("libiPhone-lib-il2cpp.a", "libil2cpp.a")
+        archives = ("libiPhone-lib-il2cpp.a", "baselib.a") if modern else ("libiPhone-lib-il2cpp.a", "libil2cpp.a")
+        managed_core = (dest / "Variations/il2cpp/Managed/UnityEngine.CoreModule.dll"
+                        if modern else dest / "Managed/UnityEngine.CoreModule.dll")
         if (stamp.is_file() and stamp.read_text().strip() == checksum and
                 all((libraries / name).is_file() for name in archives) and
                 (dest / "Trampoline/Data/unity default resources").is_file() and
-                (dest / "Managed/UnityEngine.CoreModule.dll").is_file() and
-                (dest / "il2cpp/libil2cpp/include/codegen/il2cpp-codegen.h").is_file() and
+                managed_core.is_file() and
+                (dest / "il2cpp/libil2cpp/include/il2cpp-api.h").is_file() and
                 (dest / "Trampoline/Classes/UnityAppController.mm").is_file()):
             result[version] = dest
             continue
@@ -365,19 +557,45 @@ def ios_sdks(cache):
         dest.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=dest.parent) as work:
             work = Path(work)
-            subprocess.run(["xar", "-xf", package, "TargetSupport.pkg.tmp/Payload"], cwd=work, check=True)
-            members = ["./iOSSupport/il2cpp/libil2cpp/include", "./iOSSupport/Trampoline/Classes",
-                       "./iOSSupport/Trampoline/Data/unity default resources",
-                       "./iOSSupport/Managed/UnityEngine*.dll",
-                       "./iOSSupport/Trampoline/Libraries/*.cpp", "./iOSSupport/Trampoline/Libraries/*.h",
-                       "./iOSSupport/Trampoline/Unity-iPhone.xcodeproj"]
-            members.extend("./iOSSupport/Trampoline/Libraries/" + name for name in archives)
-            subprocess.run(["tar", "-xf", "TargetSupport.pkg.tmp/Payload", *members], cwd=work, check=True)
+            if modern:
+                patterns = [
+                    "./iOSSupport/il2cpp/libil2cpp/include*",
+                    "./iOSSupport/Trampoline/Classes*",
+                    "./iOSSupport/Trampoline/UnityFramework*",
+                    "./iOSSupport/Trampoline/Data/unity default resources",
+                    "./iOSSupport/Trampoline/Libraries/*.cpp",
+                    "./iOSSupport/Trampoline/Libraries/*.h",
+                    "./iOSSupport/Trampoline/Unity-iPhone.xcodeproj*",
+                    "./iOSSupport/Variations/il2cpp/Managed/UnityEngine*.dll",
+                ]
+                patterns.extend("./iOSSupport/Trampoline/Libraries/" + name for name in archives)
+                cmd = ["bsdtar", "-xf", "-", "-C", str(work)]
+                for pat in patterns:
+                    cmd += ["--include", pat]
+                with subprocess.Popen(["bsdtar", "-xOf", package, "TargetSupport.pkg.tmp/Payload"], stdout=subprocess.PIPE) as reader:
+                    with subprocess.Popen(cmd, stdin=subprocess.PIPE) as writer:
+                        _stream_pkg_payload(reader.stdout, writer.stdin)
+                        writer.stdin.close()
+                        if writer.wait():
+                            raise RuntimeError(f"Could not extract iOS SDK {version}")
+                    if reader.wait():
+                        raise RuntimeError(f"Could not read iOS SDK package {version}")
+            else:
+                subprocess.run(["xar", "-xf", package, "TargetSupport.pkg.tmp/Payload"], cwd=work, check=True)
+                members = ["./iOSSupport/il2cpp/libil2cpp/include", "./iOSSupport/Trampoline/Classes",
+                           "./iOSSupport/Trampoline/Data/unity default resources",
+                           "./iOSSupport/Managed/UnityEngine*.dll",
+                           "./iOSSupport/Trampoline/Libraries/*.cpp", "./iOSSupport/Trampoline/Libraries/*.h",
+                           "./iOSSupport/Trampoline/Unity-iPhone.xcodeproj"]
+                members.extend("./iOSSupport/Trampoline/Libraries/" + name for name in archives)
+                subprocess.run(["tar", "-xf", "TargetSupport.pkg.tmp/Payload", *members], cwd=work, check=True)
             sdk = work / "iOSSupport"
             for name in archives:
                 lib = sdk / "Trampoline/Libraries" / name
-                subprocess.run(["lipo", lib, "-thin", "arm64", "-output", work / name], check=True)
-                (work / name).replace(lib)
+                archs = subprocess.check_output(["lipo", "-archs", lib], text=True).split()
+                if len(archs) > 1 and "arm64" in archs:
+                    subprocess.run(["lipo", lib, "-thin", "arm64", "-output", work / name], check=True)
+                    (work / name).replace(lib)
             (sdk / stamp.name).write_text(checksum + "\n")
             if dest.exists():
                 shutil.rmtree(dest)
@@ -450,7 +668,7 @@ def verify_package(app=None, ipa=None):
         catalog = plistlib.loads(archive.read(manifest))
         base = manifest.removesuffix("aether-unity/legacy-players.plist")
         prefix = base + "Frameworks/"
-        expected = {"AetherUnity" + v.split(".")[0] + ".framework" for v in RELEASES}
+        expected = {ios_framework_name(v) + ".framework" for v in IOS_RELEASES}
         data = base + "aether-unity/Data/"
         verify_managed_host(archive.read(data + "ScriptingAssemblies.json"))
         if base + "aether-unity/pack-id" not in paths:
@@ -460,8 +678,9 @@ def verify_package(app=None, ipa=None):
                 raise ValueError(f"Missing iOS runtime component {component}")
         if any(p.startswith((data + "Raw/", data + "StreamingAssets/")) and p.lower().endswith(".dll") for p in paths):
             raise ValueError("Found game assemblies inside the bundled iOS streaming data")
-        installed = {p[len(prefix):].split("/")[0] for p in paths if p.startswith(prefix + "AetherUnity20")}
-        if installed != expected or set(catalog) != set(RELEASES):
+        installed = {p[len(prefix):].split("/")[0] for p in paths
+                     if p.startswith(prefix + "AetherUnity") and len(p) > len(prefix + "AetherUnity") and p[len(prefix + "AetherUnity")].isdigit()}
+        if installed != expected or set(catalog) != set(IOS_RELEASES):
             raise ValueError("Unexpected legacy iOS player set")
         if any(p.startswith(base + "aether-unity/legacy-games/") for p in paths):
             raise ValueError("Found game-specific data in the iOS player")
@@ -471,11 +690,13 @@ def verify_package(app=None, ipa=None):
         exports = set(subprocess.check_output(["xcrun", "nm", "-gjU", managed], text=True).splitlines())
         required = {"_AetherUnityConfigureLegacyMono", "_AetherUnityMapLegacyPlugin", "_il2cpp_runtime_invoke",
                     "_il2cpp_add_internal_call", "_il2cpp_unity_liveness_calculation_begin",
+                    "_il2cpp_unity_liveness_allocate_struct", "_il2cpp_class_get_userdata_offset",
                     "_SystemNative_Stat2", "_SystemNative_OpenDir", "_SystemNative_LChflagsCanSetHiddenFlag"}
         if not required.issubset(exports) or data + "EmuAOT/mscorlib.dll" not in paths:
             raise ValueError("Incomplete legacy managed runtime")
-        for version, (_, _, _, checksum) in RELEASES.items():
-            name = "AetherUnity" + version.split(".")[0]
+        for version, (_, checksum) in IOS_RELEASES.items():
+            name = ios_framework_name(version)
+            modern = not version.startswith(("2017.", "2018."))
             profile = base + f"aether-unity/legacy/{version}/"
             modules = {p.removeprefix(profile + "Managed/") for p in paths if p.startswith(profile + "Managed/") and not p.endswith("/")}
             if not {"UnityEngine.dll", "UnityEngine.CoreModule.dll"}.issubset(modules) or any(
@@ -483,17 +704,22 @@ def verify_package(app=None, ipa=None):
             ):
                 raise ValueError(f"Unexpected engine modules in the Unity {version} iOS profile")
             defaults = archive.read(profile + "unity default resources")
-            if len(defaults) < 48 or int.from_bytes(defaults[8:12], "big") != 17:
+            expected_fmt = 22 if modern else 17
+            head_off = 48 if modern else 20
+            if len(defaults) < head_off + 8 or int.from_bytes(defaults[8:12], "big") != expected_fmt:
                 raise ValueError(f"Invalid built-in resources for Unity {version}")
-            target = defaults.index(b"\0", 20, 48) + 1
+            target = defaults.index(b"\0", head_off, head_off + 32) + 1
             if int.from_bytes(defaults[target:target + 4], "little") != 9:
                 raise ValueError(f"Unity {version} built-in resources do not target iOS")
-            if catalog[version] != {"framework": name, "architecture": "arm64", "backend": "mono-interpreter",
-                                    "sdk": checksum, "interpreter": interpreter, "defaults": hashlib.sha256(defaults).hexdigest()}:
+            expected_record = {"framework": name, "architecture": "arm64", "backend": "mono-interpreter",
+                               "sdk": checksum, "interpreter": interpreter, "defaults": hashlib.sha256(defaults).hexdigest()}
+            if modern:
+                expected_record["managed"] = version
+            if catalog[version] != expected_record:
                 raise ValueError(f"Unexpected iOS player record for {version}")
             directory = prefix + name + ".framework/"
             for p in paths:
-                if p.startswith(directory) and p[len(directory):] not in ("", name, "Info.plist") and not p.startswith(directory + "_CodeSignature/"):
+                if p.startswith(directory) and p[len(directory):] not in ("", name, "Info.plist", "PrivacyInfo.xcprivacy") and not p.startswith(directory + "_CodeSignature/"):
                     raise ValueError(f"Unexpected content in {name}: {p}")
             binary = Path(tmp) / name
             binary.write_bytes(archive.read(directory + name))

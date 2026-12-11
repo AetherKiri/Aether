@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from stage_aether_unity import compiler_source, digest
-from unity_legacy_sdk import download
+from unity_legacy_sdk import download, extract_pkg
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "packages/AetherUnity/runtime"
@@ -21,9 +21,20 @@ PROFILE_SHA = "42b808f2ad8c97161ffeec96e9831371c1da227b53e52d1665706462b3208dc5"
 PLAYERS = {
     # 2017.4.8f1 only shipped a 32-bit Android player. The 2017.4.16 patch
     # supports arm64 and retains the on-disk player class layouts used by 4.8.
-    "2017.4.8f1": ("2017.4.16f1", "7f7bdd1ef02b", "93c7220bb0978fb564ef81a6d0c88f0f1b8d9c8ffec9b3eacd6c6eba18f7f764"),
-    "2018.2.19f1": ("2018.2.19f1", "06990f28ba00", "8f776778c8aef511ce24308d88cd1cb427ed4d8e6028b83e739c53112eb9e0f1"),
+    "2017.4.8f1": ("2017.4.16f1", "7f7bdd1ef02b", "93c7220bb0978fb564ef81a6d0c88f0f1b8d9c8ffec9b3eacd6c6eba18f7f764", "exe"),
+    "2018.2.19f1": ("2018.2.19f1", "06990f28ba00", "8f776778c8aef511ce24308d88cd1cb427ed4d8e6028b83e739c53112eb9e0f1", "exe"),
+    "2020.3.20f1": ("2020.3.20f1", "41c4e627c95f", "2594a6dcd302fe76dc13635a7401011e5ac66cb1e58a9f8d91c053f9175b3669", "pkg"),
+    "2021.3.15f1": ("2021.3.15f1", "e8e88683f834", "cddcf04085831c436f0d7c74f1b7398c557af505400dc4eb4ca4a10bab3a4c85", "pkg"),
+    "2021.3.45f1": ("2021.3.45f1", "0da89fac8e79", "e564e5367ba44fb3fd46cfb185d7ee3a4603a68a11d18d640ea10cf5a553dcf5", "pkg"),
 }
+
+
+def android_lib_tag(version):
+    if version == "2017.4.8f1":
+        return "2017"
+    if version == "2018.2.19f1":
+        return "2018"
+    return version.split("f", 1)[0].replace(".", "_")
 LIBRARIES = ["libemuimport.so", "libil2cpp.so", "libaetherunitycompat.so"]
 NS = "{http://schemas.android.com/apk/res/android}"
 
@@ -41,23 +52,33 @@ def android_tools(sdk):
 
 
 def sdk_pack(cache, assets, libs, sdk, name, recipe):
-    version, revision, checksum = PLAYERS[name]
-    seven = shutil.which("7zz") or shutil.which("7z")
-    if not seven:
-        raise RuntimeError("7-Zip is required to extract Unity Android build modules")
-    package = download(cache, revision, f"TargetSupportInstaller/UnitySetup-Android-Support-for-Editor-{version}.exe", checksum)
+    version, revision, checksum, kind = PLAYERS[name]
     output = assets / name
     output.mkdir()
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         work = Path(tmp)
-        prefix = "*/Variations/il2cpp/"
-        run(seven, "x", "-y", "-bso0", "-bsp0", "-o" + tmp, package, prefix + "Release/Classes/classes.jar",
-            prefix + "Release/Libs/arm64-v8a/*.so", prefix + "Managed/UnityEngine*.dll", "*/Data/unity default resources")
-        kit, = [p.parents[2] for p in work.glob("*/Variations/il2cpp/Release")]
+        if kind == "pkg":
+            package = download(cache, revision, f"MacEditorTargetInstaller/UnitySetup-Android-Support-for-Editor-{version}.pkg", checksum)
+            extract_pkg(package, work, (
+                "*Variations/il2cpp/Release/Classes/classes.jar",
+                "*Variations/il2cpp/Release/Libs/arm64-v8a/*.so",
+                "*Variations/il2cpp/Managed/UnityEngine*.dll",
+                "*Data/unity default resources",
+            ))
+        else:
+            seven = shutil.which("7zz") or shutil.which("7z")
+            if not seven:
+                raise RuntimeError("7-Zip is required to extract Unity Android build modules")
+            package = download(cache, revision, f"TargetSupportInstaller/UnitySetup-Android-Support-for-Editor-{version}.exe", checksum)
+            prefix = "*/Variations/il2cpp/"
+            run(seven, "x", "-y", "-bso0", "-bsp0", "-o" + tmp, package, prefix + "Release/Classes/classes.jar",
+                prefix + "Release/Libs/arm64-v8a/*.so", prefix + "Managed/UnityEngine*.dll", "*/Data/unity default resources")
+        kit, = [p.parents[2] for p in work.rglob("Variations/il2cpp/Release") if p.is_dir()]
         variation = kit / "Variations/il2cpp"
         player = variation / "Release"
+        tag = android_lib_tag(name)
         for lib in ("main", "unity"):
-            shutil.copy2(player / f"Libs/arm64-v8a/lib{lib}.so", libs / f"libaetherunity{name[:4]}{lib}.so")
+            shutil.copy2(player / f"Libs/arm64-v8a/lib{lib}.so", libs / f"libaetherunity{tag}{lib}.so")
         classes = player / "Classes/classes.jar"
         bt, platform = android_tools(sdk)
         compiled = work / "classes"
@@ -99,6 +120,21 @@ def native(cache, ndk, prefix, libs):
         run(tools / "llvm-strip", "--strip-unneeded", "-o", libs / library, build / library)
     run(sys.executable, RUNTIME / "android/build_mono.py", "--cache", cache, "--ndk", ndk,
         "--api", RUNTIME / "android/sdk-api", "--importer", libs / "libemuimport.so", "--output", libs / "libil2cpp.so")
+    cubism = ROOT / "packages/AetherInternal/third_party/cubism/Core/lib/android/arm64-v8a/libLive2DCubismCore.a"
+    if cubism.is_file():
+        with tempfile.TemporaryDirectory(dir=cache) as tmp:
+            shim = Path(tmp) / "cubism_alias.c"
+            shim.write_text(
+                "extern const int *csmGetRenderOrders(const void *model);\n"
+                '__attribute__((visibility("default"))) const int *csmGetDrawableRenderOrders(const void *model) {\n'
+                "    return csmGetRenderOrders(model);\n"
+                "}\n"
+            )
+            unstripped = Path(tmp) / "libLive2DCubismCore.so"
+            run(tools / "aarch64-linux-android26-clang", "-O2", "-fPIC", "-shared",
+                "-Wl,-soname,libLive2DCubismCore.so,-z,defs,-z,max-page-size=16384",
+                shim, "-Wl,--whole-archive", cubism, "-Wl,--no-whole-archive", "-llog", "-lm", "-o", unstripped)
+            run(tools / "llvm-strip", "--strip-unneeded", "-o", libs / "libLive2DCubismCore.so", unstripped)
 
 
 def configure(build, enabled):
@@ -151,7 +187,10 @@ def stage(build, cache, sdk, ndk, prefix):
         native(cache, ndk, prefix, libs)
         shutil.copy2(profile, assets / "profile.zip")
         shutil.copy2(RUNTIME / "android/Unity-Builtin-Shaders-LICENSE.txt", assets / "Unity-Builtin-Shaders-LICENSE.txt")
-        recipe = digest(Path(__file__)) + digest(HOST / "android/GameImport.java") + PROFILE_SHA + "".join(digest(libs / lib) for lib in LIBRARIES)
+        cubism_lib = libs / "libLive2DCubismCore.so"
+        cubism_digest = digest(cubism_lib) if cubism_lib.is_file() else ""
+        recipe = (digest(Path(__file__)) + digest(HOST / "android/GameImport.java") + PROFILE_SHA
+                  + "".join(digest(libs / lib) for lib in LIBRARIES) + cubism_digest)
         for version in PLAYERS:
             sdk_pack(cache, assets, libs, sdk, version, recipe)
         if dest.exists(): dest.rename(Path(tmp) / "previous")
@@ -161,7 +200,7 @@ def stage(build, cache, sdk, ndk, prefix):
 
 def verify(apk):
     with zipfile.ZipFile(apk) as z:
-        libs = LIBRARIES + [f"libaetherunity{v[:4]}{lib}.so" for v in PLAYERS for lib in ("main", "unity")]
+        libs = LIBRARIES + [f"libaetherunity{android_lib_tag(v)}{lib}.so" for v in PLAYERS for lib in ("main", "unity")]
         for lib in libs:
             if z.getinfo("lib/arm64-v8a/" + lib).file_size < 4096: raise ValueError("Incomplete library " + lib)
         for name in PLAYERS:

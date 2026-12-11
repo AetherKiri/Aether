@@ -248,9 +248,14 @@ int main(int argc, char **argv) {
                                          "be outside the imported data.");
         }
         std::string version = argv[2];
-        if(version != "2017.4.8f1" && version != "2018.2.19f1")
+        if(version.empty() || version.find('/') != std::string::npos ||
+           version.find('\\') != std::string::npos ||
+           version.find("..") != std::string::npos)
             throw std::runtime_error("Unsupported Unity player version");
         auto kit = root / version;
+        if(!fs::is_regular_file(kit / "pack-id") ||
+           !fs::is_regular_file(kit / "LinuxPlayer"))
+            throw std::runtime_error("Unsupported Unity player version");
         fs::create_directories(cache);
         fs::create_directories(bank);
         auto fd = open((cache / "player.lock").c_str(), O_RDWR | O_CREAT, 0600);
@@ -265,12 +270,16 @@ int main(int argc, char **argv) {
             fs::create_directory(stage);
             auto data = stage / "Player_Data";
             ImportData(source, data, kit);
-            aether::unity::SelectLegacyRenderer(
-                data / "globalgamemanagers", version,
-                aether::unity::LegacyRenderer::OpenGLCore);
+            if(version == "2017.4.8f1" || version == "2018.2.19f1") {
+                aether::unity::SelectLegacyRenderer(
+                    data / "globalgamemanagers", version,
+                    aether::unity::LegacyRenderer::OpenGLCore);
+            }
             ConfigureMono(data);
             Convert(root / "emuimport", data);
             fs::copy_file(kit / "LinuxPlayer", stage / "Player");
+            if(fs::is_regular_file(kit / "UnityPlayer.so"))
+                fs::copy_file(kit / "UnityPlayer.so", stage / "UnityPlayer.so");
             Write(stage / "source-index", snapshot);
             fs::remove_all(old);
             if(fs::exists(active))
@@ -307,7 +316,9 @@ int main(int argc, char **argv) {
         auto log = (cache / "Player.log").string();
         std::vector<std::string> args;
         const auto guest = root / "x86_64";
-        const auto mono = (active / "Player_Data/Mono/x86_64").string();
+        const auto mono = active.string() + ":" +
+            (active / "Player_Data/Mono/x86_64").string() + ":" +
+            (active / "Player_Data/MonoBleedingEdge/x86_64").string();
         if(fs::exists(guest / "qemu-x86_64")) {
             auto sysroot = guest / "sysroot";
             auto lib = (sysroot / "usr/lib/x86_64-linux-gnu").string();

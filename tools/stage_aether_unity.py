@@ -223,6 +223,28 @@ def offline_steam_framework(directory):
     return framework / name
 
 
+def ios_cubism_framework(frameworks):
+    core = ROOT / "packages/AetherInternal/third_party/cubism/Core/lib/ios/Release-iphoneos/libLive2DCubismCore.a"
+    if not core.is_file():
+        return None
+    name = "AetherUnityCubism"
+    framework = frameworks / (name + ".framework")
+    framework.mkdir()
+    sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
+    run("xcrun", "--sdk", "iphoneos", "clang++", "-target", "arm64-apple-ios16",
+        "-isysroot", sdk, "-dynamiclib", "-Wl,-force_load," + str(core),
+        "-Wl,-alias,_csmGetRenderOrders,_csmGetDrawableRenderOrders",
+        "-Wl,-install_name,@rpath/" + framework.name + "/" + name, "-o", framework / name)
+    props = {"CFBundleIdentifier": "org.aetherkiri.unitycubism", "CFBundleExecutable": name,
+             "CFBundleName": name, "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0",
+             "CFBundlePackageType": "FMWK", "CFBundleSupportedPlatforms": ["iPhoneOS"], "MinimumOSVersion": "16.0"}
+    (framework / "Info.plist").write_bytes(plistlib.dumps(props))
+    (framework / "PrivacyInfo.xcprivacy").write_bytes(plistlib.dumps({
+        "NSPrivacyTracking": False, "NSPrivacyTrackingDomains": [],
+        "NSPrivacyCollectedDataTypes": [], "NSPrivacyAccessedAPITypes": []}))
+    return framework / name
+
+
 def ios_compatibility_framework(cache, frameworks):
     build = cache / "runtime-ios-compat"
     codecs = ROOT / "packages/AetherONScripterYuri/src/onsyuri_libretro/deps"
@@ -304,7 +326,9 @@ def stage_ios(project, cache):
             binary = importer_framework(build_importer(cache, "ios", "arm64"), frameworks)
             offline = offline_steam_framework(frameworks)
             compatibility = ios_compatibility_framework(cache, frameworks)
-            stamp(resources, fingerprint + digest(binary) + digest(offline) + digest(compatibility))
+            cubism = ios_cubism_framework(frameworks)
+            stamp(resources, fingerprint + digest(binary) + digest(offline) + digest(compatibility)
+                  + (digest(cubism) if cubism else ""))
             stage_players(ios_sdks(cache), cache, frameworks, resources)
         for directory in (resources, frameworks):
             target = project.parent / "Aether" / directory.name

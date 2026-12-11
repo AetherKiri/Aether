@@ -97,6 +97,16 @@ if(TARGET aether_xsystem4_runtime)
     target_include_directories(aether_xsystem4_lifecycle_contract PRIVATE
         "${CMAKE_SOURCE_DIR}/abi/include")
     set_tests_properties(xsystem4-lifecycle-contract PROPERTIES TIMEOUT 30)
+    if(BUILD_NATIVE_HOST AND TARGET aether_native_host)
+        add_executable(aether_xsystem4_startup_contract native_runtime_playback/xsystem4_startup.cpp)
+        target_include_directories(aether_xsystem4_startup_contract PRIVATE
+            "${AETHERKIRI_XSYSTEM4_DIR}/subprojects/libsys4/include")
+        target_link_libraries(aether_xsystem4_startup_contract PRIVATE aether_native_host aether_xsystem4_runtime)
+        add_test(NAME xsystem4-startup-contract COMMAND aether_xsystem4_startup_contract
+            "${CMAKE_SOURCE_DIR}/apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf")
+        set_tests_properties(xsystem4-startup-contract PROPERTIES TIMEOUT 30
+            ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
+    endif()
     target_link_libraries(aether_xsystem4_tga_contract PRIVATE
         $<IF:$<TARGET_EXISTS:SDL2_image::SDL2_image>,SDL2_image::SDL2_image,SDL2_image::SDL2_image-static>)
     add_executable(aether_xsystem4_font_fallback_contract xsystem4_native/font_fallback.c)

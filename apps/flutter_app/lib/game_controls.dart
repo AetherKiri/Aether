@@ -70,13 +70,18 @@ class GameControlPad extends StatelessWidget {
     required this.opacity,
     this.layout = GameControlLayout.standard,
     this.siglusLabels = false,
+    this.onFunctionKey,
   });
+
+  static const f5 = 116;
+  static const f9 = 120;
 
   final void Function(GamePadKey key, bool pressed) onKey;
   final VoidCallback onTextInput;
   final double opacity;
   final GameControlLayout layout;
   final bool siglusLabels;
+  final void Function(int code, bool pressed)? onFunctionKey;
 
   String _label(BuildContext context, GamePadKey key) {
     if (siglusLabels) {
@@ -95,7 +100,7 @@ class GameControlPad extends StatelessWidget {
   Widget _button(BuildContext context, GamePadKey key) {
     final label = _label(context, key);
     final face = siglusLabels && key.index >= GamePadKey.space.index;
-    return _PadButton(
+    return GameControlButton(
       label: label,
       glyph: face
           ? Text(
@@ -156,14 +161,30 @@ class GameControlPad extends StatelessWidget {
               ),
             ],
           ),
+          if (onFunctionKey case final sendFunctionKey?)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final (code, label) in const [(f5, 'F5'), (f9, 'F9')])
+                  GameControlButton(
+                    label: label,
+                    glyph: Text(
+                      label,
+                      style: const TextStyle(color: Colors.white, fontSize: 17),
+                    ),
+                    onKey: (pressed) => sendFunctionKey(code, pressed),
+                  ),
+              ],
+            ),
         ],
       ),
     ),
   );
 }
 
-class _PadButton extends StatelessWidget {
-  const _PadButton({
+class GameControlButton extends StatelessWidget {
+  const GameControlButton({
+    super.key,
     required this.label,
     required this.glyph,
     required this.onKey,

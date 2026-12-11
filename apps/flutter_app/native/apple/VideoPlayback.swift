@@ -45,7 +45,7 @@ final class VideoPlayback {
     return textureID == id
   }
 
-  func open(_ path: String, from root: URL) -> Any {
+  func open(_ path: String, from root: URL, legacyPosition: Int64? = nil) -> Any {
     close()
     guard let registry, let session = aether_video_session_create() else {
       return error("The video session could not be created.")
@@ -68,9 +68,10 @@ final class VideoPlayback {
       close()
       return failure
     }
-    let progress = UserDefaults.standard.dictionary(forKey: progressKey)?[path] as? NSNumber
+    let currentProgress = UserDefaults.standard.dictionary(forKey: progressKey)?[path] as? NSNumber
     let state = aether_video_session_state(session)
-    if let position = progress?.int64Value, position > resumeThreshold,
+    if let position = currentProgress?.int64Value ?? legacyPosition, position > resumeThreshold,
+       position < state.duration_ms,
        state.seekable, state.duration_ms - position >= completionThreshold {
       if !aether_video_session_seek(session, position) && !openFile(path, session: session) {
         let failure = error()
@@ -83,6 +84,7 @@ final class VideoPlayback {
       subtitleTracks = entries as? [[String: Any]] ?? []
     }
     self.path = path
+    if currentProgress == nil && legacyPosition != nil { saveProgress() }
     let texture = MediaTexture()
     self.texture = texture
     textureID = DispatchQueue.main.sync { registry.register(texture) }
@@ -183,10 +185,8 @@ final class VideoPlayback {
   }
 
   func forgetProgress(_ path: String) {
-    var progress = UserDefaults.standard.dictionary(forKey: progressKey) ?? [:]
-    if progress.removeValue(forKey: path) != nil {
-      UserDefaults.standard.set(progress, forKey: progressKey)
-    }
+    // Completing or removing a video must take precedence over an old checkpoint.
+    storeProgress(0, for: path)
   }
 
   private func tick() {
@@ -210,10 +210,16 @@ final class VideoPlayback {
        (state.duration_ms > 0 && state.duration_ms - state.position_ms < completionThreshold) {
       forgetProgress(path)
     } else {
-      var progress = UserDefaults.standard.dictionary(forKey: progressKey) ?? [:]
-      progress[path] = NSNumber(value: state.position_ms)
-      UserDefaults.standard.set(progress, forKey: progressKey)
+      storeProgress(state.position_ms, for: path)
     }
+  }
+
+  private func storeProgress(_ position: Int64, for path: String) {
+    var progress = UserDefaults.standard.dictionary(forKey: progressKey) ?? [:]
+    let value = NSNumber(value: position)
+    guard (progress[path] as? NSNumber) != value else { return }
+    progress[path] = value
+    UserDefaults.standard.set(progress, forKey: progressKey)
   }
 
   private func publishFrame() {

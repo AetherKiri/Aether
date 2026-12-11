@@ -1,7 +1,7 @@
 import Cocoa
 import FlutterMacOS
 
-class MainFlutterWindow: NSWindow {
+class MainFlutterWindow: NSWindow, NSWindowDelegate {
   private var flashLibrary: MediaLibraryPlugin?
   private var nativePlayer: AetherNativePlayer?
   private var renpyPlayback: RenpyPlayback?
@@ -16,6 +16,14 @@ class MainFlutterWindow: NSWindow {
       return true
     }
     return flashLibrary?.finishFlash(completed) ?? false
+  }
+
+  func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+    nativePlayer?.fullscreenTransitionFailed(for: window)
+  }
+
+  func windowDidFailToExitFullScreen(_ window: NSWindow) {
+    nativePlayer?.fullscreenTransitionFailed(for: window)
   }
 
   override func awakeFromNib() {
@@ -44,5 +52,6 @@ class MainFlutterWindow: NSWindow {
     renpyRegistrar.register(renpy, withId: RenpyPlayback.channelName)
 
     super.awakeFromNib()
+    if delegate == nil { delegate = self }
   }
 }

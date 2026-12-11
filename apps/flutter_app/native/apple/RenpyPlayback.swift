@@ -107,6 +107,12 @@ private final class RenpyPlatformView: RenpyView {
       case "setPaused":
         self.setPaused(call.arguments as? Bool == true)
         result(nil)
+      case "input":
+        if self.sendControlInput(call.arguments) {
+          result(nil)
+        } else {
+          result(FlutterError(code: "invalid_input", message: nil, details: nil))
+        }
       case "close":
         self.close()
         result(nil)
@@ -303,6 +309,28 @@ private final class RenpyPlatformView: RenpyView {
           let data = try? JSONSerialization.data(withJSONObject: event),
           let json = String(data: data, encoding: .utf8) else { return }
     aether_renpy_native_input(handle, json)
+  }
+
+  private static let controlKeys: Set<String> = [
+    "left", "up", "down", "right", "space", "enter", "escape", "backspace", "f5", "f9"
+  ]
+
+  private func sendControlInput(_ arguments: Any?) -> Bool {
+    guard let event = arguments as? [String: Any] else { return false }
+    switch event["type"] as? String {
+    case "key":
+      guard let key = event["key"] as? String, Self.controlKeys.contains(key),
+            let pressed = event["pressed"] as? Bool else { return false }
+      var input: [String: Any] = ["type": "key", "key": key, "pressed": pressed]
+      if key == "space" && pressed { input["text"] = " " }
+      send(input)
+    case "text":
+      guard let text = event["text"] as? String, !text.isEmpty else { return false }
+      send(["type": "text", "text": text])
+    default:
+      return false
+    }
+    return true
   }
 
   #if os(macOS)

@@ -1,12 +1,22 @@
 #include "aether/native_host/save_locations.h"
 
+#include "alice_save_storage.h"
 #include "archive_publish.h"
+#include "bgi_save_storage.h"
+#include "majiro_save_path.h"
+#include "ons_save_migration.h"
+#include "renpy_save_storage.h"
+#include "rfvp_save_migration.h"
+#include "tyrano_save_storage.h"
+#include "../../onscripter_runtime/include/onscripter_save_name.h"
 #if defined(AETHER_NATIVE_HOST_WITH_SAVE_ARCHIVES)
 #include "save_archive_internal.h"
 #endif
 
 #include <algorithm>
+#include <cerrno>
 #include <fstream>
+#include <stdexcept>
 #include <sys/file.h>
 
 
@@ -19,11 +29,7 @@ std::filesystem::path RenpyLegacySaveRoot(const std::filesystem::path &game_root
 namespace {
 namespace fs = std::filesystem;
 
-constexpr auto kMarker = ".aether-local-bank-v1";
-constexpr auto kRenpyMarker = ".aether-renpy-migrated";
 constexpr auto kYurisMarker = ".aether-yuris-migrated";
-constexpr std::string_view kStagePrefix = ".aether-save-stage-";
-constexpr std::string_view kWriteProbePrefix = ".aether-save-write-";
 
 class MigrationStage {
 public:
@@ -51,17 +57,8 @@ bool CopyLegacyFile(const fs::path &source, const fs::path &target) {
     return !error && fs::copy_file(source, target, fs::copy_options::none, error);
 }
 
-bool IsSystemSaveMetadata(std::string_view file) {
-    return file == ".DS_Store" || file == "Thumbs.db" || file == "desktop.ini" ||
-        file == "krkr.console.log";
-}
-
-bool IsSaveMetadata(std::string_view file) {
-    return file == kMarker || IsSystemSaveMetadata(file);
-}
-
 bool CopyLegacyTree(const fs::path &source, const fs::path &destination, const SaveBank &bank,
-                    std::string_view migration_marker) {
+                    std::string_view migration_marker, bool writable_copies = false) {
     std::error_code error;
     for (fs::recursive_directory_iterator it(source, error), end; !error && it != end; it.increment(error)) {
         const auto relative = it->path().lexically_relative(source);
@@ -94,7 +91,7 @@ bool CopyLegacyTree(const fs::path &source, const fs::path &destination, const S
             if (error) return false;
         } else if (!CopyLegacyFile(it->path(), target)) {
             return false;
-        } else if (yuris && fs::is_regular_file(status)) {
+        } else if ((yuris || writable_copies) && fs::is_regular_file(status)) {
             fs::permissions(target, fs::perms::owner_write, fs::perm_options::add, error);
             if (error) return false;
         }
@@ -109,14 +106,15 @@ bool CopyLegacy(const fs::path &source, const fs::path &destination,
     if (error == std::errc::no_such_file_or_directory) return true;
     if (error || !fs::is_directory(status)) return false;
     if (bank.files.empty()) {
-        return CopyLegacyTree(source, destination, bank, runtime == "renpy" ? kRenpyMarker : kMarker);
+        return CopyLegacyTree(source, destination, bank, runtime == "renpy" ? kRenpyMarker : kMarker,
+                              runtime == "bgi");
     }
     for (const auto &name : bank.files) {
         auto from = source / fs::u8path(name);
-        // Android's AtomicFile backup is the last committed value.
-        if (runtime == "tyranoscript" && name == "local_storage.json") {
-            const auto backup = source / "local_storage.json.bak";
-            if (fs::is_regular_file(fs::symlink_status(backup, error))) from = backup;
+        if (runtime == "tyranoscript" && name == kTyranoStorage) {
+            const auto committed = CommittedTyranoStorage(source);
+            if (committed.empty()) continue;
+            from = source / committed;
         }
         if (!CopyLegacyFile(from, destination / fs::u8path(name))) return false;
     }
@@ -155,8 +153,21 @@ bool BringBankForward(const fs::path &source, const SaveBank &bank, std::string_
     return aether_archive_rename_exclusive(AT_FDCWD, stage.Path().c_str(), AT_FDCWD, bank.root.c_str()) == 0;
 }
 
+bool BringSelectedBankForward(const SaveLocations &locations, std::string_view runtime) {
+    const auto source = locations.migration_sources.find("main");
+    if (source == locations.migration_sources.end()) return true;
+    auto bank = locations.for_restore.at("main");
+    // An older source can have a narrower list than the restore bank.
+    const auto exporting = locations.for_export.find("main");
+    if (exporting != locations.for_export.end() && exporting->second.root == source->second) {
+        bank.files = exporting->second.files;
+    }
+    return BringBankForward(source->second, bank, runtime);
+}
+
+#if defined(__APPLE__)
+bool BringKaGuYaBankForward([[maybe_unused]] const fs::path &game, const fs::path &legacy, const SaveBank &bank) {
 #if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
-bool BringKaGuYaBankForward(const fs::path &game, const fs::path &legacy, const SaveBank &bank) {
     std::error_code error;
     const auto status = fs::symlink_status(legacy, error);
     if (status.type() == fs::file_type::not_found) {
@@ -166,6 +177,7 @@ bool BringKaGuYaBankForward(const fs::path &game, const fs::path &legacy, const 
             return BringBankForward(portable, bank, "kaguya", "Save");
         }
     }
+#endif
     return BringBankForward(legacy, bank, "kaguya");
 }
 #endif
@@ -258,23 +270,7 @@ bool SeedYurisBank(const fs::path &local, const fs::path &legacy) {
     return HasYurisMarker(local) || (YurisBankHasSaveFiles(local) == true && MarkYurisBank(local));
 }
 
-#if defined(__linux__) && !defined(__ANDROID__)
-bool HasRenpySave(const fs::path &root) {
-    std::error_code error;
-    for (fs::recursive_directory_iterator it(root, error), end; !error && it != end; it.increment(error)) {
-        const auto file = it->path().filename().native();
-        if (file.compare(0, kStagePrefix.size(), kStagePrefix) == 0) {
-            it.disable_recursion_pending();
-        } else if (!IsSaveMetadata(file) && file.compare(0, kWriteProbePrefix.size(), kWriteProbePrefix) != 0 &&
-                   fs::is_regular_file(it->symlink_status(error))) {
-            // The Godot bank marker still applies after the user deletes all slots.
-            if (file != kRenpyMarker || it.depth() == 0) return true;
-        }
-        if (error) break;
-    }
-    return static_cast<bool>(error);
-}
-
+#if defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
 bool RetainRenpyMetadata(const fs::path &local, const fs::path &staged) {
     std::error_code error;
     for (fs::recursive_directory_iterator it(local, error), end; !error && it != end; it.increment(error)) {
@@ -354,7 +350,97 @@ bool PrepareRenpyBank(const fs::path &path, const fs::path &source) {
 }
 #endif
 
+#if defined(__APPLE__)
+bool FindMissingOnsFiles(const AppleOnsStorage &storage, SaveArchiveFiles &files) {
+    std::error_code error;
+    for (const auto &source : storage.sources) {
+        fs::directory_iterator it(source, error), end;
+        if (error == std::errc::no_such_file_or_directory || error == std::errc::permission_denied) continue;
+        if (error) return false;
+        for (; !error && it != end; it.increment(error)) {
+            const auto name = it->path().filename().u8string();
+            if (!aetherkiri::onscripter::IsOnsSaveName(name) || files.count(name)) continue;
+            const auto status = it->symlink_status(error);
+            if (error) return false;
+            if (!fs::is_regular_file(status)) continue;
+
+            const auto target = fs::symlink_status(storage.target / fs::u8path(name), error);
+            if (error && error != std::errc::no_such_file_or_directory) return false;
+            if (target.type() == fs::file_type::not_found) files.emplace(name, it->path());
+            error.clear();
+        }
+        if (error) return false;
+    }
+    return true;
+}
+
+bool BringOnsSavesForward(const AppleOnsStorage &storage) {
+    if (storage.target.empty()) return false;
+    SaveArchiveFiles files;
+    if (!FindMissingOnsFiles(storage, files)) return false;
+    if (files.empty()) return true;
+    if (!WritableSaveBank(storage.target)) return false;
+    const MigrationStage stage(storage.target);
+    if (stage.Path().empty()) return false;
+    for (const auto &[name, source] : files) {
+        const auto file = fs::u8path(name);
+        const auto staged = fs::path(stage.Path()) / file;
+        if (!CopyLegacyFile(source, staged)) return false;
+        std::error_code error;
+        if (!fs::is_regular_file(fs::symlink_status(staged, error))) {
+            if (error == std::errc::no_such_file_or_directory) continue;
+            return false;
+        }
+        const auto destination = storage.target / file;
+        if (aether_archive_rename_exclusive(AT_FDCWD, staged.c_str(), AT_FDCWD, destination.c_str()) != 0 &&
+            errno != EEXIST) return false;
+    }
+    return true;
+}
+
+bool PrepareAppleRenpyBank(const SaveLocations &locations) {
+    const auto bank = locations.for_restore.find("main");
+    if (!locations.restore_error.empty() || bank == locations.for_restore.end()) return false;
+    const auto source = locations.migration_sources.find("main");
+    if (source == locations.migration_sources.end()) return WritableSaveBank(bank->second.root);
+    std::error_code error;
+    return fs::is_directory(fs::symlink_status(source->second, error)) &&
+        PrepareRenpyBank(bank->second.root, source->second);
+}
+#endif
+
 } // namespace
+
+#if defined(__APPLE__)
+fs::path PrepareAppleBgiWritableRoot(const SaveLocationRequest &request) {
+    const auto locations = ResolveSaveLocations(request);
+    if (!locations.restore_error.empty() || !BringSelectedBankForward(locations, request.runtime)) return {};
+    return request.user_root;
+}
+
+fs::path StageAppleRfvpSaves(const SaveLocationRequest &request, const fs::path &cache) {
+    const auto storage = ResolveAppleRfvpStorage(request);
+    if (!storage || storage->local.empty() || storage->source == storage->preview ||
+        (storage->source.empty() && storage->preview_safe)) return {};
+
+    MigrationStage stage(cache);
+    if (stage.Path().empty()) throw std::runtime_error("Could not stage RFVP legacy saves.");
+    const auto root = fs::path(stage.Path());
+    // RFVP opens the selected HCB before it copies this legacy input into savedata.
+    const auto bank = root / "rfvp" / storage->preview.filename();
+    if (!storage->source.empty() && !CopyLegacy(storage->source, bank, {bank, storage->files}, "rfvp")) {
+        throw std::runtime_error("Could not stage RFVP legacy saves.");
+    }
+    stage.Keep();
+    return root;
+}
+
+fs::path PrepareAppleOnsWritableRoot(const SaveLocationRequest &request) {
+    const auto storage = ResolveAppleOnsStorage(request);
+    if (storage && !BringOnsSavesForward(*storage)) return {};
+    return request.user_root;
+}
+#endif
 
 fs::path PrepareWa2SystemFlags(const fs::path &game_root, const fs::path &user_root) {
     const auto locations = ResolveSaveLocations({game_root, user_root, "wa2"});
@@ -371,10 +457,20 @@ fs::path PrepareTyranoStorage(const fs::path &game_root, const fs::path &user_ro
     if (!locations.restore_error.empty()) return {};
     const auto bank = locations.for_restore.find("main");
     const auto source = locations.migration_sources.find("main");
-    if (bank == locations.for_restore.end() || source == locations.migration_sources.end() ||
-        !BringBankForward(source->second, bank->second, "tyranoscript")) return {};
-    return bank->second.root / "local_storage.json";
+    if (bank == locations.for_restore.end() || user_root.empty()) return {};
+    if (source != locations.migration_sources.end() && !BringBankForward(source->second, bank->second, "tyranoscript")) {
+        return {};
+    }
+    return bank->second.root / kTyranoStorage;
 }
+
+#if defined(__APPLE__)
+fs::path PrepareAppleRenpyStorage(const SaveLocationRequest &request) {
+    const auto locations = ResolveSaveLocations(request);
+    if (!PrepareAppleRenpyBank(locations)) return {};
+    return locations.for_restore.at("main").root;
+}
+#endif
 
 fs::path PrepareYurisWritableRoot(const SaveLocationRequest &request) {
     if (!request.game_root.is_absolute()) return {};
@@ -430,20 +526,35 @@ fs::path PrepareMagesWritableRoot(const fs::path &game_root, const fs::path &use
     return writable;
 }
 
+fs::path PrepareAliceWritableRoot(const SaveLocationRequest &request) {
+    if (!IsAliceSaveRuntime(request.runtime)) return {};
+    const auto locations = ResolveSaveLocations(request);
+    const auto bank = locations.for_restore.find("main");
+    if (!locations.restore_error.empty() || bank == locations.for_restore.end()) return {};
+    const auto source = locations.migration_sources.find("main");
+    if (source != locations.migration_sources.end() && !BringBankForward(source->second, bank->second, request.runtime)) {
+        return {};
+    }
+    if (!WritableSaveBank(bank->second.root)) return {};
+    // Providers append their runtime and game identity to the writable root.
+    return bank->second.root.parent_path().parent_path();
+}
+
 fs::path PrepareMajiroWritableRoot(const fs::path &game_root, const fs::path &user_root,
                                    const fs::path &managed_library) {
-    const auto locations = ResolveSaveLocations({game_root, user_root, "majiro", {}, {}, {}, {}, managed_library});
+    return PrepareMajiroWritableRoot({game_root, user_root, "majiro", {}, {}, {}, {}, managed_library});
+}
+
+fs::path PrepareMajiroWritableRoot(const SaveLocationRequest &request) {
+    const auto locations = ResolveSaveLocations(request);
     if (!locations.restore_error.empty()) return {};
     const auto bank = locations.for_restore.find("main");
     if (bank == locations.for_restore.end()) return {};
-    const auto source = locations.migration_sources.find("main");
-    if (source != locations.migration_sources.end() && !BringBankForward(source->second, bank->second, "majiro")) {
-        return {};
-    }
+    if (!BringSelectedBankForward(locations, "majiro")) return {};
     return bank->second.root.parent_path();
 }
 
-#if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
+#if defined(__APPLE__)
 fs::path PrepareKaGuYaWritableRoot(const SaveLocationRequest &request) {
     const auto locations = ResolveSaveLocations(request);
     const auto bank = locations.for_restore.find("main");
@@ -460,6 +571,27 @@ SaveArchiveResult ExportGameSaveArchive(std::string_view title, const SaveLocati
                                        const fs::path &output) {
     const auto locations = ResolveSaveLocations(request);
     if (!locations.export_error.empty()) return {locations.export_error};
+#if defined(__APPLE__)
+    if (request.runtime == "onscripter") {
+        if (const auto storage = ResolveAppleOnsStorage(request)) {
+            if (storage->target != locations.for_export.at("main").root) return {"save_location_changed"};
+            SaveArchiveFiles files;
+            if (!FindMissingOnsFiles(*storage, files)) return {"read_failed"};
+            SaveArchiveFiles overlay;
+            for (auto &[name, source] : files) overlay.emplace("main/" + name, std::move(source));
+            return ExportSaveArchiveWithOverlay(title, request.runtime, locations.for_export, output, overlay);
+        }
+    }
+    if (request.runtime == "tyranoscript") {
+        const auto source = locations.migration_sources.find("main");
+        const auto exporting = locations.for_export.find("main");
+        if (source != locations.migration_sources.end() && exporting != locations.for_export.end() &&
+            source->second == exporting->second.root && CommittedTyranoStorage(source->second) == kTyranoStorageBackup) {
+            return ExportSaveArchiveWithSource(title, request.runtime, locations.for_export, output,
+                                               {"main", kTyranoStorage, kTyranoStorageBackup});
+        }
+    }
+#endif
     return ExportSaveArchive(title, request.runtime, locations.for_export, output);
 }
 
@@ -478,8 +610,22 @@ SaveArchiveResult RestoreGameSaveArchive(std::string_view title, const SaveLocat
                 return "save_location_changed";
             }
         }
+        if (request.runtime == "majiro" || request.runtime == "rfvp") {
+            return BringSelectedBankForward(current, request.runtime) ? "" : "write_failed";
+        }
+#if defined(__APPLE__)
+        if (request.runtime == "onscripter") {
+            if (const auto storage = ResolveAppleOnsStorage(request)) {
+                if (storage->target != current.for_restore.at("main").root) return "save_location_changed";
+                return BringOnsSavesForward(*storage) ? "" : "write_failed";
+            }
+        }
+#endif
         for (const auto &[id, source] : current.migration_sources) {
-#if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
+#if defined(__APPLE__)
+            if (request.runtime == "renpy") {
+                return PrepareAppleRenpyBank(current) ? "" : "write_failed";
+            }
             if (request.runtime == "kaguya") {
                 if (!BringKaGuYaBankForward(request.game_root, source, current.for_restore.at(id))) return "write_failed";
                 continue;

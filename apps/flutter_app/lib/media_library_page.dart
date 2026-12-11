@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -37,11 +38,13 @@ class MediaLibraryPage extends StatefulWidget {
     required this.bottomInset,
     this.kind = MediaLibraryKind.video,
     this.playback = defaultPlaybackPreferences,
+    this.active = true,
   });
 
   final double bottomInset;
   final MediaLibraryKind kind;
   final PlaybackPreferences playback;
+  final bool active;
 
   @override
   State<MediaLibraryPage> createState() => _MediaLibraryPageState();
@@ -55,7 +58,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   Timer? _debounce;
   int _request = 0;
   bool _available = true;
-  bool _canPlay = false;
+  bool? _canPlay;
   bool _loading = true;
   bool _busy = false;
   bool _searchPending = false;
@@ -63,6 +66,14 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
 
   bool get _flash => widget.kind == MediaLibraryKind.flash;
   MethodChannel get _channel => _flash ? flashChannel : videoChannel;
+  bool get _canImportLegacy =>
+      !kIsWeb &&
+      switch (defaultTargetPlatform) {
+        TargetPlatform.iOS ||
+        TargetPlatform.macOS ||
+        TargetPlatform.android => true,
+        _ => false,
+      };
 
   @override
   void initState() {
@@ -78,9 +89,17 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
       if (mounted) setState(() => _canPlay = available ?? false);
     } on MissingPluginException {
       // The catalog can be available without a playback adapter.
+      if (mounted) setState(() => _canPlay = false);
     } on PlatformException catch (error) {
-      debugPrint('Could not query video playback availability: ${error.code}');
+      debugPrint('Could not query media playback availability: ${error.code}');
+      if (mounted) setState(() => _canPlay = false);
     }
+  }
+
+  @override
+  void didUpdateWidget(covariant MediaLibraryPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) unawaited(_refresh());
   }
 
   @override
@@ -163,8 +182,25 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   Future<void> _run(String method, [Map<String, String>? location]) async {
     setState(() => _busy = true);
     try {
-      await _channel.invokeMethod<Object?>(method, location);
-      if (mounted) await _refresh();
+      final result = await _channel.invokeMethod<Object?>(method, location);
+      if (!mounted) return;
+      await _refresh();
+      if (mounted &&
+          result == true &&
+          (method == 'importLegacyMedia' ||
+              method == 'importLegacyMediaBackup')) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              tr(
+                context,
+                'Legacy records loaded. To grant access again, import the original files or folder.',
+                '已载入旧版记录。如需重新授权，请导入原来的文件或目录。',
+              ),
+            ),
+          ),
+        );
+      }
     } on PlatformException catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(
@@ -176,6 +212,11 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
   }
 
   String _message(String code) => switch (code) {
+    'legacy_media_unavailable' => tr(
+      context,
+      'Choose a valid media backup file or a folder of legacy records.',
+      '请选择有效的媒体备份文件或包含旧版记录的目录。',
+    ),
     'unsupported_flash' => tr(
       context,
       'Choose a Flash SWF file.',
@@ -215,6 +256,16 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
         value: 'importFolder',
         child: Text(tr(context, 'Folder', '目录')),
       ),
+      if (_canImportLegacy) ...[
+        PopupMenuItem(
+          value: 'importLegacyMediaBackup',
+          child: Text(tr(context, 'Import media backup', '导入媒体备份')),
+        ),
+        PopupMenuItem(
+          value: 'importLegacyMedia',
+          child: Text(tr(context, 'Import legacy records', '导入旧版记录')),
+        ),
+      ],
     ],
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -256,7 +307,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
         : Text(entry.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
     onTap: entry.directory
         ? () => _changeFolder(entry)
-        : _canPlay
+        : _canPlay == true
         ? () => Navigator.of(context).push<void>(
             MaterialPageRoute(
               builder: (_) => _flash
@@ -384,15 +435,21 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
           ),
         ),
         const Divider(),
-        if (_flash && _available && !_loading && !_canPlay)
+        if (_available && !_loading && _canPlay == false)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
             child: Text(
-              tr(
-                context,
-                'Flash playback is unavailable in this preview.',
-                '此预览暂未提供 Flash 播放。',
-              ),
+              _flash
+                  ? tr(
+                      context,
+                      'Flash playback is unavailable in this preview.',
+                      '此预览暂未提供 Flash 播放。',
+                    )
+                  : tr(
+                      context,
+                      'Video playback is unavailable in this build.',
+                      '此构建暂未提供视频播放。',
+                    ),
             ),
           ),
         if (_available)

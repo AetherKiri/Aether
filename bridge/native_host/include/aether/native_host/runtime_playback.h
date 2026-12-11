@@ -2,6 +2,7 @@
 
 #include <stdbool.h>
 #include "engine_api.h"
+#include "runtime_text_input.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -55,6 +56,8 @@ bool aether_runtime_playback_open_ios_game(aether_runtime_playback *player, cons
 aether_runtime_playback_state aether_runtime_playback_tick(aether_runtime_playback *player);
 bool aether_runtime_playback_set_paused(aether_runtime_playback *player, bool paused);
 void aether_runtime_playback_input(aether_runtime_playback *player, const engine_input_event_t *event);
+bool aether_runtime_playback_get_text_input(aether_runtime_playback *player, aether_runtime_text_input_state *state);
+bool aether_runtime_playback_edit_text(aether_runtime_playback *player, const aether_runtime_text_edit *edit);
 
 // Strings are borrowed until the next poll, close, open or destroy.
 typedef struct aether_runtime_platform_request {

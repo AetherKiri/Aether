@@ -49,6 +49,7 @@ if [[ "$AETHERKIRI_ENABLE_CATSYSTEM2" == ON || "$AETHERKIRI_ENABLE_ARTEMIS_RUNTI
 fi
 AETHERKIRI_ENABLE_KRKR2="${AETHERKIRI_ENABLE_KRKR2:-$krkr_default}"
 AETHERKIRI_ENABLE_WA2="${AETHERKIRI_ENABLE_WA2:-OFF}"
+AETHERKIRI_ENABLE_RFVP="${AETHERKIRI_ENABLE_RFVP:-OFF}"
 AETHERKIRI_ENABLE_MINORI="${AETHERKIRI_ENABLE_MINORI:-OFF}"
 AETHERKIRI_ENABLE_N2SYSTEM="${AETHERKIRI_ENABLE_N2SYSTEM:-OFF}"
 AETHERKIRI_ENABLE_ENTISGLS="${AETHERKIRI_ENABLE_ENTISGLS:-OFF}"
@@ -96,8 +97,15 @@ if [[ "$AETHERKIRI_ENABLE_N2SYSTEM" == ON ]]; then
     fi
     apk_checks+=(--n2system)
 fi
-movies="$AETHERKIRI_ENABLE_SYSTEMNNN"
+movies="${BUILD_NATIVE_HOST_MOVIES:-ON}"
+case "$movies" in
+    ON|OFF) ;;
+    *) printf 'BUILD_NATIVE_HOST_MOVIES must be ON or OFF.\n' >&2; exit 2 ;;
+esac
 provider_media=OFF
+if [[ "$AETHERKIRI_ENABLE_SYSTEMNNN" == ON ]]; then
+    movies=ON
+fi
 if [[ "$AETHERKIRI_ENABLE_WA2" == ON || "$AETHERKIRI_ENABLE_MINORI" == ON ]]; then
     movies=ON
     provider_media=ON
@@ -201,9 +209,18 @@ case "$AETHERKIRI_ENABLE_CMVS" in
     *) printf 'AETHERKIRI_ENABLE_CMVS must be ON or OFF.\n' >&2; exit 2 ;;
 esac
 runtime_options+=("-DAETHERKIRI_ENABLE_CMVS=$AETHERKIRI_ENABLE_CMVS")
+case "$AETHERKIRI_ENABLE_RFVP" in
+    ON)
+        apk_checks+=(--rfvp)
+        runtime_options+=("-DAETHERKIRI_RFVP_DIR=${AETHERKIRI_RFVP_DIR:-$root/packages/rfvp}")
+        ;;
+    OFF) ;;
+    *) printf 'AETHERKIRI_ENABLE_RFVP must be ON or OFF.\n' >&2; exit 2 ;;
+esac
+runtime_options+=("-DAETHERKIRI_ENABLE_RFVP=$AETHERKIRI_ENABLE_RFVP")
 
 if [[ "$flash" == ON || "$AETHERKIRI_ENABLE_CMVS" == ON || "$AETHERKIRI_ENABLE_MAJIRO" == ON ||
-      "$AETHERKIRI_ENABLE_MINORI" == ON || "$AETHERKIRI_ENABLE_SIGLUS" == ON ]]; then
+      "$AETHERKIRI_ENABLE_MINORI" == ON || "$AETHERKIRI_ENABLE_SIGLUS" == ON || "$AETHERKIRI_ENABLE_RFVP" == ON ]]; then
     # Some providers discover cargo themselves. Use the same toolchain as the
     # CMake Rust resolver so they can share the native host's Rust libraries.
     if command -v rustup >/dev/null; then
@@ -212,6 +229,10 @@ if [[ "$flash" == ON || "$AETHERKIRI_ENABLE_CMVS" == ON || "$AETHERKIRI_ENABLE_M
             export PATH="${rustc_bin%/*}:$PATH"
         fi
     fi
+fi
+
+if [[ "$movies" == ON ]]; then
+    features="${features:+$features;}movies"
 fi
 
 cmake -S "$root" -B "$build_dir" -G Ninja \
@@ -269,6 +290,10 @@ fi
 rm -rf "$stage_dir/assets/licenses/cmvs"
 if [[ "$AETHERKIRI_ENABLE_CMVS" == ON ]]; then
     mv "$jni_stage/assets/licenses/cmvs" "$stage_dir/assets/licenses/"
+fi
+rm -rf "$stage_dir/assets/licenses/rfvp"
+if [[ "$AETHERKIRI_ENABLE_RFVP" == ON ]]; then
+    mv "$jni_stage/assets/licenses/rfvp" "$stage_dir/assets/licenses/"
 fi
 rm -rf "$stage_dir/assets/licenses/mages"
 rm -f "$stage_dir/assets/aether-mages-data.zip" "$stage_dir/assets/aether-mages-data.sha256"

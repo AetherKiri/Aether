@@ -1,6 +1,7 @@
 import CoreVideo
 import Flutter
 import Foundation
+import QuickLook
 import UIKit
 
 // KiriKiri needs a stable OS thread, and SoftPal needs a larger stack.
@@ -64,7 +65,7 @@ final class RuntimePlayback {
 
   var chooseRuntimeFile: (([String: String], @escaping (URL?, URL?) -> Void) -> Void)?
   var cancelRuntimeFile: (() -> Void)?
-  var siglusPresenter: (() -> UIViewController?)?
+  var runtimePresenter: (() -> UIViewController?)?
 
   private let queue = DispatchQueue(label: "org.github.krkr2.flutter.runtime", qos: .userInitiated)
   private let channel: FlutterMethodChannel
@@ -76,9 +77,12 @@ final class RuntimePlayback {
   private var scope: URL?
   private var texture: MediaTexture?
   private var textureID: Int64?
+  // UIKit checks the generation without waiting on the runtime queue.
+  private let generationLock = NSLock()
   private var generation: UInt64 = 0
   private var runtime: String?
   private var platformIsReady = false
+  private var lastGameTextInput: [String: Any]?
   private var softPalHttpTask: Task<Void, Never>?
   private var runtimeFilePending = false
   private var runtimeFileScopes: [URL] = []
@@ -97,7 +101,11 @@ final class RuntimePlayback {
   private var siglusPointers: Set<SiglusPointer> = []
   // The presentation and Apple controller callbacks belong to the main queue.
   private var siglusControllers: SiglusControllerMonitor?
-  private lazy var siglusPresentation = SiglusPresentation { [weak self] in self?.siglusPresenter?() }
+  private lazy var siglusPresentation = SiglusPresentation { [weak self] in self?.runtimePresenter?() }
+  private var majiroGameRoot: URL?
+  private var majiroManualPending = false
+  // Only UIKit's main queue accesses the preview.
+  private var majiroManualPreview: MajiroManualPreview?
   private var majiroFormActive = false
   private var majiroFormPreview: (slot: Int, requestID: Int)?
   private var lastFrame: engine_frame_desc_t?
@@ -333,7 +341,8 @@ final class RuntimePlayback {
       event.unicode_codepoint = values["unicode"]?.uint32Value ?? 0
       event.x = values["x"]?.doubleValue ?? 0
       event.y = values["y"]?.doubleValue ?? 0
-      event.delta_y = values["scroll"]?.doubleValue ?? 0
+      event.delta_x = values["deltaX"]?.doubleValue ?? 0
+      event.delta_y = values["deltaY"]?.doubleValue ?? values["scroll"]?.doubleValue ?? 0
       event.button = values["button"]?.int32Value ?? 0
       event.pointer_id = values["pointer"]?.int32Value ?? 0
       event.modifiers = values["modifiers"]?.int32Value ?? 0
@@ -370,7 +379,7 @@ final class RuntimePlayback {
   private var needsPlatformReady: Bool {
     runtime == "softpal" || runtime == "kaguya" || runtime == "systemc" || runtime == "escude" ||
       runtime == "yuris" || runtime == "catsystem2" || runtime == "artemis" || runtime == "advhd" ||
-      runtime == "majiro" || runtime == "exhibit" || runtime == "siglus"
+      runtime == "majiro" || runtime == "exhibit" || runtime == "siglus" || runtime == "xsystem4"
   }
 
   func platformReady(_ session: UInt64?) {
@@ -399,6 +408,72 @@ final class RuntimePlayback {
     }
   }
 
+  func majiroWindowCommand(_ session: UInt64, command: String) {
+    queue.async {
+      guard self.generation == session, self.runtime == "majiro", self.platformIsReady else { return }
+      self.submitRuntimeResponse("majiro_window_menu", command)
+    }
+  }
+
+  func editGameText(_ fields: [String: Any]?, result: @escaping FlutterResult) {
+    guard let fields, let session = fields["session"] as? NSNumber,
+          let revision = fields["revision"] as? NSNumber,
+          let replacement = fields["replacement"] as? String,
+          let start = Self.textOffset(fields["replaceStart"]), let end = Self.textOffset(fields["replaceEnd"]),
+          let base = Self.textOffset(fields["selectionStart"]), let extent = Self.textOffset(fields["selectionEnd"]) else {
+      result(nil)
+      return
+    }
+    queue.async {
+      var snapshot: [String: Any]?
+      if self.generation == session.uint64Value, self.runtime == "kirikiri", self.foreground, !self.userPaused {
+        snapshot = self.onRuntimeThread {
+          replacement.utf8CString.withUnsafeBufferPointer { text in
+            var edit = aether_runtime_text_edit()
+            edit.revision = revision.uint64Value
+            edit.replace_start = start
+            edit.replace_end = end
+            edit.replacement_utf8 = text.baseAddress
+            edit.replacement_utf8_bytes = text.count - 1
+            edit.selection_start = base
+            edit.selection_end = extent
+            return aether_runtime_playback_edit_text(self.player, &edit) ? self.readGameTextInput() : nil
+          }
+        }
+      }
+      let reply = snapshot
+      DispatchQueue.main.async { result(reply) }
+    }
+  }
+
+  private static func textOffset(_ value: Any?) -> Int32? {
+    guard let number = value as? NSNumber else { return nil }
+    return Int32(exactly: number.int64Value)
+  }
+
+  // The borrowed native string must be copied before leaving the runtime thread.
+  private func readGameTextInput() -> [String: Any]? {
+    var state = aether_runtime_text_input_state()
+    guard aether_runtime_playback_get_text_input(player, &state) else { return nil }
+    var reply: [String: Any] = [
+      "revision": state.revision, "imeActive": state.ime_active,
+      "attention": state.attention_point_valid, "x": state.attention_x, "y": state.attention_y,
+      "canEdit": state.can_edit, "selectionStart": state.selection_start, "selectionEnd": state.selection_end,
+    ]
+    if state.text_available, let text = state.text_utf8 {
+      let bytes = UnsafeRawPointer(text).assumingMemoryBound(to: UInt8.self)
+      reply["text"] = String(decoding: UnsafeBufferPointer(start: bytes, count: state.text_utf8_bytes), as: UTF8.self)
+    }
+    return reply
+  }
+
+  private func publishGameTextInput() {
+    guard let state = onRuntimeThread({ self.readGameTextInput() }),
+          !NSDictionary(dictionary: lastGameTextInput ?? [:]).isEqual(to: state) else { return }
+    lastGameTextInput = state
+    sendRuntimeEvent("gameTextInputState", arguments: state)
+  }
+
   private func setForeground(_ active: Bool) {
     queue.async {
       self.foreground = active
@@ -421,7 +496,8 @@ final class RuntimePlayback {
 
   private func updatePause() -> Bool {
     guard timer != nil else { return true }
-    return onRuntimeThread { aether_runtime_playback_set_paused(self.player, self.userPaused || !self.foreground) }
+    let paused = userPaused || !foreground || majiroManualPending
+    return onRuntimeThread { aether_runtime_playback_set_paused(self.player, paused) }
   }
 
   private func openSession(_ location: URL, selectedFile: String?, previousRuntime: String?,
@@ -449,6 +525,13 @@ final class RuntimePlayback {
           "reason": String(cString: reason),
         ]
       }
+      if started, route?["runtime"] == "majiro" {
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: readable.path, isDirectory: &isDirectory) {
+          let root = isDirectory.boolValue ? readable : readable.deletingLastPathComponent()
+          majiroGameRoot = root.resolvingSymlinksInPath().standardizedFileURL
+        }
+      }
     }
     guard started else {
       let failure = error(coordinationError?.localizedDescription, route: route)
@@ -474,6 +557,7 @@ final class RuntimePlayback {
     self.timer = timer
     timer.activate()
     var reply: [String: Any] = ["textureId": id, "session": generation]
+    if runtime == "minori", let font { reply["overlayFontPath"] = font }
     if needsPlatformReady { reply["requiresPlatformReady"] = true }
     if runtime == "siglus" {
       startSiglusInput()
@@ -484,6 +568,9 @@ final class RuntimePlayback {
   }
 
   private func closeSession() {
+    generationLock.lock()
+    generation &+= 1
+    generationLock.unlock()
     if runtime == "siglus" {
       releaseSiglusInput()
       siglusKeys = nil
@@ -495,8 +582,13 @@ final class RuntimePlayback {
         self?.siglusPresentation.cancel()
       }
     }
-    generation &+= 1
     platformIsReady = false
+    lastGameTextInput = nil
+    majiroGameRoot = nil
+    if majiroManualPending {
+      majiroManualPending = false
+      DispatchQueue.main.async { [weak self] in self?.majiroManualPreview?.cancel() }
+    }
     majiroFormActive = false
     majiroFormPreview = nil
     exhibitAspectKey = nil
@@ -552,8 +644,10 @@ final class RuntimePlayback {
       endSession(state == AETHER_RUNTIME_FAILED ? error().message : nil)
     case AETHER_RUNTIME_PLAYING:
       switch runtime {
+      case "kirikiri":
+        if foreground, !userPaused { publishGameTextInput() }
       case "xsystem4", "entisgls", "minori", "exhibit", "majiro", "siglus", "softpal", "kaguya", "systemc",
-           "escude", "yuris", "catsystem2", "artemis", "advhd":
+           "systemnnn", "escude", "yuris", "catsystem2", "artemis", "advhd":
         if needsPlatformReady, !platformIsReady { break }
         if pollRuntimeRequests() {
           endSession(nil)
@@ -577,7 +671,7 @@ final class RuntimePlayback {
       if name == "escude.end", runtime == "escude" { return true }
       if name == "yuris.end", runtime == "yuris" { return true }
       if name == "runtime_end",
-         ["entisgls", "exhibit", "majiro", "softpal", "kaguya", "systemc"].contains(runtime ?? "") {
+         ["entisgls", "exhibit", "majiro", "softpal", "kaguya", "systemc", "systemnnn"].contains(runtime ?? "") {
         return true
       }
       guard let argument = request.argument else { continue }
@@ -652,14 +746,17 @@ final class RuntimePlayback {
       case "runtime_display_settings" where runtime == "exhibit":
         requestExhibitDisplaySettings()
       case "runtime_screenshot_game" where runtime == "exhibit":
-        requestExhibitScreenshot()
-      case "runtime_open_url" where runtime == "exhibit", "escude.shell" where runtime == "escude",
+        requestGameScreenshot(filename: "Screenshot.png")
+      case "majiro_window_menu" where runtime == "majiro":
+        sendRuntimeEvent("majiroWindowMenu", arguments: ["argument": form])
+      case "majiro_capture_picture" where runtime == "majiro":
+        requestGameScreenshot(filename: "capture.png")
+      case "majiro_open_manual" where runtime == "majiro":
+        requestMajiroManual(form)
+      case "runtime_open_url" where runtime == "exhibit" || runtime == "majiro" || runtime == "systemnnn",
+           "escude.shell" where runtime == "escude",
            "open_browser" where runtime == "yuris" || runtime == "artemis":
-        if let url = URL(string: form),
-           let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
-           let host = url.host, !host.isEmpty {
-          DispatchQueue.main.async { UIApplication.shared.open(url) }
-        }
+        requestRuntimeURL(form)
       case "majiro_message" where runtime == "majiro":
         guard let message = (try? JSONSerialization.jsonObject(with: Data(form.utf8))) as? [String: Any] else {
           submitRuntimeResponse(name, "0")
@@ -712,6 +809,74 @@ final class RuntimePlayback {
       }
     }
     return false
+  }
+
+  private func isCurrentPresentationSession(_ session: UInt64) -> Bool {
+    generationLock.lock()
+    defer { generationLock.unlock() }
+    return generation == session
+  }
+
+  private static func runtimeWebURL(_ argument: String) -> URL? {
+    guard let url = URL(string: argument), let scheme = url.scheme?.lowercased(),
+          ["http", "https"].contains(scheme), let host = url.host, !host.isEmpty else { return nil }
+    return url
+  }
+
+  private func requestRuntimeURL(_ argument: String) {
+    guard let url = Self.runtimeWebURL(argument) else { return }
+    let session = generation
+    DispatchQueue.main.async { [weak self] in
+      guard self?.isCurrentPresentationSession(session) == true,
+            UIApplication.shared.applicationState == .active else { return }
+      UIApplication.shared.open(url)
+    }
+  }
+
+  private static func majiroManualURL(_ path: String, in root: URL) -> URL? {
+    guard path.hasPrefix("/") else { return nil }
+    let file = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
+    let components = file.pathComponents
+    let rootComponents = root.pathComponents
+    guard components.count > rootComponents.count, components.starts(with: rootComponents),
+          ["txt", "htm", "html", "pdf", "rtf", "hlp", "chm"].contains(file.pathExtension.lowercased()),
+          (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
+    return file
+  }
+
+  private func requestMajiroManual(_ path: String) {
+    guard foreground, !majiroManualPending, !runtimeFilePending,
+          let root = majiroGameRoot, let file = Self.majiroManualURL(path, in: root) else { return }
+    majiroManualPending = true
+    guard updatePause() else {
+      majiroManualPending = false
+      return
+    }
+    let session = generation
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.isCurrentPresentationSession(session) else { return }
+      guard self.majiroManualPreview == nil, let presenter = self.runtimePresenter?(),
+            UIApplication.shared.applicationState == .active,
+            presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
+            !presenter.isBeingDismissed, !presenter.isBeingPresented else {
+        self.finishMajiroManual(session)
+        return
+      }
+      let preview = MajiroManualPreview(file: file) { [weak self] in
+        self?.majiroManualPreview = nil
+        self?.finishMajiroManual(session)
+      }
+      self.majiroManualPreview = preview
+      preview.present(from: presenter)
+    }
+  }
+
+  private func finishMajiroManual(_ session: UInt64) {
+    queue.async {
+      guard self.generation == session else { return }
+      self.majiroManualPending = false
+      _ = self.updatePause()
+    }
   }
 
   private func requestEscudeDialog(_ argument: String, operation: String) {
@@ -962,7 +1127,7 @@ final class RuntimePlayback {
           guard let self, self.siglusRequest == request else { return }
           // The composer can leave Flutter's text input active while UIKit
           // dismisses a Files picker. Return keyboard ownership to the game.
-          DispatchQueue.main.async { self.siglusPresenter?()?.viewIfLoaded?.endEditing(true) }
+          DispatchQueue.main.async { self.runtimePresenter?()?.viewIfLoaded?.endEditing(true) }
           let png = includeCapture ? self.siglusSharePNG : nil
           guard let edited, !edited.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || png != nil else {
             self.finishSiglusRequest(request)
@@ -1101,7 +1266,7 @@ final class RuntimePlayback {
     }
   }
 
-  private func requestExhibitScreenshot() {
+  private func requestGameScreenshot(filename: String) {
     guard !runtimeFilePending else { return }
     var frame = engine_frame_desc_t()
     let rgba = onRuntimeThread {
@@ -1114,6 +1279,7 @@ final class RuntimePlayback {
     // A screenshot can read a game/movie transition before the texture does.
     refreshFrame = true
     guard let rgba else {
+      // The Flutter event displays the shared game screenshot error.
       sendRuntimeEvent("exhibitScreenshotFailed", arguments: [:])
       return
     }
@@ -1121,13 +1287,13 @@ final class RuntimePlayback {
     let captured = frame
     chooseRuntimeDocument([
       "save": "1",
-      "initial": "Screenshot.png",
+      "initial": filename,
       "extension": "png",
       "title": AppDelegate.localized("Save game screenshot", "保存游戏截图"),
     ]) { [weak self] resource, destination in
       guard let resource, let destination else { return }
       DispatchQueue.global(qos: .utility).async { [weak self] in
-        guard !Self.writeExhibitScreenshot(rgba, frame: captured, resource: resource, destination: destination),
+        guard !Self.writeGameScreenshot(rgba, frame: captured, resource: resource, destination: destination),
               let self else { return }
         self.queue.async {
           if self.generation == session { self.sendRuntimeEvent("exhibitScreenshotFailed", arguments: [:]) }
@@ -1136,8 +1302,8 @@ final class RuntimePlayback {
     }
   }
 
-  private static func writeExhibitScreenshot(_ rgba: Data, frame: engine_frame_desc_t,
-                                             resource: URL, destination: URL) -> Bool {
+  private static func writeGameScreenshot(_ rgba: Data, frame: engine_frame_desc_t,
+                                          resource: URL, destination: URL) -> Bool {
     guard let bytes = CGDataProvider(data: rgba as CFData),
           let image = CGImage(width: Int(frame.width), height: Int(frame.height), bitsPerComponent: 8,
                               bitsPerPixel: 32, bytesPerRow: Int(frame.stride_bytes),
@@ -1298,5 +1464,52 @@ final class RuntimePlayback {
     let detail = aether_runtime_playback_error(player).map { String(cString: $0) }
     return FlutterError(code: "runtime_player", message: message ?? detail ?? "Could not play the game.",
                         details: route)
+  }
+}
+
+private final class MajiroManualPreview: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
+  private let controller = QLPreviewController()
+  private let item: NSURL
+  private var completion: (() -> Void)?
+
+  init(file: URL, completion: @escaping () -> Void) {
+    item = file as NSURL
+    self.completion = completion
+    super.init()
+    controller.modalPresentationStyle = .fullScreen
+    controller.dataSource = self
+    controller.delegate = self
+  }
+
+  func present(from presenter: UIViewController) {
+    // Quick Look provides its standard error UI for formats unavailable on this device.
+    presenter.present(controller, animated: true)
+  }
+
+  func cancel() {
+    if (controller.isBeingPresented || controller.isBeingDismissed),
+       let transition = controller.transitionCoordinator,
+       transition.animate(alongsideTransition: nil, completion: { _ in self.cancel() }) { return }
+    if controller.presentingViewController != nil, !controller.isBeingDismissed {
+      controller.dismiss(animated: false) { self.finish() }
+    } else {
+      finish()
+    }
+  }
+
+  func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+
+  func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { item }
+
+  func previewController(_ controller: QLPreviewController, shouldOpen url: URL, for item: QLPreviewItem) -> Bool {
+    false
+  }
+
+  func previewControllerDidDismiss(_ controller: QLPreviewController) { finish() }
+
+  private func finish() {
+    let completion = self.completion
+    self.completion = nil
+    completion?()
   }
 }

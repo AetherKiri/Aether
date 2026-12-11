@@ -10,6 +10,7 @@ from typing import Optional
 
 
 ARCHITECTURES = {"arm64-v8a": "arm64", "x86_64": "x86_64"}
+FLUTTER_JAVA = Path(__file__).resolve().parents[4] / "bridge/renpy_runtime/android/flutter"
 
 
 def stage(destination: Path, abi: str, runtime: Optional[Path]) -> None:
@@ -37,6 +38,7 @@ def stage(destination: Path, abi: str, runtime: Optional[Path]) -> None:
     with tempfile.TemporaryDirectory(dir=destination.parent) as workspace:
         pending = Path(workspace) / "renpy"
         shutil.copytree(runtime / "java", pending / "java")
+        shutil.copytree(FLUTTER_JAVA, pending / "java", dirs_exist_ok=True)
         for name in files:
             target = pending / name
             target.parent.mkdir(parents=True, exist_ok=True)

@@ -42,11 +42,30 @@ Future<void> exerciseMinoriPlayback(WidgetTester tester) async {
   await tester.tap(importGame);
   final play = find.byKey(ValueKey('play-${game.path}'));
   await _waitFor(tester, play.hitTestable());
-  expect((await ShellData.load()).games.single.runtime, 'minori');
+  final imported = (await ShellData.load()).games.single;
+  expect(imported.runtime, 'minori');
   expect(
     await runtimeChannel.invokeListMethod<String>('nativeSessions'),
     contains('minori'),
   );
+  if (Platform.isMacOS || Platform.isIOS || Platform.isAndroid) {
+    try {
+      final session = await runtimeChannel.invokeMapMethod<String, Object?>(
+        'open',
+        {...imported.launchArguments, 'runtime': imported.runtime},
+      );
+      final font = session?['overlayFontPath'];
+      expect(font, isA<String>());
+      final handle = await File(font as String).open();
+      try {
+        expect(ascii.decode(await handle.read(4)), 'OTTO');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await runtimeChannel.invokeMethod<void>('close');
+    }
+  }
   final texture = find.byType(Texture);
   final exit = find.byKey(const Key('exit-game'));
   final confirmExit = find.byKey(const Key('confirm-exit')).hitTestable();

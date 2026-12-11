@@ -38,6 +38,7 @@ internal class AndroidRuntimePlayback(
     private val setRuntimeFullscreen: (Boolean) -> Unit,
     private val softPalWindowGeometry: () -> String,
     private val setRuntimeCaption: (String?) -> Unit,
+    private val openMajiroManual: (AndroidMajiroManual.Staged) -> Boolean,
     private val openRuntimeUrl: (String) -> Unit,
 ) {
     private companion object {
@@ -72,17 +73,20 @@ internal class AndroidRuntimePlayback(
 
         // Native playback and frames belong to the owner thread.
         var handle = 0L
+        @Volatile var nativeClosed = false
         @Volatile var paused = false
         var platformReady = true
+        var isKirikiri = false
         var isEntisGls = false
         var isMajiro = false
         var exhibitGame: String? = null
-        var exhibitScreenshotPending = false
+        var screenshotPending = false
         var isEscude = false
         var isYuris = false
         var isCatSystem2 = false
         var isArtemis = false
         @Volatile var isSiglus = false
+        var majiroGame: File? = null
         var majiroFiles: AndroidMajiroDocuments? = null
         var majiroForm: MajiroForm? = null
         var softPalFiles: AndroidSoftPalDocuments? = null
@@ -129,6 +133,32 @@ internal class AndroidRuntimePlayback(
                 previousRuntime?.toByteArray())
                 ?.let { JSONObject(it).values() }
             main.post { result.success(inspected) }
+        }
+    }
+
+    fun launchFileOptions(path: String?, result: MethodChannel.Result) {
+        owner.post {
+            NativeRuntime.prepareMagesData(application)
+            val options = NativeRuntime.launchFileOptions(path?.toByteArray(), library.absolutePath.toByteArray())
+            main.post { result.success(JSONObject(options).values()) }
+        }
+    }
+
+    fun validateLaunchFile(path: String?, selected: String?, suggestion: Boolean, result: MethodChannel.Result) {
+        owner.post {
+            val selection = NativeRuntime.validateLaunchFile(
+                path?.toByteArray(), library.absolutePath.toByteArray(), selected?.toByteArray(), suggestion,
+            )
+            main.post { result.success(JSONObject(selection).values()) }
+        }
+    }
+
+    fun listLaunchFiles(path: String, directory: String?, complete: (AndroidLaunchFileBrowser.Directory?) -> Unit) {
+        owner.post {
+            val listing = NativeRuntime.launchFileEntries(
+                path.toByteArray(), library.absolutePath.toByteArray(), directory?.toByteArray(),
+            )?.let { AndroidLaunchFileBrowser.Directory(JSONObject(it)) }
+            main.post { complete(listing) }
         }
     }
 
@@ -179,6 +209,7 @@ internal class AndroidRuntimePlayback(
                 return@post
             }
             val runtime = route?.get("runtime")
+            next.isKirikiri = runtime == "kirikiri"
             next.isEntisGls = runtime == "entisgls"
             next.isMajiro = runtime == "majiro"
             if (runtime == "exhibit") next.exhibitGame = File(path).absolutePath
@@ -188,6 +219,8 @@ internal class AndroidRuntimePlayback(
             next.isArtemis = runtime == "artemis" || reply.optBoolean("usesArtemis")
             next.isSiglus = runtime == "siglus"
             if (next.isMajiro) {
+                val game = File(path).absoluteFile
+                next.majiroGame = if (game.isDirectory) game else game.parentFile
                 next.majiroFiles = AndroidMajiroDocuments(application.cacheDir, majiroDocumentTransfers) {
                     main.post {
                         // An export selected in Files can finish after the game closes.
@@ -205,15 +238,18 @@ internal class AndroidRuntimePlayback(
             if (next.isSiglus) next.siglusGamepad.bindings = SiglusGamepad.defaults.mapIndexed { button, default ->
                 siglusBindings.getInt(button.toString(), default).takeIf { it in 0..255 } ?: default
             }
-            val requiresPlatformReady = runtime == "minori" || runtime == "softpal" || runtime == "kaguya" ||
+            val requiresPlatformReady = runtime == "minori" || runtime == "xsystem4" || runtime == "softpal" || runtime == "kaguya" ||
                 runtime == "systemc" || runtime == "advhd" || next.isEntisGls || next.isMajiro || next.exhibitGame != null ||
                 next.isEscude || next.isYuris || next.isCatSystem2 || next.isArtemis || next.isSiglus
             next.platformReady = !requiresPlatformReady
             main.post {
-                result.success(mapOf(
-                    "textureId" to next.texture.id(), "session" to next.texture.id(), "route" to route,
-                    "requiresPlatformReady" to requiresPlatformReady,
-                ))
+                result.success(buildMap {
+                    put("textureId", next.texture.id())
+                    put("session", next.texture.id())
+                    put("route", route)
+                    put("requiresPlatformReady", requiresPlatformReady)
+                    if (runtime == "minori") put("overlayFontPath", fontPath.decodeToString())
+                })
             }
             owner.post { tick(next) }
         }
@@ -240,6 +276,16 @@ internal class AndroidRuntimePlayback(
         owner.post {
             if (session === playing && playing.platformReady && playing.softPalFiles != null) {
                 submitResponse(playing, "softpal_name_editor", argument)
+            }
+        }
+    }
+
+    fun majiroWindowCommand(sessionId: Number?, command: String?) {
+        val playing = currentTexture ?: return
+        if (playing.closing || sessionId?.toLong() != playing.texture.id() || command == null) return
+        owner.post {
+            if (playing.isMajiro && playing.platformReady && !playing.closing) {
+                submitResponse(playing, "majiro_window_menu", command)
             }
         }
     }
@@ -299,9 +345,44 @@ internal class AndroidRuntimePlayback(
             NativeRuntime.input(
                 playing.handle, type, key,
                 number("unicode").toInt(), number("x").toDouble(), number("y").toDouble(),
-                number("scroll").toDouble(), number("button").toInt(), number("pointer").toInt(),
+                number("deltaX").toDouble(), (values["deltaY"] as? Number ?: number("scroll")).toDouble(),
+                number("button").toInt(), number("pointer").toInt(),
                 number("modifiers").toInt(), values["cancelled"] == true,
             )
+        }
+    }
+
+    fun editTextInput(values: Map<*, *>, result: MethodChannel.Result) {
+        fun id(key: String) = when (val value = values[key]) {
+            is Int -> value.toLong()
+            is Long -> value
+            else -> null
+        }
+        val playing = currentTexture
+        val sessionId = id("session")
+        val revision = id("revision")
+        val replaceStart = values["replaceStart"] as? Int
+        val replaceEnd = values["replaceEnd"] as? Int
+        val replacement = values["replacement"] as? String
+        val selectionStart = values["selectionStart"] as? Int
+        val selectionEnd = values["selectionEnd"] as? Int
+        if (playing == null || playing.closing || sessionId != playing.texture.id() ||
+            revision == null || replaceStart == null || replaceEnd == null || replacement == null ||
+            selectionStart == null || selectionEnd == null) {
+            result.success(null)
+            return
+        }
+        owner.post {
+            val reply = if (session === playing && playing.isKirikiri && foreground &&
+                !playing.paused && !playing.closing) {
+                NativeRuntime.editText(
+                    playing.handle, revision, replaceStart, replaceEnd, replacement.toByteArray(),
+                    selectionStart, selectionEnd,
+                )?.let { JSONObject(it).values() + ("session" to sessionId) }
+            } else null
+            main.post {
+                result.success(reply.takeIf { currentTexture === playing && !playing.closing })
+            }
         }
     }
 
@@ -406,6 +487,11 @@ internal class AndroidRuntimePlayback(
             NativeRuntime.FAILED -> finish(playing, error(playing))
             NativeRuntime.FINISHED -> finish(playing, null)
             NativeRuntime.PLAYING -> {
+                if (playing.isKirikiri && foreground && !playing.paused && !playing.closing) {
+                    NativeRuntime.textInputChange(playing.handle)?.let {
+                        sendPlatformEvent(playing, "gameTextInputState", JSONObject(it).values())
+                    }
+                }
                 if (foreground && !playing.frameInFlight) {
                     when (val size = NativeRuntime.readFrame(playing.handle)) {
                         -1L -> finish(playing, "Could not allocate the game's video frame.")
@@ -562,7 +648,7 @@ internal class AndroidRuntimePlayback(
                 // The mobile player stays embedded when the game changes desktop window mode.
                 "runtime_window_mode" -> Unit
                 "runtime_open_url" -> main.post {
-                    if (currentTexture === playing && !playing.closing) openRuntimeUrl(argument)
+                    if (canOpenRuntimeTarget(playing)) openRuntimeUrl(argument)
                 }
                 else -> {
                     finish(playing, "This runtime requested an unavailable Android service ($operation).")
@@ -751,7 +837,7 @@ internal class AndroidRuntimePlayback(
     private fun handleExhibitRequest(playing: Session, operation: String, argument: String): Boolean {
         when (operation) {
             "runtime_display_settings" -> requestExhibitDisplaySettings(playing)
-            "runtime_screenshot_game" -> requestExhibitScreenshot(playing)
+            "runtime_screenshot_game" -> requestGameScreenshot(playing, "Screenshot.png")
             "exhibit_shortcut_file" -> when (argument) {
                 "import", "export" -> chooseExhibitProfile(playing, operation, argument == "export")
                 else -> submitResponse(playing, operation, "")
@@ -777,37 +863,39 @@ internal class AndroidRuntimePlayback(
         }
     }
 
-    private fun requestExhibitScreenshot(playing: Session) {
-        if (playing.exhibitScreenshotPending || playing.closing) return
+    private fun requestGameScreenshot(playing: Session, filename: String) {
+        if (playing.screenshotPending || playing.closing) return
         val size = IntArray(2)
         val rgba = NativeRuntime.captureFrame(playing.handle, size)
         if (rgba == null) {
             showRuntimeFileError(playing, R.string.exhibit_screenshot_failed)
             return
         }
-        playing.exhibitScreenshotPending = true
+        playing.screenshotPending = true
         documents.execute {
             val png = framePng(size[0], size[1], rgba, opaque = true)
             main.post {
                 if (currentTexture !== playing || playing.closing) return@post
                 if (png == null) {
                     showRuntimeFileError(playing, R.string.exhibit_screenshot_failed)
-                    owner.post { playing.exhibitScreenshotPending = false }
+                    owner.post { playing.screenshotPending = false }
                     return@post
                 }
                 val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("image/png")
-                    .putExtra(Intent.EXTRA_TITLE, "Screenshot.png")
+                    .putExtra(Intent.EXTRA_TITLE, filename)
                 chooseRuntimeDocument(intent) { uri ->
-                    if (uri == null || currentTexture !== playing || playing.closing) {
-                        owner.post { playing.exhibitScreenshotPending = false }
-                    } else {
+                    owner.post selection@{
+                        if (uri == null || session !== playing || playing.closing) {
+                            playing.screenshotPending = false
+                            return@selection
+                        }
                         documents.execute {
                             if (!writeRuntimeDocument(uri) { it.write(png) }) {
                                 showRuntimeFileError(playing, R.string.exhibit_screenshot_failed)
                             }
-                            owner.post { playing.exhibitScreenshotPending = false }
+                            owner.post { playing.screenshotPending = false }
                         }
                     }
                 }
@@ -1154,9 +1242,11 @@ internal class AndroidRuntimePlayback(
             "runtime_form" -> requestMajiroForm(playing, argument)
             "runtime_cursor_visible" -> showCursor(playing, argument != "visible=0")
             "majiro_save_preview" -> publishMajiroPreview(playing, argument)
+            "majiro_window_menu" -> sendPlatformEvent(playing, "majiroWindowMenu", mapOf("argument" to argument))
+            "majiro_capture_picture" -> requestGameScreenshot(playing, "capture.png")
+            "majiro_open_manual" -> requestMajiroManual(playing, argument)
             // These notifications do not wait for a reply.
-            "runtime_window_on_top", "runtime_cursor_warp", "majiro_window_menu",
-            "majiro_cursor_image", "majiro_open_manual", "majiro_capture_picture" -> Unit
+            "runtime_window_on_top", "runtime_cursor_warp", "majiro_cursor_image" -> Unit
             else -> {
                 val request = AndroidMajiroDocuments.Request.entries.firstOrNull { it.operation == operation }
                     ?: return false
@@ -1164,6 +1254,22 @@ internal class AndroidRuntimePlayback(
             }
         }
         return true
+    }
+
+    private fun canOpenRuntimeTarget(playing: Session) =
+        currentTexture === playing && !playing.closing && !playing.nativeClosed
+
+    private fun requestMajiroManual(playing: Session, argument: String) {
+        val game = playing.majiroGame ?: return
+        documents.execute {
+            if (playing.closing || playing.nativeClosed) return@execute
+            val staged = AndroidMajiroManual.stage(application.cacheDir, game, argument) ?: return@execute
+            main.post {
+                if (!canOpenRuntimeTarget(playing) || !openMajiroManual(staged)) {
+                    documents.execute(staged::discard)
+                }
+            }
+        }
     }
 
     private fun requestMajiroDocument(playing: Session, request: AndroidMajiroDocuments.Request, suggestion: String) {
@@ -1302,6 +1408,7 @@ internal class AndroidRuntimePlayback(
 
     private fun closeNative(playing: Session) {
         if (session !== playing) return
+        playing.nativeClosed = true
         if (playing.isSiglus && playing.handle != 0L) playing.siglusGamepad.releaseAll()
         session = null
         playing.softPalHttp?.cancel(true)

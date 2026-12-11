@@ -403,6 +403,20 @@ use `savedata` inside the copy. AliceSoft uses the `savedata/system3` and
 prepared ASAR resources and keeps the save file. Selecting the same source
 again keeps its existing local files and saves. The app keeps the source folder intact.
 
+The Videos tab imports a video or folder through Android Files. It uses the
+shared native video player for decoding, subtitles, and playback progress.
+Set `BUILD_NATIVE_HOST_MOVIES=OFF` for a catalog-only build when the selected
+game Providers do not need movie playback.
+
+From the Godot Android app, open **Settings → Storage → Export media records**
+and save the JSON backup in Files. In Flutter, use **Import → Import media
+backup** in either the Videos or Flash tab and select the exported file. One
+backup loads the records for both tabs. Android, iOS, and macOS can also use
+**Import legacy records** to select a folder with the original Godot metadata
+files. For media outside the current app's authorized locations, use ordinary
+file or folder import to select the original location again. The backup carries
+library records, hidden entries and playback progress.
+
 The playback integration suite uses the repository's interactive ONS and AliceSoft fixtures.
 
 ```sh
@@ -440,6 +454,20 @@ Emberfall system progress use the game's existing `sav` directory. F5 and F9
 quick-save and quick-load. Add `--dart-define=AETHER_EXPECT_SYSTEMNNN=true`
 to the Android integration suite to exercise the startup movie, game input,
 and reopening a PC save.
+
+RFVP is opt-in for Android FVP games containing an HCB script. The player uses
+the native software renderer and writes to the imported game's `savedata/rfvp`
+bank. The APK packages the provider, Rust standard library and target Cargo
+dependency notices under `assets/licenses/rfvp`. Its private Android library
+keeps RFVP's bundled Oboe isolated from the other native players.
+
+```sh
+git submodule update --init packages/rfvp
+rustup target add aarch64-linux-android
+AETHERKIRI_ENABLE_RFVP=ON apps/flutter_app/build_android.sh --debug
+```
+
+For x86-64, install `x86_64-linux-android` and set `AETHER_ANDROID_ABI=x86_64`.
 
 The Android N2System preview is opt-in and requires arm64 with Vulkan.
 Build on macOS or Linux with the .NET 10 SDK. The first build downloads

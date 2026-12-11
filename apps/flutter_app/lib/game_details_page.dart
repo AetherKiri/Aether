@@ -643,7 +643,9 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
             tr(context, 'Graphics & rendering', '画面与渲染'),
             gameGraphicsSettings(context, _playback, _changePlayback),
           ),
-        if (start != null && usesTouchGameControls(context))
+        if (start != null &&
+            (selected.runtime == 'tyranoscript' ||
+                usesTouchGameControls(context)))
           _section(
             'controls',
             tr(context, 'Game controls', '游戏控制'),

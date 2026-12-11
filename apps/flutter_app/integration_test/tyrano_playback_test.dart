@@ -57,7 +57,8 @@ Future<void> _exercisePlayback(
   const html = '''
 <!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <body style="background:#203a52;color:white">
-<p>中文存档</p><script src="tyrano/tyrano.js"></script>
+<p>中文存档</p><input id="probe-text"><button id="probe-button">Button</button>
+<script src="tyrano/tyrano.js"></script>
 ''';
   if (packed) {
     await _writeAsar(archive, {'index.html': html});
@@ -78,6 +79,23 @@ Future<void> _exercisePlayback(
   const launches = Number(localStorage.getItem('launches') || '0') + 1;
   localStorage.setItem('launches', String(launches));
   if (launches === 1) {
+    const count = key => localStorage.setItem(key, Number(localStorage.getItem(key) || '0') + 1);
+    const point = event => JSON.stringify([event.clientX / innerWidth, event.clientY / innerHeight]);
+    const input = document.getElementById('probe-text');
+    let rightClicks = 0;
+    document.addEventListener('keydown', event => { if (event.code === 'Enter') count('enterDown'); });
+    document.addEventListener('keyup', event => { if (event.code === 'Enter') count('enterUp'); });
+    document.addEventListener('mousemove', event => localStorage.setItem('pointer', point(event)));
+    document.addEventListener('click', event => localStorage.setItem('leftClick', point(event)));
+    document.addEventListener('contextmenu', event => {
+      event.preventDefault();
+      localStorage.setItem('rightClick', point(event));
+      const target = rightClicks++ === 0 ? input : document.getElementById('probe-button');
+      target.focus({preventScroll: true});
+      localStorage.setItem('focusedField', document.activeElement.id);
+    });
+    document.addEventListener('wheel', event => localStorage.setItem('wheel', event.deltaY));
+    input.addEventListener('input', () => localStorage.setItem('text', input.value));
     localStorage.setItem('slot', '中文存档');
     let tick = 0;
     setInterval(() => localStorage.setItem('tick', String(++tick)), 100);
@@ -148,15 +166,75 @@ Future<void> _exercisePlayback(
     File('$project/savedata/tyranoscript/local_storage.json').existsSync(),
     isFalse,
   );
+  final menu = find.byKey(const Key('tyrano-input-menu'));
+  final enter = find.byTooltip('Enter').hitTestable();
+  await tester.tap(menu);
+  final controlPad = find.text('Control pad').hitTestable();
+  await _waitFor(tester, () => controlPad.evaluate().isNotEmpty);
+  await tester.tap(controlPad);
+  await _waitFor(tester, () => enter.evaluate().isNotEmpty);
+  expect(readSave()['enterDown'], isNull);
+  expect(readSave()['leftClick'], isNull);
+
+  await tester.tap(enter);
+  await _waitFor(tester, () => readSave()['enterUp'] == '1');
+  expect(readSave()['enterDown'], '1');
+
+  final pointer = find.byKey(const Key('tyrano-pointer'));
+  await tester.drag(pointer, const Offset(48, -32));
+  await _waitFor(tester, () => readSave()['pointer'] != null);
+  final coordinates = jsonDecode(readSave()['pointer'] as String) as List;
+  expect(coordinates[0], greaterThan(.5));
+  expect(coordinates[1], lessThan(.5));
+  await tester.tap(find.text('Left click'));
+  await _waitFor(tester, () => readSave()['leftClick'] != null);
+  expect(readSave()['leftClick'], readSave()['pointer']);
+  await tester.tap(find.text('Right click'));
+  await _waitFor(tester, () => readSave()['focusedField'] == 'probe-text');
+  expect(readSave()['rightClick'], readSave()['pointer']);
+  await tester.tap(find.byTooltip('Scroll up'));
+  await _waitFor(tester, () => readSave()['wheel'] == '-100');
+
+  Future<void> sendText(String text) async {
+    await tester.tap(find.byTooltip('Type text'));
+    final textField = find.byType(TextField).hitTestable();
+    await _waitFor(tester, () => textField.evaluate().isNotEmpty);
+    await tester.enterText(textField, text);
+    expect(tester.widget<TextField>(textField).controller?.text, text);
+    await tester.tap(find.text('Send').hitTestable());
+    await _waitFor(tester, () => enter.evaluate().isNotEmpty);
+  }
+
+  const text = '中文 😀 "quoted"';
+  await sendText(text);
+  await _waitFor(tester, () => readSave()['text'] == text);
+  if (Platform.isAndroid) {
+    await tester.tap(find.text('Right click'));
+    await _waitFor(tester, () => readSave()['focusedField'] == 'probe-button');
+    await sendText('Do not replace the previous input');
+    final tick = int.parse(readSave()['tick'] as String);
+    await _waitFor(
+      tester,
+      () => int.parse(readSave()['tick'] as String) > tick + 3,
+    );
+    expect(readSave()['text'], text);
+  }
+
+  final held = await tester.startGesture(tester.getCenter(enter));
+  await _waitFor(tester, () => readSave()['enterDown'] == '2');
   await tester.tap(pause);
   final resume = find.byTooltip('Resume').hitTestable();
   await _waitFor(tester, () => resume.evaluate().isNotEmpty);
+  await _waitFor(tester, () => readSave()['enterUp'] == '2');
+  await held.up();
+  expect(enter, findsNothing);
   await tester.pump(const Duration(milliseconds: 250));
   final frozen = readSave()['tick'];
   await tester.pump(const Duration(milliseconds: 400));
   expect(readSave()['tick'], frozen);
   await tester.tap(resume);
   await _waitFor(tester, () => readSave()['tick'] != frozen);
+  expect(readSave()['enterUp'], '2');
 
   final exit = find.byKey(const Key('exit-tyrano-game'));
   await tester.tap(exit);
@@ -167,6 +245,7 @@ Future<void> _exercisePlayback(
   if (packed) await external.writeAsString('fixture updated!');
   await tester.tap(play);
   await _waitFor(tester, () => readSave()['restored'] == '中文存档');
+  expect(enter, findsNothing);
   await _waitFor(tester, () => play.evaluate().isNotEmpty);
   expect(exit, findsNothing);
   expect(readSave()['launches'], '2');

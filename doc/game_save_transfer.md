@@ -80,6 +80,8 @@ When the game next opens, Aether copies identifiable old saves into the new loca
 
 Older Minori saves are shared and do not name their game. If they all belong to the selected game and the local save folder is empty, open the game's **Saves** section and choose **Recover Legacy Saves**. Aether copies recognized slots and the shared system file only after you confirm. If only an old `system.dat` remains, keep it as a backup; Aether cannot identify its game or safely offer automatic recovery.
 
+In the Flutter host on macOS, iOS and Android, select the old data folder that contains the `save/` subfolder and the optional `system.dat` file. On iOS the old Aether folder may be available in Files. For a folder held in a different app's private storage, select a copy of the folder that you can open in the system file picker. If the old app already recovered the files into the game folder, move the whole game folder or export its saves as a ZIP. When automatic iCloud sync is enabled, an existing cloud save bank takes precedence on the next launch.
+
 Save archives use the current game bank, not the entire game or application data directory. The resolver can read some identifiable legacy banks before the first launch; downloads write to the game folder. Launch and close SoftPal or RFVP once before syncing so the provider can migrate any legacy bank. Cache, font-cache folders, and migration markers are not part of the archive.
 
 Archives are bounded to 10,000 files, 128 MiB per file and 1 GiB total. Import

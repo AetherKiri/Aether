@@ -129,6 +129,16 @@ private final class TyranoPlatformView: TyranoView {
       case "setPaused":
         self.setPaused(call.arguments as? Bool == true)
         result(nil)
+      case "input":
+        guard let event = call.arguments as? [String: Any],
+              let json = try? JSONSerialization.data(withJSONObject: event) else {
+          result(FlutterError(code: "invalid_input", message: nil, details: nil))
+          return
+        }
+        if let handle = self.handle, self.phase == "ready", !self.paused {
+          aether_tyrano_input(handle, String(decoding: json, as: UTF8.self))
+        }
+        result(nil)
       case "close":
         self.close()
         result(nil)

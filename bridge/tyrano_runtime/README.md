@@ -53,8 +53,11 @@ the same component as KiriKiri. A transparent SubViewport renders the component;
 the shared Apple native compositor or Android image layer presents its pixels
 above the game and routes pointer input back to the original Godot controls.
 The browser does not implement its own buttons or menu actions.
-The Flutter player uses a toolbar with pause, resume, and exit controls. The
-game receives pointer and keyboard input through its native view.
+The Flutter player uses a toolbar with pause, resume, exit and a Game controls
+menu. Its Control pad provides virtual keys, a draggable pointer, clicks and
+scrolling. Type text inserts text into the focused game field. Direct touch,
+mouse and keyboard input continue through the native view. The game entry's
+control layout and opacity apply to the Flutter pad.
 
 Encrypted resources, Node/Electron/NW.js APIs, native plugins,
 external page navigation, and games that require desktop file-based saves are
@@ -153,7 +156,8 @@ flutter test -d <simulator-udid> integration_test/tyrano_playback_test.dart
 
 The fixture excludes ordinary HTML and Electron apps from TyranoScript
 detection. It launches nested HTML and ASAR projects, checks pause and resume,
-and verifies that localStorage persists across player recreation. The ASAR
+and verifies that localStorage persists across player recreation. Both formats
+cover virtual Enter, pointer movement, clicks, scroll, text entry, release on
+pause, the Flutter exit control and an in-game `window.close()`. The ASAR
 fixture also verifies that a same-size update in `app.asar.unpacked` reaches
-the next session. Both formats exercise the Flutter exit control and an
-in-game `window.close()`.
+the next session.

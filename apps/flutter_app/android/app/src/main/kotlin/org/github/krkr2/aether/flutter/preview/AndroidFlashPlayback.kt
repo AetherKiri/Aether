@@ -16,7 +16,7 @@ internal class AndroidFlashPlayback(
     context: Context,
     private val textures: TextureRegistry,
     initialForeground: Boolean,
-) {
+) : AndroidMediaPlayback {
     private class Session(val texture: TextureRegistry.SurfaceProducer) {
         val id = texture.id()
         var surfaceAvailable = true
@@ -45,22 +45,23 @@ internal class AndroidFlashPlayback(
     private var session: Session? = null
     private var foreground = initialForeground
     private val rendererAvailable by lazy { NativeFlash.rendererAvailable() }
-    val hasActiveSession get() = current != null
+    override val hasActiveSession get() = current != null
 
     private val font by lazy { runtimeFont(application) }
 
-    fun availability(result: MethodChannel.Result) {
+    override fun availability(result: MethodChannel.Result) {
         owner.post {
             val available = rendererAvailable
             main.post { result.success(available) }
         }
     }
 
-    fun open(movie: File, saveBank: File, result: MethodChannel.Result) {
+    override fun open(movie: File, progressKey: String, legacyPosition: Long, flashSaveBank: File?, result: MethodChannel.Result) {
         if (current != null) {
             result.error("flash_playback_failed", "A Flash session is already open.", null)
             return
         }
+        val saveBank = flashSaveBank ?: File(movie.parentFile, "savedata/flash")
         val next = Session(textures.createSurfaceProducer())
         current = next
         next.texture.setCallback(object : TextureRegistry.SurfaceProducer.Callback {
@@ -103,14 +104,14 @@ internal class AndroidFlashPlayback(
         }
     }
 
-    fun setForeground(active: Boolean) {
+    override fun setForeground(active: Boolean) {
         owner.post {
             foreground = active
             session?.let(::applyPause)
         }
     }
 
-    fun handle(method: String, id: Long?, arguments: Map<*, *>, result: MethodChannel.Result) {
+    override fun handle(method: String, id: Long?, arguments: Map<*, *>, result: MethodChannel.Result) {
         val selected = current?.takeIf { it.id == id && !it.closing }
         if (selected == null) {
             result.success(null)
@@ -152,7 +153,7 @@ internal class AndroidFlashPlayback(
         }
     }
 
-    fun dispose() {
+    override fun dispose() {
         current?.let(::releaseTexture)
         owner.post {
             session?.let(::destroy)

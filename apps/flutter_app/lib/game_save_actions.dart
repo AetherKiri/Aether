@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -29,7 +29,7 @@ class GameSaveActions extends StatefulWidget {
 }
 
 class _GameSaveActionsState extends State<GameSaveActions> {
-  bool _transferringSaves = false;
+  String? _saveOperation;
   bool? _autoSyncEnabled;
   bool _syncUpdating = false;
   String? _syncReadError;
@@ -37,8 +37,19 @@ class _GameSaveActionsState extends State<GameSaveActions> {
       ? null
       : widget.game.lastSaveBackup;
 
+  bool get _transferringSaves => _saveOperation != null;
+
   bool get _saveActionsBusy =>
       widget.busy || _transferringSaves || _syncUpdating;
+
+  bool get _canRecoverMinoriSaves =>
+      !kIsWeb &&
+      widget.game.runtime == 'minori' &&
+      const {
+        TargetPlatform.macOS,
+        TargetPlatform.iOS,
+        TargetPlatform.android,
+      }.contains(defaultTargetPlatform);
 
   @override
   void initState() {
@@ -176,8 +187,16 @@ class _GameSaveActionsState extends State<GameSaveActions> {
     '找不到游戏目录。请重新导入游戏后再操作存档。',
   );
 
-  String _saveError(PlatformException error) => switch (error.code) {
+  String _saveError(
+    PlatformException error, {
+    String? operation,
+  }) => switch (error.code) {
     'game_directory_missing' => _missingGameMessage,
+    'no_saves' when operation == 'recover_minori_legacy' => tr(
+      context,
+      'No Minori legacy saves were found. Choose the old data folder that contains the save subfolder.',
+      '没有找到 Minori 旧版存档。请选择包含 save 子目录的旧版数据文件夹。',
+    ),
     'no_saves' => tr(
       context,
       'This game has no saves to export.',
@@ -192,6 +211,11 @@ class _GameSaveActionsState extends State<GameSaveActions> {
       context,
       'The save backup is invalid or damaged.',
       '存档备份无效或已损坏。',
+    ),
+    'target_not_empty' => tr(
+      context,
+      'This game already has local save data. Legacy recovery requires an empty save folder.',
+      '此游戏已有本地存档数据。恢复旧版存档需要空的存档目录。',
     ),
     'launch_required' => tr(
       context,
@@ -237,6 +261,9 @@ class _GameSaveActionsState extends State<GameSaveActions> {
             'Could not change automatic sync. Try again.',
             '无法更改自动同步设置，请重试。',
           ),
+    _ when operation == 'recover_minori_legacy' =>
+      error.message ??
+          tr(context, 'Could not recover the legacy saves.', '无法恢复旧版存档。'),
     _ =>
       error.message ??
           tr(context, 'Could not transfer the save backup.', '无法传输存档备份。'),
@@ -253,7 +280,7 @@ class _GameSaveActionsState extends State<GameSaveActions> {
     Future<void> Function() transfer,
   ) async {
     if (_saveActionsBusy) return;
-    setState(() => _transferringSaves = true);
+    setState(() => _saveOperation = operation);
     widget.onBusyChanged(true);
     try {
       await transfer();
@@ -263,7 +290,7 @@ class _GameSaveActionsState extends State<GameSaveActions> {
       }
       if (mounted) {
         _recordFailure(operation, error.code);
-        _notice(_saveError(error));
+        _notice(_saveError(error, operation: operation));
       }
     } on MissingPluginException {
       if (mounted) {
@@ -272,7 +299,7 @@ class _GameSaveActionsState extends State<GameSaveActions> {
       }
     } finally {
       if (mounted) {
-        setState(() => _transferringSaves = false);
+        setState(() => _saveOperation = null);
         widget.onBusyChanged(false);
       }
     }
@@ -329,6 +356,64 @@ class _GameSaveActionsState extends State<GameSaveActions> {
     if (!mounted || picked == null) return;
     await _confirmRestore(picked['path'], bookmark: picked['bookmark']);
   });
+
+  Future<void> _recoverMinoriSaves() async {
+    if (_saveActionsBusy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr(context, 'Recover legacy saves?', '恢复旧版存档？')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 12,
+          children: [
+            Text(
+              tr(
+                context,
+                'Choose the old data folder containing the save subfolder. Only continue if those saves belong to ${widget.game.title}. The originals will be kept.',
+                '请选择包含 save 子目录的旧版数据文件夹，并确认这些存档属于「${widget.game.title}」。原存档会保留。',
+              ),
+            ),
+            if (_autoSyncEnabled == true)
+              Text(
+                tr(
+                  context,
+                  'Automatic iCloud sync is on. Existing iCloud saves can replace the recovered saves when you start the game.',
+                  'iCloud 自动同步已开启。启动游戏时，已有的云端存档可能会替换这次恢复的存档。',
+                ),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(tr(context, 'Cancel', '取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr(context, 'Choose folder', '选择文件夹')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    await _transferSaves('recover_minori_legacy', () async {
+      final result = await runtimeChannel.invokeMapMethod<String, Object?>(
+        'recoverLegacyMinoriSaves',
+        _saveArguments,
+      );
+      if (!mounted || result == null) return;
+      if (result['error'] case final String code when code.isNotEmpty) {
+        throw PlatformException(code: code);
+      }
+      if (result['count'] case final int count when count > 0) {
+        _notice(tr(context, 'Legacy saves recovered.', '旧版存档已恢复。'));
+      } else {
+        throw PlatformException(code: 'write_failed');
+      }
+    });
+  }
 
   Future<void> _downloadSaves() =>
       _transferSaves('icloud_drive_restore', () async {
@@ -445,6 +530,16 @@ class _GameSaveActionsState extends State<GameSaveActions> {
           onPressed: _saveActionsBusy ? null : _restoreSaves,
           child: Text(tr(context, 'Restore from backup', '从备份恢复')),
         ),
+        if (_canRecoverMinoriSaves)
+          AstryxButton(
+            background: palette.subtle,
+            onPressed: _saveActionsBusy ? null : _recoverMinoriSaves,
+            child: Text(
+              _saveOperation == 'recover_minori_legacy'
+                  ? tr(context, 'Recovering legacy saves…', '正在恢复旧版存档…')
+                  : tr(context, 'Recover legacy saves', '恢复旧版存档'),
+            ),
+          ),
         if (defaultTargetPlatform == TargetPlatform.iOS ||
             defaultTargetPlatform == TargetPlatform.macOS)
           MenuAnchor(

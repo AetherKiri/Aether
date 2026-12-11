@@ -1,5 +1,6 @@
 extends Control
 ## Native presenter for the React/Astryx reference. Runtime operations stay in the host.
+const MEDIA_RECORDS_BACKUP := preload("res://scripts/media_records_backup.gd")
 const BUTTON_EDITOR := preload("res://scripts/ui/astryx/virtual_button_editor.gd")
 const DESIGN := preload("res://scripts/ui/astryx/astryx_theme.gd")
 const SWITCH := preload("res://scripts/ui/astryx/astryx_switch.gd")
@@ -2405,6 +2406,31 @@ func _detail_cache_actions(section: Control, game: Dictionary, runtime: String) 
 func _storage_settings() -> void:
     var fields := _section(_t("cache.title"), _t("cache.description"))
     _cache_actions(fields, host._all_cache_paths(), host._clear_all_cache, true)
+    if OS.get_name() == "Android":
+        var media := _section(_text("媒体记录", "Media records", "メディアの記録", "媒體記錄", "Registros multimedia"),
+            _text("将视频和 Flash 来源、隐藏记录及视频进度保存为 JSON 文件。", "Save video and Flash sources, hidden entries and video progress to a JSON file.", "動画と Flash の登録先、非表示項目、動画の再生位置を JSON ファイルに保存します。", "將影片和 Flash 來源、隱藏記錄及影片進度儲存為 JSON 檔案。", "Guarda las fuentes de vídeo y Flash, los elementos ocultos y el progreso de vídeo en un archivo JSON."))
+        var backup := host.get_node_or_null("MediaRecordsBackup") as MEDIA_RECORDS_BACKUP
+        if backup == null:
+            backup = MEDIA_RECORDS_BACKUP.new()
+            backup.name = "MediaRecordsBackup"
+            host.add_child(backup)
+        if not backup.finished.is_connected(_media_records_export_finished):
+            backup.finished.connect(_media_records_export_finished)
+        var action := _button(_text("导出媒体记录", "Export media records", "メディアの記録を書き出す", "匯出媒體記錄", "Exportar registros multimedia"), backup.start, "secondary", "AstryxExportMediaRecords")
+        action.disabled = backup.busy
+        backup.busy_changed.connect(action.set_disabled)
+        media.add_child(action)
+
+func _media_records_export_finished(status: String) -> void:
+    match status:
+        "saved":
+            show_notice(_text("已导出媒体记录。", "Media records exported.", "メディアの記録を書き出しました。", "已匯出媒體記錄。", "Se han exportado los registros multimedia."))
+        "cancelled":
+            show_notice(_text("已取消导出。", "Export cancelled.", "書き出しをキャンセルしました。", "已取消匯出。", "Exportación cancelada."))
+        "empty":
+            show_notice(_text("没有可导出的媒体记录。", "No media records to export.", "書き出せるメディアの記録がありません。", "沒有可匯出的媒體記錄。", "No hay registros multimedia para exportar."))
+        _:
+            show_notice(_text("无法导出媒体记录。", "Could not export media records.", "メディアの記録を書き出せませんでした。", "無法匯出媒體記錄。", "No se han podido exportar los registros multimedia."))
 
 func _cache_actions(section: Control, locations: PackedStringArray, clear_action: Callable, all_games: bool) -> void:
     var pad := _margin(0, 16, 0, 16)

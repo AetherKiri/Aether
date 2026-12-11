@@ -22,6 +22,10 @@
 #if defined(AETHER_FLUTTER_ANDROID_MAGES)
 #include "android_mages.h"
 #endif
+#if defined(AETHER_FLUTTER_ANDROID_RFVP)
+#include "rfvp_runtime_provider.h"
+#include <mutex>
+#endif
 #if defined(AETHER_FLUTTER_ANDROID_SIGLUS)
 #include "android_siglus.h"
 #endif
@@ -29,12 +33,15 @@
 #include <jni.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <memory>
 #include <new>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 // Reuse the existing Android application context holder in engine_api.
@@ -46,6 +53,27 @@ namespace routing = aether::native_host;
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
 
+#if defined(AETHER_FLUTTER_ANDROID_RFVP)
+void InitializeAndroidRfvp(JNIEnv *env, jobject application_context) {
+    static std::mutex mutex;
+    static jobject context = nullptr;
+    std::lock_guard lock(mutex);
+    if (context || !application_context) return;
+
+    JavaVM *vm = nullptr;
+    if (env->GetJavaVM(&vm) != JNI_OK) return;
+    // RFVP's audio backend may keep the context through Activity recreation.
+    // The generic engine JNI context holder is allowed to replace its own ref.
+    const auto retained = env->NewGlobalRef(application_context);
+    if (!retained) return;
+    if (aether_rfvp_android_initialize(vm, retained)) {
+        context = retained;
+    } else {
+        env->DeleteGlobalRef(retained);
+    }
+}
+#endif
+
 struct Playback {
     std::unique_ptr<aether_runtime_playback, decltype(&aether_runtime_playback_destroy)>
         player{aether_runtime_playback_create(), aether_runtime_playback_destroy};
@@ -54,6 +82,7 @@ struct Playback {
     std::vector<uint8_t> pixels;
     bool pending_frame = false;
     bool refresh_frame = false;
+    std::optional<std::tuple<uint64_t, int32_t, int32_t>> published_text_input;
 };
 
 Playback &FromHandle(jlong handle) {
@@ -71,6 +100,64 @@ std::string ReadUtf8(JNIEnv *env, jbyteArray bytes) {
 // Escape Unicode so the JSON can pass through JNI's modified UTF-8 API.
 jstring WriteJson(JNIEnv *env, const Json &data) {
     return env->NewStringUTF(data.dump(-1, ' ', true, Json::error_handler_t::replace).c_str());
+}
+
+fs::path LaunchPath(std::string text) {
+    if (text.find('\0') != text.npos) return {};
+    std::replace(text.begin(), text.end(), '\\', '/');
+    return fs::u8path(text);
+}
+
+fs::path ManagedLaunchRoot(const fs::path &requested, const fs::path &library) {
+    const auto name = requested.filename();
+    if (!requested.is_absolute() || name.empty() || name == "." || name == "..") return {};
+    std::error_code error;
+    if (!fs::is_directory(fs::symlink_status(library, error)) || error) return {};
+    const auto managed = fs::canonical(library, error);
+    if (error || fs::canonical(requested.parent_path(), error) != managed || error) return {};
+    const auto game = managed / name;
+    return fs::is_directory(fs::symlink_status(game, error)) && !error ? game : fs::path{};
+}
+
+routing::LaunchFileSelection ValidateManagedLaunchFile(const fs::path &root, const fs::path &path) {
+    if (root.empty() || !path.is_absolute()) return {routing::LaunchReason::EntryOutsideGame, {}};
+    auto selected = routing::ValidateGameLaunchFile(
+        aether::game_detection::DiskFiles(), root.u8string(), path.u8string());
+    if (selected.reason != routing::LaunchReason::None) return selected;
+
+    const auto entry = root / fs::u8path(selected.relative);
+    std::error_code error;
+    const auto canonical = fs::canonical(entry, error);
+    if (error) return {routing::LaunchReason::EntryMissing, {}};
+    if (canonical != entry) return {routing::LaunchReason::EntryOutsideGame, {}};
+    return selected;
+}
+
+fs::path ManagedLaunchDirectory(const fs::path &root, const fs::path &requested) {
+    if (root.empty()) return {};
+    if (requested.empty()) return root;
+    if (!requested.is_absolute() || requested.lexically_normal() != requested) return {};
+    const auto relative = requested.lexically_relative(root);
+    if (relative.empty() || *relative.begin() == "..") return {};
+    std::error_code error;
+    if (fs::canonical(requested, error) != requested || error || !fs::is_directory(requested, error) || error) {
+        return {};
+    }
+    return requested;
+}
+
+jstring WriteTextInput(JNIEnv *env, const aether_runtime_text_input_state &state) {
+    return WriteJson(env, {
+        {"revision", state.revision},
+        {"imeActive", state.ime_active},
+        {"attention", state.attention_point_valid},
+        {"x", state.attention_point_valid ? state.attention_x : 0},
+        {"y", state.attention_point_valid ? state.attention_y : 0},
+        {"text", state.text_available ? Json(std::string(state.text_utf8, state.text_utf8_bytes)) : Json(nullptr)},
+        {"canEdit", state.can_edit},
+        {"selectionStart", state.selection_start},
+        {"selectionEnd", state.selection_end},
+    });
 }
 
 Json Error(const aether_runtime_playback *player) {
@@ -112,6 +199,9 @@ extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(initialize)(JNIEnv *env, jobject s
 #if defined(AETHER_FLUTTER_ANDROID_SIGLUS)
     routing::InitializeAndroidSiglus(env, context);
 #endif
+#if defined(AETHER_FLUTTER_ANDROID_RFVP)
+    InitializeAndroidRfvp(env, context);
+#endif
 #if defined(AETHER_FLUTTER_ANDROID_MAJIRO)
     routing::InitializeAndroidMajiro(env, context);
 #endif
@@ -152,6 +242,21 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(saveExchange)(
     return WriteJson(env, {{"error", "save_file_access"}});
 #else
     return WriteJson(env, {{"error", "save_location_unavailable"}});
+#endif
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(recoverLegacyMinoriSaves)(
+    JNIEnv *env, jobject, jbyteArray game, jbyteArray legacy_root) {
+#if defined(AETHER_FLUTTER_ANDROID_SAVE_ARCHIVES)
+    std::unique_ptr<char, decltype(&aether_save_exchange_free)> report(aether_recover_minori_legacy_saves(
+        ReadUtf8(env, game).c_str(), ReadUtf8(env, legacy_root).c_str()), aether_save_exchange_free);
+    if (report) {
+        const auto result = Json::parse(report.get(), nullptr, false);
+        if (result.is_object()) return WriteJson(env, result);
+    }
+    return WriteJson(env, {{"error", "write_failed"}, {"count", 0}});
+#else
+    return WriteJson(env, {{"error", "save_location_unavailable"}, {"count", 0}});
 #endif
 }
 
@@ -219,6 +324,68 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(inspect)(
         };
         if (!info->launch_file.empty()) result["launchFile"] = info->launch_file;
         return WriteJson(env, result);
+    } catch (const std::exception &) {
+        return nullptr;
+    }
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(launchFileOptions)(
+    JNIEnv *env, jobject, jbyteArray path, jbyteArray library) {
+    try {
+        const auto root = ManagedLaunchRoot(LaunchPath(ReadUtf8(env, path)), LaunchPath(ReadUtf8(env, library)));
+        if (!root.empty()) {
+            routing::RegisterProviders();
+            const routing::LaunchEnvironment environment{aether::game_detection::DiskFiles(), {}, {}, {}, {}};
+            auto options = routing::GameLaunchFileOptions(environment, root.u8string());
+            options.suggestions.erase(
+                std::remove_if(options.suggestions.begin(), options.suggestions.end(), [&](const std::string &file) {
+                    return ValidateManagedLaunchFile(root, root / fs::u8path(file)).reason != routing::LaunchReason::None;
+                }), options.suggestions.end());
+            return WriteJson(env, {{"canSelect", options.can_select}, {"suggestions", options.suggestions}});
+        }
+    } catch (const std::exception &) {
+    }
+    return WriteJson(env, {{"canSelect", false}, {"suggestions", Json::array()}});
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(validateLaunchFile)(
+    JNIEnv *env, jobject, jbyteArray path, jbyteArray library, jbyteArray selected, jboolean suggestion) {
+    routing::LaunchFileSelection selection{routing::LaunchReason::EntryOutsideGame, {}};
+    try {
+        const auto root = ManagedLaunchRoot(LaunchPath(ReadUtf8(env, path)), LaunchPath(ReadUtf8(env, library)));
+        const auto candidate = LaunchPath(ReadUtf8(env, selected));
+        if (!candidate.empty() && (!suggestion || !candidate.is_absolute())) {
+            selection = ValidateManagedLaunchFile(root, suggestion ? root / candidate : candidate);
+        }
+    } catch (const std::exception &) {
+    }
+    return WriteJson(env, {{"reason", routing::LaunchReasonName(selection.reason)}, {"launchFile", selection.relative}});
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(launchFileEntries)(
+    JNIEnv *env, jobject, jbyteArray path, jbyteArray library, jbyteArray directory) {
+    try {
+        const auto root = ManagedLaunchRoot(LaunchPath(ReadUtf8(env, path)), LaunchPath(ReadUtf8(env, library)));
+        const auto requested = LaunchPath(ReadUtf8(env, directory));
+        if (directory && requested.empty()) return nullptr;
+        const auto current = ManagedLaunchDirectory(root, requested);
+        if (current.empty()) return nullptr;
+
+        auto entries = Json::array();
+        for (const auto &child : fs::directory_iterator(current)) {
+            std::error_code error;
+            const auto status = child.symlink_status(error);
+            if (error) continue;
+            const bool folder = fs::is_directory(status);
+            const auto name = child.path().filename().u8string();
+            // A literal backslash cannot round-trip through the shared launch router.
+            if (name.find('\\') != name.npos) continue;
+            if (!folder && (!fs::is_regular_file(status) ||
+                ValidateManagedLaunchFile(root, child.path()).reason != routing::LaunchReason::None)) continue;
+            entries.push_back({{"name", name}, {"path", child.path().u8string()}, {"directory", folder}});
+        }
+        return WriteJson(env, {{"entries", entries}, {"directory", current.u8string()},
+                               {"parent", current == root ? Json(nullptr) : Json(current.parent_path().u8string())}});
     } catch (const std::exception &) {
         return nullptr;
     }
@@ -376,7 +543,8 @@ extern "C" JNIEXPORT jboolean JNICALL RUNTIME_JNI(setPaused)(
 
 extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(input)(
     JNIEnv *, jobject, jlong handle, jint type, jint key, jint unicode, jdouble x,
-    jdouble y, jdouble scroll, jint button, jint pointer, jint modifiers, jboolean cancelled) {
+    jdouble y, jdouble delta_x, jdouble delta_y, jint button, jint pointer, jint modifiers,
+    jboolean cancelled) {
     engine_input_event_t event{};
     event.struct_size = sizeof(event);
     event.type = type;
@@ -384,12 +552,40 @@ extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(input)(
     event.unicode_codepoint = unicode;
     event.x = x;
     event.y = y;
-    event.delta_y = scroll;
+    event.delta_x = delta_x;
+    event.delta_y = delta_y;
     event.button = button;
     event.pointer_id = pointer;
     event.modifiers = modifiers;
     if (cancelled) event.modifiers |= ENGINE_INPUT_MODIFIER_POINTER_CANCEL;
     aether_runtime_playback_input(FromHandle(handle).player.get(), &event);
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(textInputChange)(JNIEnv *env, jobject, jlong handle) {
+    auto &playback = FromHandle(handle);
+    aether_runtime_text_input_state state{};
+    if (!aether_runtime_playback_get_text_input(playback.player.get(), &state)) return nullptr;
+
+    // Geometry can change without invalidating an edit in progress.
+    const auto snapshot = std::make_tuple(state.revision, state.attention_point_valid ? state.attention_x : 0,
+                                          state.attention_point_valid ? state.attention_y : 0);
+    if (playback.published_text_input == snapshot) return nullptr;
+    auto json = WriteTextInput(env, state);
+    if (json) playback.published_text_input = snapshot;
+    return json;
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(editText)(
+    JNIEnv *env, jobject, jlong handle, jlong revision, jint replace_start, jint replace_end,
+    jbyteArray replacement, jint selection_start, jint selection_end) {
+    auto *player = FromHandle(handle).player.get();
+    const auto text = ReadUtf8(env, replacement);
+    const aether_runtime_text_edit edit{static_cast<uint64_t>(revision), replace_start, replace_end,
+                                       text.data(), text.size(), selection_start, selection_end};
+    aether_runtime_text_input_state state{};
+    if (!aether_runtime_playback_edit_text(player, &edit) ||
+        !aether_runtime_playback_get_text_input(player, &state)) return nullptr;
+    return WriteTextInput(env, state);
 }
 
 extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(pollRequest)(JNIEnv *env, jobject, jlong handle) {

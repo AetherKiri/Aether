@@ -143,6 +143,16 @@ ADVHD_NOTICES = {
         "spdlog", "zlib", "zstd",
     )),
 }
+RFVP_INIT = "aether_rfvp_android_initialize"
+RFVP_LIBRARY = "libaether_rfvp_runtime.so"
+RFVP_CLIENTS = {"libaether_flutter_android.so", "libaether_native_host.so"}
+RFVP_NOTICE_ROOT = "assets/licenses/rfvp/"
+RFVP_NOTICES = {
+    RFVP_NOTICE_ROOT + name for name in (
+        "rfvp-MPL-2.0.txt", "NOTICE-SOURCES.md", "cargo-packages.txt", "rust-std/COPYRIGHT-library.html",
+        "cargo/na_wmv_player/COPYING.LGPL-2.1", "cargo/na_wmv_player/NOTICE.md",
+    )
+}
 BGI_NOTICE_ROOT = "assets/licenses/bgi/"
 KAGUYA_NOTICE_ROOT = "assets/licenses/kaguya/"
 SYSTEMC_NOTICE_ROOT = "assets/licenses/systemc/"
@@ -199,7 +209,7 @@ RENPY_ASSETS = {
 }
 
 
-def verify_rust_notices(archive, asset_names, root, runtime):
+def verify_rust_notices(archive, asset_names, root, runtime, embedded_packages=()):
     packages = archive.read(root + "cargo-packages.txt").decode("utf-8").splitlines()
     if not packages or packages != sorted(set(packages)):
         raise ValueError(f"Expected a sorted, nonempty {runtime} Cargo package inventory")
@@ -207,7 +217,7 @@ def verify_rust_notices(archive, asset_names, root, runtime):
     entries = {name[len(cargo):].split("/", 1)[0]
                for name in asset_names if name.startswith(cargo)
                and not name.endswith("/")}
-    if entries != set(packages):
+    if entries != set(packages).union(embedded_packages):
         raise ValueError(f"{runtime} Cargo package inventory does not match packaged notices")
 
 
@@ -216,7 +226,7 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
            siglus: bool = False, softpal: bool = False, cmvs: bool = False, mages: bool = False,
            bgi: bool = False, kaguya: bool = False, systemc: bool = False, escude: bool = False,
            yuris: bool = False, catsystem2: bool = False, artemis: bool = False,
-           save_archives: bool = False, advhd: bool = False) -> None:
+           save_archives: bool = False, advhd: bool = False, rfvp: bool = False) -> None:
     if catsystem2 and abi != "arm64-v8a":
         raise ValueError("CatSystem2 requires the Android arm64-v8a SDK")
     if advhd and abi != "arm64-v8a":
@@ -243,6 +253,10 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
         host = archive.read(f"lib/{abi}/libaether_native_host.so")
         if advhd != (b"runtime=advhd renderer=gles\0" in host):
             raise ValueError(f"Unexpected native ADVHD GLES provider state for advhd={advhd}")
+        if rfvp != (RFVP_LIBRARY in libraries):
+            raise ValueError(f"Unexpected RFVP library state for rfvp={rfvp}")
+        if not rfvp and any(entry.startswith(RFVP_NOTICE_ROOT) for entry in asset_names):
+            raise ValueError("Unexpected RFVP notices in the opt-out APK")
         if entisgls != ("libaether_entisgls_runtime.so" in libraries):
             raise ValueError(f"Unexpected EntisGLS library state for entisgls={entisgls}")
         if not entisgls and any(entry.startswith(ENTISGLS_NOTICE_ROOT) for entry in asset_names):
@@ -293,11 +307,23 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
             # Check Aether's closure against the same NDK/API used for compilation.
             # Flutter's own binaries may select newer system APIs at runtime.
             flags = ["-h", "-d"] if path.name not in FLUTTER_LIBRARIES else ["-h"]
+            rfvp_init = rfvp and path.name in {"libaether_flutter_android.so", RFVP_LIBRARY}
+            if rfvp_init:
+                flags.extend(("--dyn-syms", "--wide"))
             metadata = subprocess.check_output([str(readelf), *flags, str(path)], text=True)
             actual_machine = re.search(r"^\s*Machine:\s*(.+)$", metadata, re.MULTILINE)
             if not actual_machine or actual_machine.group(1) != machine:
                 raise ValueError(f"{path.name} does not target {abi}")
+            if rfvp_init:
+                section = "UND" if path.name == "libaether_flutter_android.so" else r"\d+"
+                if not re.search(rf"\bGLOBAL\s+DEFAULT\s+{section}\s+{RFVP_INIT}(?:@\S+)?$",
+                                 metadata, re.MULTILINE):
+                    raise ValueError(f"{path.name} is missing the RFVP Android initialization link")
             needed = set(re.findall(r"\(NEEDED\).+?\[([^\]]+)\]", metadata))
+            if path.name in RFVP_CLIENTS and rfvp != (RFVP_LIBRARY in needed):
+                raise ValueError(f"{path.name} has an unexpected RFVP dependency")
+            if path.name == RFVP_LIBRARY and "libengine_api.so" not in needed:
+                raise ValueError("RFVP is missing the shared engine API dependency")
             if gated := API_26_PROVIDERS & needed:
                 raise ValueError(f"{path.name} directly links gated Android providers: {sorted(gated)}")
             allowed_system = api_26_system_libraries if path.name in API_26_PROVIDERS else system_libraries
@@ -337,6 +363,8 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
             required_assets.update(SOFTPAL_NOTICES)
         if advhd:
             required_assets.update(ADVHD_NOTICES)
+        if rfvp:
+            required_assets.update(RFVP_NOTICES)
         if bgi:
             required_assets.update(BGI_NOTICES)
         if kaguya:
@@ -357,6 +385,8 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
             verify_rust_notices(archive, asset_names, MAJIRO_RUST_NOTICE_ROOT, "Majiro")
         if cmvs:
             verify_rust_notices(archive, asset_names, CMVS_RUST_NOTICE_ROOT, "CMVS")
+        if rfvp:
+            verify_rust_notices(archive, asset_names, RFVP_NOTICE_ROOT, "RFVP", {"na_wmv_player"})
         if mages:
             data = archive.read("assets/aether-mages-data.zip")
             digest = archive.read("assets/aether-mages-data.sha256").decode("ascii").strip()
@@ -405,8 +435,9 @@ if __name__ == "__main__":
     parser.add_argument("--artemis", action="store_true", help="require Artemis third-party notices")
     parser.add_argument("--save-archives", action="store_true", help="require save archive notices")
     parser.add_argument("--advhd", action="store_true", help="require the ADVHD provider and its notices")
+    parser.add_argument("--rfvp", action="store_true", help="require the RFVP provider and its notices")
     args = parser.parse_args()
     verify(args.abi, args.ndk, args.apk, args.renpy, args.n2system, args.entisgls,
            args.majiro, args.exhibit, args.siglus, args.softpal, args.cmvs, args.mages, args.bgi,
            args.kaguya, args.systemc, args.escude, args.yuris, args.catsystem2, args.artemis,
-           args.save_archives, args.advhd)
+           args.save_archives, args.advhd, args.rfvp)

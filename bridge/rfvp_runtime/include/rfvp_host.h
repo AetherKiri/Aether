@@ -45,6 +45,9 @@ typedef struct aether_rfvp_gpu_callbacks_t {
     bool (*flush)(void);
 } aether_rfvp_gpu_callbacks_t;
 
+#if defined(__ANDROID__)
+bool aether_rfvp_init_audio_context(void* java_vm, void* application_context);
+#endif
 void* aether_rfvp_new(const aether_rfvp_gpu_callbacks_t* gpu_callbacks);
 void aether_rfvp_free(void* runtime);
 int32_t aether_rfvp_probe(const char* path);

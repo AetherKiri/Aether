@@ -28,6 +28,7 @@ foreach(symbol IN ITEMS aether_runtime_playback_provider_count aether_runtime_pl
         aether_runtime_playback_open_library_game
         aether_runtime_playback_tick aether_runtime_playback_set_paused
         aether_runtime_playback_input aether_runtime_playback_read_frame aether_runtime_playback_error
+        aether_runtime_playback_get_text_input aether_runtime_playback_edit_text
         aether_runtime_playback_copy_metal_frame
         aether_runtime_playback_poll_platform_request aether_runtime_playback_submit_platform_response
         aether_runtime_playback_launch_info
@@ -41,10 +42,11 @@ if(BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
             aether_archive_job_extract aether_archive_free_result
             aether_save_exchange aether_save_exchange_with_library aether_save_exchange_free
             aether_save_exchange_ios_game aether_runtime_playback_open_ios_game
+            aether_recover_minori_legacy_saves
             aether_tyrano_prepare_launch aether_tyrano_prepare_launch_with_job aether_tyrano_launch_job_create
             aether_tyrano_launch_job_destroy aether_tyrano_launch_job_cancel aether_tyrano_launch_job_progress
             aether_tyrano_open_in_view aether_tyrano_close
-            aether_tyrano_pause aether_tyrano_poll aether_tyrano_free_string
+            aether_tyrano_pause aether_tyrano_input aether_tyrano_poll aether_tyrano_free_string
             aether_renpy_flutter_available aether_renpy_prepare_launch
             aether_renpy_native_open aether_renpy_native_step aether_renpy_native_input
             aether_renpy_native_close aether_renpy_native_pause

@@ -42,7 +42,7 @@ import UniformTypeIdentifiers
       self.chooseRuntimeDocument(fields, completion: completion)
     }
     playback.cancelRuntimeFile = { [weak self] in self?.cancelRuntimeDocument() }
-    playback.siglusPresenter = { [weak self] in self?.filePresenter() }
+    playback.runtimePresenter = { [weak self] in self?.filePresenter() }
     saveSync.setMethodCallHandler { call, result in
       guard call.method == "enabled" || call.method == "setEnabled" else {
         result(FlutterMethodNotImplemented)
@@ -118,6 +118,12 @@ import UniformTypeIdentifiers
         let restore = call.method == "restoreSaveArchive"
         playback.performWhileIdle({ Self.exchangeSaves(arguments, restore: restore) },
                                   busyCode: "save_busy", result: result)
+      case "recoverLegacyMinoriSaves":
+        guard let game = call.arguments as? [String: String], game["runtime"] == "minori" else {
+          result(Self.saveError("unsafe_path"))
+          return
+        }
+        self.chooseMinoriRecoveryFolder(game, playback: playback, result: result)
       case "presentSaveArchive":
         guard let arguments = call.arguments as? [String: Any],
               let identifier = arguments["archiveId"] as? String else {
@@ -259,6 +265,14 @@ import UniformTypeIdentifiers
           playback.requestMajiroFormPreview(session.uint64Value, slot: slot, requestID: requestID)
         }
         result(nil)
+      case "majiroWindowCommand":
+        if let fields = call.arguments as? [String: Any],
+           let session = fields["session"] as? NSNumber, let command = fields["command"] as? String {
+          playback.majiroWindowCommand(session.uint64Value, command: command)
+        }
+        result(nil)
+      case "gameTextInputEdit":
+        playback.editGameText(call.arguments as? [String: Any], result: result)
       case "softPalNameChanged":
         if let fields = call.arguments as? [String: Any],
            let session = fields["session"] as? NSNumber, let value = fields["argument"] as? String {
@@ -558,6 +572,62 @@ import UniformTypeIdentifiers
     return parent.appendingPathComponent(id.uuidString).appendingPathComponent("Aether Saves.zip")
   }
 
+  private func chooseMinoriRecoveryFolder(_ game: [String: String], playback: RuntimePlayback,
+                                          result: @escaping FlutterResult) {
+    playback.performWhileIdle({ true }, busyCode: "save_busy") { availability in
+      if let error = availability as? FlutterError {
+        result(error)
+        return
+      }
+      guard self.pendingSelection == nil, self.coverPhoto == nil, self.runtimeFileDialog == nil else {
+        result(Self.saveError("save_busy"))
+        return
+      }
+      self.chooseLocation([.folder]) { reply in
+        guard let reply else { result(nil); return }
+        guard let source = reply as? [String: String] else {
+          result(Self.saveError("unsafe_path"))
+          return
+        }
+        playback.performWhileIdle({ Self.recoverMinoriSaves(game, from: source) },
+                                  busyCode: "save_busy", result: result)
+      }
+    }
+  }
+
+  nonisolated private static func recoverMinoriSaves(_ game: [String: String],
+                                                     from selection: [String: String]) -> Any {
+    guard let source = try? location(selection, rebaseManagedLibrary: false) else {
+      return saveError("unsafe_path")
+    }
+    let target: URL
+    do {
+      guard let location = try gameLocation(game) else { return saveError("unsafe_path") }
+      target = location
+    } catch CocoaError.fileReadNoSuchFile {
+      return saveError("game_directory_missing")
+    } catch {
+      return saveError("unsafe_path")
+    }
+    let sourceAccess = source.startAccessingSecurityScopedResource()
+    let targetAccess = target.startAccessingSecurityScopedResource()
+    defer {
+      if targetAccess { target.stopAccessingSecurityScopedResource() }
+      if sourceAccess { source.stopAccessingSecurityScopedResource() }
+    }
+    var report: [String: Any]?
+    var accessError: NSError?
+    NSFileCoordinator().coordinate(readingItemAt: source, options: [], writingItemAt: target,
+                                   options: [], error: &accessError) { legacy, game in
+      guard let reply = aether_recover_minori_legacy_saves(game.path, legacy.path) else { return }
+      defer { aether_save_exchange_free(reply) }
+      let data = Data(bytes: reply, count: strlen(reply))
+      report = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+    if let report, report["error"] is String { return report }
+    return saveError(accessError == nil ? "write_failed" : "unsafe_path")
+  }
+
   nonisolated private static func exchangeSaves(_ arguments: [String: String], restore: Bool) -> Any {
     guard let title = arguments["title"], let runtime = arguments["runtime"] else {
       return saveError("save_location_unavailable")
@@ -791,10 +861,11 @@ import UniformTypeIdentifiers
     }
   }
 
-  nonisolated private static func location(_ arguments: [String: String]) throws -> URL? {
+  nonisolated private static func location(_ arguments: [String: String],
+                                           rebaseManagedLibrary: Bool = true) throws -> URL? {
     guard let path = arguments["path"], !path.isEmpty else { return nil }
     let stored = URL(fileURLWithPath: path)
-    if let managed = managedGameLocation(stored) { return managed }
+    if rebaseManagedLibrary, let managed = managedGameLocation(stored) { return managed }
     guard let encoded = arguments["bookmark"] else { return stored }
     guard let data = Data(base64Encoded: encoded) else { return nil }
     var stale = false

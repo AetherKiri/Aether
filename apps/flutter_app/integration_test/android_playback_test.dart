@@ -16,6 +16,8 @@ import 'entisgls_fixture.dart';
 import 'system4_fixture.dart';
 import 'systemnnn_fixture.dart';
 
+const _expectRfvp = bool.fromEnvironment('AETHER_EXPECT_RFVP');
+
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.benchmarkLive;
@@ -36,14 +38,6 @@ void main() {
         '${game.path}/0.txt',
       ).writeAsBytes(base64Decode(encodedScript));
       await File('${game.path}/ons_args').writeAsString('--enc:utf8\n');
-      final unavailable = await Directory('${scratch.path}/RFVP').create();
-      final hcb = ByteData(24)
-        ..setUint32(0, 8, Endian.little)
-        ..setUint32(8, 4, Endian.little)
-        ..setUint8(18, 1);
-      await File(
-        '${unavailable.path}/Script.HCB',
-      ).writeAsBytes(hcb.buffer.asUint8List());
 
       expect(
         await runtimeChannel.invokeListMethod<String>('nativeSessions'),
@@ -52,25 +46,6 @@ void main() {
       final availableRoute = await runtimeChannel
           .invokeMapMethod<String, Object?>('inspect', {'path': game.path});
       expect(availableRoute, containsPair('canPlay', true));
-      final unavailableRoute = await runtimeChannel
-          .invokeMapMethod<String, Object?>('inspect', {
-            'path': unavailable.path,
-          });
-      expect(unavailableRoute, containsPair('runtime', 'rfvp'));
-      expect(unavailableRoute, containsPair('canPlay', false));
-      expect(unavailableRoute, containsPair('routeReason', 'provider_missing'));
-      await expectLater(
-        runtimeChannel.invokeMethod<Object?>('open', {
-          'path': unavailable.path,
-        }),
-        throwsA(
-          isA<PlatformException>().having(
-            (error) => error.details,
-            'route',
-            containsPair('reason', 'provider_missing'),
-          ),
-        ),
-      );
 
       final play = await _importGame(tester, game);
       final texture = await _playGame(tester, play, 640 / 480);
@@ -107,6 +82,133 @@ void main() {
       await _exit(tester);
       await _playGame(tester, play, 640 / 480);
       await _expectGameColor(tester, binding, 'ons-reopened-save', isRed);
+      await _exit(tester);
+    },
+    skip: !Platform.isAndroid,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  testWidgets(
+    'Android RFVP follows provider availability and reloads the selected HCB save',
+    (tester) async {
+      const encodedScript = String.fromEnvironment('AETHER_RFVP_SMOKE_HCB');
+      if (_expectRfvp) {
+        expect(
+          encodedScript,
+          isNotEmpty,
+          reason: 'Pass the authored HCB fixture',
+        );
+      }
+      final cache = Directory.systemTemp;
+      expect(
+        cache.uri.pathSegments.where((part) => part.isNotEmpty).last,
+        'cache',
+      );
+      final library = Directory('${cache.parent.path}/files/games');
+      expect(await library.exists(), isTrue);
+      final game = await library.createTemp('RFVP 中文 ');
+      addTearDown(() => game.delete(recursive: true));
+      const automatic = 'A-Default.HCB';
+      const selected = 'input.hcb';
+      final marker = ByteData(24)
+        ..setUint32(0, 8, Endian.little)
+        ..setUint32(8, 4, Endian.little)
+        ..setUint8(18, 1);
+      final bytes = encodedScript.isEmpty
+          ? marker.buffer.asUint8List()
+          : base64Decode(encodedScript);
+      await File('${game.path}/$automatic').writeAsBytes(bytes);
+      await File('${game.path}/$selected').writeAsBytes(bytes);
+
+      final providers = await runtimeChannel.invokeListMethod<String>(
+        'nativeSessions',
+      );
+      expect(providers!.contains('rfvp'), _expectRfvp);
+      final route = await runtimeChannel.invokeMapMethod<String, Object?>(
+        'inspect',
+        {'path': game.path},
+      );
+      expect(route, containsPair('runtime', 'rfvp'));
+      expect(route, containsPair('canPlay', _expectRfvp));
+      if (!_expectRfvp) {
+        expect(route, containsPair('routeReason', 'provider_missing'));
+        await expectLater(
+          runtimeChannel.invokeMethod<Object?>('open', {
+            'path': game.path,
+            'launchFile': selected,
+          }),
+          throwsA(
+            isA<PlatformException>().having(
+              (error) => error.details,
+              'route',
+              containsPair('reason', 'provider_missing'),
+            ),
+          ),
+        );
+        return;
+      }
+
+      final play = await _importGame(tester, game);
+      await _waitFor(tester, play.hitTestable());
+      expect((await ShellData.load()).games.single.launchFile, automatic);
+      await tester.tap(find.byTooltip('Manage game'));
+      await _waitFor(tester, find.text('Game details').hitTestable());
+      await tester.tap(find.text('Game details'));
+      final change = find.text('Change launch file');
+      await _waitFor(tester, change);
+      await tester.ensureVisible(change);
+      await _waitFor(tester, change.hitTestable());
+      await tester.tap(change);
+      await _waitFor(tester, find.text(selected).hitTestable());
+      await tester.tap(find.text(selected).hitTestable());
+      await _waitFor(
+        tester,
+        find.descendant(
+          of: find.byKey(const PageStorageKey('game-details-scroll')),
+          matching: find.text(selected),
+        ),
+      );
+      final back = find.byTooltip('Back to games');
+      await _waitFor(tester, back.hitTestable());
+      await tester.tap(back);
+      await _waitFor(tester, play.hitTestable());
+      expect((await ShellData.load()).games.single.launchFile, selected);
+
+      const tile = Offset(210 / 1024, 210 / 640);
+      Future<void> expectTile(
+        String name,
+        bool Function(int, int, int) color,
+      ) => _expectGameColor(tester, binding, name, color, gamePosition: tile);
+      Future<void> press(LogicalKeyboardKey key) async {
+        await tester.sendKeyDownEvent(key);
+        await tester.pump(const Duration(milliseconds: 120));
+        await tester.sendKeyUpEvent(key);
+      }
+
+      final texture = await _playGame(tester, play, 1024 / 640);
+      await binding.convertFlutterSurfaceToImage();
+      await expectTile('rfvp-first-frame', _white);
+      final rect = tester.getRect(texture);
+      await tester.tapAt(
+        rect.topLeft + Offset(rect.width * 200 / 1024, rect.height * 200 / 640),
+      );
+      await expectTile('rfvp-after-touch', _black);
+      await press(LogicalKeyboardKey.f5);
+      final save = File(
+        '${game.path}/savedata/rfvp/03039d9aee24b3a8/save/rfvp_s000.bin',
+      );
+      final deadline = Stopwatch()..start();
+      while (!await save.exists() &&
+          deadline.elapsed < const Duration(seconds: 10)) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(await save.length(), greaterThan(16000));
+      await _exit(tester);
+
+      await _playGame(tester, play, 1024 / 640);
+      await expectTile('rfvp-reopened-before-load', _white);
+      await press(LogicalKeyboardKey.f9);
+      await expectTile('rfvp-reopened-after-load', _black);
       await _exit(tester);
     },
     skip: !Platform.isAndroid,
@@ -495,6 +597,8 @@ Future<File> _savedSlot(Directory root, bool Function(File) matches) async {
 
 bool _red(int r, int g, int b) => r > 160 && g < 60 && b < 60;
 bool _green(int r, int g, int b) => r < 60 && g > 160 && b < 60;
+bool _white(int r, int g, int b) => r > 240 && g > 240 && b > 240;
+bool _black(int r, int g, int b) => r < 20 && g < 20 && b < 20;
 
 Future<void> _exit(WidgetTester tester) async {
   await tester.tap(find.byKey(const Key('exit-game')));
@@ -524,6 +628,7 @@ Future<void> _expectGameColor(
   String name,
   bool Function(int, int, int) matches, {
   int? ink,
+  Offset? gamePosition,
 }) async {
   final watch = Stopwatch()..start();
   List<int> color = [];
@@ -536,14 +641,20 @@ Future<void> _expectGameColor(
     final image = (await codec.getNextFrame()).image;
     codec.dispose();
     final pixels = (await image.toByteData())!;
-    final center = (image.height ~/ 2 * image.width + image.width ~/ 2) * 4;
     final area = tester.getRect(find.byType(Texture));
     final logicalSize = tester.view.physicalSize / tester.view.devicePixelRatio;
     final scaleX = image.width / logicalSize.width;
     final scaleY = image.height / logicalSize.height;
     final width = image.width;
+    final sample = gamePosition == null
+        ? Offset(image.width / 2, image.height / 2)
+        : Offset(
+            (area.left + area.width * gamePosition.dx) * scaleX,
+            (area.top + area.height * gamePosition.dy) * scaleY,
+          );
+    final pixel = (sample.dy.floor() * width + sample.dx.floor()) * 4;
     image.dispose();
-    color = List.generate(3, (index) => pixels.getUint8(center + index));
+    color = List.generate(3, (index) => pixels.getUint8(pixel + index));
     if (ink == null) {
       if (matches(color[0], color[1], color[2])) return;
       continue;

@@ -32,9 +32,10 @@ struct SaveLocations {
 // any files. These paths follow the Godot library's backup rules.
 SaveLocations ResolveSaveLocations(const SaveLocationRequest &request);
 
-// Returns the existing per-game host root used by SystemC's legacy migration.
+// Returns the selected per-game host root for the provider's legacy migration.
 std::filesystem::path SystemCLegacyWritableRoot(const std::filesystem::path &game_root,
                                                const std::filesystem::path &user_root);
+std::filesystem::path SystemCLegacyWritableRoot(const SaveLocationRequest &request);
 
 // CatSystem2 uses this base to select a per-game fallback when savedata cannot be created.
 std::filesystem::path CatSystem2WritableRoot(const std::filesystem::path &game_root,
@@ -69,7 +70,7 @@ std::filesystem::path PrepareYurisWritableRoot(const SaveLocationRequest &reques
 std::filesystem::path YurisLegacySaveRoot(const SaveLocationRequest &request);
 std::optional<bool> YurisBankHasSaveFiles(const std::filesystem::path &bank);
 
-#if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
+#if defined(__APPLE__)
 std::filesystem::path PrepareKaGuYaWritableRoot(const SaveLocationRequest &request);
 #endif
 

@@ -21,6 +21,10 @@ __attribute__((visibility("default"))) char *aether_save_exchange_ios_game(
     const char *game_path, const char *user_root, const char *title, const char *runtime,
     const char *launch_file, const char *archive_path, const char *backup_path, const char *managed_library,
     const char *prior_game_root);
+// Explicit recovery from an authorized legacy Minori store into an empty
+// game-local bank. The result contains error and count; free it as below.
+__attribute__((visibility("default"))) char *aether_recover_minori_legacy_saves(
+    const char *game_path, const char *legacy_root);
 __attribute__((visibility("default"))) void aether_save_exchange_free(char *result);
 
 #ifdef __cplusplus

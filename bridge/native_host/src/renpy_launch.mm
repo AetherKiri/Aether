@@ -3,6 +3,7 @@
 #include "aether/native_host/launch_router.h"
 #include "aether/native_host/runtime_cache.h"
 #include "aether/native_host/save_locations.h"
+#include "renpy_save_storage.h"
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
 #if !TARGET_OS_IPHONE
@@ -67,10 +68,8 @@ char *aether_renpy_prepare_launch(const char *game_root, const char *user_root, 
             if (relative.empty() || *relative.begin() == ".." || !fs::is_directory(game))
                 return Reply(@{@"error": @"invalid_project"});
 
-            const auto saves = ResolveSaveLocations({root, fs::u8path(user_root), "renpy"});
-            if (!saves.restore_error.empty() || !saves.for_restore.count("main"))
-                return Reply(@{@"error": @"storage_unavailable"});
-            const auto storage = saves.for_restore.at("main").root;
+            const auto storage = PrepareAppleRenpyStorage({root, fs::u8path(user_root), "renpy"});
+            if (storage.empty()) return Reply(@{@"error": @"storage_unavailable"});
             const auto cache = PrepareRuntimeGameCache(user_root, game_root, managed_library);
             if (cache.empty()) return Reply(@{@"error": @"session_unavailable"});
             const auto parent = fs::u8path(cache) / "renpy";

@@ -97,11 +97,25 @@ final class FlashPlayback {
     if root.startAccessingSecurityScopedResource() { scopedRoot = root }
     do {
       let movie = URL(fileURLWithPath: path)
-      let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                               appropriateFor: nil, create: true)
+      let files = FileManager.default
+      let support = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                  appropriateFor: nil, create: true)
       let bank = try saveBank(for: movie, support: support)
-      let previous = support.appendingPathComponent("Godot/app_userdata/AetherKiri/flash_saves", isDirectory: true)
-      let legacy = FileManager.default.fileExists(atPath: previous.path) ? previous.path : ""
+      let previous: URL?
+#if os(iOS)
+      previous = files.urls(for: .documentDirectory, in: .userDomainMask).first?
+        .appendingPathComponent("flash_saves", isDirectory: true)
+#else
+      previous = support.appendingPathComponent("Godot/app_userdata/AetherKiri/flash_saves", isDirectory: true)
+#endif
+      let legacy: String
+      if let previous,
+         let values = try? previous.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+         values.isDirectory == true, values.isSymbolicLink != true {
+        legacy = previous.path
+      } else {
+        legacy = ""
+      }
       let font = Bundle.main.url(forResource: "aetherkiri-runtime-cjk", withExtension: "otf")?.path ?? ""
       var opened = false
       var coordinationError: NSError?
@@ -227,9 +241,10 @@ final class FlashPlayback {
     let backup = support.appendingPathComponent("Aether/Flash/\(key)", isDirectory: true)
     let files = FileManager.default
 
-    // Keep a bank that already received saves when a file-only grant later
-    // becomes a folder grant. Folder imports start with the Godot save bank.
-    if files.fileExists(atPath: backup.path) { return backup }
+    // A file-only grant can create an empty Preview bank. Prefer the adjacent
+    // Godot bank once the folder is writable, unless Preview has committed an
+    // object or a tombstone.
+    if files.fileExists(atPath: backup.path), hasCommittedObjects(in: backup) { return backup }
     if !isLink(local), !isLink(bank),
        (try? files.createDirectory(at: bank, withIntermediateDirectories: true)) != nil {
       let probe = bank.appendingPathComponent(".aether-flash-write-\(UUID().uuidString)")
@@ -240,6 +255,25 @@ final class FlashPlayback {
     }
     try files.createDirectory(at: backup, withIntermediateDirectories: true)
     return backup
+  }
+
+  private func hasCommittedObjects(in bank: URL) -> Bool {
+    let files = FileManager.default
+    guard !isLink(bank), let entries = try? files.contentsOfDirectory(atPath: bank.path) else {
+      return true
+    }
+    // Only a published per-object bank counts. A zero-byte object is a
+    // tombstone, so its presence matters even when its contents are empty.
+    return entries.contains { name in
+      let bytes = name.utf8
+      guard bytes.count == 64,
+            bytes.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return false }
+      let directory = bank.appendingPathComponent(name, isDirectory: true)
+      guard !isLink(directory), let contents = try? files.contentsOfDirectory(atPath: directory.path) else {
+        return true
+      }
+      return contents.contains("object.sol")
+    }
   }
 
   private func isLink(_ url: URL) -> Bool {

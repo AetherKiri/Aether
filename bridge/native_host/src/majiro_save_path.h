@@ -7,6 +7,11 @@
 
 namespace aether::native_host {
 
+struct SaveLocationRequest;
+
+[[gnu::visibility("hidden")]]
+std::filesystem::path PrepareMajiroWritableRoot(const SaveLocationRequest &request);
+
 // ReMajiro appends savedata to the writable root returned here.
 inline std::filesystem::path MajiroSaveRoot(const std::filesystem::path &game_root,
                                             const std::filesystem::path &user_root,

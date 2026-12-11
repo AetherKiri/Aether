@@ -48,7 +48,7 @@ internal class AndroidRenpyPlayback(
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "available" -> result.success(available)
-            "open" -> open(call.argument<String>("path"), result)
+            "open" -> open(call.arguments, result)
             "close" -> {
                 close()
                 result.success(null)
@@ -58,12 +58,19 @@ internal class AndroidRenpyPlayback(
     }
 
     @Suppress("DEPRECATION")
-    private fun open(path: String?, reply: MethodChannel.Result) {
+    private fun open(arguments: Any?, reply: MethodChannel.Result) {
+        val settings = arguments as? Map<*, *>
+        val path = settings?.get("path") as? String
         when {
             !available -> return reply.error("player_unavailable", null, null)
             path.isNullOrEmpty() -> return reply.error("invalid_project", null, null)
             active || processRunning() || otherPlayerActive() -> return reply.error("session_unavailable", null, null)
         }
+        val controlsVisible = settings?.get("touchControls") as? Boolean ?: true
+        val controlsLayout = settings?.get("controlLayout") as? String ?: "standard"
+        val controlsOpacity = (settings?.get("keyboardOpacity") as? Number)?.toFloat()
+            ?.takeIf { it.isFinite() }?.coerceIn(0.2f, 1.0f) ?: 1.0f
+        val chinese = settings?.get("chinese") as? Boolean ?: false
         val request = Launch(reply)
         launch = request
         worker.execute {
@@ -75,6 +82,10 @@ internal class AndroidRenpyPlayback(
                 val intent = Intent().setComponent(component)
                 for (key in listOf("root", "game", "saves", "session")) intent.putExtra(key, values.getString(key))
                 intent.putExtra("font", runtimeFont(activity.applicationContext).decodeToString())
+                intent.putExtra("renpy_controls_visible", controlsVisible)
+                intent.putExtra("renpy_controls_layout", controlsLayout)
+                intent.putExtra("renpy_controls_opacity", controlsOpacity)
+                intent.putExtra("renpy_controls_chinese", chinese)
                 null to intent
             }.getOrElse { error ->
                 Log.e("AetherRenpy", "Could not prepare the Ren'Py project", error)

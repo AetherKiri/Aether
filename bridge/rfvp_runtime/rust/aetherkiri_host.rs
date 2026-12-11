@@ -36,6 +36,22 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Flutter owns this global reference for the life of the process. CPAL reads
+// this crate's Android context before opening an Oboe stream on the VM thread.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub unsafe extern "C" fn aether_rfvp_init_audio_context(
+    java_vm: *mut c_void,
+    application_context: *mut c_void,
+) -> bool {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    if java_vm.is_null() || application_context.is_null() {
+        return false;
+    }
+    INIT.call_once(|| unsafe { ndk_context::initialize_android_context(java_vm, application_context) });
+    true
+}
+
 const MAX_SCRIPT: u64 = 64 * 1024 * 1024;
 const HOST_GPU_CALLBACKS_API_VERSION: u32 = 0x01000000;
 

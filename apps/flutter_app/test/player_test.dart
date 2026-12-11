@@ -7,6 +7,7 @@ import 'package:aether_player/main.dart';
 import 'package:aether_player/runtime_player.dart';
 import 'package:aether_player/shell_model.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSwitch;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -33,6 +34,7 @@ void main() {
   FutureOr<bool?> Function()? exportDiagnostics;
   var androidSaveArchives = false;
   String? previousAndroidBackup;
+  Future<Map<String, Object?>?>? minoriRecovery;
 
   setUp(() {
     final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -55,6 +57,7 @@ void main() {
     exportDiagnostics = null;
     androidSaveArchives = false;
     previousAndroidBackup = null;
+    minoriRecovery = null;
     messenger.setMockMethodCallHandler(runtimeChannel, (call) async {
       calls.add(call);
       switch (call.method) {
@@ -137,6 +140,8 @@ void main() {
           return {'archiveId': 'temporary-backup', 'count': 2};
         case 'restoreSaveArchive':
           return {'archiveId': 'previous-backup', 'count': 2, 'backedUp': true};
+        case 'recoverLegacyMinoriSaves':
+          return minoriRecovery;
         case 'presentSaveArchive':
         case 'uploadSaveArchiveToICloud':
           return true;
@@ -689,6 +694,268 @@ void main() {
       ],
     );
   });
+
+  testWidgets(
+    'Majiro game menu keeps command IDs and session state',
+    (tester) async {
+      final mobile = defaultTargetPlatform != TargetPlatform.macOS;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RuntimePlayerPage(
+            game: const GameEntry(
+              path: path,
+              title: 'Majiro',
+              runtime: 'majiro',
+            ),
+            onStarted: () {},
+            onFinished: (_) {},
+          ),
+        ),
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      Future<void> emit(MethodCall call) async {
+        await messenger.handlePlatformMessage(
+          runtimeChannel.name,
+          runtimeChannel.codec.encodeMethodCall(call),
+          (_) {},
+        );
+        await tester.pumpAndSettle();
+      }
+
+      const menu = 'majiroWindowMenu';
+      final button = find.byKey(const Key('majiro-game-menu'));
+      await emit(const MethodCall('frameSize', {'width': 320, 'height': 240}));
+      await emit(
+        const MethodCall(menu, {
+          'session': 99,
+          'argument': '[{"label":"Stale","id":"40007"}]',
+        }),
+      );
+      expect(button, findsNothing);
+      await emit(
+        const MethodCall(menu, {
+          'session': 1,
+          'argument': '''[
+        {"label":"File(&F)", "children":[
+          {"label":"Capture && Save\\tCtrl+Shift+F5", "id":"40007", "checked":true},
+          {"label":"Blocked", "id":"40011", "enabled":false}
+        ]},
+        {"label":"Quit", "id":"40001"}
+      ]''',
+        }),
+      );
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('File'));
+      await tester.pumpAndSettle();
+      final row = mobile ? ListTile : MenuItemButton;
+      final blocked = find.widgetWithText(row, 'Blocked');
+      if (mobile) {
+        expect(tester.widget<ListTile>(blocked).enabled, isFalse);
+      } else {
+        expect(tester.widget<MenuItemButton>(blocked).onPressed, isNull);
+        final capture = tester.widget<MenuItemButton>(
+          find.widgetWithText(MenuItemButton, 'Capture & Save'),
+        );
+        expect(
+          capture.shortcut,
+          isA<SingleActivator>()
+              .having(
+                (value) => value.trigger,
+                'trigger',
+                LogicalKeyboardKey.f5,
+              )
+              .having((value) => value.control, 'control', true)
+              .having((value) => value.shift, 'shift', true)
+              .having((value) => value.includeRepeats, 'repeats', false),
+        );
+      }
+      expect(
+        find.descendant(
+          of: find.widgetWithText(row, 'Capture & Save'),
+          matching: find.byIcon(Icons.check),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Capture & Save'));
+      await tester.pumpAndSettle();
+      expect(
+        calls
+            .singleWhere((call) => call.method == 'majiroWindowCommand')
+            .arguments,
+        {'session': 1, 'command': '40007'},
+      );
+      if (mobile) {
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(find.text('File'), findsOneWidget);
+      }
+      await emit(
+        const MethodCall(menu, {
+          'session': 1,
+          'argument': '[{"label":"New command","id":"40001"}]',
+        }),
+      );
+      if (!mobile) {
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('File'), findsNothing);
+      await tester.tap(find.text('New command'));
+      await tester.pumpAndSettle();
+      expect(calls.last.arguments, {'session': 1, 'command': '40001'});
+      await emit(const MethodCall(menu, {'session': 1, 'argument': '[]'}));
+      expect(button, findsNothing);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+    }),
+  );
+
+  testWidgets(
+    'Majiro desktop menu shortcuts dispatch the live enabled leaf once',
+    (tester) async {
+      final opening = Completer<Map<String, Object?>>();
+      pendingOpen = opening.future;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RuntimePlayerPage(
+            game: const GameEntry(
+              path: path,
+              title: 'Majiro',
+              runtime: 'majiro',
+            ),
+            onStarted: () {},
+            onFinished: (_) {},
+          ),
+        ),
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      Future<void> emit(MethodCall call) async {
+        await messenger.handlePlatformMessage(
+          runtimeChannel.name,
+          runtimeChannel.codec.encodeMethodCall(call),
+          (_) {},
+        );
+        await tester.pump();
+      }
+
+      Future<void> menu(List<Object> entries, {int session = 1}) => emit(
+        MethodCall('majiroWindowMenu', {
+          'session': session,
+          'argument': jsonEncode(entries),
+        }),
+      );
+
+      const capture = {'label': 'Capture\tsHiFt+cTrL+f5', 'id': '040007'};
+      await menu([
+        {'label': 'Top-level\tF8', 'id': '800'},
+        {
+          'label': 'Tools\tF9',
+          'id': '900',
+          'children': [
+            {
+              'label': 'Nested tools',
+              'children': [capture],
+            },
+            {'label': 'Blocked\tF10', 'id': '1000', 'enabled': false},
+            {'label': 'Ignored aliases\tControl+Alt+Cmd+Meta+F6', 'id': '600'},
+            {'label': 'Option and Command\tOption+Command+F7', 'id': '700'},
+            {'label': 'Save\tCtrl+S', 'id': '500'},
+            {'label': 'Invalid\tCtrl+NotAKey', 'id': 'invalid'},
+          ],
+        },
+      ]);
+      await menu([
+        {
+          'label': 'Stale',
+          'children': [
+            {'label': 'Stale\tF11', 'id': 'stale'},
+          ],
+        },
+      ], session: 99);
+      opening.complete({'textureId': 7, 'session': 1});
+      await tester.pump();
+      await emit(const MethodCall('frameSize', {'width': 320, 'height': 240}));
+      await tester.pumpAndSettle();
+
+      const ctrl = LogicalKeyboardKey.controlLeft;
+      const shift = LogicalKeyboardKey.shiftRight;
+      const option = LogicalKeyboardKey.altRight;
+      const command = LogicalKeyboardKey.metaLeft;
+      const f5 = LogicalKeyboardKey.f5;
+      await tester.sendKeyDownEvent(ctrl);
+      await tester.sendKeyEvent(f5);
+      await tester.sendKeyDownEvent(shift);
+      await tester.sendKeyDownEvent(f5);
+      await tester.sendKeyRepeatEvent(f5);
+      await tester.sendKeyUpEvent(ctrl);
+      await tester.sendKeyRepeatEvent(f5);
+      await tester.sendKeyUpEvent(f5);
+      await tester.sendKeyUpEvent(shift);
+      await tester.sendKeyDownEvent(option);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f6);
+      await tester.sendKeyDownEvent(command);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f7);
+      await tester.sendKeyUpEvent(command);
+      await tester.sendKeyUpEvent(option);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f6);
+      await tester.sendKeyDownEvent(ctrl);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+      await tester.sendKeyUpEvent(ctrl);
+      for (final key in [
+        LogicalKeyboardKey.f8,
+        LogicalKeyboardKey.f9,
+        LogicalKeyboardKey.f10,
+        LogicalKeyboardKey.f11,
+      ]) {
+        await tester.sendKeyEvent(key);
+      }
+
+      await menu([
+        {
+          'label': 'Tools',
+          'children': [
+            {...capture, 'enabled': false},
+          ],
+        },
+      ]);
+      await tester.sendKeyDownEvent(ctrl);
+      await tester.sendKeyDownEvent(shift);
+      await tester.sendKeyEvent(f5);
+      await tester.sendKeyUpEvent(shift);
+      await tester.sendKeyUpEvent(ctrl);
+
+      expect(
+        calls
+            .where((call) => call.method == 'majiroWindowCommand')
+            .map((call) => call.arguments),
+        [
+          {'session': 1, 'command': '040007'},
+          {'session': 1, 'command': '700'},
+          {'session': 1, 'command': '600'},
+          {'session': 1, 'command': '500'},
+        ],
+      );
+      expect(
+        calls
+            .where((call) => call.method == 'input')
+            .map((call) => call.arguments as Map)
+            .where((event) => event['key'] == 0x74),
+        [
+          {'type': 5, 'key': 0x74, 'modifiers': 0x04},
+          {'type': 6, 'key': 0x74, 'modifiers': 0x04},
+          {'type': 5, 'key': 0x74, 'modifiers': 0x05},
+          {'type': 6, 'key': 0x74, 'modifiers': 0x05},
+        ],
+      );
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.macOS}),
+  );
 
   testWidgets('platform text prompt can unwind while playback leaves', (
     tester,
@@ -1500,6 +1767,7 @@ void main() {
       await openDetails();
       expect(find.text('Export saves'), findsOneWidget);
       expect(find.text('Restore from backup'), findsOneWidget);
+      expect(find.text('Recover legacy saves'), findsNothing);
       expect(find.text('Export previous saves'), findsOneWidget);
       expect(find.text('iCloud Drive'), findsNothing);
       expect(
@@ -1655,6 +1923,109 @@ void main() {
       );
     },
     variant: const TargetPlatformVariant({TargetPlatform.macOS}),
+  );
+
+  testWidgets(
+    'recovers Minori saves only after confirmation and reports the native outcome',
+    (tester) async {
+      androidSaveArchives = true;
+      final isIOS = defaultTargetPlatform == TargetPlatform.iOS;
+      if (isIOS) {
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(saveSyncChannel, (call) async {
+          expect(call.method, 'enabled');
+          return true;
+        });
+        addTearDown(() {
+          messenger.setMockMethodCallHandler(saveSyncChannel, null);
+        });
+      }
+      await const ShellData(
+        games: [
+          GameEntry(
+            path: path,
+            title: 'Minori fixture',
+            runtime: 'minori',
+            bookmark: 'game-bookmark',
+          ),
+        ],
+      ).save();
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Manage game'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Game details'));
+      await tester.pumpAndSettle();
+
+      Future<void> openRecovery() async {
+        final recovery = find.text('Recover legacy saves');
+        await tester.ensureVisible(recovery);
+        await tester.tap(recovery);
+        await tester.pumpAndSettle();
+        expect(find.text('Recover legacy saves?'), findsOneWidget);
+        expect(
+          find.textContaining('those saves belong to Minori fixture'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('Existing iCloud saves can replace'),
+          isIOS ? findsOneWidget : findsNothing,
+        );
+      }
+
+      await openRecovery();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(
+        calls.where((call) => call.method == 'recoverLegacyMinoriSaves'),
+        isEmpty,
+      );
+
+      await openRecovery();
+      await tester.tap(find.text('Choose folder'));
+      await tester.pumpAndSettle();
+      expect(find.text('Legacy saves recovered.'), findsNothing);
+      expect(find.text('Recover legacy saves'), findsOneWidget);
+
+      minoriRecovery = Future.value({'error': 'target_not_empty', 'count': 0});
+      await openRecovery();
+      await tester.tap(find.text('Choose folder'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('already has local save data'),
+        findsOneWidget,
+      );
+
+      final pending = Completer<Map<String, Object?>?>();
+      minoriRecovery = pending.future;
+      await openRecovery();
+      await tester.tap(find.text('Choose folder'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(
+        calls
+            .lastWhere((call) => call.method == 'recoverLegacyMinoriSaves')
+            .arguments,
+        {
+          'path': path,
+          'bookmark': 'game-bookmark',
+          'runtime': 'minori',
+          'title': 'Minori fixture',
+        },
+      );
+      expect(find.text('Recovering legacy saves…'), findsOneWidget);
+      expect(find.text('Legacy saves recovered.'), findsNothing);
+      pending.complete({'error': '', 'count': 2});
+      await tester.pumpAndSettle();
+      expect(find.text('Legacy saves recovered.'), findsOneWidget);
+      expect((await ShellData.load()).games.single.lastSaveBackup, isNull);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+      TargetPlatform.macOS,
+    }),
   );
 
   testWidgets('imports a password-protected archive into the library', (

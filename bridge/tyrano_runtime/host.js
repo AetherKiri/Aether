@@ -219,8 +219,44 @@
             }
         }, {capture: true, passive: false});
     }
+    let lastFocus;
+    document.addEventListener("focusin", event => { lastFocus = event.target; });
+    function insertText(text, useActiveElement) {
+        if (typeof text !== "string" || !text) return;
+        // The Flutter text dialog can temporarily take focus from the WebView.
+        // Android can retain the active element without emitting focusin in an unfocused WebView.
+        const field = useActiveElement || document.hasFocus() ? document.activeElement : lastFocus;
+        if (!field?.isConnected) return;
+        if (field.isContentEditable) {
+            field.focus({preventScroll: true});
+            document.execCommand("insertText", false, text);
+            return;
+        }
+        if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) ||
+            field.disabled || field.readOnly || field.selectionStart === null) return;
+        const start = field.selectionStart, end = field.selectionEnd;
+        if (field.maxLength >= 0) {
+            const available = Math.max(0, field.maxLength - field.value.length + end - start);
+            let length = 0;
+            for (const character of text) {
+                if (length + character.length > available) break;
+                length += character.length;
+            }
+            text = text.slice(0, length);
+            if (!text) return;
+        }
+        const options = {bubbles: true, composed: true, inputType: "insertText", data: text};
+        if (!field.dispatchEvent(new InputEvent("beforeinput", {...options, cancelable: true}))) return;
+        field.setRangeText(text, start, end, "end");
+        field.dispatchEvent(new InputEvent("input", options));
+    }
     function input(value) {
-        if (value.type === "key") { key(value.code, value.pressed); return; }
+        if (paused) return;
+        if (value.type === "key") {
+            if (value.pressed || held.has(value.code)) key(value.code, value.pressed);
+            return;
+        }
+        if (value.type === "text") { insertText(value.text, value.useActiveElement === true); return; }
         const x = value.x * innerWidth, y = value.y * innerHeight;
         const target = document.elementFromPoint(x, y);
         if (!target) return;

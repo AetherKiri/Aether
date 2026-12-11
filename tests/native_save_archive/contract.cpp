@@ -46,7 +46,8 @@ void Exercise() {
     const auto game = fixture.root / "game";
     const auto archive = fixture.root / "current.zip";
     fixture.Write("game/slot.aecs2", {"\0\x01\x80\xff\x06", 5});
-    fixture.Write(fs::u8path("game/中文/缩略图.bin"), "abc");
+    const auto localized = fs::u8path(u8"中文/縮略図ゴ.bin");
+    fixture.Write(fs::path("game") / localized, "abc");
     fixture.Write("game/cache/foreign", "don't read");
     fixture.Write("game/font-faces/another", "don't read");
     fixture.Write("game/.aether-local-bank-v1", "internal marker");
@@ -93,7 +94,8 @@ void Exercise() {
         return std::string(std::istreambuf_iterator<char>(file), {});
     };
     Check(read(target / "slot.aecs2") == std::string("\0\x01\x80\xff\x06", 5) &&
-          read(target / "other-slot") == "keep this", "restore archived files and leave other slots");
+          read(target / localized) == "abc" && read(target / "other-slot") == "keep this",
+          "restore archived files and leave other slots");
     const auto prior = fixture.root / "verify-backup";
     Check(static_cast<bool>(RestoreSaveArchive(kTitle, kEngine, Game(prior), backup, fixture.root / "unused.zip")),
           "read original saves from backup");
@@ -104,12 +106,12 @@ void Exercise() {
     // earlier slot replacement must be reverted and the backup retained.
     const auto rollback = fixture.root / "rollback";
     fixture.Write("rollback/slot.aecs2", "before rollback");
-    fs::create_directories(rollback / fs::u8path("中文/缩略图.bin"));
+    fs::create_directories(rollback / localized);
     const auto rollback_backup = fixture.root / "rollback.zip";
     const auto conflict = RestoreSaveArchive(kTitle, kEngine, Game(rollback), archive, rollback_backup);
     Check(conflict.error == "write_failed" && conflict.backed_up && fs::exists(rollback_backup), "report write conflict");
     Check(read(rollback / "slot.aecs2") == "before rollback", "restore the previous slot after a write failure");
-    Check(fs::is_directory(rollback / fs::u8path("中文/缩略图.bin")), "keep the conflicting directory");
+    Check(fs::is_directory(rollback / localized), "keep the conflicting directory");
 
     const auto truncated = fixture.root / "damaged.zip";
     fs::copy_file(archive, truncated);

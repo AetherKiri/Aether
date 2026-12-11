@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'astryx.dart';
+import 'game_controls.dart';
 import 'game_play_time.dart';
 import 'runtime_diagnostics.dart';
 import 'shell_model.dart';
@@ -15,6 +16,8 @@ const dedicatedPlayers = {
   'renpy': (viewType: 'aether/renpy_player', key: 'renpy'),
 };
 
+enum _RenpyControlAction { togglePad, typeText }
+
 class DedicatedPlayerPage extends StatefulWidget {
   const DedicatedPlayerPage({
     super.key,
@@ -23,6 +26,8 @@ class DedicatedPlayerPage extends StatefulWidget {
     required this.onFinished,
     required this.savePlayTime,
     required this.onPlayTimeSaveFailure,
+    this.preferences = defaultPlaybackPreferences,
+    this.controlLayout = GameControlLayout.standard,
     this.diagnostics,
   });
 
@@ -31,6 +36,8 @@ class DedicatedPlayerPage extends StatefulWidget {
   final ValueChanged<String?> onFinished;
   final Future<bool> Function(int seconds) savePlayTime;
   final void Function(VoidCallback retry) onPlayTimeSaveFailure;
+  final PlaybackPreferences preferences;
+  final GameControlLayout controlLayout;
   final RuntimeDiagnostics? diagnostics;
 
   @override
@@ -42,18 +49,43 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
   String get _engine => widget.game.engineLabel;
   String get _viewType => dedicatedPlayers[_runtime]!.viewType;
   String get _key => dedicatedPlayers[_runtime]!.key;
+  bool get _hasPointerControls => _runtime == 'tyranoscript';
+  bool get _appleRenpy =>
+      !kIsWeb &&
+      _runtime == 'renpy' &&
+      (defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.macOS);
+  bool get _hasControls =>
+      (_hasPointerControls || _appleRenpy) && widget.preferences.touchControls;
+  bool get _canUseControls =>
+      _hasControls &&
+      _foreground &&
+      _ready &&
+      !_paused &&
+      !_confirmingExit &&
+      !_typingText &&
+      !_closing;
   bool get _androidRenpy =>
       defaultTargetPlatform == TargetPlatform.android && _runtime == 'renpy';
   bool get _linuxRenpy =>
       defaultTargetPlatform == TargetPlatform.linux && _runtime == 'renpy';
+
+  static final _renpyKeyNames = {
+    for (final key in GamePadKey.values) key.code: key.name,
+    GameControlPad.f5: 'f5',
+    GameControlPad.f9: 'f9',
+  };
 
   late final _playTime = GamePlayTime(
     save: widget.savePlayTime,
     onFailure: widget.onPlayTimeSaveFailure,
   );
   late final AppLifecycleListener _lifecycle;
+  late final _keys = HeldGameKeys(_sendKey);
+  final _inputMenu = MenuController();
   final _launchTime = Stopwatch();
   final _linuxViewport = GlobalKey();
+  DialogRoute<_RenpyControlAction>? _renpyControls;
   Rect? _linuxBounds;
   bool _linuxOpened = false;
   MethodChannel? _view;
@@ -67,6 +99,9 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
   bool _paused = false;
   bool _confirmingExit = false;
   bool _closing = false;
+  bool _showControls = false;
+  bool _typingText = false;
+  Offset _pointer = const Offset(.5, .5);
 
   @override
   void initState() {
@@ -76,7 +111,8 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
     if (_foreground) _launchTime.start();
     _lifecycle = AppLifecycleListener(
       onStateChange: (state) {
-        _foreground = state == AppLifecycleState.resumed;
+        if (!mounted) return;
+        setState(() => _foreground = state == AppLifecycleState.resumed);
         if (!_ready) {
           if (_foreground) {
             _launchTime.start();
@@ -96,11 +132,25 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
   }
 
   @override
+  void didUpdateWidget(DedicatedPlayerPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_hasControls || oldWidget.controlLayout != widget.controlLayout) {
+      _keys.releaseAll();
+    }
+    if (!_hasControls) {
+      _showControls = false;
+      _dismissRenpyControls();
+    }
+  }
+
+  @override
   void dispose() {
     _lifecycle.dispose();
+    _dismissRenpyControls();
     _pollTimer?.cancel();
     _playCheckpoint?.cancel();
     _playTime.pause();
+    _keys.releaseAll();
     if (!_closing) unawaited(_closeNativeView());
     super.dispose();
   }
@@ -122,9 +172,14 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
 
   Future<void> _openAndroidRenpy() async {
     try {
-      final result = await MethodChannel(
-        _viewType,
-      ).invokeMapMethod<String, Object?>('open', widget.game.folder);
+      final result = await MethodChannel(_viewType)
+          .invokeMapMethod<String, Object?>('open', {
+            ...widget.game.folder,
+            'touchControls': widget.preferences.touchControls,
+            'controlLayout': widget.controlLayout.name,
+            'keyboardOpacity': widget.preferences.keyboardOpacity,
+            'chinese': Localizations.localeOf(context).languageCode == 'zh',
+          });
       if (!mounted || _closing) return;
       final firstFrame = result?['firstFrameMillis'] as int? ?? -1;
       if (firstFrame >= 0) {
@@ -250,8 +305,95 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
   }
 
   void _updatePause() {
+    if (!_canUseControls) {
+      _keys.releaseAll();
+      _inputMenu.close();
+      _dismissRenpyControls();
+    }
     _updatePlayClock();
     unawaited(_sendPause());
+  }
+
+  Future<void> _sendInput(Map<String, Object> event) async {
+    try {
+      await _view?.invokeMethod<void>('input', event);
+    } on PlatformException catch (error) {
+      if (mounted && !_closing) _record('input_failed', code: error.code);
+    } on MissingPluginException {
+      // The native view can be disposed while releasing a key.
+    }
+  }
+
+  void _sendKey(int code, bool pressed) {
+    if (_appleRenpy) {
+      final key = _renpyKeyNames[code];
+      if (key == null) return;
+      unawaited(
+        _sendInput({
+          'type': 'key',
+          'key': key,
+          'pressed': pressed,
+          if (key == 'space' && pressed) 'text': ' ',
+        }),
+      );
+      return;
+    }
+    unawaited(_sendInput({'type': 'key', 'code': code, 'pressed': pressed}));
+  }
+
+  void _onPadKey(int code, bool pressed) {
+    if (pressed) {
+      if (_canUseControls && _showControls) _keys.press(code, code);
+    } else {
+      _keys.release(code);
+    }
+  }
+
+  void _toggleControls() {
+    if (!_canUseControls) return;
+    if (_showControls) _keys.releaseAll();
+    setState(() => _showControls = !_showControls);
+  }
+
+  void _sendPointer(String type, [Map<String, Object> values = const {}]) {
+    if (!_hasPointerControls || !_canUseControls || !_showControls) return;
+    unawaited(
+      _sendInput({'type': type, 'x': _pointer.dx, 'y': _pointer.dy, ...values}),
+    );
+  }
+
+  void _movePointer(Offset delta, Size size) {
+    if (!_canUseControls || !_showControls || size.isEmpty) return;
+    setState(() {
+      _pointer = Offset(
+        (_pointer.dx + delta.dx / size.width).clamp(0.0, .999),
+        (_pointer.dy + delta.dy / size.height).clamp(0.0, .999),
+      );
+    });
+    _sendPointer('move');
+  }
+
+  void _clickPointer(int button) {
+    _sendPointer('button', {'button': button, 'pressed': true});
+    _sendPointer('button', {'button': button, 'pressed': false});
+  }
+
+  Future<void> _typeText() async {
+    if (!_canUseControls) return;
+    _keys.releaseAll();
+    setState(() => _typingText = true);
+    final text = await showGameTextInput(context);
+    if (!mounted) return;
+    setState(() => _typingText = false);
+    if (!_canUseControls) return;
+    if (text != null && text.isNotEmpty) {
+      await _sendInput({
+        'type': 'text',
+        'text': text,
+        if (defaultTargetPlatform == TargetPlatform.android)
+          'useActiveElement': true,
+      });
+    }
   }
 
   void _updatePlayClock() {
@@ -323,8 +465,10 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
   Future<void> _finish({String? code}) async {
     if (!mounted || _closing) return;
     _closing = true;
+    _dismissRenpyControls();
     _pollTimer?.cancel();
     _playCheckpoint?.cancel();
+    _keys.releaseAll();
     _updatePlayClock();
     _record(
       code == null ? 'exited' : (_ready ? 'session_failed' : 'launch_failed'),
@@ -406,6 +550,195 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
     _ => const SizedBox.shrink(),
   };
 
+  String get _controlPadLabel => _showControls
+      ? tr(context, 'Hide control pad', '隐藏虚拟按键')
+      : tr(context, 'Control pad', '虚拟按键');
+
+  Future<void> _openRenpyControls() async {
+    if (!_canUseControls || _renpyControls != null) return;
+    _keys.releaseAll();
+    final padLabel = _controlPadLabel;
+    final route = DialogRoute<_RenpyControlAction>(
+      context: context,
+      builder: (context) {
+        Widget option(String label, _RenpyControlAction action) => Semantics(
+          button: true,
+          child: SimpleDialogOption(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+            onPressed: () => Navigator.pop(context, action),
+            child: Text(label),
+          ),
+        );
+        return SimpleDialog(
+          title: Text(tr(context, 'Game controls', '游戏控制')),
+          children: [
+            option(padLabel, _RenpyControlAction.togglePad),
+            option(
+              tr(context, 'Type text', '输入文字'),
+              _RenpyControlAction.typeText,
+            ),
+          ],
+        );
+      },
+    );
+    _renpyControls = route;
+    final action = await Navigator.of(context, rootNavigator: true).push(route);
+    if (_renpyControls != route) return;
+    _renpyControls = null;
+    if (!mounted || !_canUseControls) return;
+    switch (action) {
+      case _RenpyControlAction.togglePad:
+        _toggleControls();
+      case _RenpyControlAction.typeText:
+        await _typeText();
+      case null:
+        break;
+    }
+  }
+
+  void _dismissRenpyControls() {
+    final route = _renpyControls;
+    _renpyControls = null;
+    if (route == null) return;
+    // A preference change or disposal can happen during a widget rebuild.
+    scheduleMicrotask(() {
+      if (route.isActive) route.navigator?.removeRoute(route);
+    });
+  }
+
+  Widget _controlsMenu() {
+    Widget button(VoidCallback action) => IconButton(
+      key: Key('$_key-input-menu'),
+      color: Colors.white,
+      tooltip: tr(context, 'Game controls', '游戏控制'),
+      isSelected: _showControls,
+      onPressed: _canUseControls ? action : null,
+      icon: const Icon(Icons.sports_esports_outlined),
+      selectedIcon: const Icon(Icons.sports_esports),
+    );
+
+    if (_appleRenpy && defaultTargetPlatform == TargetPlatform.iOS) {
+      return button(_openRenpyControls);
+    }
+    return MenuAnchor(
+      controller: _inputMenu,
+      consumeOutsideTap: true,
+      menuChildren: [
+        MenuItemButton(
+          onPressed: _toggleControls,
+          leadingIcon: const Icon(Icons.sports_esports_outlined),
+          child: Text(_controlPadLabel),
+        ),
+        MenuItemButton(
+          onPressed: _typeText,
+          leadingIcon: const Icon(Icons.keyboard),
+          child: Text(tr(context, 'Type text', '输入文字')),
+        ),
+      ],
+      builder: (context, controller, _) => button(() {
+        if (controller.isOpen) {
+          controller.close();
+        } else {
+          controller.open();
+        }
+      }),
+    );
+  }
+
+  Widget _pointerHandle() => Positioned.fill(
+    child: LayoutBuilder(
+      builder: (context, constraints) {
+        const diameter = 44.0;
+        final size = constraints.biggest;
+        return Stack(
+          children: [
+            Positioned(
+              left: _pointer.dx * size.width - diameter / 2,
+              top: _pointer.dy * size.height - diameter / 2,
+              child: MouseRegion(
+                cursor: SystemMouseCursors.move,
+                child: GestureDetector(
+                  key: const Key('tyrano-pointer'),
+                  behavior: HitTestBehavior.opaque,
+                  onPanUpdate: (event) => _movePointer(event.delta, size),
+                  child: SizedBox.square(
+                    dimension: diameter,
+                    child: Tooltip(
+                      message: tr(context, 'Drag the pointer', '拖动虚拟光标'),
+                      child: const Center(
+                        child: Icon(
+                          Icons.my_location,
+                          color: Colors.white,
+                          size: 24,
+                          shadows: [Shadow(color: Colors.black, blurRadius: 4)],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+
+  Widget _controlPad() => Positioned(
+    left: 8,
+    right: 8,
+    bottom: 6,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 4,
+      children: [
+        if (_hasPointerControls)
+          Opacity(
+            opacity: widget.preferences.keyboardOpacity,
+            child: Material(
+              color: const Color(0xDC1A1D23),
+              borderRadius: BorderRadius.circular(12),
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  TextButton(
+                    onPressed: () => _clickPointer(1),
+                    style: TextButton.styleFrom(foregroundColor: Colors.white),
+                    child: Text(tr(context, 'Left click', '左键点击')),
+                  ),
+                  TextButton(
+                    onPressed: () => _clickPointer(2),
+                    style: TextButton.styleFrom(foregroundColor: Colors.white),
+                    child: Text(tr(context, 'Right click', '右键点击')),
+                  ),
+                  IconButton(
+                    tooltip: tr(context, 'Scroll up', '向上滚动'),
+                    color: Colors.white,
+                    onPressed: () => _sendPointer('scroll', {'delta': 1}),
+                    icon: const Icon(Icons.keyboard_double_arrow_up),
+                  ),
+                  IconButton(
+                    tooltip: tr(context, 'Scroll down', '向下滚动'),
+                    color: Colors.white,
+                    onPressed: () => _sendPointer('scroll', {'delta': -1}),
+                    icon: const Icon(Icons.keyboard_double_arrow_down),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        GameControlPad(
+          opacity: widget.preferences.keyboardOpacity,
+          layout: widget.controlLayout,
+          onKey: (key, pressed) => _onPadKey(key.code, pressed),
+          onFunctionKey: _appleRenpy ? _onPadKey : null,
+          onTextInput: _typeText,
+        ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: false,
@@ -414,6 +747,9 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
     },
     child: Scaffold(
       backgroundColor: Colors.black,
+      // The text dialog handles keyboard insets without resizing Ren'Py's SDL view.
+      resizeToAvoidBottomInset:
+          !(_appleRenpy && defaultTargetPlatform == TargetPlatform.iOS),
       body: SafeArea(
         child: Column(
           children: [
@@ -433,6 +769,7 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
                     style: const TextStyle(color: Colors.white),
                   ),
                 ),
+                if (_hasControls) _controlsMenu(),
                 IconButton(
                   onPressed: !_ready || _confirmingExit
                       ? null
@@ -453,6 +790,10 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
                 fit: StackFit.expand,
                 children: [
                   Offstage(offstage: _confirmingExit, child: _nativeView()),
+                  if (_canUseControls && _showControls) ...[
+                    if (_hasPointerControls) _pointerHandle(),
+                    _controlPad(),
+                  ],
                   if (!_ready)
                     Center(
                       child: CircularProgressIndicator(

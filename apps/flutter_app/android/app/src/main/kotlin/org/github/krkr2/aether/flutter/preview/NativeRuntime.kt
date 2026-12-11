@@ -48,10 +48,15 @@ internal object NativeRuntime {
         game: ByteArray, storage: ByteArray, library: ByteArray, title: ByteArray, runtime: ByteArray,
         launch: ByteArray?, archive: ByteArray, backup: ByteArray?,
     ): String
+    external fun recoverLegacyMinoriSaves(game: ByteArray, legacyRoot: ByteArray): String
     external fun flashPlaybackLinked(): Boolean
     external fun flashCatalog(root: ByteArray, relative: ByteArray, query: Int): String?
     external fun inspect(path: ByteArray, tyranoAvailable: Boolean, renpyAvailable: Boolean,
                          previousRuntime: ByteArray?): String?
+    external fun launchFileOptions(path: ByteArray?, library: ByteArray): String
+    external fun validateLaunchFile(path: ByteArray?, library: ByteArray, selected: ByteArray?,
+                                    suggestion: Boolean): String
+    external fun launchFileEntries(path: ByteArray, library: ByteArray, directory: ByteArray?): String?
     external fun prepareRenpy(path: ByteArray, storage: ByteArray, library: ByteArray): String
     external fun createTyranoJob(): Long
     external fun cancelTyranoJob(handle: Long)
@@ -81,12 +86,19 @@ internal object NativeRuntime {
         unicode: Int,
         x: Double,
         y: Double,
-        scroll: Double,
+        deltaX: Double,
+        deltaY: Double,
         button: Int,
         pointer: Int,
         modifiers: Int,
         cancelled: Boolean,
     )
+
+    external fun textInputChange(handle: Long): String?
+    external fun editText(
+        handle: Long, revision: Long, replaceStart: Int, replaceEnd: Int,
+        replacement: ByteArray, selectionStart: Int, selectionEnd: Int,
+    ): String?
 
     external fun pollRequest(handle: Long): String?
     external fun submitResponse(handle: Long, operation: ByteArray, argument: ByteArray): Boolean

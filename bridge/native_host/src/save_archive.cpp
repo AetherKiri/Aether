@@ -9,6 +9,9 @@
 #include <archive.h>
 #include <archive_entry.h>
 #include <nlohmann/json.hpp>
+#if defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -56,6 +59,29 @@ private:
     locale_t previous_ = nullptr;
 };
 
+std::string ArchivePath(std::string_view path) {
+#if defined(__APPLE__)
+    if (!std::all_of(path.begin(), path.end(), [](unsigned char byte) { return byte < 0x80; })) {
+        // Apple libarchive decomposes ZIP names. Use the same spelling in the manifest.
+        const auto text = CFStringCreateWithBytes(kCFAllocatorDefault,
+            reinterpret_cast<const UInt8 *>(path.data()), path.size(), kCFStringEncodingUTF8, false);
+        if (!text) return {};
+        const auto normalized = CFStringCreateMutableCopy(kCFAllocatorDefault, 0, text);
+        CFRelease(text);
+        if (!normalized) return {};
+        CFStringNormalize(normalized, kCFStringNormalizationFormD);
+        const auto capacity = CFStringGetMaximumSizeForEncoding(CFStringGetLength(normalized), kCFStringEncodingUTF8) + 1;
+        std::string result(capacity, '\0');
+        const bool encoded = CFStringGetCString(normalized, result.data(), capacity, kCFStringEncodingUTF8);
+        CFRelease(normalized);
+        if (!encoded) return {};
+        result.resize(std::char_traits<char>::length(result.c_str()));
+        return result;
+    }
+#endif
+    return std::string(path);
+}
+
 bool SafeRelative(std::string_view value) {
     if (value.empty() || value.find_first_of("\\:") != value.npos || value.find('\0') != value.npos) {
         return false;
@@ -80,7 +106,9 @@ bool Allowed(const SaveBank &bank, std::string_view relative) {
     }
     return SafeRelative(relative) && std::find(bank.exclude.begin(), bank.exclude.end(), first) == bank.exclude.end() &&
            std::find(std::begin(ignored), std::end(ignored), file) == std::end(ignored) &&
-           (bank.files.empty() || std::find(bank.files.begin(), bank.files.end(), relative) != bank.files.end());
+           (bank.files.empty() || std::any_of(bank.files.begin(), bank.files.end(), [&](const auto &allowed) {
+               return allowed == relative || ArchivePath(allowed) == relative;
+           }));
 }
 
 bool SafeTarget(const fs::path &root, std::string_view relative) {
@@ -111,8 +139,19 @@ struct ExportEntry {
 
 using ExportEntries = std::map<std::string, ExportEntry>;
 
-std::string Collect(const SaveBanks &banks, ExportEntries &entries, uint64_t &bytes) {
+std::string Collect(const SaveBanks &banks, const SaveArchiveSource &source, const SaveArchiveFiles &overlay,
+                    ExportEntries &entries, uint64_t &bytes) {
     std::set<std::string> names;
+    const auto add = [&](const fs::path &path, std::string name) -> std::string {
+        std::error_code error;
+        const auto size = fs::file_size(path, error);
+        if (error) return "read_failed";
+        if (size > kMaxFile || size > kMaxTotal - bytes || entries.size() == kMaxFiles) return "too_large";
+        if (name.empty() || !names.insert(game_detection::DiskFiles().Lower(name)).second) return "unsafe_path";
+        entries.emplace(std::move(name), ExportEntry{path, {size, {}}});
+        bytes += size;
+        return {};
+    };
     for (const auto &entry : banks) {
         const auto &key = entry.first;
         const auto &bank = entry.second;
@@ -121,25 +160,17 @@ std::string Collect(const SaveBanks &banks, ExportEntries &entries, uint64_t &by
         const auto state = fs::symlink_status(bank.root, error);
         if (error == std::errc::no_such_file_or_directory) continue;
         if (error || !fs::is_directory(state)) return fs::is_symlink(state) ? "unsafe_path" : "read_failed";
-        const auto add = [&](const fs::path &path, const std::string &relative) -> std::string {
-            const auto size = fs::file_size(path, error);
-            if (error) return "read_failed";
-            if (size > kMaxFile || size > kMaxTotal - bytes || entries.size() == kMaxFiles) return "too_large";
-            const auto name = key + "/" + relative;
-            if (!names.insert(game_detection::DiskFiles().Lower(name)).second) return "unsafe_path";
-            entries.emplace(name, ExportEntry{path, {size, {}}});
-            bytes += size;
-            return {};
-        };
         if (!bank.files.empty()) {
             for (const auto &relative : bank.files) {
-                if (!Allowed(bank, relative) || !SafeTarget(bank.root, relative)) return "unsafe_path";
-                const auto path = bank.root / fs::u8path(relative);
+                const std::string_view filename = key == source.bank && relative == source.member
+                    ? source.filename : std::string_view(relative);
+                if (!Allowed(bank, relative) || !SafeTarget(bank.root, filename)) return "unsafe_path";
+                const auto path = bank.root / fs::u8path(filename);
                 const auto file = fs::status(path, error);
                 if (error == std::errc::no_such_file_or_directory) continue;
                 if (error) return "read_failed";
                 if (fs::is_regular_file(file)) {
-                    const auto failure = add(path, relative);
+                    const auto failure = add(path, ArchivePath(key + "/" + relative));
                     if (!failure.empty()) return failure;
                 }
             }
@@ -155,11 +186,22 @@ std::string Collect(const SaveBanks &banks, ExportEntries &entries, uint64_t &by
             }
             if (fs::is_symlink(status)) return "unsafe_path";
             if (fs::is_regular_file(status)) {
-                const auto failure = add(it->path(), relative);
+                const auto failure = add(it->path(), ArchivePath(key + "/" + relative));
                 if (!failure.empty()) return failure;
             }
         }
         if (error) return "read_failed";
+    }
+    for (const auto &[member, path] : overlay) {
+        if (!SafeRelative(member)) return "unsafe_path";
+        auto name = ArchivePath(member);
+        if (names.count(game_detection::DiskFiles().Lower(name))) continue;
+        std::error_code error;
+        const auto status = fs::symlink_status(path, error);
+        if (fs::is_symlink(status)) return "unsafe_path";
+        if (error || !fs::is_regular_file(status)) return "read_failed";
+        const auto failure = add(path, std::move(name));
+        if (!failure.empty()) return failure;
     }
     return {};
 }
@@ -253,7 +295,9 @@ std::string CheckManifest(const std::string &manifest, std::string_view name, st
         if (!record.is_object() || !record.contains("path") || !record["path"].is_string() ||
             !record.contains("size") || !record["size"].is_number_unsigned() ||
             !record.contains("sha256") || !record["sha256"].is_string()) return "invalid_archive";
-        const auto &path = record["path"].get_ref<const std::string &>();
+        const auto &original_path = record["path"].get_ref<const std::string &>();
+        if (!SafeRelative(original_path)) return "invalid_archive";
+        const auto path = ArchivePath(original_path);
         const auto entry = entries.find(path);
         if (!seen.insert(path).second || entry == entries.end() || record["size"] != entry->second.size ||
             record["sha256"] != entry->second.digest) return "invalid_archive";
@@ -261,16 +305,15 @@ std::string CheckManifest(const std::string &manifest, std::string_view name, st
     return {};
 }
 
-} // namespace
-
-SaveArchiveResult ExportSaveArchive(std::string_view name, std::string_view engine,
-                                   const SaveBanks &banks, const fs::path &output) {
+SaveArchiveResult ExportArchive(std::string_view name, std::string_view engine, const SaveBanks &banks,
+                                const fs::path &output, const SaveArchiveSource &source,
+                                const SaveArchiveFiles &overlay) {
     name = Trim(name);
     if (name.empty()) return {"missing_name"};
     if (!output.is_absolute()) return {"write_failed"};
     ExportEntries entries;
     uint64_t bytes = 0;
-    const auto failure = Collect(banks, entries, bytes);
+    const auto failure = Collect(banks, source, overlay, entries, bytes);
     if (!failure.empty()) return {failure};
     if (entries.empty()) return {"no_saves"};
 
@@ -308,6 +351,25 @@ SaveArchiveResult ExportSaveArchive(std::string_view name, std::string_view engi
     if (error || length > kMaxTotal) return {error ? "write_failed" : "too_large"};
     if (!Publish(temporary, output)) return {"write_failed"};
     return {{}, entries.size(), bytes};
+}
+
+} // namespace
+
+SaveArchiveResult ExportSaveArchive(std::string_view name, std::string_view engine,
+                                   const SaveBanks &banks, const fs::path &output) {
+    return ExportArchive(name, engine, banks, output, {}, {});
+}
+
+SaveArchiveResult ExportSaveArchiveWithSource(std::string_view name, std::string_view engine,
+                                             const SaveBanks &banks, const fs::path &output,
+                                             const SaveArchiveSource &source) {
+    return ExportArchive(name, engine, banks, output, source, {});
+}
+
+SaveArchiveResult ExportSaveArchiveWithOverlay(std::string_view name, std::string_view engine,
+                                              const SaveBanks &banks, const fs::path &output,
+                                              const SaveArchiveFiles &overlay) {
+    return ExportArchive(name, engine, banks, output, {}, overlay);
 }
 
 namespace {
@@ -351,7 +413,8 @@ SaveArchiveResult ReadSaveArchive(std::string_view name, std::string_view engine
         if (!path || archive_entry_is_encrypted(entry) || archive_entry_hardlink(entry) ||
             !archive_entry_size_is_set(entry) || seen.size() == kMaxFiles * 2 + 1) return {"invalid_archive"};
         const auto type = archive_entry_filetype(entry);
-        auto relative = std::string_view(path);
+        const auto archive_path = ArchivePath(path);
+        auto relative = std::string_view(archive_path);
         const auto size = static_cast<uint64_t>(archive_entry_size(entry));
         if (type == AE_IFDIR && !relative.empty() && relative.back() == '/') relative.remove_suffix(1);
         if (!SafeRelative(relative) || !seen.insert(game_detection::DiskFiles().Lower(relative)).second ||

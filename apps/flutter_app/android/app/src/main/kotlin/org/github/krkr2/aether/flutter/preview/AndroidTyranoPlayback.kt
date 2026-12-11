@@ -116,6 +116,16 @@ internal class AndroidTyranoPlayback(
                         host?.setPaused(paused)
                         result.success(null)
                     }
+                    "input" -> {
+                        val event = call.arguments as? Map<*, *>
+                        val json = event?.let { runCatching { JSONObject(it).toString() }.getOrNull() }
+                        if (json == null) {
+                            result.error("invalid_input", null, null)
+                        } else {
+                            if (phase == "ready" && !paused) host?.sendInput(json)
+                            result.success(null)
+                        }
+                    }
                     "close" -> {
                         close()
                         result.success(null)

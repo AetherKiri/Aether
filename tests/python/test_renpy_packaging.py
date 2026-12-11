@@ -10,8 +10,8 @@ import unittest
 REPO = Path(__file__).resolve().parents[2]
 
 
-def module(name):
-    spec = importlib.util.spec_from_file_location(name, REPO / "tools" / (name + ".py"))
+def module(name, directory=REPO / "tools"):
+    spec = importlib.util.spec_from_file_location(name, directory / (name + ".py"))
     result = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(result)
     return result
@@ -45,6 +45,36 @@ class RenpyPackagingTests(unittest.TestCase):
             self.assertEqual((build / "build.gradle").read_text().count("apply from:"), 1)
             for name in ("java", "jni", "assets"):
                 self.assertEqual((build / ("aether_renpy_" + name) / "fixture").read_text(), name)
+
+    def test_flutter_android_stages_checked_out_controls_with_a_prepared_sdk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = root / "sdk"
+            destination = root / "staged"
+            sdk_activity = runtime / "java/org/aether/renpy/FlutterRenpyActivity.java"
+            sdk_activity.parent.mkdir(parents=True)
+            sdk_activity.write_text("old Flutter activity")
+            sdk_host = runtime / "java/org/aether/renpy/RenpyHost.java"
+            sdk_host.write_text("prepared SDK host")
+            (runtime / ".aether-runtime-ready.json").write_text(json.dumps({
+                "platform": "android", "arch": "arm64", "android_host": "flutter", "version": "8.5.3",
+            }))
+            for name in (
+                "jni/arm64-v8a/libaether_renpy_android.so", "jni/arm64-v8a/librenpython.so",
+                "assets/aether_renpy_runtime.zip", "assets/aether_renpy_runtime.sha256",
+                *(f"assets/aether_renpy_host/{asset}" for asset in ("embedded.py", "host.py", "overlay.rpy")),
+            ):
+                artifact = runtime / name
+                artifact.parent.mkdir(exist_ok=True, parents=True)
+                artifact.write_bytes(name.encode())
+            stage = module("stage_renpy", REPO / "apps/flutter_app/native/android")
+            stage.stage(destination, "arm64-v8a", runtime)
+            for source in stage.FLUTTER_JAVA.rglob("*.java"):
+                staged = destination / "java" / source.relative_to(stage.FLUTTER_JAVA)
+                self.assertEqual(staged.read_bytes(), source.read_bytes())
+            self.assertEqual(sdk_activity.read_text(), "old Flutter activity")
+            self.assertEqual((destination / sdk_host.relative_to(runtime)).read_text(), "prepared SDK host")
+            self.assertTrue((destination / ".complete").is_file())
 
     def test_macos_code_moves_to_frameworks_and_repeated_staging_preserves_import_paths(self):
         with tempfile.TemporaryDirectory() as directory:

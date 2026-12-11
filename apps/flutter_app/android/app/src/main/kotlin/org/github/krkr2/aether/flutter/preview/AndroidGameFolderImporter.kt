@@ -19,6 +19,7 @@ internal class AndroidGameFolderImporter(
     private val activity: Activity,
     private val library: File,
     private val requestFolder: Int = 30572,
+    private val includeTreeUri: Boolean = false,
 ) {
     private var pending: MethodChannel.Result? = null
 
@@ -81,7 +82,8 @@ internal class AndroidGameFolderImporter(
         } ?: throw IOException("Could not read the game folder name")
         val identity = documentIdentity("${tree.authority}\u0000$rootId")
         val game = File(library, identity)
-        if (!game.isDirectory) {
+        val alreadyCopied = game.isDirectory
+        if (!alreadyCopied) {
             val staging = File(cache, "game-import-${UUID.randomUUID()}")
             if (!staging.mkdir()) throw IOException("Could not create an import directory")
             try {
@@ -93,7 +95,9 @@ internal class AndroidGameFolderImporter(
         }
         // The game owns this private copy. No URI grant is required to reopen
         // or save; reselecting the source keeps the existing local saves.
-        return mapOf("path" to game.absolutePath, "title" to title)
+        val result = mapOf("path" to game.absolutePath, "title" to title)
+        return if (includeTreeUri) result + mapOf("treeUri" to tree.toString(), "alreadyCopied" to alreadyCopied.toString())
+        else result
     }
 
     private fun copyFiles(tree: Uri, rootId: String, resolver: ContentResolver, staging: File) {

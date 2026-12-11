@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:aether_player/runtime_overlay.dart';
 import 'package:aether_player/runtime_player.dart';
 import 'package:aether_player/shell_model.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -57,7 +58,7 @@ void main() {
             game: const GameEntry(
               path: '/fixture',
               title: 'Display fixture',
-              runtime: 'systemc',
+              runtime: 'artemis',
             ),
             onStarted: () {},
             onFinished: (_) {},
@@ -116,6 +117,73 @@ void main() {
       expect(inputs.last, containsPair('x', 128.0));
       expect(inputs.last, containsPair('y', 180.0));
 
+      inputs.clear();
+      final firstFinger = await tester.createGesture(pointer: 11);
+      final secondFinger = await tester.createGesture(pointer: 12);
+      await firstFinger.down(const Offset(160, 300));
+      await secondFinger.down(const Offset(240, 300));
+      await firstFinger.moveBy(const Offset(25, -50));
+      await secondFinger.moveBy(const Offset(-25, 50));
+      await firstFinger.cancel();
+      await secondFinger.up();
+      expect(inputs.map((event) => event['type']), [1, 1, 2, 2, 3, 3]);
+      expect(inputs.map((event) => event['pointer']), [
+        100000,
+        100001,
+        100000,
+        100001,
+        100000,
+        100001,
+      ]);
+      expect(inputs[2], {
+        'type': 2,
+        'pointer': 100000,
+        'x': 148.0,
+        'y': 150.0,
+        'button': 0,
+        'deltaX': 20.0,
+        'deltaY': -30.0,
+      });
+      expect(inputs[3], containsPair('deltaX', -20.0));
+      expect(inputs[3], containsPair('deltaY', 30.0));
+      expect(inputs[4], containsPair('cancelled', true));
+      expect(inputs[5].containsKey('cancelled'), isFalse);
+
+      inputs.clear();
+      for (final pointer in [13, 14]) {
+        final tap = await tester.createGesture(pointer: pointer);
+        await tap.down(const Offset(160, 300));
+        await tap.up();
+      }
+      expect(inputs.map((event) => event['type']), [1, 3, 1, 3]);
+      expect(inputs.map((event) => event['pointer']), [
+        100000,
+        100000,
+        100000,
+        100000,
+      ]);
+
+      inputs.clear();
+      final mouse = await tester.createGesture(
+        pointer: 15,
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await mouse.down(const Offset(160, 300));
+      await mouse.moveBy(const Offset(25, -50));
+      await mouse.up();
+      await tester.sendEventToBinding(
+        const PointerScrollEvent(
+          kind: PointerDeviceKind.mouse,
+          position: Offset(160, 300),
+          scrollDelta: Offset(0, 18),
+        ),
+      );
+      expect(inputs.map((event) => event['pointer']), [15, 15, 15, 0]);
+      expect(inputs.map((event) => event['button']), [1, 0, 1, 0]);
+      expect(inputs[1].containsKey('deltaY'), isFalse);
+      expect(inputs[3], containsPair('scroll', -18.0));
+
       await aspect('cover');
       expect(tester.getRect(texture), const Rect.fromLTWH(-133, 0, 1066, 600));
       await tester.tapAt(const Offset(267, 300));
@@ -138,5 +206,9 @@ void main() {
       await aspect('unrecognized');
       expect(tester.getRect(texture), contain);
     },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
   );
 }

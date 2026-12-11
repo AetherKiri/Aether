@@ -18,6 +18,7 @@
 #include "aether/native_host/runtime_cache.h"
 #include "aether/native_host/runtime_movies.h"
 #include "aether/native_host/runtime_session.h"
+#include "aether/native_host/runtime_text_input.h"
 #include "aether/native_host/save_exchange.h"
 #include "aether/native_host/save_locations.h"
 
@@ -32,6 +33,7 @@
 #include <cstring>
 #include <curl/curl.h>
 #include <deque>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -509,6 +511,28 @@ id SaveExchange(NSDictionary *arguments, BOOL restore) {
     return result;
 }
 
+id RecoverMinoriSaves(NSDictionary *arguments, NSURL *source) {
+    GameLocation game(arguments);
+    NSURL *target = game.location();
+    if (!target) return [FlutterError errorWithCode:@"game_directory_missing" message:nil details:nil];
+
+    const BOOL accessingSource = [source startAccessingSecurityScopedResource];
+    NSError *error = nil;
+    __block NSDictionary *report = nil;
+    NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+    [coordinator coordinateReadingItemAtURL:source options:0 writingItemAtURL:target options:0
+        error:&error byAccessor:^(NSURL *readable, NSURL *writable) {
+            auto *json = aether_recover_minori_legacy_saves(writable.fileSystemRepresentation,
+                                                          readable.fileSystemRepresentation);
+            if (!json) return;
+            report = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:json length:strlen(json)] options:0 error:nil];
+            aether_save_exchange_free(json);
+        }];
+    if (accessingSource) [source stopAccessingSecurityScopedResource];
+    if (report) return report;
+    return [FlutterError errorWithCode:@"save_file_access" message:error.localizedDescription details:nil];
+}
+
 NSDictionary<NSString *, NSString *> *LaunchDetails(const routing::LaunchRoute &route) {
     return @{
         @"runtime": [NSString stringWithUTF8String:route.runtime.c_str()] ?: @"",
@@ -554,6 +578,13 @@ struct MajiroOutput {
     NSURL *staged;
     NSURL *destination;
 };
+
+std::optional<int32_t> GameTextOffset(id value) {
+    if (![value isKindOfClass:NSNumber.class]) return std::nullopt;
+    const auto number = [value longLongValue];
+    if (number < INT32_MIN || number > INT32_MAX) return std::nullopt;
+    return static_cast<int32_t>(number);
+}
 
 NSError *WriteSelectedFile(NSURL *target, NSData *(^read)(NSError **)) {
     NSError *coordinationError = nil;
@@ -630,14 +661,25 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     NSInteger _exhibitAspect;
     __weak NSWindow *_runtimeTitleWindow;
     NSString *_previousWindowTitle;
+    __weak NSWindow *_runtimeLevelWindow;
+    std::optional<NSWindowLevel> _originalRuntimeWindowLevel;
+    __weak NSWindow *_runtimeFullscreenWindow;
+    std::optional<bool> _runtimeOriginalFullscreen;
+    std::optional<bool> _runtimeDesiredFullscreen;
+    std::optional<bool> _runtimeFullscreenTransition;
+    bool _retryFullscreenRestore;
+    uint64_t _fullscreenTransitionID;
     __weak NSWindow *_yurisChromeWindow;
     std::optional<YurisWindowChrome> _originalYurisChrome;
     // Main owns the pointer. The serial worker borrows it until completion.
     aether_archive_job *_archiveJob;
+    BOOL _minoriRecoveryPending;
     routing::RuntimeSession _session;
+    std::filesystem::path _rfvpSaveStage;
+    routing::RuntimeTextInput _textInput;
+    NSDictionary *_lastGameTextInput;
     std::unique_ptr<routing::RuntimeAudio> _audio;
     bool _yurisFullscreen;
-    std::optional<bool> _runtimeOriginalFullscreen;
     std::unique_ptr<routing::YurisFlashPlayback> _yurisFlash;
     AetherHostedFlashAudio *_yurisFlashAudio;
     uint64_t _presentedYurisFlashRevision;
@@ -649,7 +691,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     BOOL _active;
     BOOL _pausedByUser;
     BOOL _started;
-    BOOL _artemisPlatformReady;
+    BOOL _waitingForPlatformReady;
     BOOL _presentingMovie;
     BOOL _kirikiriMetal;
     BOOL _presentingKirikiriTexture;
@@ -699,6 +741,12 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
                            name:NSWindowDidBecomeKeyNotification object:nil];
     [notifications addObserver:player selector:@selector(windowFocusChanged:)
                            name:NSWindowDidResignKeyNotification object:nil];
+    for (NSNotificationName name in @[
+        NSWindowWillEnterFullScreenNotification, NSWindowWillExitFullScreenNotification,
+        NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification,
+    ]) {
+        [notifications addObserver:player selector:@selector(fullscreenModeChanged:) name:name object:nil];
+    }
     return player;
 }
 
@@ -789,6 +837,9 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
             }
             Complete(result, sessions);
         });
+    } else if ([call.method isEqualToString:@"recoverLegacyMinoriSaves"] &&
+               [call.arguments isKindOfClass:NSDictionary.class]) {
+        [self recoverMinoriSaves:call.arguments result:result];
     } else if (([call.method isEqualToString:@"createSaveArchive"] ||
                 [call.method isEqualToString:@"restoreSaveArchive"]) &&
                [call.arguments isKindOfClass:NSDictionary.class]) {
@@ -1051,8 +1102,8 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
                [call.arguments isKindOfClass:NSNumber.class]) {
         const auto generation = [call.arguments unsignedLongLongValue];
         PostPlaybackWork(_ownerThread.get(), _queue, ^{
-            if (self->_runtime == "artemis" && generation == self->_sessionGeneration) {
-                self->_artemisPlatformReady = YES;
+            if (generation == self->_sessionGeneration) {
+                self->_waitingForPlatformReady = NO;
             }
             Complete(result, nil);
         });
@@ -1076,6 +1127,27 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
             });
         }
         result(nil);
+    } else if ([call.method isEqualToString:@"majiroWindowCommand"] &&
+               [call.arguments isKindOfClass:NSDictionary.class]) {
+        NSDictionary *request = call.arguments;
+        id generation = request[@"session"];
+        id command = request[@"command"];
+        if (![generation isKindOfClass:NSNumber.class] || ![command isKindOfClass:NSString.class]) {
+            result(PlayerError(@"Invalid game menu command."));
+            return;
+        }
+        PostPlaybackWork(_ownerThread.get(), _queue, ^{
+            const auto engine = self->_session.handle();
+            if (!engine || self->_runtime != "majiro" || self->_sessionGeneration != [generation unsignedLongLongValue]) {
+                Complete(result, nil);
+                return;
+            }
+            const auto status = engine_submit_platform_response(engine, "majiro_window_menu", [command UTF8String]);
+            Complete(result, status == ENGINE_RESULT_OK ? nil : PlayerError(EngineError(engine)));
+        });
+    } else if ([call.method isEqualToString:@"gameTextInputEdit"] &&
+               [call.arguments isKindOfClass:NSDictionary.class]) {
+        [self editGameText:call.arguments result:result];
     } else if ([call.method isEqualToString:@"siglusSavePreview"] &&
                [call.arguments isKindOfClass:NSDictionary.class]) {
         NSDictionary *arguments = call.arguments;
@@ -1142,6 +1214,54 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     } else {
         result(FlutterMethodNotImplemented);
     }
+}
+
+- (void)recoverMinoriSaves:(NSDictionary *)arguments result:(FlutterResult)result {
+    if (![arguments[@"runtime"] isEqual:@"minori"]) {
+        result([FlutterError errorWithCode:@"save_location_unavailable" message:nil details:nil]);
+        return;
+    }
+    if (_minoriRecoveryPending) {
+        result([FlutterError errorWithCode:@"save_busy" message:nil details:nil]);
+        return;
+    }
+    _minoriRecoveryPending = YES;
+    FlutterResult complete = ^(id report) {
+        self->_minoriRecoveryPending = NO;
+        result(report);
+    };
+    PostPlaybackWork(_ownerThread.get(), _queue, ^{
+        if (self->_session.handle()) {
+            Complete(complete, [FlutterError errorWithCode:@"save_busy" message:nil details:nil]);
+            return;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSOpenPanel *panel = [NSOpenPanel openPanel];
+            panel.title = NSLocalizedString(@"Choose Legacy Save Folder", nil);
+            panel.canChooseDirectories = YES;
+            panel.canChooseFiles = NO;
+            panel.allowsMultipleSelection = NO;
+            void (^selected)(NSModalResponse) = ^(NSModalResponse response) {
+                NSURL *source = response == NSModalResponseOK ? panel.URL : nil;
+                if (!source) {
+                    complete(nil);
+                    return;
+                }
+                PostPlaybackWork(self->_ownerThread.get(), self->_queue, ^{
+                    if (self->_session.handle()) {
+                        Complete(complete, [FlutterError errorWithCode:@"save_busy" message:nil details:nil]);
+                        return;
+                    }
+                    Complete(complete, RecoverMinoriSaves(arguments, source));
+                });
+            };
+            if (NSWindow *window = NSApp.keyWindow) {
+                [panel beginSheetModalForWindow:window completionHandler:selected];
+            } else {
+                [panel beginWithCompletionHandler:selected];
+            }
+        });
+    });
 }
 
 - (void)cloudSaveArchive:(NSDictionary *)arguments upload:(BOOL)upload result:(FlutterResult)result {
@@ -1285,8 +1405,8 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         Complete(result, PlayerError(@"The game cache is unavailable."));
         return;
     }
-    const auto writable = routing::RuntimeWritablePath(route, appStorage.fileSystemRepresentation);
-    if (writable.empty()) {
+    auto writable = routing::ResolvePlaybackWritablePath(route, appStorage.fileSystemRepresentation);
+    if (!writable) {
         Complete(result, PlayerError(@"The game save directory is unavailable."));
         return;
     }
@@ -1305,12 +1425,31 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         return;
     }
 
+    const char *configRoot = disk.DirectoryExists(location.fileSystemRepresentation)
+        ? location.fileSystemRepresentation : route.root.c_str();
+    if (route.runtime == "rfvp") {
+        try {
+            _rfvpSaveStage = routing::StageRfvpSavesForPlayback(route,
+                std::filesystem::u8path(configRoot),
+                std::filesystem::u8path(appStorage.fileSystemRepresentation),
+                std::filesystem::u8path(cache),
+                std::filesystem::u8path(ManagedLibrary().fileSystemRepresentation));
+            if (!_rfvpSaveStage.empty()) writable = _rfvpSaveStage.u8string();
+        } catch (const std::exception &error) {
+            [self clearRfvpSaveStage];
+            NSLog(@"Aether RFVP save preparation failed: %s", error.what());
+            Complete(result, PlayerError(@"Could not prepare the RFVP save directory."));
+            return;
+        }
+    }
+
     engine_create_desc_t description{};
     description.struct_size = sizeof(description);
     description.api_version = ENGINE_API_VERSION;
-    description.writable_path_utf8 = writable.c_str();
+    description.writable_path_utf8 = writable->c_str();
     description.cache_path_utf8 = cache.c_str();
     if (_session.Create(description, route.runtime) != ENGINE_RESULT_OK) {
+        [self clearRfvpSaveStage];
         Complete(result, PlayerError(EngineError(nullptr)));
         return;
     }
@@ -1326,8 +1465,8 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     const bool configured = engine_set_option(engine, &runtime) == ENGINE_RESULT_OK &&
         engine_set_option(engine, &defaultFont) == ENGINE_RESULT_OK &&
         (wa2Flags.empty() || engine_set_option(engine, &flags) == ENGINE_RESULT_OK) &&
-        routing::ConfigureStandaloneRuntime(engine, route.runtime,
-            disk.DirectoryExists(location.fileSystemRepresentation) ? location.fileSystemRepresentation : route.root.c_str()) == ENGINE_RESULT_OK;
+        routing::ConfigureStandaloneRuntime(engine, route.runtime, configRoot,
+                                            appStorage.fileSystemRepresentation) == ENGINE_RESULT_OK;
     if (configured && route.runtime == "kirikiri") {
         _kirikiriMetal = routing::BeginKirikiriMetalPresentation(engine);
     }
@@ -1373,7 +1512,8 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         @"textureId": @(_textureId), @"route": LaunchDetails(route), @"session": @(_sessionGeneration.load()),
     } mutableCopy];
     if (_runtime == "minori") opened[@"overlayFontPath"] = font;
-    if (_runtime == "artemis") opened[@"requiresPlatformReady"] = @YES;
+    _waitingForPlatformReady = _runtime == "artemis" || _runtime == "xsystem4";
+    if (_waitingForPlatformReady) opened[@"requiresPlatformReady"] = @YES;
     if (_siglusKeys) opened[@"siglusPad"] = @YES;
     Complete(result, opened);
     dispatch_resume(_timer);
@@ -1381,6 +1521,13 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
 
 - (BOOL)needsMainThread {
     return _runtime == "entisgls" && !NSThread.isMainThread;
+}
+
+- (void)clearRfvpSaveStage {
+    if (_rfvpSaveStage.empty()) return;
+    std::error_code error;
+    std::filesystem::remove_all(_rfvpSaveStage, error);
+    _rfvpSaveStage.clear();
 }
 
 - (void)closeSession {
@@ -1420,7 +1567,10 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         engine_tick(_session.handle(), 0);
         _majiroOutputNeedsTick = false;
     }
+    _textInput.Reset();
+    _lastGameTextInput = nil;
     _session.Close();
+    [self clearRfvpSaveStage];
     [self finishMajiroOutputs:YES];
     if (_majiroOutputQueue) {
         // The selected destinations must be updated before close completes.
@@ -1434,6 +1584,8 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     _folder.reset();
     for (NSURL *file in _runtimeFileScopes) [file stopAccessingSecurityScopedResource];
     _runtimeFileScopes = nil;
+    const bool exitYurisFullscreen = _yurisFullscreen;
+    _yurisFullscreen = false;
     dispatch_async(dispatch_get_main_queue(), ^{
         [self->_siglusControllers stop];
         self->_siglusControllers = nil;
@@ -1450,7 +1602,13 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         if (self->_previousWindowTitle) self->_runtimeTitleWindow.title = self->_previousWindowTitle;
         self->_previousWindowTitle = nil;
         self->_runtimeTitleWindow = nil;
+        [self restoreRuntimeWindowLevel];
+        [self restoreRuntimeFullscreen];
         [self restoreYurisWindowChrome];
+        if (exitYurisFullscreen) {
+            self->_runtimeFullscreenWindow = self->_flutterView.window;
+            [self setRuntimeFullscreenTarget:false restoring:false];
+        }
     });
     [self publishFrame:nullptr];
     if (_pool) {
@@ -1458,23 +1616,9 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         _pool = nullptr;
     }
     _rgba = std::vector<uint8_t>();
-    if (_yurisFullscreen) {
-        [self requestWindowMode:"windowed"];
-        _yurisFullscreen = false;
-    }
-    if (_runtime == "advhd" || _runtime == "exhibit") {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            NSWindow *window = self->_flutterView.window ?: NSApp.keyWindow;
-            if (self->_runtimeOriginalFullscreen && window &&
-                bool(window.styleMask & NSWindowStyleMaskFullScreen) != *self->_runtimeOriginalFullscreen) {
-                [window toggleFullScreen:nil];
-            }
-            self->_runtimeOriginalFullscreen.reset();
-        });
-    }
     _runtime.clear();
     _started = NO;
-    _artemisPlatformReady = NO;
+    _waitingForPlatformReady = NO;
     _presentingMovie = NO;
     _presentingKirikiriTexture = NO;
     _pausedByUser = NO;
@@ -1509,6 +1653,10 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     const BOOL paused = [self isPaused];
     if (paused) [_siglusKeys releaseAll];
     if ((paused ? engine_pause(engine) : engine_resume(engine)) != ENGINE_RESULT_OK) return NO;
+    if (paused && _runtime == "kirikiri") {
+        _textInput.Reset();
+        _lastGameTextInput = nil;
+    }
     if (_audio) _audio->SetPaused(paused);
     if (_movies) _movies->SetPaused(paused);
     if (_yurisFlash) {
@@ -1809,10 +1957,27 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     });
 }
 
+- (void)openRuntimeURL:(NSURL *)url {
+    if (!url) return;
+    const auto session = _sessionGeneration.load();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_sessionGeneration == session) [NSWorkspace.sharedWorkspace openURL:url];
+    });
+}
+
 - (void)requestRuntimeUrl:(const std::string &)argument {
-    NSURL *url = RuntimeWebURL([NSString stringWithUTF8String:argument.c_str()]);
-    if (url) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [NSWorkspace.sharedWorkspace openURL:url]; });
+    [self openRuntimeURL:RuntimeWebURL([NSString stringWithUTF8String:argument.c_str()])];
+}
+
+- (void)requestMajiroManual:(const std::string &)argument {
+    NSString *path = [NSString stringWithUTF8String:argument.c_str()];
+    NSArray<NSString *> *extensions = @[@"txt", @"htm", @"html", @"pdf", @"rtf", @"hlp", @"chm"];
+    if (![path hasPrefix:@"/"] || ![extensions containsObject:path.pathExtension.lowercaseString]) return;
+    // ReMajiro supplies a canonical path inside the installed game.
+    NSURL *url = [NSURL fileURLWithPath:path];
+    NSNumber *regularFile = nil;
+    if ([url getResourceValue:&regularFile forKey:NSURLIsRegularFileKey error:nil] && regularFile.boolValue) {
+        [self openRuntimeURL:url];
     }
 }
 
@@ -2187,13 +2352,26 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     });
 }
 
-- (void)requestExhibitScreenshot {
+- (void)requestGameScreenshot:(BOOL)majiro {
     NSData *png = RuntimeFramePNG(_session.handle());
     if (!png) return;
-    [self requestRuntimeFileSaving:YES title:@"Save game screenshot" directory:nil name:@"Screenshot.png"
-                             type:UTTypePNG allowOtherTypes:NO retainAccess:NO
+    [self requestRuntimeFileSaving:YES title:@"Save game screenshot" directory:nil
+                             name:majiro ? @"capture.png" : @"Screenshot.png"
+                             type:UTTypePNG allowOtherTypes:NO retainAccess:majiro
                           respond:^(engine_handle_t, NSURL *file) {
-        if (file && ![png writeToURL:file atomically:YES]) NSLog(@"Could not save the ExHIBIT screenshot");
+        if (!file) return;
+        if (!majiro) {
+            if (![png writeToURL:file atomically:YES]) NSLog(@"Could not save the ExHIBIT screenshot");
+            return;
+        }
+        // The selected destination belongs to this export even after the game closes.
+        [self->_runtimeFileScopes removeObjectIdenticalTo:file];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSError *error = WriteSelectedFile(file, ^NSData *(NSError **) { return png; });
+            [file stopAccessingSecurityScopedResource];
+            if (error) [self reportMajiroFileError:NSLocalizedString(@"Could not save the game screenshot.", nil)
+                                     destination:file error:error];
+        });
     }];
 }
 
@@ -2511,14 +2689,77 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     });
 }
 
+- (NSDictionary *)readGameTextInput {
+    aether_runtime_text_input_state state{};
+    if (!_textInput.Read(_session.handle(), &state)) return nil;
+    NSMutableDictionary *reply = [@{
+        @"revision": @(state.revision), @"imeActive": @(state.ime_active),
+        @"attention": @(state.attention_point_valid), @"x": @(state.attention_x), @"y": @(state.attention_y),
+        @"canEdit": @(state.can_edit), @"selectionStart": @(state.selection_start),
+        @"selectionEnd": @(state.selection_end),
+    } mutableCopy];
+    if (state.text_available && state.text_utf8) {
+        reply[@"text"] = [[NSString alloc] initWithBytes:state.text_utf8 length:state.text_utf8_bytes
+                                                encoding:NSUTF8StringEncoding];
+    }
+    return reply;
+}
+
+- (void)editGameText:(NSDictionary *)fields result:(FlutterResult)result {
+    id session = fields[@"session"];
+    id revision = fields[@"revision"];
+    id replacement = fields[@"replacement"];
+    const auto start = GameTextOffset(fields[@"replaceStart"]);
+    const auto end = GameTextOffset(fields[@"replaceEnd"]);
+    const auto base = GameTextOffset(fields[@"selectionStart"]);
+    const auto extent = GameTextOffset(fields[@"selectionEnd"]);
+    if (![session isKindOfClass:NSNumber.class] || ![revision isKindOfClass:NSNumber.class] ||
+        ![replacement isKindOfClass:NSString.class] || !start || !end || !base || !extent) {
+        result(nil);
+        return;
+    }
+    NSData *text = [replacement dataUsingEncoding:NSUTF8StringEncoding];
+    if (!text) {
+        result(nil);
+        return;
+    }
+    PostPlaybackWork(_ownerThread.get(), _queue, ^{
+        NSDictionary *reply = nil;
+        if (self->_runtime == "kirikiri" && self->_sessionGeneration == [session unsignedLongLongValue] &&
+            ![self isPaused]) {
+            const aether_runtime_text_edit edit{
+                [revision unsignedLongLongValue], *start, *end, static_cast<const char *>(text.bytes),
+                text.length, *base, *extent,
+            };
+            if (self->_textInput.Edit(self->_session.handle(), &edit)) reply = [self readGameTextInput];
+        }
+        Complete(result, reply);
+    });
+}
+
+- (void)publishGameTextInput {
+    NSDictionary *state = [self readGameTextInput];
+    if (!state || [state isEqualToDictionary:_lastGameTextInput]) return;
+    _lastGameTextInput = state;
+    const auto session = _sessionGeneration.load();
+    NSMutableDictionary *event = [state mutableCopy];
+    event[@"session"] = @(session);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_sessionGeneration == session) {
+            [self->_channel invokeMethod:@"gameTextInputState" arguments:event];
+        }
+    });
+}
+
 - (void)requestWindowMode:(const std::string &)mode {
     const BOOL fullscreen = mode == "fullscreen";
     if (!fullscreen && mode != "windowed") return;
+    const auto session = _sessionGeneration.load();
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSWindow *window = NSApp.keyWindow;
-        if (window && bool(window.styleMask & NSWindowStyleMaskFullScreen) != fullscreen) {
-            [window toggleFullScreen:nil];
-        }
+        NSWindow *window = self->_flutterView.window;
+        if (!window || self->_sessionGeneration != session) return;
+        self->_runtimeFullscreenWindow = window;
+        [self setRuntimeFullscreenTarget:fullscreen restoring:false];
     });
 }
 
@@ -2604,11 +2845,113 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     if (!fullscreen && mode != "windowed") return;
     const auto session = _sessionGeneration.load();
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSWindow *window = self->_flutterView.window ?: NSApp.keyWindow;
+        NSWindow *window = self->_flutterView.window;
         if (!window || self->_sessionGeneration != session) return;
-        const bool current = bool(window.styleMask & NSWindowStyleMaskFullScreen);
-        if (!self->_runtimeOriginalFullscreen) self->_runtimeOriginalFullscreen = current;
-        if (current != fullscreen) [window toggleFullScreen:nil];
+        self->_runtimeFullscreenWindow = window;
+        if (!self->_runtimeOriginalFullscreen) {
+            const bool current = bool(window.styleMask & NSWindowStyleMaskFullScreen);
+            // A replacement session can arrive while restoration is in flight.
+            self->_runtimeOriginalFullscreen = self->_runtimeDesiredFullscreen.value_or(
+                self->_runtimeFullscreenTransition.value_or(current));
+        }
+        [self setRuntimeFullscreenTarget:fullscreen restoring:false];
+    });
+}
+
+- (void)setRuntimeFullscreenTarget:(bool)fullscreen restoring:(bool)restoring {
+    _runtimeDesiredFullscreen = fullscreen;
+    _retryFullscreenRestore = restoring;
+    [self applyRuntimeFullscreen];
+}
+
+- (void)trackRuntimeFullscreenTransition:(bool)fullscreen {
+    if (_runtimeFullscreenTransition == fullscreen) return;
+    _runtimeFullscreenTransition = fullscreen;
+    const auto transition = ++_fullscreenTransitionID;
+    // AppKit can reject a toggle without sending a completion notification.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (self->_runtimeFullscreenTransition && self->_fullscreenTransitionID == transition) {
+            [self fullscreenTransitionFailedForWindow:self->_runtimeFullscreenWindow];
+        }
+    });
+}
+
+- (void)applyRuntimeFullscreen {
+    if (_runtimeFullscreenTransition || !_runtimeDesiredFullscreen) return;
+    NSWindow *window = _runtimeFullscreenWindow;
+    if (!window || _terminating ||
+        bool(window.styleMask & NSWindowStyleMaskFullScreen) == *_runtimeDesiredFullscreen) {
+        _runtimeDesiredFullscreen.reset();
+        return;
+    }
+    [self trackRuntimeFullscreenTransition:*_runtimeDesiredFullscreen];
+    [window toggleFullScreen:nil];
+}
+
+- (void)restoreRuntimeFullscreen {
+    if (!_runtimeOriginalFullscreen) return;
+    const bool original = *_runtimeOriginalFullscreen;
+    _runtimeOriginalFullscreen.reset();
+    [self setRuntimeFullscreenTarget:original restoring:true];
+}
+
+- (void)fullscreenModeChanged:(NSNotification *)notification {
+    NSWindow *window = notification.object;
+    if (window != _flutterView.window && window != _runtimeFullscreenWindow) return;
+    _runtimeFullscreenWindow = window;
+    if ([notification.name isEqualToString:NSWindowWillEnterFullScreenNotification]) {
+        [self trackRuntimeFullscreenTransition:true];
+    } else if ([notification.name isEqualToString:NSWindowWillExitFullScreenNotification]) {
+        [self trackRuntimeFullscreenTransition:false];
+    } else {
+        _runtimeFullscreenTransition.reset();
+        const bool fullscreen = [notification.name isEqualToString:NSWindowDidEnterFullScreenNotification];
+        if (_runtimeDesiredFullscreen == fullscreen) {
+            // AppKit is already at the requested mode. A later user toggle is a new action.
+            _runtimeDesiredFullscreen.reset();
+            return;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ [self applyRuntimeFullscreen]; });
+    }
+}
+
+- (void)fullscreenTransitionFailedForWindow:(NSWindow *)window {
+    if (window != _runtimeFullscreenWindow) return;
+    const auto failed = _runtimeFullscreenTransition;
+    _runtimeFullscreenTransition.reset();
+    if (!_runtimeDesiredFullscreen) return;
+    if (!failed || _runtimeDesiredFullscreen == failed) {
+        // Retry one interrupted restoration after AppKit unwinds the failed toggle.
+        if (!_retryFullscreenRestore) {
+            _runtimeDesiredFullscreen.reset();
+            return;
+        }
+        _retryFullscreenRestore = false;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{ [self applyRuntimeFullscreen]; });
+}
+
+- (void)restoreRuntimeWindowLevel {
+    if (NSWindow *window = _runtimeLevelWindow; window && _originalRuntimeWindowLevel) {
+        window.level = *_originalRuntimeWindowLevel;
+    }
+    _runtimeLevelWindow = nil;
+    _originalRuntimeWindowLevel.reset();
+}
+
+- (void)requestRuntimeWindowOnTop:(const std::string &)argument {
+    if (argument != "0" && argument != "1") return;
+    const NSWindowLevel level = argument == "1" ? NSFloatingWindowLevel : NSNormalWindowLevel;
+    const auto session = _sessionGeneration.load();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSWindow *window = self->_flutterView.window;
+        if (!window || self->_sessionGeneration != session) return;
+        if (self->_runtimeLevelWindow != window) {
+            [self restoreRuntimeWindowLevel];
+            self->_runtimeLevelWindow = window;
+            self->_originalRuntimeWindowLevel = window.level;
+        }
+        window.level = level;
     });
 }
 
@@ -2634,6 +2977,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
             }
             return;
         }
+        [self clearRfvpSaveStage];
         _started = YES;
         if (_runtime == "wa2" || _runtime == "minori" || _runtime == "bgi" || _runtime == "kaguya" ||
             _runtime == "escude" || _runtime == "yuris" || _runtime == "systemc" || _runtime == "advhd") {
@@ -2657,6 +3001,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         [self failSession:(_runtime == "advhd" && error && routing::RuntimeRequestedExit(error)) ? nil : EngineError(engine)];
         return;
     }
+    if (_runtime == "kirikiri") [self publishGameTextInput];
     if (!_majiroOutputs.empty()) [self finishMajiroOutputs:NO];
     const bool systemNnn = _runtime == "systemnnn";
     const bool entisGls = _runtime == "entisgls";
@@ -2675,8 +3020,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         majiro || siglus || catSystem || artemis || exhibit || kaguya || softPal || escude || yuris || systemC || advhd ||
         _runtime == "xsystem4";
     routing::PlatformRequest request;
-    const bool platformReady = !artemis || _artemisPlatformReady;
-    for (size_t count = 0; platformReady && count < 256 && routing::PollPlatformRequest(engine, request); ++count) {
+    for (size_t count = 0; !_waitingForPlatformReady && count < 256 && routing::PollPlatformRequest(engine, request); ++count) {
         if (request.operation == "runtime_aspect_mode" || (softPal && request.operation == "softpal_aspect_mode")) {
             [self requestRuntimeAspect:request.argument softPal:request.operation == "softpal_aspect_mode"];
             continue;
@@ -2709,11 +3053,28 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
             if (majiro && request.operation == "majiro_save_preview") {
                 [self publishMajiroFormPreview:request.argument];
             }
+            if (majiro && request.operation == "majiro_window_menu") {
+                NSString *source = [NSString stringWithUTF8String:request.argument.c_str()];
+                if (source) {
+                    const auto session = _sessionGeneration.load();
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (self->_sessionGeneration == session) {
+                            [self->_channel invokeMethod:@"majiroWindowMenu"
+                                              arguments:@{@"session": @(session), @"argument": source}];
+                        }
+                    });
+                }
+            }
+            if (majiro && request.operation == "majiro_capture_picture") [self requestGameScreenshot:YES];
+            if (majiro && request.operation == "majiro_open_manual") [self requestMajiroManual:request.argument];
+            if (majiro && request.operation == "runtime_window_on_top") {
+                [self requestRuntimeWindowOnTop:request.argument];
+            }
             if (exhibit && request.operation == "exhibit_shortcut_file") {
                 [self requestExhibitShortcutFile:request.argument];
             }
             if (exhibit && request.operation == "runtime_display_settings") [self requestExhibitDisplaySettings];
-            if (exhibit && request.operation == "runtime_screenshot_game") [self requestExhibitScreenshot];
+            if (exhibit && request.operation == "runtime_screenshot_game") [self requestGameScreenshot:NO];
             if (softPal && request.operation == "softpal_file_dialog") [self requestSoftPalFile:request.argument];
             if (softPal && request.operation == "softpal_http_get") [self requestSoftPalHttp:request.argument];
             if (softPal && request.operation == "softpal_open_target") [self requestSoftPalTarget:request.argument];
@@ -2733,7 +3094,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
                 [self requestMajiroFile:request];
             }
             if (_presentation && request.operation == "minori_select") [self requestMinoriChoice:request.argument];
-            if (((systemNnn || exhibit) && request.operation == "runtime_open_url") ||
+            if (((systemNnn || exhibit || majiro) && request.operation == "runtime_open_url") ||
                 (artemis && request.operation == "open_browser") ||
                 (escude && request.operation == "escude.shell")) [self requestRuntimeUrl:request.argument];
             if (escude && request.operation == "escude.dialog") [self requestEscudeDialog:request.argument];
@@ -2745,10 +3106,8 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
             if (kaguya && request.operation == "runtime_popup_menu") {
                 [self requestRuntimePopupMenu:request.argument];
             }
-            if ((systemNnn || entisGls || majiro || kaguya || systemC) && request.operation == "runtime_window_mode") {
-                [self requestWindowMode:request.argument];
-            }
-            if ((advhd || exhibit) && request.operation == "runtime_window_mode") {
+            if ((systemNnn || entisGls || majiro || kaguya || systemC || advhd || exhibit) &&
+                request.operation == "runtime_window_mode") {
                 [self requestSessionWindowMode:request.argument];
             }
             if (((entisGls || majiro || kaguya || softPal || systemC || exhibit) && request.operation == "runtime_end") ||

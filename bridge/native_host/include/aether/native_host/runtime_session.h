@@ -2,7 +2,11 @@
 
 #include "engine_api.h"
 
+#if defined(__APPLE__)
+#include <filesystem>
+#endif
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -20,9 +24,26 @@ bool UseNativeSession(std::string_view runtime, std::string_view selection, bool
 bool RuntimeRequestedExit(std::string_view message);
 engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_view runtime,
                                           const char *config_root);
+engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_view runtime,
+                                          const char *config_root, std::string_view app_storage);
+engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_view runtime,
+                                          const char *config_root, std::string_view app_storage,
+                                          const char *managed_library, const char *prior_game_root);
 std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_storage);
 std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_storage,
                                 const char *managed_library, const char *prior_game_root = nullptr);
+// Some providers write in the game directory and accept an empty legacy root.
+// An absent result means the game save location is unavailable.
+std::optional<std::string> ResolvePlaybackWritablePath(const LaunchRoute &route,
+    std::string_view app_storage, const char *managed_library = nullptr, const char *prior_game_root = nullptr);
+#if defined(__APPLE__)
+// A nonempty result supplies RFVP's app-owned input bank for this startup.
+// The caller removes the scratch directory after the startup has ended.
+std::filesystem::path StageRfvpSavesForPlayback(const LaunchRoute &route,
+    const std::filesystem::path &config_root, const std::filesystem::path &app_storage,
+    const std::filesystem::path &cache_path, const std::filesystem::path &managed_library = {},
+    const std::filesystem::path &prior_game_root = {});
+#endif
 
 // Owns an engine ABI handle. One native host session may be active in the
 // process at a time. The caller serializes operations on this session, and

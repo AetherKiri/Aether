@@ -311,6 +311,13 @@
         "zlib"
       ]
     },
+    "movies": {
+      "description": "Dependencies for the shared native video player",
+      "dependencies": [
+        {"name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "swresample", "swscale"]},
+        {"name": "openal-soft", "default-features": false}
+      ]
+    },
     "systemnnn": {
       "description": "Dependencies for embedded SystemNNN and its movie playback",
       "dependencies": [

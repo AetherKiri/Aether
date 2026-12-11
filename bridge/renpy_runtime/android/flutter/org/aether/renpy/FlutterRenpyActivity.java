@@ -9,7 +9,9 @@ import android.os.Process;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import org.json.JSONObject;
 import org.renpy.android.PythonSDLActivity;
 
@@ -26,6 +28,7 @@ public final class FlutterRenpyActivity extends PythonSDLActivity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private RenpyHost host;
+    private FlutterRenpyControls controls;
     private File stateFile;
     private long firstFrameMillis = -1;
     private long launchedAt;
@@ -96,6 +99,7 @@ public final class FlutterRenpyActivity extends PythonSDLActivity {
                         if (firstFrameMillis < 0) {
                             firstFrameMillis = SystemClock.elapsedRealtime() - launchedAt;
                             if (foreground) foregroundSince = SystemClock.elapsedRealtime();
+                            attachControls();
                         }
                         break;
                     case "exited":
@@ -125,8 +129,29 @@ public final class FlutterRenpyActivity extends PythonSDLActivity {
 
     @Override public void onPause() {
         foreground = false;
+        dismissControlsInput();
         checkpoint();
         super.onPause();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        if (!focused && controls != null) controls.releaseKeys();
+        super.onWindowFocusChanged(focused);
+    }
+
+    private void attachControls() {
+        if (!getIntent().getBooleanExtra(FlutterRenpyControls.VISIBLE_EXTRA, false)) return;
+        View content = getRenpyContent();
+        if (!(content instanceof FrameLayout)) return;
+        controls = new FlutterRenpyControls(this, (FrameLayout) content, host,
+            () -> foreground && !isFinishing() && !isDestroyed());
+    }
+
+    private void dismissControlsInput() {
+        if (controls != null) {
+            controls.releaseKeys();
+            controls.dismissTextDialog();
+        }
     }
 
     private void checkpoint() {
@@ -137,6 +162,10 @@ public final class FlutterRenpyActivity extends PythonSDLActivity {
     }
 
     @Override public void onBackPressed() {
+        if (controls != null) {
+            controls.releaseKeys();
+            if (controls.dismissTextDialog()) return;
+        }
         new AlertDialog.Builder(this)
             .setMessage("Return to the library?")
             .setNegativeButton(android.R.string.cancel, null)
@@ -155,6 +184,7 @@ public final class FlutterRenpyActivity extends PythonSDLActivity {
 
     private void finishSession(String error) {
         if (isFinishing() || isDestroyed()) return;
+        dismissControlsInput();
         checkpoint();
         setResult(RESULT_OK, new Intent().putExtra("firstFrameMillis", firstFrameMillis)
             .putExtra("playSeconds", (int)(playedMillis / 1000)).putExtra("error", error));
@@ -164,6 +194,7 @@ public final class FlutterRenpyActivity extends PythonSDLActivity {
     @Override public void onDestroy() {
         main.removeCallbacksAndMessages(null);
         worker.shutdownNow();
+        if (controls != null) controls.dispose();
         if (host != null) host.close();
         super.onDestroy();
         // CPython remains initialized until this private process exits.

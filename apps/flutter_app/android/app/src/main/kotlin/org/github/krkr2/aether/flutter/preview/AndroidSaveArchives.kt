@@ -32,14 +32,15 @@ internal class AndroidSaveArchives(
 
     private val resolver = context.contentResolver
     private val storage = context.filesDir.canonicalFile
-    private val exports = File(context.cacheDir.canonicalFile, "save-exports")
+    private val cache = context.cacheDir.canonicalFile
+    private val exports = File(cache, "save-exports")
     private val backups = File(storage, "save-backups")
     private val previous = context.getSharedPreferences("aether_previous_save_backups", Context.MODE_PRIVATE)
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "AetherSaveExchange") }
     private val main = Handler(Looper.getMainLooper())
     private val transient = mutableSetOf<String>() // Worker-owned cache entries.
     private var selection: Uri? = null
-    private var detached = false
+    @Volatile private var detached = false
 
     private class Failure(val code: String, val details: Any? = null) : IOException(code)
 
@@ -116,6 +117,42 @@ internal class AndroidSaveArchives(
                 if (!restore || backedUp) {
                     put("archiveId", id)
                     put("archivePath", output.path)
+                }
+            }
+        }
+    }
+
+    fun recoverMinori(arguments: Map<*, *>, result: MethodChannel.Result) {
+        val path = arguments["path"] as? String
+        if (arguments["runtime"] != "minori" || path.isNullOrEmpty()) {
+            result.error("unsafe_path", null, null)
+            return
+        }
+        if (playbackActive() || gameBusy) {
+            result.error("save_busy", null, null)
+            return
+        }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+        chooseDocument(intent) { tree ->
+            if (detached) return@chooseDocument
+            if (tree == null) {
+                result.success(null)
+                return@chooseDocument
+            }
+            run(result, useGame = true, ioError = "write_failed") {
+                val game = resolveGame(path)
+                try {
+                    AndroidMinoriLegacy.withSource(resolver, tree, cache, { detached }) { source ->
+                        val report = JSONObject(NativeRuntime.recoverLegacyMinoriSaves(
+                            game.path.toByteArray(), source.path.toByteArray(),
+                        ))
+                        mapOf("error" to report.optString("error", "write_failed"), "count" to report.optInt("count"))
+                    }
+                } catch (_: AndroidMinoriLegacy.InvalidSource) {
+                    throw Failure("unsafe_path")
+                } catch (_: SecurityException) {
+                    throw Failure("unsafe_path")
                 }
             }
         }

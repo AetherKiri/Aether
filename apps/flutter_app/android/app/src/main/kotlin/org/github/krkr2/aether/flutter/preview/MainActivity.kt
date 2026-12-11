@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.hardware.input.InputManager
 import android.net.Uri
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.core.content.FileProvider
@@ -13,6 +14,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -24,9 +26,11 @@ class MainActivity : FlutterActivity() {
 
     private var runtimeChannel: MethodChannel? = null
     private var flashChannel: MethodChannel? = null
+    private var videoChannel: MethodChannel? = null
     private var playback: AndroidRuntimePlayback? = null
     private var saveArchives: AndroidSaveArchives? = null
-    private var flashLibrary: AndroidFlashLibrary? = null
+    private var flashLibrary: AndroidMediaLibrary? = null
+    private var videoLibrary: AndroidMediaLibrary? = null
     private var tyranoPlayback: AndroidTyranoPlayback? = null
     private var renpyPlayback: AndroidRenpyPlayback? = null
     private var renpyChannel: MethodChannel? = null
@@ -40,6 +44,14 @@ class MainActivity : FlutterActivity() {
     }
     private val gameLibrary by lazy { File(filesDir, "games").apply { mkdirs() } }
     private val folderImporter by lazy { AndroidGameFolderImporter(this, gameLibrary) }
+    private val launchFileBrowser = AndroidLaunchFileBrowser(this)
+    private val mediaActive: Boolean
+        get() = flashLibrary?.hasActiveSession == true || videoLibrary?.hasActiveSession == true
+
+    private fun gamePlaybackBusy(): Boolean =
+        playback?.hasActiveSession == true || renpyPlayback?.active == true ||
+            tyranoPlayback?.hasActiveSession == true || tyranoPlayback?.cacheBusy == true ||
+            AndroidSaveArchives.gameBusy
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -55,6 +67,7 @@ class MainActivity : FlutterActivity() {
                 this, channel, flutterEngine.renderer, gameLibrary, foreground, ::chooseRuntimeDocument,
                 ::shareSiglus, ::setRuntimeFullscreen, ::softPalWindowGeometry,
                 setRuntimeCaption = { caption -> title = caption ?: libraryTitle },
+                openMajiroManual = ::openMajiroManual,
             ) { url ->
                 openExternalUrl(url, allowHttp = true)
             }
@@ -65,12 +78,22 @@ class MainActivity : FlutterActivity() {
             val flashPlayer = if (NativeRuntime.flashPlaybackLinked()) {
                 AndroidFlashPlayback(this, flutterEngine.renderer, foreground)
             } else null
-            val library = AndroidFlashLibrary(this, flashPlayer) {
-                player?.hasActiveSession == true || renpyPlayback?.active == true || AndroidSaveArchives.gameBusy
+            val flash = AndroidMediaLibrary(this, AndroidMediaLibrary.Kind.FLASH, flashPlayer) {
+                gamePlaybackBusy() || videoLibrary?.hasActiveSession == true
             }
-            flashLibrary = library
+            flashLibrary = flash
             flashChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aether/flash_library").also {
-                it.setMethodCallHandler(library::handle)
+                it.setMethodCallHandler(flash::handle)
+            }
+            val videoPlayer = if (NativeVideo.available()) {
+                AndroidVideoPlayback(this, flutterEngine.renderer, foreground)
+            } else null
+            val video = AndroidMediaLibrary(this, AndroidMediaLibrary.Kind.VIDEO, videoPlayer) {
+                gamePlaybackBusy() || flashLibrary?.hasActiveSession == true
+            }
+            videoLibrary = video
+            videoChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aether/video_library").also {
+                it.setMethodCallHandler(video::handle)
             }
         }
         val tyrano = AndroidTyranoPlayback(this, flutterEngine.dartExecutor.binaryMessenger, gameLibrary, nativeAvailable)
@@ -79,7 +102,7 @@ class MainActivity : FlutterActivity() {
         )
         tyranoPlayback = tyrano
         val renpy = AndroidRenpyPlayback(this, gameLibrary, nativeAvailable) {
-            player?.hasActiveSession == true || flashLibrary?.hasActiveSession == true || tyrano.cacheBusy ||
+            player?.hasActiveSession == true || mediaActive || tyrano.cacheBusy ||
                 AndroidSaveArchives.gameBusy
         }
         renpyPlayback = renpy
@@ -88,7 +111,7 @@ class MainActivity : FlutterActivity() {
         }
         val saves = if (nativeAvailable && NativeRuntime.saveArchivesLinked()) {
             AndroidSaveArchives(applicationContext, gameLibrary, ::chooseRuntimeDocument) {
-                player?.hasActiveSession == true || flashLibrary?.hasActiveSession == true || renpy.active ||
+                player?.hasActiveSession == true || mediaActive || renpy.active ||
                     tyrano.hasActiveSession || tyrano.cacheBusy
             }
         } else null
@@ -120,6 +143,12 @@ class MainActivity : FlutterActivity() {
                     else if (arguments == null) result.error("save_location_unavailable", null, null)
                     else saves.exchange(arguments, call.method == "restoreSaveArchive", result)
                 }
+                "recoverLegacyMinoriSaves" -> {
+                    val arguments = call.arguments as? Map<*, *>
+                    if (saves == null) unavailable(result)
+                    else if (arguments == null) result.error("unsafe_path", null, null)
+                    else saves.recoverMinori(arguments, result)
+                }
                 "presentSaveArchive" -> if (saves == null) unavailable(result) else saves.present(
                     call.argument<String>("archiveId"), call.argument<Boolean>("previous") == true, result,
                 )
@@ -129,7 +158,7 @@ class MainActivity : FlutterActivity() {
                     val path = if (gameCache) call.arguments as? String ?: call.argument<String>("path") else null
                     when {
                         player == null -> unavailable(result)
-                        player.hasActiveSession || renpy.active || AndroidSaveArchives.gameBusy ->
+                        player.hasActiveSession || mediaActive || renpy.active || AndroidSaveArchives.gameBusy ->
                             result.error("cache_busy", null, null)
                         gameCache && path.isNullOrEmpty() -> result.error("cache_file_access", null, null)
                         else -> tyrano.manageCache(path, call.method.startsWith("clear"), result)
@@ -141,15 +170,35 @@ class MainActivity : FlutterActivity() {
                     else if (path.isNullOrEmpty()) result.success(null)
                     else player.inspect(path, call.argument<String>("previousRuntime"), tyrano.available, renpy.available, result)
                 }
+                "launchFileOptions" -> if (player == null) unavailable(result) else
+                    player.launchFileOptions(call.argument<String>("path"), result)
+                "validateLaunchFile" -> {
+                    val suggestion = call.argument<String>("suggestion")
+                    if (player == null) unavailable(result)
+                    else player.validateLaunchFile(call.argument<String>("path"),
+                        suggestion ?: call.argument<String>("selectedPath"), suggestion != null, result)
+                }
+                "chooseLaunchFile" -> {
+                    val path = call.argument<String>("path")
+                    if (player == null) unavailable(result)
+                    else if (path.isNullOrEmpty()) result.success(null)
+                    else launchFileBrowser.choose(path, player::listLaunchFiles, result)
+                }
                 "open" -> {
                     val path = call.argument<String>("path")
                     if (player == null) unavailable(result)
                     else if (AndroidSaveArchives.gameBusy) result.error("save_busy", null, null)
-                    else if (flashLibrary?.hasActiveSession == true) result.error("runtime_player", "A Flash session is already open.", null)
+                    else if (mediaActive) result.error("runtime_player", "A media session is already open.", null)
                     else if (renpy.active) result.error("runtime_player", "A Ren'Py session is already open.", null)
                     else if (tyrano.cacheBusy) result.error("cache_busy", null, null)
                     else if (path.isNullOrEmpty()) result.error("runtime_player", "The game location is unavailable.", null)
-                    else player.open(path, call.argument<String>("launchFile"), call.argument<String>("runtime"), result)
+                    else {
+                        // Android can consume the first navigation key when leaving touch mode.
+                        focusRuntimeViewIfNeeded()
+                        player.open(
+                            path, call.argument<String>("launchFile"), call.argument<String>("runtime"), result,
+                        )
+                    }
                 }
                 "setPaused" -> if (player == null) unavailable(result) else player.setPaused(call.arguments == true, result)
                 "runtimePlatformReady" -> {
@@ -161,6 +210,10 @@ class MainActivity : FlutterActivity() {
                         call.argument<Number>("slot"), call.argument<Number>("requestId"))
                     result.success(null)
                 }
+                "majiroWindowCommand" -> {
+                    player?.majiroWindowCommand(call.argument<Number>("session"), call.argument<String>("command"))
+                    result.success(null)
+                }
                 "softPalNameChanged" -> {
                     player?.softPalNameChanged(call.argument<Number>("session"), call.argument<String>("argument"))
                     result.success(null)
@@ -168,6 +221,11 @@ class MainActivity : FlutterActivity() {
                 "input" -> {
                     (call.arguments as? Map<*, *>)?.let { player?.input(it) }
                     result.success(null)
+                }
+                "gameTextInputEdit" -> {
+                    val values = call.arguments as? Map<*, *>
+                    if (player == null || values == null) result.success(null)
+                    else player.editTextInput(values, result)
                 }
                 "siglusSavePreview" -> if (player == null) unavailable(result) else player.saveSiglusSharePreview(
                     call.argument<Number>("session"), call.argument<String>("previewId"), result,
@@ -190,17 +248,32 @@ class MainActivity : FlutterActivity() {
         foreground = true
         playback?.setForeground(true)
         flashLibrary?.setForeground(true)
+        videoLibrary?.setForeground(true)
     }
 
     override fun onPause() {
         foreground = false
         playback?.setForeground(false)
         flashLibrary?.setForeground(false)
+        videoLibrary?.setForeground(false)
         super.onPause()
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        playback?.gamepadKey(event) == true || super.dispatchKeyEvent(event)
+    private fun focusRuntimeViewIfNeeded() {
+        if (currentFocus == null) {
+            findViewById<FlutterView>(FLUTTER_VIEW_ID)?.requestFocus()
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val player = playback
+        if (player?.gamepadKey(event) == true) return true
+        if (player?.hasActiveSession == true && event.action == KeyEvent.ACTION_DOWN &&
+            event.isFromSource(InputDevice.SOURCE_KEYBOARD)) {
+            focusRuntimeViewIfNeeded()
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
         playback?.gamepadMotion(event) == true || super.dispatchGenericMotionEvent(event)
@@ -220,18 +293,24 @@ class MainActivity : FlutterActivity() {
         }
         if (renpyPlayback?.onActivityResult(requestCode, resultCode, data) != true &&
             !folderImporter.onActivityResult(requestCode, resultCode, data) &&
-            flashLibrary?.onActivityResult(requestCode, resultCode, data) != true) {
+            flashLibrary?.onActivityResult(requestCode, resultCode, data) != true &&
+            videoLibrary?.onActivityResult(requestCode, resultCode, data) != true) {
             super.onActivityResult(requestCode, resultCode, data)
         }
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        launchFileBrowser.cancel()
         runtimeChannel?.setMethodCallHandler(null)
         runtimeChannel = null
         flashChannel?.setMethodCallHandler(null)
         flashChannel = null
         flashLibrary?.detach()
         flashLibrary = null
+        videoChannel?.setMethodCallHandler(null)
+        videoChannel = null
+        videoLibrary?.detach()
+        videoLibrary = null
         saveArchives?.detach()
         saveArchives = null
         folderImporter.detach()
@@ -281,6 +360,21 @@ class MainActivity : FlutterActivity() {
         } catch (_: ActivityNotFoundException) {
             screenshot?.delete()
         }
+    }
+
+    private fun openMajiroManual(manual: AndroidMajiroManual.Staged): Boolean = try {
+        val uri = FileProvider.getUriForFile(this, "$packageName.siglus_share", manual.file)
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, manual.mime)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        view.clipData = ClipData.newRawUri(manual.file.name, uri)
+        startActivity(Intent.createChooser(view, null))
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: IllegalArgumentException) {
+        false
+    } catch (_: SecurityException) {
+        false
     }
 
     private fun setRuntimeFullscreen(fullscreen: Boolean) {

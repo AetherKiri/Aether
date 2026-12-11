@@ -2,6 +2,9 @@
 #include "engine_api.h"
 #include "engine_input_queue_gate.h"
 
+#if defined(AETHER_KRKR2_FLUTTER_TEXT_INPUT)
+#include "flutter_text_editor.h"
+#endif
 
 #include <algorithm>
 #include <cstdarg>
@@ -1990,6 +1993,18 @@ void RunOpenGameAsync(engine_handle_t handle,
 }
 
 }  // namespace
+
+#if defined(AETHER_KRKR2_FLUTTER_TEXT_INPUT)
+bool aether::krkr2_runtime::CanApplyFocusedTextEdit() {
+  std::lock_guard<std::recursive_mutex> registry_guard(g_registry_mutex);
+  if (!g_runtime_active || !g_runtime_owner) return false;
+  const auto impl = g_runtime_owner;
+  std::lock_guard<std::recursive_mutex> guard(impl->mutex);
+  return impl->owner_thread == std::this_thread::get_id() &&
+         impl->state == ToStateValue(EngineState::kOpened) &&
+         impl->input.pending_events.empty();
+}
+#endif
 
 extern std::string TVPEngineApi_GetGlobalException();
 extern void TVPEngineApi_SetGlobalException(const std::string& msg);

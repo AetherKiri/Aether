@@ -293,6 +293,111 @@ void main() {
     expect(find.text('Clips'), findsOneWidget);
   });
 
+  testWidgets('imports legacy records and refreshes the media catalog', (
+    tester,
+  ) async {
+    var restored = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'playbackAvailable':
+          return true;
+        case 'importLegacyMedia':
+          expect(call.arguments, isNull);
+          restored = true;
+          return true;
+        case 'list':
+          return [
+            if (restored)
+              {
+                'source': 'legacy',
+                'relative': 'Episode.mp4',
+                'name': 'Episode',
+                'fileName': 'Episode.mp4',
+                'isDirectory': false,
+                'removable': true,
+              },
+          ];
+        default:
+          fail('Unexpected call ${call.method}');
+      }
+    });
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: MediaLibraryPage(bottomInset: 0))),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('import-video')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Import legacy records'));
+    await tester.pumpAndSettle();
+    expect(find.text('Episode'), findsOneWidget);
+    expect(find.textContaining('Legacy records loaded'), findsOneWidget);
+  });
+
+  testWidgets('one media backup refreshes both libraries when opened', (
+    tester,
+  ) async {
+    var imported = false;
+    final selected = ValueNotifier(0);
+    addTearDown(selected.dispose);
+    for (final (library, title) in [
+      (channel, 'Saved video'),
+      (flashChannel, 'Saved Flash'),
+    ]) {
+      messenger.setMockMethodCallHandler(library, (call) async {
+        switch (call.method) {
+          case 'importLegacyMediaBackup':
+            expect(library, channel);
+            imported = true;
+            return true;
+          case 'playbackAvailable':
+            return true;
+          case 'list':
+            return [
+              if (imported)
+                {
+                  'source': title,
+                  'relative': '',
+                  'name': title,
+                  'fileName': title,
+                  'isDirectory': false,
+                },
+            ];
+          default:
+            fail('Unexpected call ${call.method}');
+        }
+      });
+    }
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder<int>(
+            valueListenable: selected,
+            builder: (context, tab, _) => IndexedStack(
+              index: tab,
+              children: [
+                MediaLibraryPage(bottomInset: 0, active: tab == 0),
+                MediaLibraryPage(
+                  bottomInset: 0,
+                  kind: MediaLibraryKind.flash,
+                  active: tab == 1,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('import-video')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Import media backup'));
+    await tester.pumpAndSettle();
+    expect(find.text('Saved video'), findsWidgets);
+    selected.value = 1;
+    await tester.pumpAndSettle();
+    expect(find.text('Saved Flash'), findsWidgets);
+  });
+
   testWidgets('ignores a stale media result during the search debounce', (
     tester,
   ) async {
@@ -331,6 +436,51 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Latest result'), findsOneWidget);
     expect(find.text('Existing video'), findsNothing);
+  });
+
+  testWidgets('keeps video management available without playback', (
+    tester,
+  ) async {
+    var imports = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'playbackAvailable':
+          return false;
+        case 'list':
+          return [
+            {
+              'source': 'videos',
+              'relative': 'Scene.mkv',
+              'name': 'Scene',
+              'fileName': 'Scene.mkv',
+              'isDirectory': false,
+              'removable': true,
+            },
+          ];
+        case 'importFile':
+          imports++;
+          return null;
+        default:
+          fail('Unexpected video call ${call.method}');
+      }
+    });
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: MediaLibraryPage(bottomInset: 0))),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Video playback is unavailable in this build.'),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<ListTile>(find.widgetWithText(ListTile, 'Scene')).onTap,
+      isNull,
+    );
+    await tester.tap(find.byKey(const Key('import-video')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Video file'));
+    await tester.pumpAndSettle();
+    expect(imports, 1);
   });
 
   testWidgets('opens a video by its catalog location and closes the texture', (

@@ -27,8 +27,25 @@ static NSString *Literal(id value) {
 @property(nonatomic, weak) UIView *godot;
 @property(nonatomic, strong) NSMutableArray *input;
 @property(nonatomic) BOOL stepping;
+- (void)fitPlayerView;
+- (void)restorePlayerFrameAfterKeyboardChange:(NSNotification *)notification;
 @end
 @implementation AetherRenpyNativeHost
+- (void)fitPlayerView {
+    if (self.view.superview == self.parent && !CGRectEqualToRect(self.view.frame, self.parent.bounds))
+        self.view.frame = self.parent.bounds;
+}
+
+- (void)restorePlayerFrameAfterKeyboardChange:(NSNotification *)notification {
+    // SDL handles the same UIKit event and sizes its view to the original window.
+    // Restore the embedded frame after all observers have received the event.
+    __weak AetherRenpyNativeHost *host = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ [host fitPlayerView]; });
+}
+
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
 @end
 static AetherRenpyNativeHost *active;
 
@@ -50,10 +67,17 @@ static void Adopt(void *window) {
         active.controller = controller;
         [active.godot.window.rootViewController addChildViewController:controller];
     }
+    if (!active.view) {
+        NSNotificationCenter *notifications = NSNotificationCenter.defaultCenter;
+        [notifications addObserver:active selector:@selector(restorePlayerFrameAfterKeyboardChange:)
+                              name:UIKeyboardWillShowNotification object:nil];
+        [notifications addObserver:active selector:@selector(restorePlayerFrameAfterKeyboardChange:)
+                              name:UIKeyboardWillHideNotification object:nil];
+    }
     active.view = view;
-    view.frame = active.parent.bounds;
     view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [active.parent addSubview:view];
+    [active fitPlayerView];
     [controller didMoveToParentViewController:controller.parentViewController];
 }
 
@@ -161,8 +185,10 @@ extern "C" void aether_renpy_native_rect(void *handle, double x, double y, doubl
     OnUI(^{
         CGRect bounds = host.godot.bounds;
         CGRect rect = CGRectMake(x * bounds.size.width, y * bounds.size.height, width * bounds.size.width, height * bounds.size.height);
-        if (CGRectEqualToRect(rect, host.parent.frame)) return;
-        host.parent.frame = rect;
-        if (configure_adapter) configure_adapter(Adopt, rect.size.width, rect.size.height);
+        if (!CGRectEqualToRect(rect, host.parent.frame)) {
+            host.parent.frame = rect;
+            if (configure_adapter) configure_adapter(Adopt, rect.size.width, rect.size.height);
+        }
+        [host fitPlayerView];
     });
 }

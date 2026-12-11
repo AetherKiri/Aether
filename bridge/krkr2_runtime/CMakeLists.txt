@@ -21,6 +21,12 @@ set(KRKR2_RUNTIME_SOURCES
 
 add_library(aether_krkr2_runtime STATIC ${KRKR2_RUNTIME_SOURCES})
 
+if(NOT BUILD_GODOT_EXTENSION AND
+   (BUILD_FLUTTER_MACOS_HOST OR BUILD_FLUTTER_IOS_HOST OR BUILD_FLUTTER_ANDROID_HOST))
+    target_sources(aether_krkr2_runtime PRIVATE src/flutter_text_editor.cpp)
+    target_compile_definitions(aether_krkr2_runtime PRIVATE AETHER_KRKR2_FLUTTER_TEXT_INPUT)
+endif()
+
 target_compile_features(aether_krkr2_runtime PRIVATE cxx_std_17)
 target_include_directories(aether_krkr2_runtime
     PRIVATE

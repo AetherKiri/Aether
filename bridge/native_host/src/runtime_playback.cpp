@@ -24,8 +24,8 @@
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
 #include "aether/native_host/save_locations.h"
-#if defined(AETHER_NATIVE_HOST_WITH_ADVHD) && (defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES) || defined(__ANDROID__))
-#include "advhd_standalone.h"
+#if defined(__APPLE__) && defined(AETHER_NATIVE_HOST_WITH_RFVP)
+#define AETHER_NATIVE_HOST_RFVP_SAVE_STAGING
 #endif
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MEDIA)
@@ -66,8 +66,19 @@ struct aether_runtime_playback {
     const char *launch_reason = nullptr;
     std::vector<uint8_t> pixels;
     routing::PlatformRequest platform_request;
+    routing::RuntimeTextInput text_input;
     std::set<int32_t> held_keys;
     std::set<std::pair<int32_t, int32_t>> held_buttons;
+#if defined(AETHER_NATIVE_HOST_RFVP_SAVE_STAGING)
+    std::filesystem::path rfvp_save_stage;
+
+    void clear_rfvp_save_stage() {
+        if (rfvp_save_stage.empty()) return;
+        std::error_code error;
+        std::filesystem::remove_all(rfvp_save_stage, error);
+        rfvp_save_stage.clear();
+    }
+#endif
 #if defined(AETHER_NATIVE_HOST_SOFTPAL_MIXER_PAUSE)
     std::vector<int> softpal_paused_channels;
     bool softpal_paused_music = false;
@@ -139,8 +150,12 @@ struct aether_runtime_playback {
         audio.reset();
         presented_movie = false;
 #endif
+        text_input.Reset();
         if (state == AETHER_RUNTIME_PLAYING && paused) engine_resume(session.handle());
         session.Close();
+#if defined(AETHER_NATIVE_HOST_RFVP_SAVE_STAGING)
+        clear_rfvp_save_stage();
+#endif
 #if defined(AETHER_NATIVE_HOST_SOFTPAL_MIXER_PAUSE)
         softpal_paused_channels.clear();
         softpal_paused_music = false;
@@ -169,6 +184,16 @@ struct aether_runtime_playback {
     bool fail_engine() {
         const char *message = engine_get_last_error(session.handle());
         return fail(message && *message ? message : "The native game session could not continue.");
+    }
+
+    void finish_or_fail_engine() {
+        const char *message = engine_get_last_error(session.handle());
+        if (message && routing::RuntimeRequestedExit(message)) {
+            close();
+            state = AETHER_RUNTIME_FINISHED;
+        } else {
+            fail_engine();
+        }
     }
 };
 
@@ -261,16 +286,19 @@ static bool OpenLibraryGame(
 #endif
         const auto cache_path = routing::PrepareRuntimeGameCache(app_storage, path, managed_library);
         if (cache_path.empty()) return player->fail("The game cache is unavailable.");
-        auto writable = routing::RuntimeWritablePath(route, app_storage, managed_library, prior_game_root);
-#if defined(AETHER_NATIVE_HOST_WITH_ADVHD) && (defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES) || defined(__ANDROID__))
-        if (route.runtime == "advhd") {
-            const auto legacy = routing::AdvhdLegacySaveRoot(std::filesystem::u8path(route.root),
-                                                            std::filesystem::u8path(app_storage));
-            if (!legacy) return player->fail("The game save directory is unavailable.");
-            writable = legacy->u8string();
-        } else
+        auto writable = routing::ResolvePlaybackWritablePath(route, app_storage, managed_library, prior_game_root);
+#if defined(AETHER_NATIVE_HOST_RFVP_SAVE_STAGING)
+        if (route.runtime == "rfvp") {
+            namespace fs = std::filesystem;
+            const auto game = fs::u8path(disk.DirectoryExists(path) ? path : route.root.c_str());
+            player->rfvp_save_stage = routing::StageRfvpSavesForPlayback(route, game, fs::u8path(app_storage),
+                fs::u8path(cache_path),
+                managed_library ? fs::u8path(managed_library) : fs::path{},
+                prior_game_root ? fs::u8path(prior_game_root) : fs::path{});
+            if (!player->rfvp_save_stage.empty()) writable = player->rfvp_save_stage.u8string();
+        }
 #endif
-        if (writable.empty()) return player->fail("The game save directory is unavailable.");
+        if (!writable) return player->fail("The game save directory is unavailable.");
         std::string wa2_flags;
 #if defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
         if (route.runtime == "wa2") {
@@ -287,7 +315,7 @@ static bool OpenLibraryGame(
         engine_create_desc_t description{};
         description.struct_size = sizeof(description);
         description.api_version = ENGINE_API_VERSION;
-        description.writable_path_utf8 = writable.c_str();
+        description.writable_path_utf8 = writable->c_str();
         description.cache_path_utf8 = cache_path.c_str();
         if (player->session.Create(description, route.runtime) != ENGINE_RESULT_OK) return player->fail_engine();
 
@@ -303,7 +331,8 @@ static bool OpenLibraryGame(
             engine_set_option(engine, &font) != ENGINE_RESULT_OK ||
             (!wa2_flags.empty() && engine_set_option(engine, &flags) != ENGINE_RESULT_OK) ||
             routing::ConfigureStandaloneRuntime(engine, route.runtime,
-                disk.DirectoryExists(path) ? path : route.root.c_str()) != ENGINE_RESULT_OK) {
+                disk.DirectoryExists(path) ? path : route.root.c_str(), app_storage, managed_library,
+                prior_game_root) != ENGINE_RESULT_OK) {
             return player->fail_engine();
         }
 #if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
@@ -363,9 +392,14 @@ extern "C" aether_runtime_playback_state aether_runtime_playback_tick(aether_run
     const auto now = Clock::now();
     if (player->state == AETHER_RUNTIME_OPENING) {
         uint32_t startup = ENGINE_STARTUP_STATE_IDLE;
-        if (engine_get_startup_state(engine, &startup) != ENGINE_RESULT_OK || startup == ENGINE_STARTUP_STATE_FAILED) {
+        if (engine_get_startup_state(engine, &startup) != ENGINE_RESULT_OK) {
             player->fail_engine();
+        } else if (startup == ENGINE_STARTUP_STATE_FAILED) {
+            player->finish_or_fail_engine();
         } else if (startup == ENGINE_STARTUP_STATE_SUCCEEDED) {
+#if defined(AETHER_NATIVE_HOST_RFVP_SAVE_STAGING)
+            player->clear_rfvp_save_stage();
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MEDIA)
             const bool minori = player->launch_runtime == "minori";
             if (player->launch_runtime == "wa2" || minori || player->launch_runtime == "bgi" ||
@@ -395,13 +429,7 @@ extern "C" aether_runtime_playback_state aether_runtime_playback_tick(aether_run
         player->last_tick = now;
         const auto delta = static_cast<uint32_t>(std::min<int64_t>(elapsed, 100));
         if (engine_tick(engine, delta) != ENGINE_RESULT_OK) {
-            const char *message = engine_get_last_error(engine);
-            if (message && routing::RuntimeRequestedExit(message)) {
-                player->close();
-                player->state = AETHER_RUNTIME_FINISHED;
-            } else {
-                player->fail_engine();
-            }
+            player->finish_or_fail_engine();
         } else {
 #if defined(AETHER_NATIVE_HOST_WITH_MOBILE_YURIS_FLASH)
             if (player->yuris_flash) player->yuris_flash->Tick(delta);
@@ -433,6 +461,7 @@ extern "C" bool aether_runtime_playback_set_paused(aether_runtime_playback *play
     }
     player->last_tick = Clock::now();
     player->paused = paused;
+    if (paused) player->text_input.Reset();
     return true;
 }
 
@@ -456,6 +485,18 @@ extern "C" void aether_runtime_playback_input(aether_runtime_playback *player, c
     // An isolated release can advance ONS even when its press was dropped.
     if (event->type == ENGINE_INPUT_EVENT_KEY_DOWN) player->held_keys.insert(event->key_code);
     if (event->type == ENGINE_INPUT_EVENT_POINTER_DOWN) player->held_buttons.insert(button);
+}
+
+extern "C" bool aether_runtime_playback_get_text_input(aether_runtime_playback *player,
+                                                        aether_runtime_text_input_state *state) {
+    return player && player->state == AETHER_RUNTIME_PLAYING && !player->paused &&
+        player->launch_runtime == "kirikiri" && player->text_input.Read(player->session.handle(), state);
+}
+
+extern "C" bool aether_runtime_playback_edit_text(aether_runtime_playback *player,
+                                                   const aether_runtime_text_edit *edit) {
+    return player && player->state == AETHER_RUNTIME_PLAYING && !player->paused &&
+        player->launch_runtime == "kirikiri" && player->text_input.Edit(player->session.handle(), edit);
 }
 
 #if defined(AETHER_NATIVE_HOST_WITH_MINORI_PLAYBACK)

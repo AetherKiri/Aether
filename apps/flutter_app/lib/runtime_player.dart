@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
@@ -12,6 +13,7 @@ import 'runtime_diagnostics.dart';
 import 'runtime_overlay.dart';
 import 'runtime_settings_form.dart';
 import 'runtime_platform.dart';
+import 'runtime_text_editor.dart';
 import 'shell_model.dart';
 import 'siglus_platform_dialogs.dart';
 import 'softpal_editor.dart';
@@ -60,6 +62,10 @@ class RuntimePlayerPage extends StatefulWidget {
 
 class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   static const _platform = runtimeChannel;
+  // The native engines reserve this range for direct-touch contacts.
+  static const _touchPointerIdBase = 100000;
+  static const _secondaryTouchWindow = Duration(milliseconds: 180);
+  static const _secondaryTouchSlop = 4.0;
   static final _maxRuntimeScale = _runtimeScaleLimit();
   static final _virtualKeys = {
     LogicalKeyboardKey.backspace: 0x08,
@@ -85,12 +91,90 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     LogicalKeyboardKey.insert: 0x2D,
     LogicalKeyboardKey.delete: 0x2E,
   };
+  static final _majiroKeyNames = _buildMajiroKeyNames();
+
+  static Map<String, LogicalKeyboardKey> _buildMajiroKeyNames() {
+    final letterDigitOrFunction = RegExp(r'^(?:[a-z0-9]|f[1-9]|f1\d|f2[0-4])$');
+    return {
+      for (final key in LogicalKeyboardKey.knownLogicalKeys)
+        if (letterDigitOrFunction.hasMatch(key.keyLabel.toLowerCase()))
+          key.keyLabel.toLowerCase(): key,
+      'backspace': LogicalKeyboardKey.backspace,
+      'tab': LogicalKeyboardKey.tab,
+      'enter': LogicalKeyboardKey.enter,
+      'kp enter': LogicalKeyboardKey.numpadEnter,
+      'escape': LogicalKeyboardKey.escape,
+      'space': LogicalKeyboardKey.space,
+      'pageup': LogicalKeyboardKey.pageUp,
+      'pagedown': LogicalKeyboardKey.pageDown,
+      'end': LogicalKeyboardKey.end,
+      'home': LogicalKeyboardKey.home,
+      'left': LogicalKeyboardKey.arrowLeft,
+      'up': LogicalKeyboardKey.arrowUp,
+      'right': LogicalKeyboardKey.arrowRight,
+      'down': LogicalKeyboardKey.arrowDown,
+      'insert': LogicalKeyboardKey.insert,
+      'delete': LogicalKeyboardKey.delete,
+      'pause': LogicalKeyboardKey.pause,
+      'print': LogicalKeyboardKey.printScreen,
+      'clear': LogicalKeyboardKey.clear,
+      'menu': LogicalKeyboardKey.contextMenu,
+      'help': LogicalKeyboardKey.help,
+      'numlock': LogicalKeyboardKey.numLock,
+      'scrolllock': LogicalKeyboardKey.scrollLock,
+      'kp multiply': LogicalKeyboardKey.numpadMultiply,
+      'kp divide': LogicalKeyboardKey.numpadDivide,
+      'kp subtract': LogicalKeyboardKey.numpadSubtract,
+      'kp period': LogicalKeyboardKey.numpadDecimal,
+      'kp add': LogicalKeyboardKey.numpadAdd,
+      for (var digit = 0; digit <= 9; digit++)
+        'kp $digit': LogicalKeyboardKey(
+          LogicalKeyboardKey.numpad0.keyId + digit,
+        ),
+      'exclam': LogicalKeyboardKey.exclamation,
+      'quotedbl': LogicalKeyboardKey.quote,
+      'numbersign': LogicalKeyboardKey.numberSign,
+      'dollar': LogicalKeyboardKey.dollar,
+      'percent': LogicalKeyboardKey.percent,
+      'ampersand': LogicalKeyboardKey.ampersand,
+      'apostrophe': LogicalKeyboardKey.quoteSingle,
+      'parenleft': LogicalKeyboardKey.parenthesisLeft,
+      'parenright': LogicalKeyboardKey.parenthesisRight,
+      'asterisk': LogicalKeyboardKey.asterisk,
+      'plus': LogicalKeyboardKey.add,
+      'comma': LogicalKeyboardKey.comma,
+      'minus': LogicalKeyboardKey.minus,
+      'period': LogicalKeyboardKey.period,
+      'slash': LogicalKeyboardKey.slash,
+      'colon': LogicalKeyboardKey.colon,
+      'semicolon': LogicalKeyboardKey.semicolon,
+      'less': LogicalKeyboardKey.less,
+      'equal': LogicalKeyboardKey.equal,
+      'greater': LogicalKeyboardKey.greater,
+      'question': LogicalKeyboardKey.question,
+      'at': LogicalKeyboardKey.at,
+      'bracketleft': LogicalKeyboardKey.bracketLeft,
+      'backslash': LogicalKeyboardKey.backslash,
+      'bracketright': LogicalKeyboardKey.bracketRight,
+      'asciicircum': LogicalKeyboardKey.caret,
+      'underscore': LogicalKeyboardKey.underscore,
+      'quoteleft': LogicalKeyboardKey.backquote,
+      'braceleft': LogicalKeyboardKey.braceLeft,
+      'bar': LogicalKeyboardKey.bar,
+      'braceright': LogicalKeyboardKey.braceRight,
+      'asciitilde': LogicalKeyboardKey.tilde,
+    };
+  }
 
   final _gameFocus = FocusNode();
   final _gameViewport = GlobalKey();
   final _gameSurface = GlobalKey();
+  final _gameEditor = GlobalKey<RuntimeTextEditorState>();
   late final _keys = HeldGameKeys(_sendKey);
-  final _pointerButtons = <int, int>{};
+  final _pointerContacts = <int, ({int nativeId, int button})>{};
+  final _secondaryTouchPointers = <int>{};
+  ({PointerDownEvent event, VoidCallback send})? _pendingPrimaryTouch;
+  Timer? _primaryTouchTimer;
   GamePlayTime? _playTime;
   Timer? _playCheckpoint;
   late final AppLifecycleListener _lifecycle;
@@ -100,6 +184,16 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
   int? _textureId;
   int? _session;
+  (int, RuntimeTextInputState)? _pendingGameText;
+  RuntimeTextInputState? _gameText;
+  Timer? _reopenKeyboard;
+  bool _confirmingExit = false;
+  final _pendingMajiroMenus = <int, String>{};
+  String? _majiroMenuSource;
+  final _majiroMenu = ValueNotifier<List<Map<Object?, Object?>>>(const []);
+  final _majiroMenuController = MenuController();
+  List<(SingleActivator, String)> _majiroShortcuts = const [];
+  final _heldMajiroShortcuts = <PhysicalKeyboardKey>{};
   DialogRoute<Object?>? _platformRoute;
   StreamController<Uint8List?>? _formPreview;
   (int, int)? _pendingFormPreview;
@@ -147,6 +241,8 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     _lifecycle = AppLifecycleListener(
       onStateChange: (state) {
         _foreground = state == AppLifecycleState.resumed;
+        if (!_foreground) _discardPendingTouch();
+        if (_gameText != null) setState(() {});
         _updatePlayClock();
       },
     );
@@ -157,15 +253,25 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       );
     }
     _platform.setMethodCallHandler(_onNativeEvent);
+    if (_desktopMajiroMenu) {
+      // Route menu accelerators before the game view forwards raw keys.
+      FocusManager.instance.addEarlyKeyEventHandler(_onMajiroShortcut);
+    }
     unawaited(_openGame());
   }
 
   @override
   void dispose() {
     _lifecycle.dispose();
+    _discardPendingTouch();
+    _reopenKeyboard?.cancel();
     _playCheckpoint?.cancel();
     _playTime?.pause();
     _platform.setMethodCallHandler(null);
+    if (_desktopMajiroMenu) {
+      FocusManager.instance.removeEarlyKeyEventHandler(_onMajiroShortcut);
+    }
+    _majiroMenu.dispose();
     _gameFocus.dispose();
     _softPalName?.dispose();
     _softPalFocus?.dispose();
@@ -184,13 +290,15 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         if (_cancellingLaunch) return null;
         final firstFrame = _frameSize == null;
         final size = call.arguments as Map<Object?, Object?>;
-        setState(() {
-          _frameSize = Size(
-            (size['width'] as num).toDouble(),
-            (size['height'] as num).toDouble(),
-          );
-        });
-        if (_platformRoute == null && _softPalEditor == null) {
+        final frameSize = Size(
+          (size['width'] as num).toDouble(),
+          (size['height'] as num).toDouble(),
+        );
+        if (frameSize != _frameSize) _discardPendingTouch();
+        setState(() => _frameSize = frameSize);
+        if (_platformRoute == null &&
+            _softPalEditor == null &&
+            !_gameEditorActive) {
           _gameFocus.requestFocus();
         }
         if (firstFrame) {
@@ -216,6 +324,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
           }
         }
       case 'ended':
+        _discardPendingTouch();
         _dismissPlatformPrompt();
         _closing = true;
         _updatePlayClock();
@@ -261,6 +370,37 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
               ],
             ),
           );
+        }
+      case 'majiroWindowMenu':
+        final request = call.arguments;
+        if (request is Map<Object?, Object?> &&
+            request['session'] is int &&
+            request['argument'] is String &&
+            !_cancellingLaunch &&
+            !_closing) {
+          final session = request['session'] as int;
+          final source = request['argument'] as String;
+          if (_session == null && _busy) {
+            // A game's initial menu can arrive before open returns its session.
+            _pendingMajiroMenus[session] = source;
+          } else if (session == _session) {
+            _updateMajiroMenu(source);
+          }
+        }
+      case 'gameTextInputState':
+        final data = call.arguments;
+        if (data is Map<Object?, Object?> &&
+            data['session'] is int &&
+            !_closing &&
+            !_cancellingLaunch) {
+          final session = data['session'] as int;
+          if (RuntimeTextInputState.decode(data) case final state?) {
+            if (_session == null && _busy) {
+              _pendingGameText = (session, state);
+            } else if (session == _session) {
+              _setGameText(state);
+            }
+          }
         }
       case 'runtimePlatformDialog':
         final request = call.arguments as Map<Object?, Object?>;
@@ -353,6 +493,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
             _ => null,
           };
           if (mode != null && _aspectMode != mode) {
+            _discardPendingTouch();
             setState(() => _aspectMode = mode);
           }
         }
@@ -423,6 +564,67 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       !_cancellingLaunch &&
       !_closing;
 
+  bool get _touchPlatform =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.android);
+
+  bool get _desktopMajiroMenu =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.linux);
+
+  bool get _gameEditorActive =>
+      _foreground &&
+      !_closing &&
+      !_busy &&
+      !_paused &&
+      !_confirmingExit &&
+      _platformRoute == null &&
+      _gameText?.hasAttention == true &&
+      (_touchPlatform || _gameText?.imeActive == true);
+
+  void _setGameText(RuntimeTextInputState state) {
+    if (state.revision < (_gameText?.revision ?? 0)) return;
+    final wasEditing = _gameEditorActive;
+    setState(() => _gameText = state);
+    if (wasEditing && !_gameEditorActive && _platformRoute == null) {
+      _gameFocus.requestFocus();
+    }
+  }
+
+  Future<RuntimeTextInputState?> _applyGameText(
+    Map<String, Object> edit,
+  ) async {
+    if (!_gameEditorActive || _session == null) return null;
+    try {
+      final reply = await _platform.invokeMapMethod<Object?, Object?>(
+        'gameTextInputEdit',
+        {'session': _session, ...edit},
+      );
+      return reply == null ? null : RuntimeTextInputState.decode(reply);
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  void _resumeKeyboardAfterTap() {
+    if (!_touchPlatform ||
+        !_gameEditorActive ||
+        View.of(context).viewInsets.bottom != 0) {
+      return;
+    }
+    _reopenKeyboard?.cancel();
+    _reopenKeyboard = Timer(const Duration(milliseconds: 65), () {
+      if (mounted && _gameEditorActive) {
+        _gameEditor.currentState?.showKeyboard();
+      }
+    });
+  }
+
   bool _canWarpCursor(Map<Object?, Object?> request) =>
       _acceptsDisplayEvent(request) &&
       _textureId != null &&
@@ -478,32 +680,238 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     };
   }
 
+  String _runtimeMenuLabel(String text) => text
+      .split('\t')
+      .first
+      .replaceAll(RegExp(r'\(&.\)'), '')
+      .replaceAll('&&', '&');
+
   Widget _runtimeMenuEntry(Map<Object?, Object?> entry) {
-    final label = (entry['label'] as String? ?? '')
-        .split('\t')
-        .first
-        .replaceAll(RegExp(r'\(&.\)'), '');
+    final label = _runtimeMenuLabel(entry['label'] as String? ?? '');
     if (label.isEmpty) return const Divider();
+    final enabled = entry['enabled'] != false;
     if (entry['children'] case final List<Object?> children) {
       return ExpansionTile(
+        enabled: enabled,
         title: Text(label),
         childrenPadding: const EdgeInsetsDirectional.only(start: 16),
         children: [
-          for (final child in children)
-            _runtimeMenuEntry(child as Map<Object?, Object?>),
+          for (final child in children.whereType<Map<Object?, Object?>>())
+            _runtimeMenuEntry(child),
         ],
       );
     }
+    final command = entry['id'];
+    final checked = entry['checked'] == true;
     return Builder(
-      builder: (context) => ListTile(
-        title: Text(label),
-        trailing: entry['checked'] == true ? const Icon(Icons.check) : null,
-        enabled: entry['enabled'] != false,
-        onTap: entry['enabled'] != false
-            ? () => Navigator.of(context).pop(entry['id'] as String?)
-            : null,
+      builder: (context) => Semantics(
+        checked: checked ? true : null,
+        child: ListTile(
+          title: Text(label),
+          trailing: checked ? const Icon(Icons.check) : null,
+          enabled: enabled,
+          onTap: enabled && command is String
+              ? () => Navigator.of(context).pop(command)
+              : null,
+        ),
       ),
     );
+  }
+
+  void _updateMajiroMenu(String source) {
+    if (_majiroMenuSource == source) return;
+    try {
+      final entries = jsonDecode(source);
+      if (entries is! List) return;
+      final menu = entries.whereType<Map<Object?, Object?>>().toList();
+      setState(() {
+        _majiroMenuSource = source;
+        _majiroShortcuts = _desktopMajiroMenu
+            ? _majiroMenuShortcuts(menu).toList()
+            : const [];
+        _majiroMenu.value = menu;
+      });
+    } on FormatException {
+      return;
+    }
+  }
+
+  SingleActivator? _majiroShortcut(String label) {
+    final separator = label.indexOf('\t');
+    if (separator <= 0) return null;
+    final parts = label.substring(separator + 1).toLowerCase().split('+');
+    final key = _majiroKeyNames[parts.removeLast()];
+    if (key == null) return null;
+    // Match Godot's platform-specific modifier names. Extra prefixes are
+    // ignored, but the trailing key must be a recognized key name.
+    final mac = defaultTargetPlatform == TargetPlatform.macOS;
+    final meta = switch (defaultTargetPlatform) {
+      TargetPlatform.macOS => 'command',
+      TargetPlatform.windows => 'windows',
+      _ => 'meta',
+    };
+    return SingleActivator(
+      key,
+      control: parts.contains('ctrl'),
+      shift: parts.contains('shift'),
+      alt: parts.contains(mac ? 'option' : 'alt'),
+      meta: parts.contains(meta),
+      includeRepeats: false,
+    );
+  }
+
+  Iterable<(SingleActivator, String)> _majiroMenuShortcuts(
+    List<Object?> entries, {
+    bool nested = false,
+  }) sync* {
+    for (final entry in entries.whereType<Map<Object?, Object?>>()) {
+      final label = entry['label'];
+      if (label is! String || label.isEmpty) continue;
+      if (entry['children'] case final List<Object?> children) {
+        yield* _majiroMenuShortcuts(children, nested: true);
+      } else if (entry['id'] case final String command
+          when nested && entry['enabled'] != false && command.isNotEmpty) {
+        if (_majiroShortcut(label) case final shortcut?) {
+          yield (shortcut, command);
+        }
+      }
+    }
+  }
+
+  KeyEventResult _onMajiroShortcut(KeyEvent event) {
+    if ((event is KeyUpEvent &&
+            _heldMajiroShortcuts.remove(event.physicalKey)) ||
+        (event is KeyRepeatEvent &&
+            _heldMajiroShortcuts.contains(event.physicalKey))) {
+      return KeyEventResult.handled;
+    }
+    if (event is! KeyDownEvent ||
+        event.synthesized ||
+        _majiroShortcuts.isEmpty ||
+        _session == null ||
+        _frameSize == null ||
+        !_foreground ||
+        _busy ||
+        _closing ||
+        _paused ||
+        _confirmingExit ||
+        _platformRoute != null ||
+        ModalRoute.isCurrentOf(context) == false) {
+      return KeyEventResult.ignored;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    for (final (shortcut, command) in _majiroShortcuts) {
+      if (shortcut.accepts(event, keyboard)) {
+        _heldMajiroShortcuts.add(event.physicalKey);
+        if (_majiroMenuController.isOpen) _majiroMenuController.close();
+        unawaited(_sendMajiroMenuCommand(command));
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
+  List<Widget> _majiroMenuItems(
+    List<Map<Object?, Object?>> entries, {
+    bool nested = false,
+  }) => [
+    for (final entry in entries)
+      if (entry['label'] case final String text)
+        _majiroMenuItem(entry, text, nested: nested),
+  ];
+
+  Widget _majiroMenuItem(
+    Map<Object?, Object?> entry,
+    String text, {
+    required bool nested,
+  }) {
+    if (text.isEmpty) return const Divider(height: 8);
+    final label = _runtimeMenuLabel(text);
+    if (entry['children'] case final List<Object?> children) {
+      final items = _majiroMenuItems(
+        children.whereType<Map<Object?, Object?>>().toList(),
+        nested: true,
+      );
+      return SubmenuButton(menuChildren: items, child: Text(label));
+    }
+    final command = entry['id'];
+    return MenuItemButton(
+      leadingIcon: entry['checked'] == true ? const Icon(Icons.check) : null,
+      shortcut: nested && _desktopMajiroMenu ? _majiroShortcut(text) : null,
+      onPressed: entry['enabled'] != false && command is String
+          ? () => unawaited(_sendMajiroMenuCommand(command))
+          : null,
+      child: Text(label),
+    );
+  }
+
+  Future<void> _openMajiroMenu() async {
+    final session = _session;
+    final command = await _showPlatformPrompt<String>(
+      (context) => ValueListenableBuilder(
+        valueListenable: _majiroMenu,
+        builder: (context, entries, _) => SimpleDialog(
+          title: Text(_text('Game menu', '游戏菜单')),
+          children: [
+            for (final entry in entries) _runtimeMenuEntry(entry),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context),
+              child: Text(_text('Close', '关闭')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (mounted && _session == session && command != null) {
+      await _sendMajiroMenuCommand(command);
+    }
+  }
+
+  Widget _majiroMenuButton() {
+    Widget button(VoidCallback onPressed) => IconButton(
+      key: const Key('majiro-game-menu'),
+      color: Colors.white,
+      tooltip: _text('Game menu', '游戏菜单'),
+      onPressed: _busy || _paused || _frameSize == null ? null : onPressed,
+      icon: const Icon(Icons.menu, size: 20),
+    );
+
+    if (_touchPlatform) return button(_openMajiroMenu);
+    return MenuAnchor(
+      controller: _majiroMenuController,
+      menuChildren: _majiroMenuItems(_majiroMenu.value),
+      builder: (context, controller, child) => button(() {
+        if (controller.isOpen) {
+          controller.close();
+        } else {
+          controller.open();
+        }
+      }),
+    );
+  }
+
+  Future<void> _sendMajiroMenuCommand(String command) async {
+    if (_session == null || _closing || _paused || _platformRoute != null) {
+      return;
+    }
+    _gameFocus.requestFocus();
+    try {
+      await _platform.invokeMethod<void>('majiroWindowCommand', {
+        'session': _session,
+        'command': command,
+      });
+    } on PlatformException catch (error) {
+      if (mounted && !_closing) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(
+              error.message ??
+                  _text('Could not run the game command.', '无法执行游戏命令。'),
+            ),
+          ),
+        );
+      }
+    }
   }
 
   void _dismissPlatformPrompt() {
@@ -619,6 +1027,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     WidgetBuilder builder, {
     bool barrierDismissible = true,
   }) async {
+    _discardPendingTouch();
     _dismissPlatformPrompt();
     _keys.releaseAll();
     final navigator = Navigator.of(context, rootNavigator: true);
@@ -628,11 +1037,15 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       barrierDismissible: barrierDismissible,
     );
     _platformRoute = route;
+    if (_gameText != null) setState(() {});
     final response = await navigator.push(route);
     if (_platformRoute == route) {
       _platformRoute = null;
       if (mounted && !_closing) {
-        (_softPalEditor == null ? _gameFocus : _softPalFocus)?.requestFocus();
+        if (_gameText != null) setState(() {});
+        if (!_gameEditorActive) {
+          (_softPalEditor == null ? _gameFocus : _softPalFocus)?.requestFocus();
+        }
       }
     }
     return response;
@@ -946,12 +1359,20 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       if (result?['overlayFontPath'] case final String path) {
         unawaited(RuntimeOverlayView.loadFont(path));
       }
+      _discardPendingTouch();
       setState(() {
         _session = result?['session'] as int?;
         _textureId = texture;
         if (result?['siglusPad'] == true) _siglusPad = true;
         _busy = false;
       });
+      final initialMenu = _pendingMajiroMenus[_session];
+      _pendingMajiroMenus.clear();
+      if (initialMenu != null) _updateMajiroMenu(initialMenu);
+      if (_pendingGameText case (final session, final state)) {
+        _pendingGameText = null;
+        if (session == _session) _setGameText(state);
+      }
       if (result?['requiresPlatformReady'] == true) {
         await _platform.invokeMethod<void>('runtimePlatformReady', _session);
       }
@@ -1004,6 +1425,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
   Future<void> _closeGame() async {
     if (_busy || _textureId == null) return;
+    _discardPendingTouch();
     _keys.releaseAll();
     _closing = true;
     _updatePlayClock();
@@ -1031,7 +1453,10 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   Future<void> _togglePause() async {
     if (_busy || _frameSize == null) return;
     final paused = !_paused;
-    if (paused) _keys.releaseAll();
+    if (paused) {
+      _discardPendingTouch();
+      _keys.releaseAll();
+    }
     setState(() => _busy = true);
     try {
       await _platform.invokeMethod<void>('setPaused', paused);
@@ -1063,6 +1488,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
   Future<void> _confirmExit() async {
     if (_busy || _textureId == null) return;
+    _discardPendingTouch();
     final colors = _playerTheme(Theme.of(context).brightness).colorScheme;
     final exit = _text('Exit Game', '退出游戏');
     final cancel = _text('Cancel', '取消');
@@ -1070,6 +1496,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       'Exit the current game and return to the library?',
       '确定要退出当前游戏并返回媒体库吗？',
     );
+    setState(() => _confirmingExit = true);
     final confirmed = await showDialog<bool>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.44),
@@ -1131,9 +1558,10 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       ),
     );
     if (!mounted) return;
+    setState(() => _confirmingExit = false);
     if (confirmed == true) {
       await _closeGame();
-    } else if (_textureId != null && !_paused) {
+    } else if (_textureId != null && !_paused && !_gameEditorActive) {
       _gameFocus.requestFocus();
     }
   }
@@ -1179,10 +1607,14 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       );
       return;
     }
+    _onPadInput(key, key.code, pressed);
+  }
+
+  void _onPadInput(Object source, int code, bool pressed) {
     if (pressed) {
-      if (!_busy && !_paused && _frameSize != null) _keys.press(key, key.code);
+      if (!_busy && !_paused && _frameSize != null) _keys.press(source, code);
     } else {
-      _keys.release(key);
+      _keys.release(source);
     }
   }
 
@@ -1230,25 +1662,56 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     final key = _virtualKey(event.logicalKey);
-    if (key == null ||
-        _frameSize == null ||
-        _paused ||
-        _platformRoute != null) {
+    if (_frameSize == null || _paused || _platformRoute != null) {
       return KeyEventResult.ignored;
     }
+    final keyboard = HardwareKeyboard.instance;
+    final character = event.character;
+    final directText =
+        !_touchPlatform &&
+        _gameText?.hasAttention == true &&
+        _gameText?.imeActive == false &&
+        !keyboard.isControlPressed &&
+        !keyboard.isMetaPressed &&
+        character != null;
+    if (key == null && !directText) return KeyEventResult.ignored;
     if (event is KeyUpEvent) {
       _keys.release(event.physicalKey);
     } else if (event is KeyDownEvent) {
-      if (HardwareKeyboard.instance.isMetaPressed) {
+      if (keyboard.isMetaPressed) {
         return KeyEventResult.ignored;
       }
-      _keys.press(event.physicalKey, key);
+      if (key != null) _keys.press(event.physicalKey, key);
+    }
+    if (directText && event is! KeyUpEvent) {
+      for (final unicode in gameTextCodePoints(character)) {
+        _sendInput(_Input.text, {'unicode': unicode});
+      }
     }
     return KeyEventResult.handled;
   }
 
   void _onFocusChanged(bool focused) {
-    if (!focused) _keys.releaseAll();
+    if (!focused) {
+      _discardPendingTouch();
+      _keys.releaseAll();
+    }
+  }
+
+  KeyEventResult _onEditingKey(KeyEvent event) {
+    final key = _virtualKey(event.logicalKey);
+    if (key == 0x1b ||
+        (key != null && key >= 0x70 && key <= 0x87) ||
+        (_gameText?.editingValue == null && (key == 0x08 || key == 0x2e))) {
+      return _onKey(_gameFocus, event);
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _sendEditorKey(int code) {
+    if (!_gameEditorActive) return;
+    _sendKey(code, true);
+    _sendKey(code, false);
   }
 
   Widget _gameView() {
@@ -1318,12 +1781,75 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     return value != null && value.isFinite ? value.clamp(.25, 8).toDouble() : 8;
   }
 
+  bool _isTouch(PointerEvent event) =>
+      _touchPlatform && event.kind == PointerDeviceKind.touch;
+
+  bool get _usesSecondaryTouch =>
+      _touchPlatform &&
+      const {
+        'advhd',
+        'catsystem2',
+        'onscripter',
+        'systemc',
+        'systemnnn',
+      }.contains(_route['runtime'] ?? widget.game.runtime);
+
+  bool get _canSendPendingTouch =>
+      _foreground &&
+      !_paused &&
+      !_closing &&
+      !_busy &&
+      !_confirmingExit &&
+      _platformRoute == null;
+
+  ({PointerDownEvent event, VoidCallback send})? _takePendingTouch() {
+    _primaryTouchTimer?.cancel();
+    _primaryTouchTimer = null;
+    final pending = _pendingPrimaryTouch;
+    _pendingPrimaryTouch = null;
+    return pending;
+  }
+
+  void _discardPendingTouch() {
+    final pending = _takePendingTouch();
+    if (pending != null) _pointerContacts.remove(pending.event.pointer);
+  }
+
+  void _flushPendingTouch() {
+    if (!_canSendPendingTouch) {
+      _discardPendingTouch();
+      return;
+    }
+    _takePendingTouch()?.send();
+  }
+
+  int _nativePointerId(PointerDownEvent event) {
+    if (!_isTouch(event)) return event.pointer;
+    // Flutter creates a new ID for each contact. Native games can retain
+    // per-pointer state, so reuse the lowest available touch ID after release.
+    var id = _touchPointerIdBase;
+    while (_pointerContacts.values.any((contact) => contact.nativeId == id)) {
+      id++;
+    }
+    return id;
+  }
+
   Widget _buildGameSurface(Size size) => LayoutBuilder(
     builder: (context, constraints) {
-      void sendPointer(_Input input, PointerEvent event, int button) {
-        final local = event.localPosition;
+      void sendPointer(
+        _Input input,
+        PointerEvent event, {
+        int? pointer,
+        int button = 0,
+        Offset? position,
+        Offset? delta,
+      }) {
+        final local = position ?? event.localPosition;
         _sendInput(input, {
-          'pointer': event.pointer,
+          'pointer':
+              pointer ??
+              _pointerContacts[event.pointer]?.nativeId ??
+              event.pointer,
           'x': (local.dx / constraints.maxWidth * size.width).clamp(
             0,
             size.width - 1,
@@ -1333,37 +1859,137 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
             size.height - 1,
           ),
           'button': button,
+          if (event is PointerMoveEvent && _isTouch(event)) ...{
+            'deltaX':
+                (delta ?? event.localDelta).dx /
+                constraints.maxWidth *
+                size.width,
+            'deltaY':
+                (delta ?? event.localDelta).dy /
+                constraints.maxHeight *
+                size.height,
+          },
           if (event is PointerCancelEvent) 'cancelled': true,
           if (event is PointerScrollEvent) 'scroll': -event.scrollDelta.dy,
         });
       }
 
-      void releasePointer(PointerEvent event) {
-        final button = _pointerButtons.remove(event.pointer);
-        if (button != null) sendPointer(_Input.up, event, button);
+      bool releasePointer(PointerEvent event) {
+        if (_secondaryTouchPointers.remove(event.pointer)) return false;
+        if (_pendingPrimaryTouch?.event.pointer == event.pointer) {
+          if (event is PointerCancelEvent) {
+            _discardPendingTouch();
+            return false;
+          }
+          _flushPendingTouch();
+        }
+        final contact = _pointerContacts.remove(event.pointer);
+        if (contact == null) return false;
+        sendPointer(
+          _Input.up,
+          event,
+          pointer: contact.nativeId,
+          button: contact.button,
+        );
+        return true;
+      }
+
+      void pressPointer(PointerDownEvent event) {
+        final gestureTouch = _usesSecondaryTouch && _isTouch(event);
+        if (gestureTouch) {
+          if (!_canSendPendingTouch) return;
+          if (_secondaryTouchPointers.isNotEmpty) {
+            _secondaryTouchPointers.add(event.pointer);
+            return;
+          }
+          if (_pendingPrimaryTouch case final first?) {
+            final midpoint =
+                (first.event.localPosition + event.localPosition) / 2;
+            _discardPendingTouch();
+            _secondaryTouchPointers.addAll([
+              first.event.pointer,
+              event.pointer,
+            ]);
+            sendPointer(_Input.move, event, pointer: 0, position: midpoint);
+            sendPointer(
+              _Input.down,
+              event,
+              pointer: 0,
+              button: 1,
+              position: midpoint,
+            );
+            sendPointer(
+              _Input.up,
+              event,
+              pointer: 0,
+              button: 1,
+              position: midpoint,
+            );
+            return;
+          }
+        }
+        final firstTouch =
+            gestureTouch &&
+            !_pointerContacts.values.any(
+              (contact) => contact.nativeId >= _touchPointerIdBase,
+            );
+        final button = (event.buttons & kSecondaryMouseButton) != 0 ? 1 : 0;
+        final pointer = _nativePointerId(event);
+        _pointerContacts[event.pointer] = (nativeId: pointer, button: button);
+        void forward() =>
+            sendPointer(_Input.down, event, pointer: pointer, button: button);
+        if (firstTouch) {
+          // Resolve a stationary pair before sending a primary press. Some
+          // runtimes activate a primary contact even after a cancelled release.
+          _pendingPrimaryTouch = (event: event, send: forward);
+          _primaryTouchTimer = Timer(_secondaryTouchWindow, _flushPendingTouch);
+        } else {
+          forward();
+        }
+      }
+
+      void movePointer(PointerMoveEvent event) {
+        Offset? delta;
+        if (_usesSecondaryTouch && _isTouch(event)) {
+          if (!_pointerContacts.containsKey(event.pointer)) return;
+          if (_pendingPrimaryTouch case final pending?
+              when pending.event.pointer == event.pointer) {
+            delta = event.localPosition - pending.event.localPosition;
+            if (delta.distance < _secondaryTouchSlop) return;
+            _flushPendingTouch();
+            if (!_pointerContacts.containsKey(event.pointer)) return;
+          }
+        }
+        sendPointer(_Input.move, event, delta: delta);
       }
 
       final gameInput = Focus(
         focusNode: _gameFocus,
-        autofocus: _platformRoute == null,
+        autofocus: _platformRoute == null && !_gameEditorActive,
         onKeyEvent: _onKey,
         onFocusChange: _onFocusChanged,
         child: Listener(
           key: _gameSurface,
           behavior: HitTestBehavior.opaque,
           onPointerDown: (event) {
-            _gameFocus.requestFocus();
-            final button = (event.buttons & kSecondaryMouseButton) != 0 ? 1 : 0;
-            _pointerButtons[event.pointer] = button;
-            sendPointer(_Input.down, event, button);
+            if (!_gameEditorActive) {
+              _gameFocus.requestFocus();
+            } else if (!_touchPlatform) {
+              _gameEditor.currentState?.showKeyboard();
+            }
+            pressPointer(event);
           },
-          onPointerUp: releasePointer,
+          onPointerUp: (event) {
+            if (releasePointer(event) || !_usesSecondaryTouch) {
+              _resumeKeyboardAfterTap();
+            }
+          },
           onPointerCancel: releasePointer,
-          onPointerMove: (event) => sendPointer(_Input.move, event, 0),
-          onPointerHover: (event) => sendPointer(_Input.move, event, 0),
+          onPointerMove: movePointer,
+          onPointerHover: (event) => sendPointer(_Input.move, event),
           onPointerSignal: (event) {
             if (event is PointerScrollEvent) {
-              sendPointer(_Input.scroll, event, 0);
+              sendPointer(_Input.scroll, event);
             }
           },
           child: Stack(
@@ -1391,6 +2017,23 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         fit: StackFit.expand,
         children: [
           gameInput,
+          if (_gameText case final input? when _gameEditorActive)
+            Positioned(
+              left: (input.attention.dx * constraints.maxWidth / size.width)
+                  .clamp(0, math.max(0, constraints.maxWidth - 2)),
+              top: (input.attention.dy * constraints.maxHeight / size.height)
+                  .clamp(0, math.max(0, constraints.maxHeight - 2)),
+              width: 2,
+              height: 2,
+              child: RuntimeTextEditor(
+                key: _gameEditor,
+                input: input,
+                apply: _applyGameText,
+                onKey: _onEditingKey,
+                onDone: () => _sendEditorKey(0x0d),
+                onBackspace: () => _sendEditorKey(0x08),
+              ),
+            ),
           if (_softPalEditor case final editor?)
             _softPalNameField(editor, size, constraints),
         ],
@@ -1532,6 +2175,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
             onPressed: _busy || _frameSize == null ? null : _togglePause,
             icon: Icon(_paused ? Icons.play_arrow : Icons.pause, size: 20),
           ),
+          if (_majiroMenu.value.isNotEmpty) _majiroMenuButton(),
           if (widget.preferences.touchControls &&
               (_siglusPad || usesTouchGameControls(context)))
             IconButton(
@@ -1705,6 +2349,10 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
                   siglusLabels: _siglusPad,
                   onKey: _onPadKey,
                   onTextInput: _typeText,
+                  onFunctionKey:
+                      (_route['runtime'] ?? widget.game.runtime) == 'rfvp'
+                      ? (key, pressed) => _onPadInput(key, key, pressed)
+                      : null,
                 ),
               ),
             ),

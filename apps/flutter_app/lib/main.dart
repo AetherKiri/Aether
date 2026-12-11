@@ -865,6 +865,9 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                   key: ValueKey(game.path),
                   game: game,
                   diagnostics: _diagnostics,
+                  preferences: gamePlayback?.resolve(playback) ?? playback,
+                  controlLayout:
+                      gamePlayback?.controlLayout ?? GameControlLayout.standard,
                   onStarted: () => unawaited(_recordPlay(game)),
                   savePlayTime: (seconds) => _recordPlayTime(game, seconds),
                   onPlayTimeSaveFailure: _reportPlayTimeFailure,
@@ -924,6 +927,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
           : MediaLibraryKind.video,
       bottomInset: bottomInset,
       playback: _preferences.playback,
+      active: page == _page && _playing == null,
     ),
     ShellPage.games => LibraryPage(
       games: _data.games,

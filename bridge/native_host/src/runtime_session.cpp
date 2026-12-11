@@ -1,6 +1,14 @@
 #include "aether/native_host/runtime_session.h"
 #include "aether/native_host/launch_router.h"
 #include "aether/native_host/save_locations.h"
+#include "alice_save_storage.h"
+#include "apple_legacy_save_root.h"
+#include "artemis_save_storage.h"
+#include "bgi_save_storage.h"
+#include "cmvs_save_storage.h"
+#include "engine_options.h"
+#include "ons_save_migration.h"
+#include "rfvp_save_migration.h"
 
 #if defined(AETHER_NATIVE_HOST_WITH_ARTEMIS) && defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_GPU)
 #include "aether/native_host/metal_provider_gpu.h"
@@ -117,6 +125,7 @@ extern "C" engine_result_t aetherkiri_minori_register_runtime_provider();
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cstdlib>
 #include <new>
 #include <utility>
 
@@ -343,8 +352,10 @@ std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_s
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEMC)
     if (route.runtime == "systemc") {
-        return SystemCLegacyWritableRoot(std::filesystem::u8path(route.root),
-                                        std::filesystem::u8path(app_storage)).u8string();
+        return SystemCLegacyWritableRoot({std::filesystem::u8path(route.root),
+            std::filesystem::u8path(app_storage), route.runtime, {}, {}, {}, {},
+            managed_library ? std::filesystem::u8path(managed_library) : std::filesystem::path{},
+            prior_game_root ? std::filesystem::u8path(prior_game_root) : std::filesystem::path{}}).u8string();
     }
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_MAGES) && defined(AETHER_NATIVE_HOST_WITH_SAVE_ARCHIVES)
@@ -359,6 +370,14 @@ std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_s
                                       std::filesystem::u8path(app_storage)).u8string();
     }
 #endif
+#if defined(__APPLE__) && defined(AETHER_NATIVE_HOST_WITH_BGI) && defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
+    if (route.runtime == "bgi") {
+        return PrepareAppleBgiWritableRoot({std::filesystem::u8path(route.root),
+            std::filesystem::u8path(app_storage), route.runtime, {}, {}, {}, {},
+            managed_library ? std::filesystem::u8path(managed_library) : std::filesystem::path{},
+            prior_game_root ? std::filesystem::u8path(prior_game_root) : std::filesystem::path{}}).u8string();
+    }
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_YURIS) && defined(__EMSCRIPTEN__)
     // Browser RangeFS exposes savedata as a redirect into the persistent
     // bank. The desktop save-location validator rejects symlink paths.
@@ -366,11 +385,11 @@ std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_s
         return (std::filesystem::u8path(route.root) / "savedata").u8string();
     }
 #endif
-#if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
-    if (route.runtime == "kaguya" && managed_library && *managed_library) {
+#if defined(__APPLE__) && defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
+    if (route.runtime == "kaguya") {
         return PrepareKaGuYaWritableRoot({std::filesystem::u8path(route.root),
             std::filesystem::u8path(app_storage), route.runtime, {}, {}, {}, {},
-            std::filesystem::u8path(managed_library),
+            managed_library ? std::filesystem::u8path(managed_library) : std::filesystem::path{},
             prior_game_root ? std::filesystem::u8path(prior_game_root) : std::filesystem::path{}}).u8string();
     }
 #endif
@@ -395,7 +414,11 @@ std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_s
     if (route.runtime == "majiro") {
         const auto game = std::filesystem::u8path(route.root);
         const auto user = std::filesystem::u8path(app_storage);
-#if defined(AETHER_NATIVE_HOST_WITH_SAVE_ARCHIVES)
+#if defined(AETHER_NATIVE_HOST_WITH_SAVE_ARCHIVES) && defined(__APPLE__)
+        return PrepareMajiroWritableRoot({game, user, route.runtime, {}, {}, {}, {},
+            managed_library ? std::filesystem::u8path(managed_library) : std::filesystem::path{},
+            prior_game_root ? std::filesystem::u8path(prior_game_root) : std::filesystem::path{}}).u8string();
+#elif defined(AETHER_NATIVE_HOST_WITH_SAVE_ARCHIVES)
         if (managed_library && *managed_library) {
             return PrepareMajiroWritableRoot(game, user, std::filesystem::u8path(managed_library)).u8string();
         }
@@ -403,21 +426,151 @@ std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_s
         return MajiroSaveRoot(game, user).u8string();
     }
 #endif
+#if defined(__APPLE__) && defined(AETHER_NATIVE_HOST_WITH_ONSCRIPTER) && defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
+    if (route.runtime == "onscripter") {
+        return PrepareAppleOnsWritableRoot({std::filesystem::u8path(route.root),
+            std::filesystem::u8path(app_storage), route.runtime, {}, {}, {}, {},
+            managed_library ? std::filesystem::u8path(managed_library) : std::filesystem::path{},
+            prior_game_root ? std::filesystem::u8path(prior_game_root) : std::filesystem::path{}}).u8string();
+    }
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
+    if (IsAliceSaveRuntime(route.runtime)) {
+        return PrepareAliceWritableRoot({std::filesystem::u8path(route.root),
+                                         std::filesystem::u8path(app_storage), route.runtime}).u8string();
+    }
+#endif
     auto local = LocalGameWritablePath(route);
     return local.empty() ? std::string(app_storage) : local;
 }
 
+std::optional<std::string> ResolvePlaybackWritablePath(const LaunchRoute &route,
+    std::string_view app_storage, const char *managed_library, const char *prior_game_root) {
+#if defined(AETHER_NATIVE_HOST_WITH_ADVHD) && defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS) && \
+    (defined(__APPLE__) || defined(__ANDROID__))
+    if (route.runtime == "advhd") {
+        const auto legacy = AdvhdLegacySaveRoot(std::filesystem::u8path(route.root),
+                                               std::filesystem::u8path(app_storage));
+        if (!legacy) return std::nullopt;
+        return legacy->u8string();
+    }
+#endif
+    auto writable = RuntimeWritablePath(route, app_storage, managed_library, prior_game_root);
+    if (writable.empty()) return std::nullopt;
+    return writable;
+}
+
+#if defined(__APPLE__)
+std::filesystem::path StageRfvpSavesForPlayback([[maybe_unused]] const LaunchRoute &route,
+    [[maybe_unused]] const std::filesystem::path &config_root, [[maybe_unused]] const std::filesystem::path &app_storage,
+    [[maybe_unused]] const std::filesystem::path &cache_path, [[maybe_unused]] const std::filesystem::path &managed_library,
+    [[maybe_unused]] const std::filesystem::path &prior_game_root) {
+#if defined(AETHER_NATIVE_HOST_WITH_RFVP) && defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
+    if (route.runtime == "rfvp") {
+        const char *encoding = std::getenv("AETHERKIRI_RFVP_ENCODING");
+        return StageAppleRfvpSaves({config_root, app_storage, route.runtime, route.entry,
+            route.startup_script, {}, encoding ? encoding : "", managed_library, prior_game_root}, cache_path);
+    }
+#endif
+    return {};
+}
+#endif
+
 engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_view runtime,
                                           const char *config_root) {
+    return ConfigureStandaloneRuntime(engine, runtime, config_root, {});
+}
+
+engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_view runtime,
+                                          const char *config_root, std::string_view app_storage) {
+    return ConfigureStandaloneRuntime(engine, runtime, config_root, app_storage, nullptr, nullptr);
+}
+
+engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_view runtime,
+                                          const char *config_root, [[maybe_unused]] std::string_view app_storage,
+                                          [[maybe_unused]] const char *managed_library,
+                                          [[maybe_unused]] const char *prior_game_root) {
+    if (runtime == "wa2") {
+        const char *value = std::getenv("AETHER_WA2_PATCH_DIR");
+        std::string_view path = value ? value : "";
+        while (!path.empty() && static_cast<unsigned char>(path.front()) <= ' ') path.remove_prefix(1);
+        while (!path.empty() && static_cast<unsigned char>(path.back()) <= ' ') path.remove_suffix(1);
+        const std::string patch_dir(path);
+        const engine_option_t patch{"wa2.patch_dir", patch_dir.c_str()};
+        return engine_set_option(engine, &patch);
+    }
+#if defined(AETHER_NATIVE_HOST_WITH_ARTEMIS)
+    if (runtime == "artemis" || runtime == "kirikiri") {
+        // Auto detection can select Artemis for a mixed KiriKiri library entry.
+        // Cap animation steps after a stall while retaining elapsed script and media time.
+        const engine_option_t visual_delta{ENGINE_OPTION_ARTEMIS_MAX_VISUAL_DELTA_MS, "34"};
+        const auto result = engine_set_option(engine, &visual_delta);
+        if (result != ENGINE_RESULT_OK) return result;
+    }
+#endif
+#if defined(__APPLE__) && defined(AETHER_NATIVE_HOST_WITH_ARTEMIS) && defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
+    if ((runtime == "artemis" || runtime == "kirikiri") && config_root && !app_storage.empty()) {
+        namespace fs = std::filesystem;
+        const auto original = AppleArtemisLegacySaveRoot({fs::u8path(config_root), fs::u8path(app_storage),
+            std::string(runtime), {}, {}, {}, {}, managed_library ? fs::u8path(managed_library) : fs::path{},
+            prior_game_root ? fs::u8path(prior_game_root) : fs::path{}}).u8string();
+        if (!original.empty()) {
+            const engine_option_t legacy{"artemis.legacy_save_root", original.c_str()};
+            const auto result = engine_set_option(engine, &legacy);
+            if (result != ENGINE_RESULT_OK) return result;
+        }
+    }
+#endif
     if (runtime == "kirikiri") {
         const engine_option_t renderer{"renderer", "DebugCpu"};
         return engine_set_option(engine, &renderer);
     }
+#if defined(__APPLE__) && defined(AETHER_NATIVE_HOST_WITH_BGI) && defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
+    if (runtime == "bgi" && !app_storage.empty()) {
+        const auto source = AppleBgiLegacyUserData(std::filesystem::u8path(app_storage)).u8string();
+        if (!source.empty()) {
+            const engine_option_t legacy{"bgi_legacy_user_data", source.c_str()};
+            return engine_set_option(engine, &legacy);
+        }
+    }
+#endif
+#if defined(__APPLE__) && defined(AETHER_NATIVE_HOST_WITH_CMVS) && defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
+    if (runtime == "cmvs" && config_root && !app_storage.empty()) {
+        namespace fs = std::filesystem;
+        const auto original = AppleCmvsLegacySaveRoot({fs::u8path(config_root), fs::u8path(app_storage),
+            std::string(runtime), {}, {}, {}, {}, managed_library ? fs::u8path(managed_library) : fs::path{},
+            prior_game_root ? fs::u8path(prior_game_root) : fs::path{}}).u8string();
+        if (!original.empty()) {
+            const engine_option_t legacy{"cmvs.legacy_save_root", original.c_str()};
+            return engine_set_option(engine, &legacy);
+        }
+    }
+#endif
     if (runtime == "rfvp") {
         const engine_option_t config{"rfvp_config_root", config_root};
         const auto result = engine_set_option(engine, &config);
         if (result != ENGINE_RESULT_OK) return result;
+#if defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
+        if (const auto *value = std::getenv("AETHERKIRI_RFVP_ENCODING")) {
+            const auto encoding = RfvpEncodingOption(value);
+            if (!encoding.empty()) {
+                const engine_option_t fallback{"rfvp_encoding", encoding.c_str()};
+                const auto configured = engine_set_option(engine, &fallback);
+                if (configured != ENGINE_RESULT_OK) return configured;
+            }
+        }
+#endif
     }
+#if defined(__APPLE__) && defined(AETHER_NATIVE_HOST_WITH_SOFTPAL) && defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
+    if (runtime == "softpal" && !app_storage.empty()) {
+        const auto original = AppleGodotUserRoot(std::filesystem::u8path(app_storage)).u8string();
+        if (!original.empty()) {
+            const engine_option_t legacy{"softpal.legacy_save_root", original.c_str()};
+            const auto configured = engine_set_option(engine, &legacy);
+            if (configured != ENGINE_RESULT_OK) return configured;
+        }
+    }
+#endif
     if (runtime == "rfvp" || runtime == "softpal") {
         const engine_option_t saves{"aether.game_local_saves", "1"};
         return engine_set_option(engine, &saves);

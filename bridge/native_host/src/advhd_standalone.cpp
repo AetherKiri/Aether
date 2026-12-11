@@ -161,7 +161,7 @@ void RegisterStandaloneAdvhdRuntime() {
     engine_register_runtime_provider(&provider);
 }
 
-#if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES) || defined(__ANDROID__)
+#if defined(__APPLE__) || defined(__ANDROID__)
 std::string AdvhdGameId(const std::filesystem::path &game_root) {
     namespace advhd = aetherkiri::advhd;
     try {

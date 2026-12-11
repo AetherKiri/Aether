@@ -25,6 +25,7 @@
 		335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */; };
 		A37E12010000000000000045 /* AppleSaveTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000044 /* AppleSaveTransfer.swift */; };
 		A37E12010000000000000047 /* MediaLibraryPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000046 /* MediaLibraryPlugin.swift */; };
+		A37E120100000000000000D3 /* GodotMediaLibraryState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E120100000000000000D2 /* GodotMediaLibraryState.swift */; };
 		A37E12010000000000000049 /* VideoPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000048 /* VideoPlayback.swift */; };
 		A37E1201000000000000004B /* FlashPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E1201000000000000004A /* FlashPlayback.swift */; };
 		A37E12010000000000000077 /* TyranoPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000076 /* TyranoPlayback.swift */; };
@@ -78,6 +79,7 @@
 		33CC10ED2044A3C60003C045 /* Aether Flutter Preview.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Aether Flutter Preview.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		A37E12010000000000000044 /* AppleSaveTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/native_host/apple/AppleSaveTransfer.swift; sourceTree = SOURCE_ROOT; };
 		A37E12010000000000000046 /* MediaLibraryPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/MediaLibraryPlugin.swift; sourceTree = SOURCE_ROOT; };
+		A37E120100000000000000D2 /* GodotMediaLibraryState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/GodotMediaLibraryState.swift; sourceTree = SOURCE_ROOT; };
 		A37E12010000000000000048 /* VideoPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/VideoPlayback.swift; sourceTree = SOURCE_ROOT; };
 		A37E1201000000000000004A /* FlashPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/FlashPlayback.swift; sourceTree = SOURCE_ROOT; };
 		A37E12010000000000000076 /* TyranoPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/TyranoPlayback.swift; sourceTree = SOURCE_ROOT; };
@@ -211,6 +213,7 @@
 				33CC10F02044A3C60003C045 /* AppDelegate.swift */,
 				A37E12010000000000000044 /* AppleSaveTransfer.swift */,
 				A37E12010000000000000046 /* MediaLibraryPlugin.swift */,
+				A37E120100000000000000D2 /* GodotMediaLibraryState.swift */,
 				A37E12010000000000000048 /* VideoPlayback.swift */,
 				A37E1201000000000000004A /* FlashPlayback.swift */,
 				A37E12010000000000000076 /* TyranoPlayback.swift */,
@@ -486,6 +489,7 @@
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				A37E12010000000000000045 /* AppleSaveTransfer.swift in Sources */,
 				A37E12010000000000000047 /* MediaLibraryPlugin.swift in Sources */,
+				A37E120100000000000000D3 /* GodotMediaLibraryState.swift in Sources */,
 				A37E12010000000000000049 /* VideoPlayback.swift in Sources */,
 				A37E1201000000000000004B /* FlashPlayback.swift in Sources */,
 				A37E12010000000000000077 /* TyranoPlayback.swift in Sources */,

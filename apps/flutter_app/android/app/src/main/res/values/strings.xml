@@ -10,4 +10,8 @@
     <string name="siglus_capture_failed">Could not transfer the selected Siglus capture.</string>
     <string name="softpal_file_failed">Could not transfer the selected SoftPal document.</string>
     <string name="majiro_file_failed">Could not transfer the selected Majiro document.</string>
+    <string name="launch_file_picker_title">Choose launch file</string>
+    <string name="launch_file_picker_parent">Parent folder</string>
+    <string name="launch_file_picker_empty">No launch files or folders here.</string>
+    <string name="launch_file_picker_unavailable">Could not read this game folder.</string>
 </resources>

@@ -141,6 +141,7 @@ void main() {
           if (pendingOpen case final pending?) return pending;
           return {
             'textureId': 7,
+            'session': calls.where((entry) => entry.method == 'open').length,
             'route': {
               'runtime': 'onscripter',
               'host': 'native',
@@ -199,6 +200,46 @@ void main() {
       final texture = find.byType(Texture);
       expect(tester.widget<Texture>(texture).textureId, 7);
       expect(tester.getSize(texture).aspectRatio, closeTo(4 / 3, 0.001));
+      Future<Object?> requestText(int generation) {
+        final reply = Completer<Object?>();
+        unawaited(
+          messenger.handlePlatformMessage(
+            runtimeChannel.name,
+            runtimeChannel.codec.encodeMethodCall(
+              MethodCall('textInput', {
+                'session': generation,
+                'title': 'Save data',
+                'prompt': 'Enter a save name',
+                'initial': 'Slot 1',
+              }),
+            ),
+            (message) =>
+                reply.complete(runtimeChannel.codec.decodeEnvelope(message!)),
+          ),
+        );
+        return reply.future;
+      }
+
+      final obsolete = requestText(session);
+      await tester.pumpAndSettle();
+      expect(await obsolete, isNull);
+      expect(find.text('Save data'), findsNothing);
+
+      final response = requestText(session + 1);
+      await tester.pumpAndSettle();
+      final field = find.widgetWithText(TextField, 'Enter a save name');
+      expect(
+        tester.widget<TextField>(field).controller?.selection.baseOffset,
+        0,
+      );
+      if (session == 0) {
+        await tester.enterText(field, '回憶');
+        await tester.tap(find.widgetWithText(TextButton, 'OK'));
+      } else {
+        await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      }
+      await tester.pumpAndSettle();
+      expect(await response, session == 0 ? '回憶' : isNull);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
 

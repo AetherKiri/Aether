@@ -113,6 +113,17 @@ void ExerciseMigration() {
           Read(wa2 / "savedata/wa2/sysflags.bin") == "flags" && !fs::exists(wa2 / "savedata/wa2/asset.bin"),
           "WA2 migration copies only flags and retains unmentioned local slots");
 
+    const auto wa2_launch = fixture.root / "wa2-launch";
+    fs::create_directory(wa2_launch);
+    const auto flags_path = PrepareWa2SystemFlags(wa2_launch, user);
+    Check(flags_path == wa2_launch / "savedata/wa2" &&
+          Read(flags_path / "sysflags.bin") == "flags" && !fs::exists(flags_path / "asset.bin"),
+          "WA2 can load the game-local flags bank on its first launch");
+    Put(flags_path / "sysflags.bin", "newer flags");
+    Check(PrepareWa2SystemFlags(wa2_launch, user) == flags_path &&
+          Read(flags_path / "sysflags.bin") == "newer flags",
+          "reopening WA2 preserves newer game-local flags");
+
     const auto tyrano = fixture.root / "tyrano";
     fs::create_directory(tyrano);
     const SaveLocationRequest tyrano_request{tyrano, user, "tyranoscript"};

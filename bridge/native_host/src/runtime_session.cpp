@@ -11,6 +11,9 @@
 #if defined(AETHER_NATIVE_HOST_WITH_XSYSTEM35)
 #include "xsystem35_runtime_provider.h"
 #endif
+#if defined(AETHER_NATIVE_HOST_WITH_XSYSTEM4)
+#include "xsystem4_runtime_provider.h"
+#endif
 
 #if defined(AETHER_NATIVE_HOST_WITH_N2SYSTEM)
 #include "n2system_runtime.h"
@@ -23,10 +26,14 @@ extern "C" engine_result_t aetherkiri_minori_register_runtime_provider();
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEMNNN)
 #include "systemnnn_runtime.h"
+#if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MOVIE)
+#include "provider_movie_host.h"
+#endif
 #endif
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <utility>
 
 namespace aether::native_host {
@@ -55,13 +62,22 @@ const std::vector<std::string> &RegisterProviders() {
         add("onscripter", aetherkiri::onscripter::RegisterRuntimeProvider);
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEMNNN)
-        add("systemnnn", aether::systemnnn::RegisterProvider);
+        add("systemnnn", [] {
+#if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MOVIE)
+            aether::systemnnn::RegisterProvider(StandaloneProviderMovieHost());
+#else
+            aether::systemnnn::RegisterProvider();
+#endif
+        });
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEM3)
         add("system3", aetherkiri_system3_register_runtime_provider);
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_XSYSTEM35)
         add("xsystem35", aetherkiri_xsystem35_register_runtime_provider);
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_XSYSTEM4)
+        add("xsystem4", aetherkiri_xsystem4_register_runtime_provider);
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_N2SYSTEM)
         add("n2system", aetherkiri::n2system::RegisterRuntimeProvider);
@@ -86,6 +102,15 @@ bool SupportsRuntime(std::string_view runtime) {
 bool UseNativeSession(std::string_view runtime, std::string_view selection, bool prerelease) {
     return SupportsRuntime(runtime) &&
            (selection == "Native Session" || (selection == "Godot Native" && prerelease));
+}
+
+bool RuntimeRequestedExit(std::string_view message) {
+    // These are the termination messages recognized by the existing Godot host.
+    std::string lower(message);
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return std::tolower(c); });
+    return lower.find("runtime requested termination") != std::string::npos ||
+           lower.find("runtime has been terminated") != std::string::npos;
 }
 
 RuntimeSession::~RuntimeSession() {

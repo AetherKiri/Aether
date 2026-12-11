@@ -20,6 +20,7 @@ public:
     bool Open(const char *path);
     void Close();
     void SetPaused(bool paused);
+    bool SetVolume(double volume);
     bool Seek(int64_t position_ms);
     State Tick(uint32_t elapsed_ms);
     State status() const;
@@ -27,6 +28,7 @@ public:
     int64_t DurationMs() const;
     bool Seekable() const;
     bool Paused() const;
+    bool HasAudio() const;
     std::string_view error() const;
     const uint8_t *Frame(engine_frame_desc_t &description) const;
     void LoadSubtitleTracks(VideoSubtitles &subtitles, const char *path) const;

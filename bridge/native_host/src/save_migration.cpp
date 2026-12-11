@@ -110,6 +110,16 @@ bool BringBankForward(const fs::path &source, const SaveBank &bank, std::string_
 
 } // namespace
 
+fs::path PrepareWa2SystemFlags(const fs::path &game_root, const fs::path &user_root) {
+    const auto locations = ResolveSaveLocations({game_root, user_root, "wa2"});
+    if (!locations.restore_error.empty()) return {};
+    const auto bank = locations.for_restore.find("flags");
+    const auto source = locations.migration_sources.find("flags");
+    if (bank == locations.for_restore.end() || source == locations.migration_sources.end() ||
+        !BringBankForward(source->second, bank->second, "wa2")) return {};
+    return bank->second.root;
+}
+
 SaveArchiveResult ExportGameSaveArchive(std::string_view title, const SaveLocationRequest &request,
                                        const fs::path &output) {
     const auto locations = ResolveSaveLocations(request);

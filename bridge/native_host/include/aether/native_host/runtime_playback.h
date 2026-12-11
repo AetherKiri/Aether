@@ -14,6 +14,7 @@ typedef enum aether_runtime_playback_state {
     AETHER_RUNTIME_OPENING = 1,
     AETHER_RUNTIME_PLAYING = 2,
     AETHER_RUNTIME_FAILED = 3,
+    AETHER_RUNTIME_FINISHED = 4,
 } aether_runtime_playback_state;
 
 // Strings are borrowed from the player until the next open or destruction.
@@ -43,6 +44,17 @@ bool aether_runtime_playback_open_with_library(aether_runtime_playback *player, 
 aether_runtime_playback_state aether_runtime_playback_tick(aether_runtime_playback *player);
 bool aether_runtime_playback_set_paused(aether_runtime_playback *player, bool paused);
 void aether_runtime_playback_input(aether_runtime_playback *player, const engine_input_event_t *event);
+
+// Strings are borrowed until the next poll, close, open or destroy.
+typedef struct aether_runtime_platform_request {
+    const char *operation;
+    const char *argument;
+} aether_runtime_platform_request;
+
+bool aether_runtime_playback_poll_platform_request(aether_runtime_playback *player,
+                                                   aether_runtime_platform_request *request);
+bool aether_runtime_playback_submit_platform_response(aether_runtime_playback *player,
+                                                      const char *operation, const char *argument);
 
 // Returns a borrowed RGBA buffer for a new serial. Pass NULL for the first frame.
 // Copy the buffer before the next call to read_frame, open, close or destroy.

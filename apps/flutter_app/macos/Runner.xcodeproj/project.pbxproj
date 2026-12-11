@@ -407,6 +407,8 @@
 			);
 			inputPaths = (
 				"$(SRCROOT)/stage_native.sh",
+				"$(AETHER_ROOT)/tools/stage_n2system_runtime.py",
+				"$(AETHER_NATIVE_LIB_DIR)/n2system-runtime-publish.txt",
 				"$(AETHER_NATIVE_LIB_DIR)/libaether_native_host.dylib",
 				"$(AETHER_NATIVE_LIB_DIR)/libaether_flash_session.dylib",
 				"$(AETHER_NATIVE_LIB_DIR)/libengine_api.dylib",
@@ -417,6 +419,7 @@
 				"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/libaether_native_host.dylib",
 				"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/libaether_flash_session.dylib",
 				"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/libengine_api.dylib",
+				"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/n2system-runtime/aether_n2system.dylib",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/aetherkiri-runtime-cjk.otf",
 			);
 			runOnlyForDeploymentPostprocessing = 0;

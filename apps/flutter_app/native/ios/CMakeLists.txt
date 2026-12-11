@@ -26,6 +26,7 @@ foreach(symbol IN ITEMS aether_runtime_playback_provider_count aether_runtime_pl
         aether_runtime_playback_open aether_runtime_playback_open_with_library
         aether_runtime_playback_tick aether_runtime_playback_set_paused
         aether_runtime_playback_input aether_runtime_playback_read_frame aether_runtime_playback_error
+        aether_runtime_playback_poll_platform_request aether_runtime_playback_submit_platform_response
         aether_runtime_playback_launch_info
         aether_runtime_cache_measure aether_runtime_cache_clear
         aether_runtime_cache_measure_game aether_runtime_cache_clear_game)

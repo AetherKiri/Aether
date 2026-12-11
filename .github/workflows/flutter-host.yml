@@ -19,18 +19,31 @@ on:
       - 'bridge/siglus_runtime/cmake/BuildSiglusRs.cmake'
       - 'apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf'
       - 'bridge/onscripter_runtime/**'
+      - 'bridge/n2system_runtime/**'
       - 'bridge/system3_runtime/**'
+      - 'bridge/systemnnn_runtime/**'
+      - 'bridge/xsystem35_runtime/**'
+      - 'bridge/xsystem4_runtime/**'
       - 'packages/AetherONScripterYuri'
       - 'packages/AetherSystem3'
       - 'packages/AetherSystem35'
+      - 'packages/AetherSystem4'
+      - 'packages/AetherSystemNNN'
       - 'packages/AetherUnzip'
+      - 'packages/AetherN2System'
+      - 'packages/AetherMinori'
       - 'packages/ruffle'
       - 'tests/fixtures/onscripter_smoke/**'
+      - 'tests/fixtures/n2system_smoke/**'
+      - 'tools/stage_n2system_runtime.py'
       - 'tests/fixtures/video_playback/**'
       - 'tests/native_save_archive/**'
       - 'tests/ios/SaveSyncStoreTests.swift'
       - 'tests/native_video_catalog/**'
       - 'tests/native_video_session/**'
+      - 'tests/native_host_audio/**'
+      - 'tests/minori_native/**'
+      - 'tests/native_host_movies/**'
       - 'tests/native_flash_session/**'
       - 'tests/native_runtime_playback/**'
       - 'tests/native_runtime_cache/**'
@@ -59,18 +72,31 @@ on:
       - 'bridge/siglus_runtime/cmake/BuildSiglusRs.cmake'
       - 'apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf'
       - 'bridge/onscripter_runtime/**'
+      - 'bridge/n2system_runtime/**'
       - 'bridge/system3_runtime/**'
+      - 'bridge/systemnnn_runtime/**'
+      - 'bridge/xsystem35_runtime/**'
+      - 'bridge/xsystem4_runtime/**'
       - 'packages/AetherONScripterYuri'
       - 'packages/AetherSystem3'
       - 'packages/AetherSystem35'
+      - 'packages/AetherSystem4'
+      - 'packages/AetherSystemNNN'
       - 'packages/AetherUnzip'
+      - 'packages/AetherN2System'
+      - 'packages/AetherMinori'
       - 'packages/ruffle'
       - 'tests/fixtures/onscripter_smoke/**'
+      - 'tests/fixtures/n2system_smoke/**'
+      - 'tools/stage_n2system_runtime.py'
       - 'tests/fixtures/video_playback/**'
       - 'tests/native_save_archive/**'
       - 'tests/ios/SaveSyncStoreTests.swift'
       - 'tests/native_video_catalog/**'
       - 'tests/native_video_session/**'
+      - 'tests/native_host_audio/**'
+      - 'tests/minori_native/**'
+      - 'tests/native_host_movies/**'
       - 'tests/native_flash_session/**'
       - 'tests/native_runtime_playback/**'
       - 'tests/native_runtime_cache/**'
@@ -102,6 +128,7 @@ jobs:
       VCPKG_INSTALLED_DIR: ${{ github.workspace }}/out/flutter-dependencies
       VCPKG_MAX_CONCURRENCY: '3'
       SDL_AUDIODRIVER: dummy
+      ALSOFT_DRIVERS: 'null'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -124,10 +151,15 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up .NET for N2System NativeAOT
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
       - name: Prepare Flutter and native dependencies
         run: |
           test "$(uname -m)" = arm64
-          for formula in cmake ninja pkgconf cocoapods; do
+          for formula in cmake ninja pkgconf cocoapods openssl@3 bison; do
             if ! brew list --versions "$formula" >/dev/null; then
               brew install "$formula"
             fi
@@ -135,7 +167,12 @@ jobs:
           git submodule update --init --depth 1 packages/AetherONScripterYuri
           git submodule update --init --recursive --depth 1 packages/AetherSystem3
           git submodule update --init --recursive --depth 1 packages/AetherSystem35
+          git submodule update --init --recursive --depth 1 packages/AetherSystem4
+          git submodule update --init --depth 1 packages/AetherSystemNNN
           git submodule update --init --recursive --depth 1 packages/AetherUnzip
+          git -c submodule.packages/AetherN2System.url=https://github.com/AetherKiri/AetherN2System.git \
+            submodule update --init --depth 1 packages/AetherN2System
+          git submodule update --init --depth 1 packages/AetherMinori
           git submodule update --init --depth 1 packages/ruffle
           "$FLUTTER_BIN" --version
           "$FLUTTER_BIN" precache --macos
@@ -143,7 +180,7 @@ jobs:
           "$VCPKG_ROOT/vcpkg" install --classic --triplet arm64-osx \
             --x-install-root="$VCPKG_INSTALLED_DIR" \
             --overlay-ports="$PWD/vcpkg/ports" --overlay-triplets="$PWD/vcpkg/triplets" \
-            boost-locale brotli bzip2 ffmpeg freetype 'libarchive[aether-unzip]' libjpeg-turbo liblzma libwebp lz4 lua nlohmann-json openal-soft openssl spdlog uchardet zlib zstd sdl2 \
+            boost-locale brotli bzip2 cglm ffmpeg freetype 'libarchive[aether-unzip]' libffi libjpeg-turbo liblzma libpng 'libsndfile[core,external-libs]' libwebp lz4 lua nlohmann-json openal-soft openssl spdlog uchardet zlib zstd sdl2 \
             'sdl2-image[libjpeg-turbo,libwebp]' 'sdl2-mixer[mpg123]' 'sdl2-ttf[harfbuzz]'
 
       - name: Analyze Flutter and run widget tests
@@ -155,9 +192,11 @@ jobs:
 
       - name: Package the Flutter preview
         run: |
-          JOBS=3 apps/flutter_app/build_macos.sh --no-pub
+          export PATH="$(brew --prefix bison)/bin:$PATH"
+          AETHERKIRI_ENABLE_MINORI=ON AETHERKIRI_ENABLE_XSYSTEM4=ON JOBS=3 apps/flutter_app/build_macos.sh --no-pub
           test -x 'apps/flutter_app/build/macos/Build/Products/Debug/Aether Flutter Preview.app/Contents/MacOS/Aether Flutter Preview'
           test -f 'apps/flutter_app/build/macos/Build/Products/Debug/Aether Flutter Preview.app/Contents/Frameworks/libaether_flash_session.dylib'
+          test -f 'apps/flutter_app/build/macos/Build/Products/Debug/Aether Flutter Preview.app/Contents/Frameworks/n2system-runtime/aether_n2system.dylib'
 
       - name: Verify native save archives, cache and video
         run: |
@@ -168,6 +207,14 @@ jobs:
           out/flutter-native/macos/debug/bridge/native_host/aether-video-catalog-contract
           ALSOFT_DRIVERS=null out/flutter-native/macos/debug/bridge/native_host/aether-video-session-contract \
             tests/fixtures/video_playback/ios_resume.mp4
+
+      - name: Verify native provider media and presentation
+        run: |
+          cmake --build out/flutter-native/macos/debug --target \
+            aether-native-audio-contract aether-native-movie-contract aether-native-minori-presentation-contract --parallel 3
+          out/flutter-native/macos/debug/bridge/native_host/aether-native-audio-contract
+          out/flutter-native/macos/debug/bridge/native_host/aether-native-movie-contract
+          out/flutter-native/macos/debug/bridge/native_host/aether-native-minori-presentation-contract
 
       - name: Verify macOS video texture and resume
         run: |
@@ -225,8 +272,15 @@ jobs:
       - name: Exercise the real Flutter texture and native sessions
         working-directory: apps/flutter_app
         run: |
+          minori_fixture="$RUNNER_TEMP/flutter-minori-fixture.json"
+          python3 ../../tests/minori_native/make_playback_fixture.py \
+            --crypto "$(brew --prefix openssl@3)/lib/libcrypto.dylib" "$minori_fixture"
           "$FLUTTER_BIN" -d macos test --no-pub \
+            --dart-define-from-file="$minori_fixture" \
+            --dart-define=AETHER_EXPECT_XSYSTEM4=true \
             "--dart-define=AETHER_ONS_SMOKE_SCRIPT=$(base64 < ../../tests/fixtures/onscripter_smoke/0.txt | tr -d '\n')" \
+            "--dart-define=AETHER_N2SYSTEM_SMOKE_PROFILE=$(base64 < ../../tests/fixtures/n2system_smoke/aether-n2system.json | tr -d '\n')" \
+            "--dart-define=AETHER_N2SYSTEM_SMOKE_SCRIPT=$(base64 < ../../tests/fixtures/n2system_smoke/nss/boot.nss | tr -d '\n')" \
             integration_test/playback_test.dart
 
       - uses: actions/upload-artifact@v7

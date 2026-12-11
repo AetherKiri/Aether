@@ -16,6 +16,8 @@ import 'archive_fixture.dart';
 import 'cover_fixture.dart';
 import 'launch_file_fixture.dart';
 import 'save_transfer_fixture.dart';
+import 'system4_fixture.dart';
+import 'systemnnn_fixture.dart';
 import 'text_settings_fixture.dart';
 
 Future<(int, int, int) Function(Offset)> _sampleScreen(
@@ -93,6 +95,19 @@ Future<void> _expectRuntimeFrameColor(
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets(
+    'iOS SystemNNN plays its startup movie and reloads a PC save',
+    exerciseSystemNnnPlayback,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  testWidgets(
+    'System 4 opens an AIN, handles startup dialogs and reopens a save',
+    exerciseSystem4Playback,
+    skip: !const bool.fromEnvironment('AETHER_EXPECT_XSYSTEM4'),
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
 
   testWidgets('iOS discovers and hides Flash games separately from videos', (
     _,
@@ -938,5 +953,105 @@ void main() {
       await _exitRuntimeGame(tester, play);
     },
     timeout: const Timeout(Duration(seconds: 65)),
+  );
+
+  const n2Profile = String.fromEnvironment('AETHER_N2SYSTEM_SMOKE_PROFILE');
+  const n2Script = String.fromEnvironment('AETHER_N2SYSTEM_SMOKE_SCRIPT');
+  testWidgets(
+    'iOS N2System accepts input and returns to the library on script exit',
+    (tester) async {
+      expect(n2Profile, isNotEmpty);
+      expect(n2Script, isNotEmpty);
+      final game = await Directory.systemTemp.createTemp('N2System - ');
+      addTearDown(() => game.delete(recursive: true));
+      addTearDown(() => runtimeChannel.invokeMethod<void>('close'));
+      await File(
+        '${game.path}/aether-n2system.json',
+      ).writeAsBytes(base64Decode(n2Profile));
+      await Directory('${game.path}/nss').create();
+      await File(
+        '${game.path}/nss/boot.nss',
+      ).writeAsBytes(base64Decode(n2Script));
+      final previousShell = await ShellData.load();
+      addTearDown(previousShell.save);
+      await const ShellData(
+        appearance: (dark: false, backgroundEffects: false, language: 'en'),
+      ).save();
+      final providers = await runtimeChannel.invokeListMethod<String>(
+        'nativeSessions',
+      );
+      expect(providers, contains('n2system'));
+      final details = await runtimeChannel.invokeMapMethod<String, Object?>(
+        'inspect',
+        {'path': game.path},
+      );
+      expect(details, containsPair('runtime', 'n2system'));
+      expect(details, containsPair('canPlay', true));
+
+      final play = find.byKey(ValueKey('play-${game.path}'));
+      final texture = find.byType(Texture);
+      await tester.pumpWidget(
+        AetherPlayerApp(chooseFolder: () async => game.path),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('import-game')));
+      await tester.pumpAndSettle();
+      await _openRuntimeGame(tester, play, 320 / 180);
+      await _expectRuntimeFrameColor(binding, tester, 'n2system-initial', (
+        0,
+        0,
+        255,
+      ));
+      await tester.tap(find.byTooltip('Show game controls'));
+      await tester.pumpAndSettle();
+
+      Future<void> pressEnter() async {
+        final key = await tester.startGesture(
+          tester.getCenter(find.byTooltip('Enter')),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await key.up();
+      }
+
+      await pressEnter();
+      await _expectRuntimeFrameColor(binding, tester, 'n2system-after-input', (
+        255,
+        0,
+        0,
+      ));
+      await pressEnter();
+      await _expectRuntimeFrameColor(binding, tester, 'n2system-before-exit', (
+        0,
+        128,
+        0,
+      ));
+      await pressEnter();
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (play.evaluate().isEmpty && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(play, findsOneWidget);
+      expect(texture, findsNothing);
+      expect(
+        find.textContaining('runtime requested termination'),
+        findsNothing,
+      );
+      expect(
+        await Directory('${game.path}/savedata/AetherN2System').exists(),
+        isTrue,
+      );
+
+      await _openRuntimeGame(tester, play, 320 / 180);
+      await _expectRuntimeFrameColor(binding, tester, 'n2system-reopened', (
+        0,
+        0,
+        255,
+      ));
+      await _exitRuntimeGame(tester, play);
+    },
+    skip: n2Profile.isEmpty && n2Script.isEmpty,
+    timeout: const Timeout(Duration(seconds: 80)),
   );
 }

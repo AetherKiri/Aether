@@ -29,6 +29,11 @@ struct SaveLocations {
 // any files. These paths follow the Godot library's backup rules.
 SaveLocations ResolveSaveLocations(const SaveLocationRequest &request);
 
+// Prepares the game-local WA2 flags bank using the same migration rules as
+// archive restore. An empty path means the flags directory is unavailable.
+std::filesystem::path PrepareWa2SystemFlags(const std::filesystem::path &game_root,
+                                            const std::filesystem::path &user_root);
+
 SaveArchiveResult ExportGameSaveArchive(std::string_view title, const SaveLocationRequest &request,
                                        const std::filesystem::path &output);
 

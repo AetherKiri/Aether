@@ -15,6 +15,7 @@ extern "C" {
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cmath>
 #include <deque>
 #include <filesystem>
 #include <optional>
@@ -379,6 +380,16 @@ void MoviePlayer::SetPaused(bool paused) {
     }
 }
 
+bool MoviePlayer::SetVolume(double volume) {
+    if (!playback_ || !std::isfinite(volume)) return false;
+    if (auto &output = playback_->output) {
+        AudioContext current(output->context);
+        if (!current) return false;
+        alSourcef(output->source, AL_GAIN, static_cast<float>(std::clamp(volume, 0.0, 1.0)));
+    }
+    return true;
+}
+
 bool MoviePlayer::Seek(int64_t position_ms) {
     if (!Seekable()) return false;
     auto &playback = *playback_;
@@ -468,6 +479,7 @@ bool MoviePlayer::Seekable() const {
         (!playback_->audio || playback_->audio->Seekable());
 }
 bool MoviePlayer::Paused() const { return playback_ && playback_->paused; }
+bool MoviePlayer::HasAudio() const { return playback_ && playback_->audio; }
 std::string_view MoviePlayer::error() const { return playback_ ? std::string_view(playback_->failure) : std::string_view{}; }
 
 const uint8_t *MoviePlayer::Frame(engine_frame_desc_t &description) const {

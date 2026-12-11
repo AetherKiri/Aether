@@ -13,6 +13,8 @@ final class RuntimePlayback {
   private var scope: URL?
   private var texture: MediaTexture?
   private var textureID: Int64?
+  private var generation: UInt64 = 0
+  private var runtime: String?
   private var lastFrame: engine_frame_desc_t?
   private var foreground: Bool
   private var userPaused = false
@@ -297,12 +299,15 @@ final class RuntimePlayback {
     timer.setEventHandler { [weak self] in self?.tick() }
     self.timer = timer
     timer.activate()
-    var reply: [String: Any] = ["textureId": id]
+    runtime = route?["runtime"]
+    var reply: [String: Any] = ["textureId": id, "session": generation]
     if let route { reply["route"] = route }
     return reply
   }
 
   private func closeSession() {
+    generation &+= 1
+    runtime = nil
     timer?.cancel()
     timer = nil
     aether_runtime_playback_close(player)
@@ -333,15 +338,38 @@ final class RuntimePlayback {
   }
 
   private func tick() {
-    switch aether_runtime_playback_tick(player) {
-    case AETHER_RUNTIME_FAILED:
-      let message = error().message
+    let state = aether_runtime_playback_tick(player)
+    switch state {
+    case AETHER_RUNTIME_FAILED, AETHER_RUNTIME_FINISHED:
+      let message = state == AETHER_RUNTIME_FAILED ? error().message : nil
       closeSession()
       DispatchQueue.main.async { [channel] in channel.invokeMethod("ended", arguments: message) }
     case AETHER_RUNTIME_PLAYING:
+      if runtime == "xsystem4" { pollRuntimeDialogs() }
       publishFrame()
     default:
       break
+    }
+  }
+
+  private func pollRuntimeDialogs() {
+    for _ in 0..<256 {
+      var request = aether_runtime_platform_request()
+      guard aether_runtime_playback_poll_platform_request(player, &request) else { break }
+      guard let operation = request.operation, String(cString: operation) == "dialog",
+            let argument = request.argument else { continue }
+      let form = String(cString: argument)
+      let session = generation
+      DispatchQueue.main.async { [weak self] in
+        self?.channel.invokeMethod("runtimeDialog", arguments: ["session": session, "argument": form]) { reply in
+          guard let self else { return }
+          let response = (reply as? Bool) == true ? "result=1&text=" : "result=0&text="
+          self.queue.async {
+            guard self.generation == session else { return }
+            _ = aether_runtime_playback_submit_platform_response(self.player, "dialog", response)
+          }
+        }
+      }
     }
   }
 

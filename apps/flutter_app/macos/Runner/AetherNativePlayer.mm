@@ -9,9 +9,13 @@
 #include "aether/native_host/apple_save_transfer.h"
 #include "aether/native_host/archive_import.h"
 #include "aether/native_host/launch_router.h"
+#include "aether/native_host/minori_presentation.h"
+#include "aether/native_host/runtime_audio.h"
 #include "aether/native_host/runtime_cache.h"
+#include "aether/native_host/runtime_movies.h"
 #include "aether/native_host/runtime_session.h"
 #include "aether/native_host/save_exchange.h"
+#include "aether/native_host/save_locations.h"
 
 #include <algorithm>
 #include <chrono>
@@ -274,13 +278,19 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
     std::unique_ptr<GameLocation> _folder;
     // Main owns the pointer. The serial worker borrows it until completion.
     aether_archive_job *_archiveJob;
-    aether::native_host::RuntimeSession _session;
+    routing::RuntimeSession _session;
+    std::unique_ptr<routing::RuntimeAudio> _audio;
+    std::unique_ptr<routing::RuntimeMovies> _movies;
+    std::unique_ptr<routing::MinoriPresentation> _presentation;
+    std::string _runtime;
     Clock::time_point _lastTick;
     Clock::time_point _startupDeadline;
     BOOL _active;
     BOOL _pausedByUser;
     BOOL _started;
+    BOOL _presentingMovie;
     uint64_t _serial;
+    uint64_t _sessionGeneration;
 
     uint32_t _width;
     uint32_t _height;
@@ -843,6 +853,15 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
         storage = [NSURL fileURLWithFileSystemRepresentation:local.c_str()
                                                 isDirectory:YES relativeToURL:nil];
     }
+    std::string wa2Flags;
+    if (route.runtime == "wa2") {
+        wa2Flags = routing::PrepareWa2SystemFlags(std::filesystem::u8path(route.root),
+            std::filesystem::u8path(appStorage.fileSystemRepresentation)).u8string();
+        if (wa2Flags.empty()) {
+            Complete(result, PlayerError(@"Could not prepare the WA2 system flags directory."));
+            return;
+        }
+    }
     NSString *storagePath = storage.path;
     NSString *font = [NSBundle.mainBundle pathForResource:@"aetherkiri-runtime-cjk" ofType:@"otf"];
     if (font.length == 0) {
@@ -865,10 +884,12 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
     runtime.key_utf8 = "runtime";
     runtime.value_utf8 = route.engine_option.c_str();
     engine_option_t defaultFont{};
-    defaultFont.key_utf8 = "default_font";
+    defaultFont.key_utf8 = route.runtime == "wa2" ? "wa2.font_path" : "default_font";
     defaultFont.value_utf8 = font.UTF8String;
+    const engine_option_t flags{"wa2.system_flags_dir", wa2Flags.c_str()};
     if (engine_set_option(engine, &runtime) != ENGINE_RESULT_OK ||
         engine_set_option(engine, &defaultFont) != ENGINE_RESULT_OK ||
+        (!wa2Flags.empty() && engine_set_option(engine, &flags) != ENGINE_RESULT_OK) ||
         engine_open_game_async(engine, route.entry.c_str(),
                                route.startup_script.empty() ? nullptr : route.startup_script.c_str()) != ENGINE_RESULT_OK) {
         FlutterError *failure = [FlutterError errorWithCode:@"runtime_player"
@@ -879,21 +900,30 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
     }
 
     _folder = std::move(folder);
+    _runtime = route.runtime;
     _lastTick = Clock::now();
     _startupDeadline = _lastTick + std::chrono::seconds(30);
     _timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _queue);
     dispatch_source_set_timer(_timer, DISPATCH_TIME_NOW, NSEC_PER_SEC / 60, NSEC_PER_MSEC);
     __weak AetherNativePlayer *player = self;
     dispatch_source_set_event_handler(_timer, ^{ [player tick]; });
-    Complete(result, @{@"textureId": @(_textureId), @"route": LaunchDetails(route)});
+    NSMutableDictionary *opened = [@{
+        @"textureId": @(_textureId), @"route": LaunchDetails(route), @"session": @(_sessionGeneration),
+    } mutableCopy];
+    if (_runtime == "minori") opened[@"overlayFontPath"] = font;
+    Complete(result, opened);
     dispatch_resume(_timer);
 }
 
 - (void)closeSession {
+    ++_sessionGeneration;
     if (_timer) {
         dispatch_source_cancel(_timer);
         _timer = nil;
     }
+    _movies.reset();
+    _audio.reset();
+    _presentation.reset();
     if (_started && [self isPaused]) {
         engine_resume(_session.handle());
     }
@@ -905,7 +935,9 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
         _pool = nullptr;
     }
     _rgba = std::vector<uint8_t>();
+    _runtime.clear();
     _started = NO;
+    _presentingMovie = NO;
     _pausedByUser = NO;
     _serial = 0;
     _width = 0;
@@ -914,8 +946,10 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
 
 - (void)failSession:(NSString *)message {
     NSLog(@"Aether session ended: %@", message);
+    NSString *failure = message;
+    if (message && routing::RuntimeRequestedExit(message.UTF8String)) failure = nil;
     [self closeSession];
-    dispatch_async(dispatch_get_main_queue(), ^{ [self->_channel invokeMethod:@"ended" arguments:message]; });
+    dispatch_async(dispatch_get_main_queue(), ^{ [self->_channel invokeMethod:@"ended" arguments:failure]; });
 }
 
 - (BOOL)isPaused {
@@ -928,7 +962,11 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
     }
     _lastTick = Clock::now();
     const auto engine = _session.handle();
-    return ([self isPaused] ? engine_pause(engine) : engine_resume(engine)) == ENGINE_RESULT_OK;
+    const BOOL paused = [self isPaused];
+    if ((paused ? engine_pause(engine) : engine_resume(engine)) != ENGINE_RESULT_OK) return NO;
+    if (_audio) _audio->SetPaused(paused);
+    if (_movies) _movies->SetPaused(paused);
+    return YES;
 }
 
 - (void)activityChanged:(NSNotification *)notification {
@@ -968,7 +1006,122 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
     if ([input[@"cancelled"] boolValue]) {
         event.modifiers = ENGINE_INPUT_MODIFIER_POINTER_CANCEL;
     }
+    if (_movies && event.type == ENGINE_INPUT_EVENT_POINTER_DOWN && _movies->SkipOnPointerDown()) return;
     engine_send_input(_session.handle(), &event);
+}
+
+- (void)requestPlatformUI:(NSString *)method arguments:(NSDictionary *)arguments
+                  respond:(void (^)(engine_handle_t, id))respond {
+    const auto session = _sessionGeneration;
+    NSMutableDictionary *payload = [arguments mutableCopy];
+    payload[@"session"] = @(session);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self->_channel invokeMethod:method arguments:payload result:^(id value) {
+            dispatch_async(self->_queue, ^{
+                const auto engine = self->_session.handle();
+                if (self->_sessionGeneration == session && engine) respond(engine, value);
+            });
+        }];
+    });
+}
+
+- (void)requestTextInput:(const std::string &)argument {
+    const auto titleEnd = argument.find('\t');
+    const auto promptEnd = titleEnd == std::string::npos ? titleEnd : argument.find('\t', titleEnd + 1);
+    if (promptEnd == std::string::npos) {
+        engine_submit_platform_response(_session.handle(), "text_input", "result=cancel");
+        return;
+    }
+    const auto field = [&argument](size_t start, size_t length) {
+        return [[NSString alloc] initWithBytes:argument.data() + start length:length
+                                      encoding:NSUTF8StringEncoding] ?: @"";
+    };
+    NSDictionary *prompt = @{
+        @"title": field(0, titleEnd),
+        @"prompt": field(titleEnd + 1, promptEnd - titleEnd - 1),
+        @"initial": field(promptEnd + 1, argument.size() - promptEnd - 1),
+    };
+    [self requestPlatformUI:@"textInput" arguments:prompt respond:^(engine_handle_t engine, id value) {
+        std::string response = "result=cancel";
+        if ([value isKindOfClass:NSString.class]) {
+            if (const char *text = [(NSString *)value UTF8String]) {
+                response = "result=ok\t";
+                response += text;
+            }
+        }
+        engine_submit_platform_response(engine, "text_input", response.c_str());
+    }];
+}
+
+- (void)requestRuntimeDialog:(const std::string &)argument {
+    NSString *form = [[NSString alloc] initWithBytes:argument.data() length:argument.size()
+                                           encoding:NSUTF8StringEncoding] ?: @"";
+    [self requestPlatformUI:@"runtimeDialog" arguments:@{@"argument": form}
+                   respond:^(engine_handle_t engine, id value) {
+        const bool accepted = [value isKindOfClass:NSNumber.class] && [value boolValue];
+        engine_submit_platform_response(engine, "dialog", accepted ? "result=1&text=" : "result=0&text=");
+    }];
+}
+
+- (void)requestMinoriChoice:(const std::string &)argument {
+    const auto choices = routing::MinoriPresentation::Choices(argument);
+    if (choices.empty()) {
+        engine_submit_platform_response(_session.handle(), "minori_select", "index=-1");
+        return;
+    }
+    NSMutableArray *options = [NSMutableArray arrayWithCapacity:choices.size()];
+    for (const auto &choice : choices) {
+        [options addObject:[NSString stringWithUTF8String:choice.c_str()] ?: @""];
+    }
+    [self requestPlatformUI:@"choices" arguments:@{@"options": options} respond:^(engine_handle_t engine, id value) {
+        const NSInteger index = [value isKindOfClass:NSNumber.class] ? [value integerValue] : -1;
+        const auto response = "index=" + std::to_string(index);
+        engine_submit_platform_response(engine, "minori_select", response.c_str());
+    }];
+}
+
+- (void)publishOverlay:(const routing::RuntimeOverlay &)overlay {
+    NSMutableArray *labels = [NSMutableArray arrayWithCapacity:overlay.labels.size()];
+    for (const auto &label : overlay.labels) {
+        [labels addObject:@{
+            @"text": [NSString stringWithUTF8String:label.text.c_str()] ?: @"",
+            @"x": @(label.x), @"y": @(label.y), @"width": @(label.width), @"height": @(label.height),
+            @"fontSize": @(label.font_size), @"color": @(label.color), @"visible": @(label.visible_characters),
+        }];
+    }
+    NSMutableDictionary *payload = [@{
+        @"session": @(_sessionGeneration),
+        @"width": @(overlay.width), @"height": @(overlay.height), @"labels": labels,
+    } mutableCopy];
+    if (overlay.sprite) {
+        const auto &sprite = *overlay.sprite;
+        payload[@"sprite"] = @{
+            @"path": [NSString stringWithUTF8String:sprite.path.c_str()] ?: @"",
+            @"x": @(sprite.x), @"y": @(sprite.y), @"frames": @(sprite.frames), @"frame": @(sprite.frame),
+        };
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self->_channel invokeMethod:@"runtimeOverlay" arguments:payload];
+    });
+}
+
+- (void)handleSystemNnnRequest:(const routing::PlatformRequest &)request {
+    if (request.operation == "runtime_open_url") {
+        NSString *value = [NSString stringWithUTF8String:request.argument.c_str()];
+        NSURL *url = value ? [NSURL URLWithString:value] : nil;
+        NSString *scheme = url.scheme.lowercaseString;
+        if (!url.host.length || !([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"])) return;
+        dispatch_async(dispatch_get_main_queue(), ^{ [NSWorkspace.sharedWorkspace openURL:url]; });
+    } else if (request.operation == "runtime_window_mode") {
+        const BOOL fullscreen = request.argument == "fullscreen";
+        if (!fullscreen && request.argument != "windowed") return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSWindow *window = NSApp.keyWindow;
+            if (window && bool(window.styleMask & NSWindowStyleMaskFullScreen) != fullscreen) {
+                [window toggleFullScreen:nil];
+            }
+        });
+    }
 }
 
 - (void)tick {
@@ -990,9 +1143,12 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
             return;
         }
         _started = YES;
-        if ([self isPaused]) {
-            engine_pause(engine);
+        if (_runtime == "wa2" || _runtime == "minori") {
+            _audio = routing::RuntimeAudio::Create(engine, _runtime);
+            _movies = routing::RuntimeMovies::Create(engine, _runtime);
         }
+        if (_runtime == "minori") _presentation = std::make_unique<routing::MinoriPresentation>();
+        [self updatePauseFrom:NO];
     }
     if ([self isPaused]) {
         return;
@@ -1001,21 +1157,48 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
     const auto now = Clock::now();
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - _lastTick).count();
     _lastTick = now;
-    if (engine_tick(engine, static_cast<uint32_t>(std::min<int64_t>(elapsed, 100))) != ENGINE_RESULT_OK) {
+    const auto delta = static_cast<uint32_t>(std::clamp<int64_t>(elapsed, 0, 100));
+    if (engine_tick(engine, delta) != ENGINE_RESULT_OK) {
         [self failSession:EngineError(engine)];
         return;
+    }
+    const bool systemNnn = _runtime == "systemnnn";
+    if (_audio || _movies || _presentation || systemNnn || _runtime == "xsystem4") {
+        routing::PlatformRequest request;
+        for (size_t count = 0; count < 256 && routing::PollPlatformRequest(engine, request); ++count) {
+            if (_audio && _audio->Handle(request)) continue;
+            if (_movies && _movies->Handle(request)) continue;
+            if (_presentation && _presentation->Handle(request)) continue;
+            if (request.operation == "dialog") [self requestRuntimeDialog:request.argument];
+            if (request.operation == "text_input") [self requestTextInput:request.argument];
+            if (_presentation && request.operation == "minori_select") [self requestMinoriChoice:request.argument];
+            if (systemNnn) [self handleSystemNnnRequest:request];
+        }
+    }
+    if (_audio) _audio->Tick(delta);
+    if (_movies) _movies->Tick(delta);
+    if (_presentation) {
+        _presentation->Tick(delta);
+        if (const auto overlay = _presentation->TakeOverlay()) [self publishOverlay:*overlay];
     }
     [self readFrame:engine];
 }
 
 - (void)readFrame:(engine_handle_t)engine {
+    if (_runtime == "xsystem4" && _rgba.empty()) {
+        // An AIN can wait on a platform dialog before initializing graphics.
+        uint32_t rendered = 0;
+        if (engine_get_frame_rendered_flag(engine, &rendered) == ENGINE_RESULT_OK && !rendered) return;
+    }
     engine_frame_desc_t frame{};
     frame.struct_size = sizeof(frame);
-    if (engine_get_frame_desc(engine, &frame) != ENGINE_RESULT_OK ||
+    const uint8_t *rgba = _movies ? _movies->Frame(frame) : nullptr;
+    const BOOL presentingMovie = rgba != nullptr;
+    if ((!presentingMovie && engine_get_frame_desc(engine, &frame) != ENGINE_RESULT_OK) ||
         frame.width == 0 || frame.height == 0 ||
         frame.pixel_format != ENGINE_PIXEL_FORMAT_RGBA8888 ||
         frame.stride_bytes < static_cast<size_t>(frame.width) * 4 ||
-        (_serial && _serial == frame.frame_serial)) {
+        (_presentingMovie == presentingMovie && _serial && _serial == frame.frame_serial)) {
         return;
     }
 
@@ -1045,16 +1228,22 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
             nullptr, _pool, (__bridge CFDictionaryRef)limit, &pixels) != kCVReturnSuccess) {
         return;
     }
-    _rgba.resize(static_cast<size_t>(frame.stride_bytes) * frame.height);
-    if (engine_read_frame_rgba(engine, _rgba.data(), _rgba.size()) != ENGINE_RESULT_OK ||
-        CVPixelBufferLockBaseAddress(pixels, 0) != kCVReturnSuccess) {
+    if (!presentingMovie) {
+        _rgba.resize(static_cast<size_t>(frame.stride_bytes) * frame.height);
+        if (engine_read_frame_rgba(engine, _rgba.data(), _rgba.size()) != ENGINE_RESULT_OK) {
+            CVPixelBufferRelease(pixels);
+            return;
+        }
+        rgba = _rgba.data();
+    }
+    if (CVPixelBufferLockBaseAddress(pixels, 0) != kCVReturnSuccess) {
         CVPixelBufferRelease(pixels);
         return;
     }
     auto *destination = static_cast<uint8_t *>(CVPixelBufferGetBaseAddress(pixels));
     const size_t destinationStride = CVPixelBufferGetBytesPerRow(pixels);
     for (uint32_t y = 0; y < frame.height; ++y) {
-        const uint8_t *src = _rgba.data() + static_cast<size_t>(y) * frame.stride_bytes;
+        const uint8_t *src = rgba + static_cast<size_t>(y) * frame.stride_bytes;
         uint8_t *dst = destination + static_cast<size_t>(y) * destinationStride;
         for (uint32_t x = 0; x < frame.width; ++x, src += 4, dst += 4) {
             dst[0] = src[2];
@@ -1068,6 +1257,7 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
     _width = frame.width;
     _height = frame.height;
     _serial = frame.frame_serial;
+    _presentingMovie = presentingMovie;
     [self publishFrame:pixels];
     dispatch_async(dispatch_get_main_queue(), ^{
         [self->_textures textureFrameAvailable:self->_textureId];

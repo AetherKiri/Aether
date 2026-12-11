@@ -1,6 +1,7 @@
 #include "aether/native_host/runtime_playback.h"
 
 #include "aether/native_host/launch_router.h"
+#include "aether/native_host/platform_requests.h"
 #include "aether/native_host/runtime_cache.h"
 #include "aether/native_host/runtime_session.h"
 
@@ -26,6 +27,7 @@ struct aether_runtime_playback {
     const char *launch_host = nullptr;
     const char *launch_reason = nullptr;
     std::vector<uint8_t> pixels;
+    routing::PlatformRequest platform_request;
     std::set<int32_t> held_keys;
     std::set<std::pair<int32_t, int32_t>> held_buttons;
 
@@ -33,6 +35,7 @@ struct aether_runtime_playback {
         if (state == AETHER_RUNTIME_PLAYING && paused) engine_resume(session.handle());
         session.Close();
         pixels = std::vector<uint8_t>();
+        platform_request = {};
         held_keys.clear();
         held_buttons.clear();
         state = AETHER_RUNTIME_IDLE;
@@ -165,14 +168,20 @@ extern "C" aether_runtime_playback_state aether_runtime_playback_tick(aether_run
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - player->last_tick).count();
         player->last_tick = now;
         if (engine_tick(engine, static_cast<uint32_t>(std::min<int64_t>(elapsed, 100))) != ENGINE_RESULT_OK) {
-            player->fail_engine();
+            const char *message = engine_get_last_error(engine);
+            if (message && routing::RuntimeRequestedExit(message)) {
+                player->close();
+                player->state = AETHER_RUNTIME_FINISHED;
+            } else {
+                player->fail_engine();
+            }
         }
     }
     return player->state;
 }
 
 extern "C" bool aether_runtime_playback_set_paused(aether_runtime_playback *player, bool paused) {
-    if (!player || player->state == AETHER_RUNTIME_IDLE || player->state == AETHER_RUNTIME_FAILED) return false;
+    if (!player || (player->state != AETHER_RUNTIME_OPENING && player->state != AETHER_RUNTIME_PLAYING)) return false;
     if (player->paused == paused) return true;
     if (player->state == AETHER_RUNTIME_PLAYING) {
         const auto engine = player->session.handle();
@@ -201,6 +210,20 @@ extern "C" void aether_runtime_playback_input(aether_runtime_playback *player, c
     if (event->type == ENGINE_INPUT_EVENT_POINTER_DOWN) player->held_buttons.insert(button);
 }
 
+extern "C" bool aether_runtime_playback_poll_platform_request(aether_runtime_playback *player,
+                                                               aether_runtime_platform_request *request) {
+    if (!player || player->state != AETHER_RUNTIME_PLAYING || !request ||
+        !routing::PollPlatformRequest(player->session.handle(), player->platform_request)) return false;
+    *request = {player->platform_request.operation.c_str(), player->platform_request.argument.c_str()};
+    return true;
+}
+
+extern "C" bool aether_runtime_playback_submit_platform_response(aether_runtime_playback *player,
+                                                                  const char *operation, const char *argument) {
+    return player && player->state == AETHER_RUNTIME_PLAYING && operation && argument &&
+        engine_submit_platform_response(player->session.handle(), operation, argument) == ENGINE_RESULT_OK;
+}
+
 extern "C" const uint8_t *aether_runtime_playback_read_frame(aether_runtime_playback *player,
                                                            const uint64_t *previous_serial,
                                                            engine_frame_desc_t *frame) {
@@ -208,6 +231,10 @@ extern "C" const uint8_t *aether_runtime_playback_read_frame(aether_runtime_play
     engine_frame_desc_t next{};
     next.struct_size = sizeof(next);
     const auto engine = player->session.handle();
+    if (player->launch_runtime == "xsystem4" && player->pixels.empty()) {
+        uint32_t rendered = 0;
+        if (engine_get_frame_rendered_flag(engine, &rendered) == ENGINE_RESULT_OK && !rendered) return nullptr;
+    }
     if (engine_get_frame_desc(engine, &next) != ENGINE_RESULT_OK ||
         next.pixel_format != ENGINE_PIXEL_FORMAT_RGBA8888 || !next.width || !next.height ||
         next.width > next.stride_bytes / 4 ||

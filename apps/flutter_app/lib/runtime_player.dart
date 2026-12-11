@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'game_controls.dart';
 import 'game_play_time.dart';
 import 'runtime_diagnostics.dart';
+import 'runtime_overlay.dart';
 import 'shell_model.dart';
 
 // Event values match engine_input_event_type_t in the shared engine API.
@@ -75,6 +76,8 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     LogicalKeyboardKey.arrowDown: 0x28,
     LogicalKeyboardKey.insert: 0x2D,
     LogicalKeyboardKey.delete: 0x2E,
+    LogicalKeyboardKey.f5: 0x74,
+    LogicalKeyboardKey.f9: 0x78,
   };
 
   final _gameFocus = FocusNode();
@@ -87,6 +90,9 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   bool _closing = false;
 
   int? _textureId;
+  int? _session;
+  DialogRoute<Object?>? _platformRoute;
+  Map<Object?, Object?>? _overlay;
   Size? _frameSize;
   bool _busy = true;
   bool _paused = false;
@@ -145,8 +151,8 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     super.dispose();
   }
 
-  Future<void> _onNativeEvent(MethodCall call) async {
-    if (!mounted) return;
+  Future<Object?> _onNativeEvent(MethodCall call) async {
+    if (!mounted) return null;
     switch (call.method) {
       case 'saveSyncPreparing':
         if (_textureId == null) {
@@ -154,7 +160,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
           setState(() => _preparingSync = true);
         }
       case 'frameSize':
-        if (_cancellingLaunch) return;
+        if (_cancellingLaunch) return null;
         final firstFrame = _frameSize == null;
         final size = call.arguments as Map<Object?, Object?>;
         setState(() {
@@ -163,7 +169,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
             (size['height'] as num).toDouble(),
           );
         });
-        _gameFocus.requestFocus();
+        if (_platformRoute == null) _gameFocus.requestFocus();
         if (firstFrame) {
           _launchClock.stop();
           _firstFrameMs = _launchClock.elapsedMilliseconds;
@@ -187,6 +193,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
           }
         }
       case 'ended':
+        _dismissPlatformPrompt();
         _closing = true;
         _updatePlayClock();
         final message = call.arguments as String?;
@@ -209,8 +216,132 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
           );
         }
         widget.onFinished(message);
+      case 'textInput':
+        final request = call.arguments as Map<Object?, Object?>;
+        if (_session != null && request['session'] == _session && !_closing) {
+          return _requestTextInput(request);
+        }
+      case 'runtimeDialog':
+        final request = call.arguments as Map<Object?, Object?>;
+        if (_session != null && request['session'] == _session && !_closing) {
+          return _requestRuntimeDialog(request['argument'] as String);
+        }
+      case 'choices':
+        final request = call.arguments as Map<Object?, Object?>;
+        if (_session != null && request['session'] == _session && !_closing) {
+          return _requestChoice((request['options'] as List).cast<String>());
+        }
+      case 'runtimeOverlay':
+        final overlay = call.arguments as Map<Object?, Object?>;
+        if (_session != null && overlay['session'] == _session && !_closing) {
+          setState(() => _overlay = overlay);
+        }
     }
+    return null;
   }
+
+  void _dismissPlatformPrompt() {
+    final route = _platformRoute;
+    _platformRoute = null;
+    if (route != null && route.isActive) route.navigator?.removeRoute(route);
+  }
+
+  Future<T?> _showPlatformPrompt<T>(
+    WidgetBuilder builder, {
+    bool barrierDismissible = true,
+  }) async {
+    _dismissPlatformPrompt();
+    _keys.releaseAll();
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final route = DialogRoute<T>(
+      context: context,
+      builder: builder,
+      barrierDismissible: barrierDismissible,
+    );
+    _platformRoute = route;
+    final response = await navigator.push(route);
+    if (_platformRoute == route) {
+      _platformRoute = null;
+      if (mounted && !_closing) _gameFocus.requestFocus();
+    }
+    return response;
+  }
+
+  Future<String?> _requestTextInput(Map<Object?, Object?> request) {
+    final cancel = _text('Cancel', '取消');
+    final confirm = _text('OK', '确定');
+    return _showPlatformPrompt<String>(
+      (_) => _RuntimeTextPrompt(
+        title: request['title'] as String,
+        prompt: request['prompt'] as String,
+        initial: request['initial'] as String,
+        cancel: cancel,
+        confirm: confirm,
+      ),
+    );
+  }
+
+  Future<bool?> _requestRuntimeDialog(String argument) {
+    final Map<String, String> fields;
+    try {
+      fields = Uri.splitQueryString(argument);
+    } on FormatException {
+      return Future.value(false);
+    }
+    final yesNo = fields['yes_no'] == '1';
+    final no = _text('No', '否');
+    final confirm = yesNo ? _text('Yes', '是') : _text('OK', '确定');
+    return _showPlatformPrompt<bool>(
+      (context) => AlertDialog(
+        scrollable: true,
+        title: Text(fields['title'] ?? ''),
+        content: Text(fields['message'] ?? ''),
+        actions: [
+          if (yesNo)
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(no),
+            ),
+          FilledButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(confirm),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<int?> _requestChoice(List<String> options) => _showPlatformPrompt<int>(
+    (context) => PopScope(
+      canPop: false,
+      child: AlertDialog(
+        constraints: const BoxConstraints(maxWidth: 560),
+        scrollable: true,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var index = 0; index < options.length; index++)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: FilledButton(
+                  autofocus: index == 0,
+                  onPressed: () => Navigator.pop(context, index),
+                  child: Text(
+                    options[index],
+                    style: const TextStyle(
+                      fontFamily: RuntimeOverlayView.fontFamily,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+    barrierDismissible: false,
+  );
 
   Future<void> _openGame() async {
     _launchClock.start();
@@ -240,7 +371,11 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         return;
       }
       _record(_route.isEmpty ? 'session_opened' : 'route_resolved');
+      if (result?['overlayFontPath'] case final String path) {
+        unawaited(RuntimeOverlayView.loadFont(path));
+      }
       setState(() {
+        _session = result?['session'] as int?;
         _textureId = texture;
         _busy = false;
       });
@@ -300,6 +435,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     try {
       await _platform.invokeMethod<void>('close');
       if (mounted) {
+        _dismissPlatformPrompt();
         _record('exited');
         widget.onFinished(null);
       }
@@ -548,9 +684,16 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
                   sendPointer(_Input.scroll, event, 0);
                 }
               },
-              child: Texture(
-                textureId: _textureId!,
-                filterQuality: widget.preferences.scaling.filter,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Texture(
+                    textureId: _textureId!,
+                    filterQuality: widget.preferences.scaling.filter,
+                  ),
+                  if (_overlay case final overlay?)
+                    RuntimeOverlayView(overlay: overlay),
+                ],
               ),
             ),
           );
@@ -872,4 +1015,63 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       ),
     );
   }
+}
+
+class _RuntimeTextPrompt extends StatefulWidget {
+  const _RuntimeTextPrompt({
+    required this.title,
+    required this.prompt,
+    required this.initial,
+    required this.cancel,
+    required this.confirm,
+  });
+
+  final String title;
+  final String prompt;
+  final String initial;
+  final String cancel;
+  final String confirm;
+
+  @override
+  State<_RuntimeTextPrompt> createState() => _RuntimeTextPromptState();
+}
+
+class _RuntimeTextPromptState extends State<_RuntimeTextPrompt> {
+  late final _text = TextEditingController.fromValue(
+    TextEditingValue(
+      text: widget.initial,
+      selection: TextSelection(
+        baseOffset: 0,
+        extentOffset: widget.initial.length,
+      ),
+    ),
+  );
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: TextField(
+      controller: _text,
+      autofocus: true,
+      decoration: InputDecoration(labelText: widget.prompt),
+      textInputAction: TextInputAction.done,
+      onSubmitted: (text) => Navigator.pop(context, text),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(widget.cancel),
+      ),
+      TextButton(
+        onPressed: () => Navigator.pop(context, _text.text),
+        child: Text(widget.confirm),
+      ),
+    ],
+  );
 }

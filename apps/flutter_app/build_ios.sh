@@ -26,6 +26,10 @@ stage="$app_dir/build/aether_ios/$sdk"
 triplets="$app_dir/native/ios/triplets"
 mkdir -p "$stage"
 frameworks=()
+system4_dependencies=()
+if [[ "${AETHERKIRI_ENABLE_XSYSTEM4:-OFF}" == ON ]]; then
+    system4_dependencies=(cglm libffi libpng 'libsndfile[core,external-libs]')
+fi
 for arch in "${architectures[@]}"; do
     triplet=arm64-ios-flutter
     if [[ "$sdk" == iphonesimulator ]]; then
@@ -41,8 +45,9 @@ for arch in "${architectures[@]}"; do
         --overlay-triplets="$root/vcpkg/triplets" \
         nlohmann-json spdlog 'libarchive[aether-unzip]' brotli bzip2 liblzma lz4 zstd zlib \
         'ffmpeg[core,avcodec,avformat,swresample,swscale]' openal-soft \
-        lua libjpeg-turbo sdl2 'sdl2-image[libjpeg-turbo,libwebp]' \
-        'sdl2-mixer[mpg123]' 'sdl2-ttf[harfbuzz]' uchardet
+        lua libjpeg-turbo libpng sdl2 'sdl2-image[libjpeg-turbo,libwebp]' \
+        'sdl2-mixer[mpg123]' 'sdl2-ttf[harfbuzz]' uchardet \
+        ${system4_dependencies[@]+"${system4_dependencies[@]}"}
     cmake -S "$root" -B "$build_dir" -G Ninja \
         -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_BUILD_TYPE="$configuration" \
         -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_OSX_ARCHITECTURES="$arch" \
@@ -51,7 +56,9 @@ for arch in "${architectures[@]}"; do
         -DVCPKG_OVERLAY_TRIPLETS="$triplets;$root/vcpkg/triplets" \
         -DVCPKG_MANIFEST_INSTALL=OFF \
         -DAETHERKIRI_RUNTIMES_DEFAULT=OFF -DAETHERKIRI_ENABLE_INTERNAL=OFF -DAETHERKIRI_ENABLE_ONSCRIPTER=ON \
-        -DAETHERKIRI_ENABLE_SYSTEM3=ON -DAETHERKIRI_ENABLE_XSYSTEM35=ON \
+        -DAETHERKIRI_ENABLE_SYSTEM3=ON -DAETHERKIRI_ENABLE_XSYSTEM35=ON -DAETHERKIRI_ENABLE_SYSTEMNNN=ON \
+        "-DAETHERKIRI_ENABLE_N2SYSTEM=${AETHERKIRI_ENABLE_N2SYSTEM:-OFF}" \
+        "-DAETHERKIRI_ENABLE_XSYSTEM4=${AETHERKIRI_ENABLE_XSYSTEM4:-OFF}" \
         -DBUILD_GODOT_EXTENSION=OFF -DBUILD_NATIVE_HOST=ON -DBUILD_FLUTTER_IOS_HOST=ON \
         -DBUILD_NATIVE_HOST_ARCHIVE_IMPORT=ON -DBUILD_NATIVE_HOST_MOVIES=ON -DBUILD_NATIVE_HOST_FLASH=ON \
         -DBUILD_TOOLS=OFF -DENABLE_TESTS=OFF

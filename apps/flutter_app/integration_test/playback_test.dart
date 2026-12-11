@@ -14,12 +14,35 @@ import 'alice_fixture.dart';
 import 'archive_fixture.dart';
 import 'cover_fixture.dart';
 import 'launch_file_fixture.dart';
+import 'minori_playback_fixture.dart';
 import 'save_transfer_fixture.dart';
+import 'system4_fixture.dart';
+import 'systemnnn_fixture.dart';
 import 'text_settings_fixture.dart';
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.benchmarkLive;
+
+  testWidgets(
+    'SystemNNN plays its startup movie and reloads a PC save',
+    exerciseSystemNnnPlayback,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  testWidgets(
+    'Minori imports, reveals dialogue, follows a choice and reloads a save',
+    exerciseMinoriPlayback,
+    skip: !const bool.fromEnvironment('AETHER_EXPECT_MINORI'),
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  testWidgets(
+    'System 4 opens an AIN, handles startup dialogs and reopens a save',
+    exerciseSystem4Playback,
+    skip: !const bool.fromEnvironment('AETHER_EXPECT_XSYSTEM4'),
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
 
   testWidgets(
     'macOS exports and restores game-scoped portable saves',
@@ -102,6 +125,18 @@ void main() {
       await writeSystem3Fixture(system3);
       final system35 = await Directory('${scratch.path}/System35').create();
       await writeSystem35Fixture(system35);
+      final n2system = await Directory('${scratch.path}/N2System').create();
+      final n2Scripts = await Directory('${n2system.path}/nss').create();
+      const n2Profile = String.fromEnvironment('AETHER_N2SYSTEM_SMOKE_PROFILE');
+      const n2Script = String.fromEnvironment('AETHER_N2SYSTEM_SMOKE_SCRIPT');
+      expect(n2Profile, isNotEmpty, reason: 'Pass the N2System smoke profile');
+      expect(n2Script, isNotEmpty, reason: 'Pass the N2System smoke script');
+      await File(
+        '${n2system.path}/aether-n2system.json',
+      ).writeAsBytes(base64Decode(n2Profile));
+      await File(
+        '${n2Scripts.path}/boot.nss',
+      ).writeAsBytes(base64Decode(n2Script));
       final rfvp = await Directory('${scratch.path}/RFVP').create();
       final hcb = ByteData(24)
         ..setUint32(0, 8, Endian.little)
@@ -131,11 +166,26 @@ void main() {
       final onsGame = (folder: ons, frameRatio: 640 / 480);
       final system3Game = (folder: system3, frameRatio: 640 / 400);
       final system35Game = (folder: system35, frameRatio: 640 / 480);
-      final games = [onsGame, system3Game, system35Game];
-      expect(
-        await runtimeChannel.invokeListMethod<String>('nativeSessions'),
-        containsAll(['onscripter', 'system3', 'xsystem35']),
+      final n2Game = (folder: n2system, frameRatio: 320 / 180);
+      final games = [onsGame, system3Game, system35Game, n2Game];
+      const expectWa2 = bool.fromEnvironment('AETHER_EXPECT_WA2');
+      final providers = await runtimeChannel.invokeListMethod<String>(
+        'nativeSessions',
       );
+      expect(
+        providers,
+        containsAll(['onscripter', 'system3', 'xsystem35', 'n2system']),
+      );
+      final wa2 = Directory('${scratch.path}/WA2');
+      if (expectWa2) {
+        expect(providers, contains('wa2'));
+        await wa2.create();
+        // The provider fallback title can run with these asset-free markers.
+        await File('${wa2.path}/WA2.exe').create();
+        await File('${wa2.path}/script.pak').writeAsString('KCAP');
+        await File('${wa2.path}/BGM.PAK').writeAsBytes([0x4c, 0x41, 0x43, 0]);
+        games.add((folder: wa2, frameRatio: 1280 / 720));
+      }
       expect(
         await runtimeChannel.invokeMethod<int>('cacheUsage'),
         isNonNegative,
@@ -180,17 +230,37 @@ void main() {
           find.descendant(of: pause, matching: find.byIcon(Icons.pause)),
         );
 
-        await tester.tap(find.byKey(const Key('exit-game')));
-        final confirm = find.byKey(const Key('confirm-exit'));
-        await _waitFor(tester, confirm.hitTestable());
-        await tester.tap(confirm);
+        if (game == n2Game) {
+          // The script waits for three separate presses and then exits normally.
+          for (var press = 0; press < 3; press++) {
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+            await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+            await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+          }
+        } else {
+          await tester.tap(find.byKey(const Key('exit-game')));
+          final confirm = find.byKey(const Key('confirm-exit'));
+          await _waitFor(tester, confirm.hitTestable());
+          await tester.tap(confirm);
+        }
         await _waitFor(tester, importButton.hitTestable());
         expect(texture, findsNothing);
+        expect(
+          find.textContaining('runtime requested termination'),
+          findsNothing,
+        );
       }
       final savedLibrary = await ShellData.load();
       expect(
         savedLibrary.games.map((entry) => entry.runtime),
-        unorderedEquals(['onscripter', 'system3', 'xsystem35']),
+        unorderedEquals([
+          'onscripter',
+          'system3',
+          'xsystem35',
+          'n2system',
+          if (expectWa2) 'wa2',
+        ]),
       );
       expect(savedLibrary.games.every((entry) => entry.lastPlayed > 0), isTrue);
       final saveRoot = Directory('${system35.path}/savedata/xsystem35');
@@ -198,6 +268,14 @@ void main() {
         await saveRoot.list().where((entry) => entry is Directory).length,
         1,
       );
+      expect(
+        await Directory('${n2system.path}/savedata/AetherN2System').exists(),
+        isTrue,
+      );
+
+      if (expectWa2) {
+        expect(await Directory('${wa2.path}/savedata/wa2').exists(), isTrue);
+      }
 
       chosenFolder = rfvp.path;
       await tester.tap(importButton);

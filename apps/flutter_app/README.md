@@ -2,8 +2,8 @@
 
 The macOS arm64 preview uses the shared launch router, `RuntimeSession`,
 `engine_*` and Provider v1 in this repository. This build includes
-ONScripterYuri and AliceSoft System 1–3. The macOS adapter feeds native RGBA
-frames into a Flutter texture and forwards keyboard, mouse and app activity.
+ONScripterYuri, AliceSoft System 1–3, System 3.5/3.9, N2System and SystemNNN.
+The macOS adapter feeds native RGBA frames into a Flutter texture and forwards keyboard, mouse and app activity.
 The preview opens to the Astryx navigation, game library and settings layout
 from the Godot app. The player follows Godot's black letterbox, loading card and
 exit confirmation. On iOS 26 the compact shell can embed UIKit's Liquid Glass
@@ -23,6 +23,7 @@ git submodule update --init --recursive packages/AetherUnzip
 git submodule update --init packages/AetherONScripterYuri
 git submodule update --init --recursive packages/AetherSystem3
 git submodule update --init --recursive packages/AetherSystem35
+git submodule update --init packages/AetherSystemNNN
 git submodule update --init packages/ruffle
 rustup target add aarch64-apple-ios-sim x86_64-apple-ios
 apps/flutter_app/build_ios.sh --simulator --debug --no-pub
@@ -32,22 +33,35 @@ xcrun simctl launch booted org.github.krkr2.aetherFlutterIOSPreview
 
 **Import** opens Files for a game folder or compressed archive. The preview
 keeps an access bookmark and the shared native detector supplies the runtime
-and launch hint. ONScripterYuri, AliceSoft System 1–3 and System 3.5/3.9 run
-through the shared native session. The iOS simulator job exercises importing,
-playing and reopening all three providers with game-local saves, plus video
+and launch hint. ONScripterYuri, AliceSoft System 1–3, System 3.5/3.9 and
+SystemNNN run through the shared native session. The iOS simulator job
+exercises importing, playing and reopening with game-local saves, plus video
 and interactive Flash playback.
 Device builds use the `aarch64-apple-ios` Rust target.
+
+An optional iOS device build can link N2System's NativeAOT runtime into the
+same playback framework. Install the .NET 10 SDK and initialize
+`packages/AetherN2System` before building:
+
+```sh
+git submodule update --init packages/AetherN2System
+AETHERKIRI_ENABLE_N2SYSTEM=ON apps/flutter_app/build_ios.sh --release
+```
+
+N2System uses the existing game-local `savedata/AetherN2System` directory.
 
 ### macOS playback preview
 
 Install Flutter 3.41.6, Xcode, CocoaPods, CMake, Ninja, vcpkg, current stable
-Rust and Java 17 or newer. Run from the repository root:
+Rust, Java 17 or newer and the .NET 10 SDK. Run from the repository root:
 
 ```sh
 git submodule update --init packages/AetherONScripterYuri
 git submodule update --init --recursive packages/AetherSystem3
 git submodule update --init --recursive packages/AetherSystem35
+git submodule update --init packages/AetherSystemNNN
 git submodule update --init --recursive packages/AetherUnzip
+git submodule update --init packages/AetherN2System
 git submodule update --init packages/ruffle
 apps/flutter_app/build_macos.sh
 open 'apps/flutter_app/build/macos/Build/Products/Debug/Aether Flutter Preview.app'
@@ -60,20 +74,73 @@ keeps its own library along with the Cards/List view and recent play history.
 **Settings → Interface** saves the theme, background effects and language
 preference. System 1–3 uses the same game-local
 `savedata` root as Godot. ONS prefers its game-local saves and can fall back
-to the preview app's sandbox. Use a game copy for compatibility testing.
+to the preview app's sandbox. N2System bundles its NativeAOT runtime and
+media libraries and uses the same game-local save path as Godot,
+`savedata/AetherN2System`. SystemNNN reads and writes its existing `sav`
+directory, including existing case variants. On both Apple platforms the
+fixture exercises its startup movie, pause and resume, and PC quicksave
+and quickload. Use a game copy for compatibility testing.
 
-The [Flutter Host workflow](../../.github/workflows/flutter-host.yml) uploads a
-macOS arm64 app archive, an unsigned iOS device IPA, and an Android debug APK.
-The macOS job also analyzes Dart, runs widget tests, and uses asset-free
-fixtures to exercise import, frame delivery, pause, resume, exit and reopening
-with both Providers. To run that test locally after building the app:
+The optional WA2 provider uses the same game-directory save slots and
+`savedata/wa2` system flags as Godot. The shared media adapters play its
+music, sound effects, voices and movies. With access to AetherLeafTtt, run:
+
+```sh
+git submodule update --init packages/AetherLeafTtt
+AETHERKIRI_ENABLE_WA2=ON apps/flutter_app/build_macos.sh
+```
+
+Add `--dart-define=AETHER_EXPECT_WA2=true` to the integration test command
+below for an opt-in build. This imports an asset-free WA2 fingerprint,
+checks fallback title frames and reopens the session. The public workflow
+exercises media through synthetic providers. Playback with retail WA2
+assets is pending.
+
+For the optional macOS Minori preview, initialize `packages/AetherMinori`
+and set `AETHERKIRI_ENABLE_MINORI=ON` when running `build_macos.sh`.
+Minori uses its existing game-local `savedata/minori` directory.
+
+For the optional macOS AliceSoft System 4 preview, initialize
+`packages/AetherSystem4` recursively, put Bison 3 and Flex on `PATH`, and set
+`AETHERKIRI_ENABLE_XSYSTEM4=ON` when running `build_macos.sh`. A custom vcpkg
+installation needs `cglm`, `libffi`, and `libsndfile[core,external-libs]` in
+addition to the base dependencies. Import a System 4 directory containing an
+AIN script and its INI. Saves use the existing
+`savedata/xsystem4/<script-identity>` bank.
+The same option enables System 4 when running `build_ios.sh`. The iOS build
+installs the provider's additional vcpkg dependencies for each target.
+
+The [Flutter Host workflow](../../.github/workflows/flutter-host.yml) analyzes
+the Dart code, runs widget tests, builds the native libraries and the app, and
+runs the macOS integration test. The test uses asset-free fixtures to exercise
+library import, frame delivery, pause, resume, exit and reopening. The optional
+Minori fixture also covers dialogue, choices, canceling a save, confirming a
+Unicode save name and resuming the saved story after reopening. To run the
+base checks locally after building the app:
 
 ```sh
 cd apps/flutter_app
 flutter -d macos test \
   "--dart-define=AETHER_ONS_SMOKE_SCRIPT=$(base64 < ../../tests/fixtures/onscripter_smoke/0.txt | tr -d '\n')" \
+  "--dart-define=AETHER_N2SYSTEM_SMOKE_PROFILE=$(base64 < ../../tests/fixtures/n2system_smoke/aether-n2system.json | tr -d '\n')" \
+  "--dart-define=AETHER_N2SYSTEM_SMOKE_SCRIPT=$(base64 < ../../tests/fixtures/n2system_smoke/nss/boot.nss | tr -d '\n')" \
   integration_test/playback_test.dart
 ```
+
+To include Minori, generate its fixture from the repository root and add
+`--dart-define-from-file=/tmp/aether-minori-fixture.json` to the test command.
+
+```sh
+python3 tests/minori_native/make_playback_fixture.py \
+  --crypto "$(brew --prefix openssl@3)/lib/libcrypto.dylib" /tmp/aether-minori-fixture.json
+```
+
+To include System 4, pass `--dart-define=AETHER_EXPECT_XSYSTEM4=true`. The
+generated AIN exercises startup dialogs, saving and reopening. On a Mac with
+hardware-accelerated OpenGL, also pass `--dart-define=AETHER_EXPECT_XSYSTEM4_FRAME=true`
+to check delivery of a frame produced by the real System 4 renderer.
+Both flags also work with `integration_test/ios_import_test.dart` on an arm64
+iOS simulator built with the provider enabled.
 
 Both import paths use the shared native detector and retain its runtime, signals
 and launch-file hint. Archive imports use AetherUnzip with the existing smart

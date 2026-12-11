@@ -1,0 +1,93 @@
+{
+  "name": "aether-flutter-web",
+  "version-string": "1",
+  "builtin-baseline": "9eec002df1cd109f8f104cd966a763daf9751489",
+  "dependencies": [
+    "bzip2",
+    "libiconv",
+    "libjpeg-turbo",
+    "lua",
+    "nlohmann-json",
+    "spdlog",
+    {"name": "sdl2", "default-features": false, "features": ["wasm-pthreads"]},
+    {"name": "sdl2-image", "features": ["libjpeg-turbo", "libwebp"]},
+    {"name": "sdl2-mixer", "default-features": false},
+    {"name": "sdl2-ttf", "features": ["harfbuzz"]}
+  ],
+  "overrides": [
+    {"name": "lua", "version": "5.4.8"},
+    {"name": "opencv4", "version": "4.7.0#6"}
+  ],
+  "features": {
+    "wa2": {
+      "description": "WHITE ALBUM2 ASF movie playback",
+      "dependencies": [{"name": "ffmpeg", "default-features": false, "features": ["wa2-web"]}]
+    },
+    "minori": {
+      "description": "Minori AVI movie playback",
+      "dependencies": [{"name": "ffmpeg", "default-features": false, "features": ["minori-web"]}]
+    },
+    "kaguya": {
+      "description": "KaGuYa CPU engine and local media",
+      "dependencies": [
+        {"name": "boost-locale", "default-features": false},
+        {"name": "ffmpeg", "features": ["kirikiri-web"]},
+        "openssl",
+        "zstd"
+      ]
+    },
+    "escude": {
+      "description": "Escu:de CPU engine and local media",
+      "dependencies": [
+        {"name": "boost-locale", "default-features": false},
+        {"name": "ffmpeg", "features": ["kirikiri-web"]},
+        "oniguruma",
+        "openssl",
+        "zstd"
+      ]
+    },
+    "systemc": {
+      "description": "SystemC CPU engine and local media",
+      "dependencies": [
+        {"name": "boost-locale", "default-features": false},
+        {"name": "ffmpeg", "features": ["kirikiri-web"]},
+        "openssl",
+        "zstd"
+      ]
+    },
+    "yuris": {
+      "description": "YU-RIS CPU engine and local media",
+      "dependencies": [
+        {"name": "boost-locale", "default-features": false},
+        {"name": "ffmpeg", "features": ["kirikiri-web"]},
+        "openssl",
+        "zstd"
+      ]
+    },
+    "kirikiri": {
+      "description": "KiriKiri CPU engine and local media",
+      "dependencies": [
+        "7zip",
+        {"name": "boost-locale", "default-features": false},
+        "expat",
+        {"name": "ffmpeg", "features": ["kirikiri-web"]},
+        "highway",
+        "jxrlib",
+        "libarchive",
+        "liblzma",
+        "libsodium",
+        "libxml2",
+        "lz4",
+        "minizip",
+        "oniguruma",
+        {"name": "opencv4", "default-features": false},
+        "openssl",
+        {"name": "opusfile", "default-features": false},
+        "tinyxml2",
+        "uchardet",
+        "unrar",
+        "zstd"
+      ]
+    }
+  }
+}

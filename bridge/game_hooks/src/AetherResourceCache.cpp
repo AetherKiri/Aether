@@ -45,7 +45,8 @@ void Write(const std::filesystem::path& path, const std::vector<uint8_t>& bytes)
         // Resource overlays keep authored names. Verify their bytes as well as
         // length so interrupted/corrupt files and same-sized updates are repaired.
         std::ifstream input(path, std::ios::binary);
-        std::array<char, 65536> buffer{};
+        // Keep the comparison buffer off the WebAssembly stack.
+        std::vector<char> buffer(std::min(bytes.size(), size_t{64 * 1024}));
         size_t offset = 0;
         while (input && offset < bytes.size()) {
             const auto count = std::min(buffer.size(), bytes.size() - offset);

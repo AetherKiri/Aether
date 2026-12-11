@@ -23,6 +23,11 @@ struct aether_flash_session {
     }
 };
 
+extern "C" bool aether_flash_session_renderer_available(void)
+{
+    return aether_flash_renderer_available();
+}
+
 extern "C" aether_flash_session *aether_flash_session_create(void)
 {
     return new (std::nothrow) aether_flash_session;

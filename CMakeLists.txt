@@ -31,6 +31,8 @@ add_compile_definitions(
         $<$<NOT:$<CONFIG:Debug>>:NDEBUG>
 )
 
+option(AETHERKIRI_LINUX_SYSTEM_DEPENDENCIES "Use system libraries for a standalone Linux native host" OFF)
+
 # Detect Android build: Gradle may set CMAKE_SYSTEM_NAME=Android or VCPKG_TARGET_ANDROID=ON
 # before project() is called; the ANDROID variable is only set after project().
 if(VCPKG_TARGET_ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Android")
@@ -64,7 +66,11 @@ if(VCPKG_TARGET_ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Android")
     else()
         include(cmake/vcpkg_android.cmake)
     endif()
-elseif(NOT DEFINED CMAKE_TOOLCHAIN_FILE AND "$ENV{CMAKE_TOOLCHAIN_FILE}" STREQUAL "")
+elseif(NOT DEFINED CMAKE_TOOLCHAIN_FILE AND "$ENV{CMAKE_TOOLCHAIN_FILE}" STREQUAL "" AND
+       NOT (AETHERKIRI_LINUX_SYSTEM_DEPENDENCIES AND BUILD_NATIVE_HOST AND
+    DEFINED BUILD_GODOT_EXTENSION AND NOT BUILD_GODOT_EXTENSION AND
+    CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND
+    (NOT DEFINED CMAKE_SYSTEM_NAME OR CMAKE_SYSTEM_NAME STREQUAL "Linux")))
     if(NOT "$ENV{VCPKG_ROOT}" STREQUAL "")
         set(CMAKE_TOOLCHAIN_FILE "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake")
     elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.devtools/vcpkg/scripts/buildsystems/vcpkg.cmake")
@@ -209,6 +215,19 @@ endif()
 option(BUILD_NATIVE_HOST_ARCHIVE_IMPORT "include archive import in the standalone native host" OFF)
 option(BUILD_FLUTTER_ANDROID_HOST "build the standalone JNI host for Flutter on Android" OFF)
 option(BUILD_FLUTTER_IOS_HOST "build the standalone native framework for Flutter on iOS" OFF)
+option(BUILD_FLUTTER_MACOS_HOST "build the standalone native host for Flutter on macOS" OFF)
+option(BUILD_FLUTTER_WEB_HOST "build the standalone WebAssembly host for Flutter" OFF)
+option(BUILD_FLUTTER_WINDOWS_HOST "build the standalone native host for Flutter on Windows" OFF)
+
+if(BUILD_FLUTTER_MACOS_HOST AND
+   (NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR NOT BUILD_NATIVE_HOST OR
+    NOT BUILD_NATIVE_HOST_SHARED OR BUILD_GODOT_EXTENSION))
+    message(FATAL_ERROR "BUILD_FLUTTER_MACOS_HOST requires a standalone shared macOS native host")
+endif()
+if(BUILD_FLUTTER_WINDOWS_HOST AND
+   (NOT WIN32 OR NOT BUILD_NATIVE_HOST OR NOT BUILD_NATIVE_HOST_SHARED OR BUILD_GODOT_EXTENSION))
+    message(FATAL_ERROR "BUILD_FLUTTER_WINDOWS_HOST requires a standalone shared Windows native host")
+endif()
 
 set(AETHERKIRI_STANDALONE_CATSYSTEM2 OFF)
 if(BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION AND
@@ -292,11 +311,26 @@ include(cmake/AetherKiriBinaryProtection.cmake)
 # own find_program(cargo) (see cmake/RustToolchain.cmake).
 include(cmake/RustToolchain.cmake)
 
+set(_flutter_linux_bgi OFF)
+if(LINUX AND AETHERKIRI_LINUX_SYSTEM_DEPENDENCIES AND BUILD_NATIVE_HOST AND
+   NOT BUILD_GODOT_EXTENSION AND AETHERKIRI_ENABLE_BGI)
+    set(_flutter_linux_bgi ON)
+endif()
+
 set(AETHERKIRI_INTERNAL_ENABLED OFF)
+if(BUILD_FLUTTER_WEB_HOST AND
+   (AETHERKIRI_ENABLE_SYSTEMC OR AETHERKIRI_ENABLE_KAGUYA OR
+    AETHERKIRI_ENABLE_ESCUDE OR AETHERKIRI_ENABLE_YURIS))
+    set(_flutter_web_internal_providers ON)
+endif()
+
 if(AETHERKIRI_ENABLE_INTERNAL OR AETHERKIRI_STANDALONE_CATSYSTEM2 OR AETHERKIRI_STANDALONE_ARTEMIS OR
-   (BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION AND CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND
-    (AETHERKIRI_ENABLE_BGI OR AETHERKIRI_ENABLE_KAGUYA OR AETHERKIRI_ENABLE_ESCUDE OR
-     AETHERKIRI_ENABLE_YURIS OR AETHERKIRI_ENABLE_SYSTEMC OR BUILD_NATIVE_HOST_ADVHD)))
+   (BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION AND
+    ((CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND
+      (AETHERKIRI_ENABLE_BGI OR AETHERKIRI_ENABLE_KAGUYA OR AETHERKIRI_ENABLE_ESCUDE OR
+       AETHERKIRI_ENABLE_YURIS OR AETHERKIRI_ENABLE_SYSTEMC OR BUILD_NATIVE_HOST_ADVHD)) OR
+     (IOS AND BUILD_FLUTTER_IOS_HOST AND AETHERKIRI_ENABLE_BGI) OR
+     _flutter_linux_bgi OR _flutter_web_internal_providers)))
     # The package config loads once. Discover it before either the legacy
     # engine or the standalone host needs its directory-scoped metadata.
     set(AetherInternal_DIR "${AETHERKIRI_INTERNAL_DIR}/cmake")
@@ -426,14 +460,49 @@ endif()
 # Godot is the product app shell on the wired platforms. This native build
 # produces engine libraries and the GDExtension host, not standalone launchers.
 
-if((IOS AND AETHERKIRI_ENABLE_ENTISGLS) OR
-   (BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION AND APPLE AND NOT IOS AND AETHERKIRI_ENABLE_SOFTPAL_RUNTIME))
+set(_flutter_exhibit OFF)
+if((BUILD_FLUTTER_IOS_HOST OR BUILD_FLUTTER_ANDROID_HOST OR BUILD_FLUTTER_MACOS_HOST) AND
+   AETHERKIRI_ENABLE_EXHIBIT)
+    if(EXISTS "${AETHERKIRI_EXHIBIT_DIR}/integrations/aether/CMakeLists.txt")
+        set(_flutter_exhibit ON)
+    elseif(BUILD_FLUTTER_ANDROID_HOST)
+        message(FATAL_ERROR "Flutter Android ExHIBIT requires packages/AetherExHIBIT at its pinned revision or AETHERKIRI_EXHIBIT_DIR")
+    elseif(BUILD_FLUTTER_MACOS_HOST)
+        message(FATAL_ERROR "Flutter macOS ExHIBIT requires packages/AetherExHIBIT at its pinned revision or AETHERKIRI_EXHIBIT_DIR")
+    endif()
+endif()
+
+set(_standalone_softpal OFF)
+if(BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION AND AETHERKIRI_ENABLE_SOFTPAL_RUNTIME AND
+   ((APPLE AND (NOT IOS OR BUILD_FLUTTER_IOS_HOST)) OR BUILD_FLUTTER_ANDROID_HOST))
+    set(_standalone_softpal ON)
+endif()
+if(_flutter_exhibit OR (IOS AND AETHERKIRI_ENABLE_ENTISGLS) OR _standalone_softpal OR
+   _flutter_web_internal_providers)
     # FreeType, PNG and archive import share the directory-scoped ZLIB target.
     find_package(ZLIB REQUIRED)
 endif()
-if((BUILD_FLUTTER_IOS_HOST OR BUILD_FLUTTER_ANDROID_HOST) AND
+if(_flutter_linux_bgi)
+    find_package(ZLIB REQUIRED)
+    find_package(zstd CONFIG REQUIRED)
+    # The pinned provider also consumes the target from its own subdirectory.
+    if(NOT TARGET zstd::libzstd)
+        if(TARGET zstd::libzstd_shared)
+            add_library(zstd::libzstd ALIAS zstd::libzstd_shared)
+        else()
+            add_library(zstd::libzstd ALIAS zstd::libzstd_static)
+        endif()
+    endif()
+endif()
+if((BUILD_FLUTTER_IOS_HOST OR BUILD_FLUTTER_ANDROID_HOST OR BUILD_FLUTTER_WINDOWS_HOST OR BUILD_FLUTTER_WEB_HOST OR
+    (LINUX AND BUILD_NATIVE_HOST AND AETHERKIRI_LINUX_SYSTEM_DEPENDENCIES)) AND
    NOT BUILD_GODOT_EXTENSION AND NOT AETHERKIRI_ENABLE_KRKR2 AND
-   NOT (BUILD_FLUTTER_IOS_HOST AND AETHERKIRI_ENABLE_ENTISGLS))
+   NOT _flutter_exhibit AND
+   NOT _standalone_softpal AND
+   NOT (BUILD_FLUTTER_IOS_HOST AND AETHERKIRI_ENABLE_BGI) AND
+   NOT _flutter_linux_bgi AND
+   NOT _flutter_web_internal_providers AND
+   NOT ((BUILD_FLUTTER_IOS_HOST OR BUILD_FLUTTER_ANDROID_HOST) AND AETHERKIRI_ENABLE_ENTISGLS))
     # The standalone Flutter hosts can reuse text settings without the
     # Lua hooks and resource cache linked by the Godot/KiriKiri build.
     add_subdirectory(bridge/game_hooks/text_settings)
@@ -520,11 +589,11 @@ if(BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST OR AETHERKIRI_BUILD_NATIVE_RUNTIME
     add_subdirectory(bridge/game_detection)
 endif()
 if(AETHERKIRI_ENABLE_SYSTEM3 AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST OR ENABLE_TESTS) AND
-   (APPLE OR ANDROID OR UNIX) AND NOT (WEB OR EMSCRIPTEN))
+   (APPLE OR ANDROID OR UNIX OR BUILD_FLUTTER_WINDOWS_HOST) AND NOT (WEB OR EMSCRIPTEN))
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/system3_runtime)
 endif()
 if(AETHERKIRI_ENABLE_XSYSTEM35 AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST OR ENABLE_TESTS) AND
-   (APPLE OR ANDROID OR UNIX) AND NOT (WEB OR EMSCRIPTEN))
+   (APPLE OR ANDROID OR UNIX OR BUILD_FLUTTER_WINDOWS_HOST) AND NOT (WEB OR EMSCRIPTEN))
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/xsystem35_runtime)
 endif()
 if(AETHERKIRI_ENABLE_XSYSTEM4 AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST OR ENABLE_TESTS) AND
@@ -532,14 +601,17 @@ if(AETHERKIRI_ENABLE_XSYSTEM4 AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST OR
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/xsystem4_runtime)
 endif()
 if(AETHERKIRI_ENABLE_SIGLUS AND
-   (BUILD_GODOT_EXTENSION OR (BUILD_NATIVE_HOST AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")) AND
+   (BUILD_GODOT_EXTENSION OR
+    (BUILD_NATIVE_HOST AND (CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR
+                            BUILD_FLUTTER_IOS_HOST OR BUILD_FLUTTER_ANDROID_HOST))) AND
    NOT (WEB OR EMSCRIPTEN))
     # Web stays excluded until the wasm host path is designed (phase 5).
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/siglus_runtime)
 endif()
 if(AETHERKIRI_ENABLE_MAGES AND
     (BUILD_GODOT_EXTENSION OR AETHERKIRI_BUILD_NATIVE_RUNTIME_TESTS OR
-     (BUILD_NATIVE_HOST AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")) AND
+     (BUILD_NATIVE_HOST AND (CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR
+                            BUILD_FLUTTER_IOS_HOST OR BUILD_FLUTTER_ANDROID_HOST))) AND
     NOT (WEB OR EMSCRIPTEN))
     # The MAGES. runtime renders offscreen inside the embedded impacto host
     # library (compiled from the packages/AetherMAGES submodule). Built on
@@ -547,8 +619,16 @@ if(AETHERKIRI_ENABLE_MAGES AND
     # runtime submodules.
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/mages_runtime)
 endif()
-if(AETHERKIRI_ENABLE_CMVS AND
-   (BUILD_GODOT_EXTENSION OR ENABLE_TESTS OR (BUILD_NATIVE_HOST AND APPLE AND NOT IOS)) AND
+set(_flutter_linux_cmvs OFF)
+if(AETHERKIRI_ENABLE_CMVS AND LINUX AND BUILD_NATIVE_HOST AND
+   AETHERKIRI_LINUX_SYSTEM_DEPENDENCIES AND NOT BUILD_GODOT_EXTENSION)
+    set(_flutter_linux_cmvs ON)
+endif()
+if(AETHERKIRI_ENABLE_CMVS AND ANDROID AND BUILD_FLUTTER_ANDROID_HOST AND NOT BUILD_GODOT_EXTENSION)
+    add_subdirectory(bridge/cmvs_runtime)
+elseif(AETHERKIRI_ENABLE_CMVS AND
+   (BUILD_GODOT_EXTENSION OR ENABLE_TESTS OR _flutter_linux_cmvs OR
+    (BUILD_NATIVE_HOST AND APPLE AND (NOT IOS OR BUILD_FLUTTER_IOS_HOST))) AND
    (APPLE OR ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND NOT (WEB OR EMSCRIPTEN))
     if(NOT CMVS_CARGO AND CARGO_EXECUTABLE)
         set(CMVS_CARGO "${CARGO_EXECUTABLE}")
@@ -557,16 +637,20 @@ if(AETHERKIRI_ENABLE_CMVS AND
         set(CMVS_RUSTC "${RUSTC_EXECUTABLE}")
     endif()
     add_subdirectory(packages/AetherCMVS/integrations/aether)
+    if(_flutter_linux_cmvs)
+        add_subdirectory(bridge/cmvs_runtime)
+    endif()
 endif()
 # The Rust provider has targets for Linux, Apple, Android, and Emscripten.
 # Keep it out of unsupported native targets, but do not make Linux the only
 # product platform that can register Minori.
 if(AETHERKIRI_ENABLE_MINORI AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST) AND
     (LINUX OR APPLE OR ANDROID OR EMSCRIPTEN))
-    add_subdirectory(${AETHERKIRI_MINORI_DIR})
+    add_subdirectory("${AETHERKIRI_MINORI_DIR}" packages/AetherMinori)
 endif()
 if(AETHERKIRI_ENABLE_EXHIBIT AND
-   (BUILD_GODOT_EXTENSION OR ENABLE_TESTS OR (BUILD_NATIVE_HOST AND APPLE AND NOT IOS)))
+   (BUILD_GODOT_EXTENSION OR ENABLE_TESTS OR _flutter_exhibit OR
+    (BUILD_NATIVE_HOST AND APPLE AND (NOT IOS OR BUILD_FLUTTER_IOS_HOST))))
     if(EXISTS "${AETHERKIRI_EXHIBIT_DIR}/integrations/aether/CMakeLists.txt")
         add_subdirectory("${AETHERKIRI_EXHIBIT_DIR}" packages/exhibit-core)
         add_subdirectory("${AETHERKIRI_EXHIBIT_DIR}/integrations/aether" bridge/exhibit)
@@ -576,7 +660,8 @@ if(AETHERKIRI_ENABLE_EXHIBIT AND
 endif()
 if(AETHERKIRI_ENABLE_ENTISGLS AND
    (BUILD_GODOT_EXTENSION OR ENABLE_TESTS OR
-    (BUILD_NATIVE_HOST AND APPLE AND (NOT IOS OR BUILD_FLUTTER_IOS_HOST))) AND
+    (BUILD_NATIVE_HOST AND ((APPLE AND (NOT IOS OR BUILD_FLUTTER_IOS_HOST)) OR
+     BUILD_FLUTTER_ANDROID_HOST OR (LINUX AND AETHERKIRI_LINUX_SYSTEM_DEPENDENCIES)))) AND
    NOT (WEB OR EMSCRIPTEN))
     option(AETHERKIRI_BUILD_ENTISGLS_TESTS "Build asset-free EntisGLS regression tests" ${ENABLE_TESTS})
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/entisgls_runtime)
@@ -588,7 +673,9 @@ if(AETHERKIRI_INTERNAL_ENABLED)
     aetherinternal_add_runtime_providers("${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 if(AETHERKIRI_ENABLE_MAJIRO AND
-   (BUILD_GODOT_EXTENSION OR ENABLE_TESTS OR (BUILD_NATIVE_HOST AND APPLE AND NOT IOS)))
+   (BUILD_GODOT_EXTENSION OR ENABLE_TESTS OR
+    (BUILD_NATIVE_HOST AND
+     ((APPLE AND (NOT IOS OR BUILD_FLUTTER_IOS_HOST)) OR BUILD_FLUTTER_ANDROID_HOST))))
     add_subdirectory(bridge/majiro_runtime)
 endif()
 if(AETHERKIRI_ENABLE_RFVP)
@@ -596,12 +683,17 @@ if(AETHERKIRI_ENABLE_RFVP)
 endif()
 # Export helpers consume only this configuration's enabled host package.
 set(_n2_publish "")
+set(_n2_publish_manifest "${CMAKE_BINARY_DIR}/n2system-runtime-publish.txt")
+if(BUILD_FLUTTER_WINDOWS_HOST)
+    set(_n2_publish_manifest "${CMAKE_BINARY_DIR}/n2system-runtime-publish-$<CONFIG>.txt")
+endif()
 if(TARGET aether_n2system_runtime)
     get_target_property(_n2_publish aether_n2system_runtime AETHERKIRI_N2SYSTEM_PUBLISH_DIR)
 endif()
-file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/n2system-runtime-publish.txt"
+file(GENERATE OUTPUT "${_n2_publish_manifest}"
     CONTENT "${_n2_publish}\n")
 unset(_n2_publish)
+unset(_n2_publish_manifest)
 if(AETHERKIRI_ENABLE_WA2 AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST))
     if(NOT TARGET engine_api)
         message(FATAL_ERROR "The WA2 runtime requires the engine_api target")
@@ -611,6 +703,13 @@ if(AETHERKIRI_ENABLE_WA2 AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST))
     target_include_directories(aetherkiri_wa2_runtime PRIVATE "${CMAKE_SOURCE_DIR}/abi/include")
     target_link_libraries(aetherkiri_wa2_runtime PRIVATE engine_api)
     aether_leafttt_add_wa2_sources(aetherkiri_wa2_runtime)
+    if(LINUX AND AETHERKIRI_LINUX_SYSTEM_DEPENDENCIES AND NOT BUILD_GODOT_EXTENSION AND
+       CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        # The provider reads the bundled face twice with byte iterators. Keep
+        # Linux Debug startup within the normal playback timeout.
+        set_property(SOURCE "${AETHERKIRI_LEAFTTT_DIR}/engine/runtime/Wa2TextRenderer.cpp"
+            APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+    endif()
     if(MSVC)
         set_property(TARGET aetherkiri_wa2_runtime PROPERTY
             MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
@@ -654,6 +753,15 @@ if(BUILD_FLUTTER_IOS_HOST)
         message(FATAL_ERROR "BUILD_FLUTTER_IOS_HOST requires an iOS build with BUILD_NATIVE_HOST")
     endif()
     add_subdirectory(apps/flutter_app/native/ios)
+endif()
+if(BUILD_FLUTTER_MACOS_HOST)
+    add_subdirectory(apps/flutter_app/native/macos)
+endif()
+if(BUILD_FLUTTER_WEB_HOST)
+    if(NOT EMSCRIPTEN OR NOT BUILD_NATIVE_HOST OR BUILD_NATIVE_HOST_SHARED OR BUILD_GODOT_EXTENSION)
+        message(FATAL_ERROR "BUILD_FLUTTER_WEB_HOST requires a standalone static Emscripten native host")
+    endif()
+    add_subdirectory(apps/flutter_app/native/web)
 endif()
 if(BUILD_GODOT_EXTENSION)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/godot_extension)

@@ -7,9 +7,6 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     enable_testing()
 endif()
 
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    message(FATAL_ERROR "The MAGES Metal renderer targets macOS")
-endif()
 enable_language(OBJCXX)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -25,16 +22,34 @@ find_library(AETHER_MAGES_FOUNDATION Foundation REQUIRED)
 set(shader_sources "${AETHERKIRI_MAGES_DIR}/src/shaders/opengl")
 set(shader_generator "${AETHERKIRI_MAGES_DIR}/tools/host_shaders.py")
 set(generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
-set(minimum_macos "${CMAKE_OSX_DEPLOYMENT_TARGET}")
-if(NOT minimum_macos)
-    set(minimum_macos "13.0")
+set(minimum_version "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+if(IOS)
+    if(CMAKE_OSX_SYSROOT MATCHES "[Ii][Pp]hone[Ss]imulator")
+        set(metal_sdk iphonesimulator)
+        set(version_flag -mios-simulator-version-min)
+    else()
+        set(metal_sdk iphoneos)
+        set(version_flag -mios-version-min)
+    endif()
+    if(NOT minimum_version)
+        set(minimum_version 16.0)
+    endif()
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    set(metal_sdk macosx)
+    set(version_flag -mmacosx-version-min)
+    if(NOT minimum_version)
+        set(minimum_version 13.0)
+    endif()
+else()
+    message(FATAL_ERROR "The MAGES Metal renderer targets macOS and iOS")
 endif()
 file(GLOB shaders CONFIGURE_DEPENDS "${shader_sources}/*.glsl")
 add_custom_command(OUTPUT "${generated}/host_shaders.h" "${generated}/metal_shaders.inc"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${generated}"
     COMMAND "${Python3_EXECUTABLE}" "${shader_generator}" "${shader_sources}" "${generated}/host_shaders.h"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/compile_shaders.py"
-        "${generated}" "${AETHER_MAGES_GLSLANG}" "${AETHER_MAGES_SPIRV_CROSS}" "${minimum_macos}"
+        "${generated}" "${AETHER_MAGES_GLSLANG}" "${AETHER_MAGES_SPIRV_CROSS}"
+        "${metal_sdk}" "${version_flag}=${minimum_version}"
     DEPENDS ${shaders} "${shader_generator}" "${CMAKE_CURRENT_SOURCE_DIR}/compile_shaders.py"
         "${AETHER_MAGES_GLSLANG}" "${AETHER_MAGES_SPIRV_CROSS}"
     COMMENT "Building Metal libraries from the pinned MAGES shader sources"

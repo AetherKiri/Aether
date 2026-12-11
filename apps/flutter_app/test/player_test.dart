@@ -158,6 +158,48 @@ void main() {
     });
   });
 
+  testWidgets('preserves modifier keys for native keyboard shortcuts', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const AetherPlayerApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(importButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Game folder'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(playButton));
+    await tester.pump();
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .handlePlatformMessage(
+          runtimeChannel.name,
+          runtimeChannel.codec.encodeMethodCall(
+            const MethodCall('frameSize', {'width': 640, 'height': 480}),
+          ),
+          (_) {},
+        );
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.f4);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f4);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+
+    expect(
+      calls
+          .where((call) => call.method == 'input')
+          .map((call) => call.arguments as Map)
+          .where((args) => args['key'] == 0x73),
+      [
+        {'type': 5, 'key': 0x73},
+        {'type': 6, 'key': 0x73},
+        {'type': 5, 'key': 0x73, 'modifiers': 0x05},
+        {'type': 6, 'key': 0x73, 'modifiers': 0x05},
+      ],
+    );
+  });
+
   testWidgets('imports a game and keeps playback in the library flow', (
     tester,
   ) async {
@@ -601,6 +643,108 @@ void main() {
         {'type': 7, 'unicode': 0x754c},
       ],
     );
+  });
+
+  testWidgets('platform text prompt can unwind while playback leaves', (
+    tester,
+  ) async {
+    final inGame = ValueNotifier(true);
+    addTearDown(inGame.dispose);
+    Widget app() => MaterialApp(
+      home: ValueListenableBuilder<bool>(
+        valueListenable: inGame,
+        builder: (_, isPlaying, _) => isPlaying
+            ? RuntimePlayerPage(
+                game: const GameEntry(
+                  path: path,
+                  title: 'System 3.5',
+                  runtime: 'xsystem35',
+                ),
+                onStarted: () {},
+                onFinished: (_) {},
+              )
+            : const Text('Library'),
+      ),
+    );
+    await tester.pumpWidget(app());
+    await tester.pump();
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    await messenger.handlePlatformMessage(
+      runtimeChannel.name,
+      runtimeChannel.codec.encodeMethodCall(
+        const MethodCall('frameSize', {'width': 640, 'height': 480}),
+      ),
+      (_) {},
+    );
+    final result = Completer<Object?>();
+    unawaited(
+      messenger.handlePlatformMessage(
+        runtimeChannel.name,
+        runtimeChannel.codec.encodeMethodCall(
+          const MethodCall('runtimePlatformDialog', {
+            'session': 1,
+            'argument': 'title=Name&text_field=1&text=Original',
+          }),
+        ),
+        (data) => result.complete(runtimeChannel.codec.decodeEnvelope(data!)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '春花');
+    inGame.value = false;
+    await tester.pumpWidget(app());
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.widgetWithText(TextButton, 'OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('Library'), findsOneWidget);
+    expect(await result.future, 'result=1&text=${Uri.encodeComponent('春花')}');
+  });
+
+  testWidgets('first game frame preserves Siglus binding dialog focus', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: RuntimePlayerPage(
+          game: const GameEntry(path: path, title: 'Siglus', runtime: 'siglus'),
+          onStarted: () {},
+          onFinished: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    Future<void> send(MethodCall call) => messenger.handlePlatformMessage(
+      runtimeChannel.name,
+      runtimeChannel.codec.encodeMethodCall(call),
+      (_) {},
+    );
+    unawaited(
+      send(
+        MethodCall('siglusBindings', {
+          'session': 1,
+          'bindings': List<int>.filled(32, 0),
+          'devices': <String>[],
+        }),
+      ),
+    );
+    await tester.pump();
+    await send(const MethodCall('frameSize', {'width': 640, 'height': 480}));
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    expect(find.text('Decide / Enter'), findsOneWidget);
+    expect(calls.where((call) => call.method == 'input'), isEmpty);
+    await tester.tap(find.text('Decide / Enter'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    expect(calls.where((call) => call.method == 'input'), hasLength(2));
   });
 
   testWidgets('details and rename preserve the imported game and its history', (

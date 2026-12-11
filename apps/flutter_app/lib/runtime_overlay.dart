@@ -1,9 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+
+import 'runtime_platform.dart';
 
 /// Draws native presentation layers in the coordinate system of the game.
 class RuntimeOverlayView extends StatelessWidget {
@@ -22,13 +23,9 @@ class RuntimeOverlayView extends StatelessWidget {
   static Future<void> loadFont(String path) => _fontLoad ??= _loadFont(path);
 
   static Future<void> _loadFont(String path) async {
-    try {
-      await ui.loadFontFromList(
-        await File(path).readAsBytes(),
-        fontFamily: fontFamily,
-      );
-    } on FileSystemException {
-      // Flutter can still render the text with its platform fonts.
+    final bytes = await readRuntimeFile(path);
+    if (bytes != null) {
+      await ui.loadFontFromList(bytes, fontFamily: fontFamily);
     }
   }
 
@@ -157,7 +154,8 @@ class _RuntimeSpriteState extends State<_RuntimeSprite> {
     _image = null;
     try {
       // Providers can overwrite the same cache path for different games.
-      final bytes = await File(widget.path).readAsBytes();
+      final bytes = await readRuntimeFile(widget.path);
+      if (bytes == null) return;
       final codec = await ui.instantiateImageCodec(bytes);
       try {
         final frame = await codec.getNextFrame();

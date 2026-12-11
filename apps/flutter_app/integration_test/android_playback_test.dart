@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import 'alice_fixture.dart';
+import 'entisgls_fixture.dart';
 import 'system4_fixture.dart';
 import 'systemnnn_fixture.dart';
 
@@ -269,6 +270,174 @@ void main() {
     skip:
         !Platform.isAndroid ||
         !const bool.fromEnvironment('AETHER_EXPECT_SYSTEMNNN'),
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  const n2SaveScript = String.fromEnvironment('AETHER_N2SYSTEM_SAVE_SCRIPT');
+  testWidgets(
+    'Android N2System renders Vulkan frames and reopens an NSS save',
+    (tester) async {
+      final game = await Directory.systemTemp.createTemp('N2System - ');
+      addTearDown(() => game.delete(recursive: true));
+      final scripts = await Directory('${game.path}/nss').create();
+      await File(
+        '${scripts.path}/boot.nss',
+      ).writeAsBytes(base64Decode(n2SaveScript));
+      await File('${game.path}/aether-n2system.json').writeAsString(
+        jsonEncode({
+          'product.name': 'Android NSS fixture',
+          'designResolution': '320x180',
+          'dev.useUtf8': true,
+        }),
+      );
+      await _expectRoute(game, 'n2system', 'n2system-profile-or-npa');
+
+      final play = await _importGame(tester, game);
+      final texture = await _playGame(tester, play, 320 / 180);
+      await binding.convertFlutterSurfaceToImage();
+      await _expectGameColor(tester, binding, 'n2system-initial', (r, g, b) {
+        return r < 20 && g < 20 && b > 240;
+      });
+
+      final touch = await tester.startGesture(tester.getCenter(texture));
+      await tester.pump(const Duration(milliseconds: 100));
+      await touch.up();
+      await _expectGameColor(tester, binding, 'n2system-after-touch', _red);
+      final slot = await _savedSlot(
+        Directory('${game.path}/savedata/AetherN2System'),
+        (file) => file.path.endsWith('/0001/0001.sav'),
+      );
+      final saved = await slot.readAsBytes();
+      expect(ascii.decode(saved.take(8).toList()), 'AN2SSAV1');
+
+      await _exit(tester);
+      await _playGame(tester, play, 320 / 180);
+      await _expectGameColor(tester, binding, 'n2system-reopened', _red);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      await _expectGameColor(tester, binding, 'n2system-after-enter', (
+        r,
+        g,
+        b,
+      ) {
+        return r < 20 && (g - 128).abs() < 20 && b < 20;
+      });
+      expect(await slot.readAsBytes(), saved);
+      await _exit(tester);
+    },
+    skip: !Platform.isAndroid || n2SaveScript.isEmpty,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  const entisGls = String.fromEnvironment('AETHER_EXPECT_ENTISGLS');
+  testWidgets(
+    'Android EntisGLS saves and reloads a Witch scene from the library',
+    (tester) async {
+      final game = await Directory.systemTemp.createTemp('EntisGLS - ');
+      addTearDown(() => game.delete(recursive: true));
+      await writeEntisGlsFixture(game);
+      final saves = await Directory('${game.path}/savedata').create();
+      final existing = await File(
+        '${saves.path}/existing.dat',
+      ).writeAsString('preexisting data');
+      final slot = File('${saves.path}/witch-slot-0.json');
+      expect(
+        await runtimeChannel.invokeListMethod<String>('nativeSessions'),
+        contains('entisgls'),
+      );
+      final route = await runtimeChannel.invokeMapMethod<String, Object?>(
+        'inspect',
+        {'path': game.path},
+      );
+      expect(route, containsPair('runtime', 'entisgls'));
+      expect(route, containsPair('canPlay', true));
+
+      final play = await _importGame(tester, game);
+      final texture = await _playGame(tester, play, 320 / 180);
+      await binding.convertFlutterSurfaceToImage();
+
+      Future<void> tap(int x, int y) async {
+        final bounds = tester.getRect(texture);
+        final position = Offset(
+          bounds.left + x * bounds.width / 320,
+          bounds.top + y * bounds.height / 180,
+        );
+        final touch = await tester.startGesture(position);
+        await tester.pump(const Duration(milliseconds: 100));
+        await touch.up();
+      }
+
+      Future<void> color(String state, int red, int green, int blue) =>
+          _expectGameColor(tester, binding, 'entisgls-$state', (r, g, b) {
+            return (r - red).abs() < 20 &&
+                (g - green).abs() < 20 &&
+                (b - blue).abs() < 20;
+          });
+
+      await color('title', 208, 64, 32);
+      await tap(64, 146);
+      await color('first-line', 255, 255, 255);
+      await _expectGameColor(tester, binding, 'entisgls-dialogue', (r, g, b) {
+        return r < 75 && g > 125 && g < 195 && b > 195;
+      }, ink: 15);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await color('second-line', 0, 0, 0);
+      await tap(256, 146);
+      await color('save-menu', 48, 80, 192);
+      await tap(160, 90);
+      final watch = Stopwatch()..start();
+      while (!await slot.exists() && watch.elapsed.inSeconds < 10) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      final saved = await slot.readAsString();
+      final saveState = jsonDecode(saved) as Map<String, dynamic>;
+      expect(saveState, containsPair('format', 'aether-witch-1'));
+      expect(saveState['message'], containsPair('text', 'Saved fixture line'));
+
+      await _exit(tester);
+      await _playGame(tester, play, 320 / 180);
+      await color('reopened-title', 208, 64, 32);
+      await tap(256, 146);
+      await color('load-menu', 48, 160, 192);
+      await tap(160, 90);
+      await color('load-confirm', 224, 160, 32);
+      await tap(160, 90);
+      await color('restored-line', 0, 0, 0);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await color('next-line', 255, 255, 255);
+      expect(await slot.readAsString(), saved);
+      expect(await existing.readAsString(), 'preexisting data');
+      await _exit(tester);
+    },
+    skip: !Platform.isAndroid || entisGls != 'true',
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  testWidgets(
+    'Android EntisGLS opt-out preserves the existing game route',
+    (tester) async {
+      final game = await Directory.systemTemp.createTemp('EntisGLS off - ');
+      addTearDown(() => game.delete(recursive: true));
+      await writeEntisGlsFixture(game);
+      expect(
+        await runtimeChannel.invokeListMethod<String>('nativeSessions'),
+        isNot(contains('entisgls')),
+      );
+      final route = await runtimeChannel.invokeMapMethod<String, Object?>(
+        'inspect',
+        {'path': game.path},
+      );
+      expect(route, containsPair('runtime', 'kirikiri'));
+      expect(route, containsPair('canPlay', false));
+      expect(route, containsPair('routeReason', 'native_session_unavailable'));
+      final play = await _importGame(tester, game);
+      await _waitFor(tester, play.hitTestable());
+      final entry = (await ShellData.load()).games.single;
+      expect(entry.runtime, 'kirikiri');
+      expect(find.byType(Texture), findsNothing);
+    },
+    skip: !Platform.isAndroid || entisGls != 'false',
     timeout: const Timeout(Duration(minutes: 2)),
   );
 }

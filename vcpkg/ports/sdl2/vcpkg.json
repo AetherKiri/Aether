@@ -1,7 +1,7 @@
 {
   "name": "sdl2",
   "version": "2.32.10",
-  "port-version": 4,
+  "port-version": 5,
   "description": "Simple DirectMedia Layer is a cross-platform development library designed to provide low level access to audio, keyboard, mouse, joystick, and graphics hardware via OpenGL and Direct3D.",
   "homepage": "https://www.libsdl.org/download-2.0.php",
   "license": "Zlib",
@@ -62,6 +62,10 @@
     },
     "vulkan": {
       "description": "Vulkan functionality for SDL"
+    },
+    "wasm-pthreads": {
+      "description": "Enable SDL pthreads in a threaded Emscripten host",
+      "supports": "emscripten"
     },
     "wayland": {
       "description": "Build with Wayland support",

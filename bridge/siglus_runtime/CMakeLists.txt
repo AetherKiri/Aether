@@ -14,6 +14,9 @@ endif()
 
 aetherkiri_add_siglus_rs(siglus_scene_vm_rs)
 if(NOT siglus_scene_vm_rs_FOUND)
+    if(BUILD_FLUTTER_ANDROID_HOST)
+        message(FATAL_ERROR "Flutter Android Siglus requires a Rust toolchain for ${ANDROID_ABI}")
+    endif()
     # Toolchain or platform mapping unavailable; keep the rest of the build
     # green without the Siglus runtime. godot_extension keys off target
     # existence, so nothing else needs to change.
@@ -45,18 +48,16 @@ add_library(aether_siglus_runtime STATIC
     src/siglus_jpeg_decoder.cpp
     src/visualarts_runtime_provider.cpp
 )
-set(siglus_standalone_mac OFF)
-if(BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    set(siglus_standalone_mac ON)
-    target_link_libraries(aether_siglus_runtime PRIVATE "-framework Carbon")
-endif()
-if(APPLE AND NOT siglus_standalone_mac)
+if(APPLE AND BUILD_GODOT_EXTENSION)
     enable_language(OBJCXX)
     target_sources(aether_siglus_runtime PRIVATE src/siglus_shared_frame.mm)
     target_include_directories(aether_siglus_runtime PRIVATE "${CMAKE_SOURCE_DIR}/abi/include")
     target_link_libraries(aether_siglus_runtime PRIVATE "-framework CoreVideo" "-framework Metal")
 else()
     target_sources(aether_siglus_runtime PRIVATE src/siglus_shared_frame.cpp)
+    if(APPLE AND NOT IOS)
+        target_link_libraries(aether_siglus_runtime PRIVATE "-framework Carbon")
+    endif()
 endif()
 
 target_compile_features(aether_siglus_runtime PUBLIC cxx_std_17)
@@ -67,6 +68,7 @@ target_include_directories(aether_siglus_runtime PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
 
+# Link the Rust archive behind the embedded provider's C ABI.
 target_link_libraries(aether_siglus_runtime PUBLIC
     engine_api
     siglus_scene_vm_rs
@@ -80,6 +82,9 @@ target_link_libraries(aether_siglus_runtime PUBLIC
 # The default output follower is shared with KiriKiri2, which normally adds
 # it. Siglus does not require KiriKiri2, so add it here when KRKR2 is off.
 if(NOT TARGET aether_openal_device_follower)
+    if(NOT EXISTS "${AETHERKIRI_KRKR_DIR}/core/sound/openal/CMakeLists.txt")
+        message(FATAL_ERROR "Siglus audio requires the OpenAL follower in packages/AetherKrkr")
+    endif()
     add_subdirectory("${AETHERKIRI_KRKR_DIR}/core/sound/openal"
         "${CMAKE_BINARY_DIR}/packages/AetherKrkr/core/sound/openal")
 endif()

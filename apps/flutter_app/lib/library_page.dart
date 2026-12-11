@@ -1,5 +1,3 @@
-import 'dart:io' show Platform;
-
 import 'package:flutter/material.dart';
 
 import 'astryx.dart';
@@ -31,6 +29,7 @@ class LibraryPage extends StatefulWidget {
     required this.busy,
     required this.loading,
     required this.importing,
+    required this.folderOnlyImport,
     required this.retryLoad,
     required this.importGame,
     required this.changeDisplay,
@@ -46,6 +45,7 @@ class LibraryPage extends StatefulWidget {
   final bool busy;
   final bool loading;
   final bool importing;
+  final bool folderOnlyImport;
   final VoidCallback? retryLoad;
   final VoidCallback importGame;
   final ValueChanged<bool> changeDisplay;
@@ -460,7 +460,7 @@ class _LibraryPageState extends State<LibraryPage> {
     }
     return _empty(
       tr(context, 'No games added yet', '尚未添加任何游戏'),
-      Platform.isAndroid
+      widget.folderOnlyImport
           ? tr(context, 'Use Import to add a game folder.', '可通过「导入」添加游戏目录。')
           : tr(
               context,

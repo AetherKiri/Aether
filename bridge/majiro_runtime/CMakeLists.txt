@@ -1,4 +1,5 @@
-set(majiro_root "${CMAKE_SOURCE_DIR}/packages/ReMajiro")
+set(AETHERKIRI_MAJIRO_DIR "${CMAKE_SOURCE_DIR}/packages/ReMajiro" CACHE PATH "Pinned ReMajiro checkout")
+set(majiro_root "${AETHERKIRI_MAJIRO_DIR}")
 if(NOT EXISTS "${majiro_root}/crates/aether/Cargo.toml")
     message(FATAL_ERROR "Initialize packages/ReMajiro at the pinned aether revision")
 endif()
@@ -7,7 +8,22 @@ find_program(MAJIRO_RUSTC rustc REQUIRED)
 execute_process(COMMAND "${MAJIRO_RUSTC}" -vV OUTPUT_VARIABLE majiro_version COMMAND_ERROR_IS_FATAL ANY)
 string(REGEX MATCH "host: ([^\n]+)" unused "${majiro_version}")
 set(majiro_triple "${CMAKE_MATCH_1}")
-if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+set(majiro_flutter_ios OFF)
+set(majiro_flutter_android OFF)
+if(ANDROID AND BUILD_FLUTTER_ANDROID_HOST)
+    set(majiro_flutter_android ON)
+    if(ANDROID_ABI STREQUAL "arm64-v8a")
+        set(majiro_triple aarch64-linux-android)
+    elseif(ANDROID_ABI STREQUAL "x86_64")
+        set(majiro_triple x86_64-linux-android)
+    else()
+        message(FATAL_ERROR "Unsupported Android Majiro ABI: ${ANDROID_ABI}")
+    endif()
+elseif(IOS AND BUILD_FLUTTER_IOS_HOST)
+    set(majiro_flutter_ios ON)
+    include("${CMAKE_SOURCE_DIR}/bridge/siglus_runtime/cmake/BuildSiglusRs.cmake")
+    aetherkiri_deduce_rust_target(majiro_triple)
+elseif(APPLE AND CMAKE_OSX_ARCHITECTURES)
     if(CMAKE_OSX_ARCHITECTURES STREQUAL "arm64")
         set(majiro_triple aarch64-apple-darwin)
     elseif(CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64")
@@ -30,21 +46,52 @@ set(majiro_archive "${majiro_target}/${majiro_triple}/${majiro_profile}/${majiro
 file(GLOB_RECURSE majiro_sources CONFIGURE_DEPENDS
     "${majiro_root}/crates/*.m" "${majiro_root}/crates/*.rs" "${majiro_root}/crates/*.wgsl" "${majiro_root}/crates/*/Cargo.toml")
 set(majiro_build_env "CARGO_TARGET_DIR=${majiro_target}")
-if(APPLE AND CMAKE_OSX_DEPLOYMENT_TARGET)
+if(majiro_flutter_ios AND CMAKE_OSX_DEPLOYMENT_TARGET)
+    list(APPEND majiro_build_env "IPHONEOS_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+elseif(APPLE AND CMAKE_OSX_DEPLOYMENT_TARGET)
     list(APPEND majiro_build_env "MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
 endif()
-add_custom_command(OUTPUT "${majiro_archive}"
-    COMMAND "${CMAKE_COMMAND}" -E env ${majiro_build_env}
-        "${MAJIRO_CARGO}" build --locked --manifest-path "${majiro_root}/Cargo.toml"
-        -p aether-majiro --profile "${majiro_profile}" --target "${majiro_triple}"
-    DEPENDS ${majiro_sources} "${majiro_root}/Cargo.toml" "${majiro_root}/Cargo.lock"
-    WORKING_DIRECTORY "${majiro_root}" VERBATIM)
-add_custom_target(aether_majiro_cargo DEPENDS "${majiro_archive}")
+if(majiro_flutter_android)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(AETHERKIRI_MAJIRO_ANDROID_CARGO_TARGET_DIR "${majiro_target}" CACHE PATH "Cargo cache for Android ReMajiro")
+    set(majiro_archive "${CMAKE_CURRENT_BINARY_DIR}/libaether_majiro_android.a")
+    set(majiro_notices "${CMAKE_CURRENT_BINARY_DIR}/android-rust-notices")
+    set(majiro_notice_inventory "${majiro_notices}/cargo-packages.txt")
+    set(majiro_android_build "${CMAKE_CURRENT_SOURCE_DIR}/build_android.py")
+    set(majiro_android_context "${CMAKE_CURRENT_SOURCE_DIR}/android_context.rs")
+    file(GLOB_RECURSE majiro_notice_sources CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/licenses/*"
+        "${CMAKE_SOURCE_DIR}/bridge/rfvp_runtime/licenses/dasp_sample-0.11.0/*"
+        "${CMAKE_SOURCE_DIR}/bridge/rfvp_runtime/licenses/symphonia-0.5.5/*")
+    get_filename_component(majiro_ndk_tools "${CMAKE_C_COMPILER}" DIRECTORY)
+    add_custom_command(OUTPUT "${majiro_archive}" "${majiro_notice_inventory}"
+        COMMAND "${Python3_EXECUTABLE}" "${majiro_android_build}"
+            "${MAJIRO_CARGO}" "${MAJIRO_RUSTC}" "${majiro_root}" "${majiro_android_context}"
+            "${AETHERKIRI_MAJIRO_ANDROID_CARGO_TARGET_DIR}" "${majiro_triple}" "${majiro_profile}"
+            "${majiro_ndk_tools}" "${majiro_archive}" "${majiro_notices}"
+        DEPENDS ${majiro_sources} "${majiro_root}/Cargo.toml" "${majiro_root}/Cargo.lock"
+            "${majiro_android_build}" "${majiro_android_context}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/stage_android_notices.py" ${majiro_notice_sources}
+        WORKING_DIRECTORY "${majiro_root}" VERBATIM)
+else()
+    add_custom_command(OUTPUT "${majiro_archive}"
+        COMMAND "${CMAKE_COMMAND}" -E env ${majiro_build_env}
+            "${MAJIRO_CARGO}" build --locked --manifest-path "${majiro_root}/Cargo.toml"
+            -p aether-majiro --profile "${majiro_profile}" --target "${majiro_triple}"
+        DEPENDS ${majiro_sources} "${majiro_root}/Cargo.toml" "${majiro_root}/Cargo.lock"
+        WORKING_DIRECTORY "${majiro_root}" VERBATIM)
+endif()
+add_custom_target(aether_majiro_cargo DEPENDS "${majiro_archive}" ${majiro_notice_inventory})
 find_package(Freetype REQUIRED)
-add_library(aether_majiro_runtime SHARED native_cell.cpp provider.cpp media.cpp)
+if(majiro_flutter_ios)
+    add_library(aether_majiro_runtime STATIC native_cell.cpp provider.cpp media.cpp)
+else()
+    add_library(aether_majiro_runtime SHARED native_cell.cpp provider.cpp media.cpp)
+endif()
 add_dependencies(aether_majiro_runtime aether_majiro_cargo)
 if((BUILD_GODOT_EXTENSION AND (APPLE OR ANDROID)) OR
-   (APPLE AND NOT IOS AND BUILD_NATIVE_HOST_ARCHIVE_IMPORT))
+   ((majiro_flutter_android OR (APPLE AND (NOT IOS OR majiro_flutter_ios))) AND
+    BUILD_NATIVE_HOST_ARCHIVE_IMPORT))
     target_sources(aether_majiro_runtime PRIVATE font_archive.cpp)
     target_compile_definitions(aether_majiro_runtime PRIVATE AETHER_MAJIRO_FONT_ARCHIVE)
     target_link_libraries(aether_majiro_runtime PRIVATE aetherunzip)
@@ -54,7 +101,25 @@ target_compile_definitions(aether_majiro_runtime PRIVATE AETHER_MAJIRO_EXPORTS)
 target_include_directories(aether_majiro_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/abi/include")
 target_link_libraries(aether_majiro_runtime PRIVATE Freetype::Freetype "${majiro_archive}")
 set_target_properties(aether_majiro_runtime PROPERTIES CXX_VISIBILITY_PRESET hidden)
-if(APPLE)
+if(majiro_flutter_android)
+    set(majiro_exports "${CMAKE_CURRENT_SOURCE_DIR}/android.exports")
+    target_sources(aether_majiro_runtime PRIVATE android_context.cpp)
+    target_compile_definitions(aether_majiro_runtime PRIVATE AETHER_MAJIRO_ANDROID)
+    set_property(TARGET aether_majiro_runtime PROPERTY AETHER_MAJIRO_RUST_NOTICES "${majiro_notices}")
+    # CPAL has an AAudio dependency from Android 8.0. Only this
+    # optional image gets an API 26 compiler and linker target.
+    target_compile_options(aether_majiro_runtime PRIVATE "--target=${majiro_triple}26")
+    target_link_options(aether_majiro_runtime PRIVATE "--target=${majiro_triple}26"
+        "LINKER:--version-script=${majiro_exports}")
+    set_property(TARGET aether_majiro_runtime APPEND PROPERTY LINK_DEPENDS "${majiro_exports}")
+    target_link_libraries(aether_majiro_runtime PRIVATE android aaudio log m ${CMAKE_DL_LIBS})
+elseif(majiro_flutter_ios)
+    foreach(fw AudioToolbox CoreAudio CoreFoundation CoreGraphics
+               CoreVideo Foundation IOSurface Metal QuartzCore Security)
+        target_link_libraries(aether_majiro_runtime PRIVATE "-framework ${fw}")
+    endforeach()
+    target_link_libraries(aether_majiro_runtime PRIVATE objc iconv)
+elseif(APPLE)
     set_target_properties(aether_majiro_runtime PROPERTIES INSTALL_NAME_DIR "@rpath" BUILD_WITH_INSTALL_NAME_DIR TRUE)
     foreach(fw AppKit ApplicationServices AudioToolbox AudioUnit Carbon CoreAudio CoreFoundation CoreGraphics CoreServices
                CoreVideo Foundation IOKit IOSurface Metal QuartzCore Security)

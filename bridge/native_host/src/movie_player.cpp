@@ -8,6 +8,10 @@
 #include <AL/al.h>
 #include <AL/alc.h>
 
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#endif
+
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -34,6 +38,17 @@ constexpr int kAudioRate = 48000;
 constexpr int kAudioChannels = 2;
 constexpr int kAudioBlock = kAudioRate / 20;
 constexpr AVRational kMilliseconds{1, 1000};
+
+#if defined(__EMSCRIPTEN__)
+// Emscripten's alcDestroyContext drops the OpenAL context and its scheduler.
+// Close the Web Audio device it created while the context is still reachable.
+EM_JS_DEPS(aether_movie_audio, "$AL");
+EM_JS(void, CloseBrowserAudioContext, (ALCcontext * handle), {
+    const contexts = AL.contexts;
+    const audio = (contexts.get?.(handle) ?? contexts[handle])?.audioCtx;
+    if (audio?.close && audio.state !== 'closed') audio.close().catch(() => {});
+});
+#endif
 
 std::string AvError(int status) {
     std::array<char, AV_ERROR_MAX_STRING_SIZE> text{};
@@ -147,6 +162,9 @@ struct AudioOutput {
                         if (buffer) alDeleteBuffers(1, &buffer);
                 }
             }
+#if defined(__EMSCRIPTEN__)
+            CloseBrowserAudioContext(context);
+#endif
             alcDestroyContext(context);
         }
         if (device) alcCloseDevice(device);

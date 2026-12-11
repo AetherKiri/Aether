@@ -6,11 +6,15 @@ import 'package:aether_player/astryx.dart';
 import 'package:aether_player/main.dart';
 import 'package:aether_player/shell_model.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const system4FrameSmoke = bool.fromEnvironment('AETHER_EXPECT_XSYSTEM4_FRAME');
 
-Future<void> writeSystem4Fixture(Directory game) async {
+Future<void> writeSystem4Fixture(
+  Directory game, {
+  bool waitForReturn = false,
+}) async {
   const push = 0x00, jump = 0x2c, ifZero = 0x2d, ifNonzero = 0x2e;
   const pushString = 0x41, popString = 0x42, callHll = 0x5a;
   const function = 0x61, callSystem = 0x63;
@@ -67,6 +71,16 @@ Future<void> writeSystem4Fixture(Directory game) async {
       emit(push, [value]);
     }
     emit(callHll, [1, 2]); // vmGraph.Update
+    if (waitForReturn) {
+      const peek = 0x14, sleep = 0x15, keyIsDown = 0x80000000;
+      labels['waitForReturn'] = code.length;
+      emit(push, [16]);
+      emit(callSystem, [sleep]);
+      emit(callSystem, [peek]);
+      emit(push, [0x0d]); // VK_RETURN
+      emit(callSystem, [keyIsDown]);
+      branch(ifZero, 'waitForReturn');
+    }
   }
   showMessage(3);
   branch(jump, 'exit');
@@ -161,6 +175,7 @@ Uint8List _integers(List<int> values) {
 
 Future<void> exerciseSystem4Playback(
   WidgetTester tester, {
+  bool waitForReturn = false,
   Future<void> Function()? verifyFrame,
 }) async {
   final game = await Directory.systemTemp.createTemp('aether-system4-');
@@ -171,7 +186,7 @@ Future<void> exerciseSystem4Playback(
       await game.delete(recursive: true);
     }
   });
-  await writeSystem4Fixture(game);
+  await writeSystem4Fixture(game, waitForReturn: waitForReturn);
   final savedShell = await ShellData.load();
   addTearDown(savedShell.save);
   await const ShellData(
@@ -226,7 +241,13 @@ Future<void> exerciseSystem4Playback(
   await _waitFor(tester, writeDialog);
   await _waitFor(tester, yes);
   await tester.tap(yes);
+  if (waitForReturn) {
+    await _waitFor(tester, texture);
+    expect(saved, findsNothing);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+  }
   await _waitFor(tester, saved);
+  if (waitForReturn) await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
   expect(await checkpoint.length(), greaterThan(0));
   if (system4FrameSmoke) {
     await _waitFor(tester, texture);

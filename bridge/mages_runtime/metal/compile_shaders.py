@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 
-def compile_stage(directory, glslang, spirv_cross, deployment_target, stage):
+def compile_stage(directory, glslang, spirv_cross, sdk, deployment_flag, stage):
     name, kind, source = stage
     shader = directory / f"{name}.{kind}"
     shader.write_text(source, encoding="utf-8")
@@ -16,11 +16,12 @@ def compile_stage(directory, glslang, spirv_cross, deployment_target, stage):
     air = shader.with_suffix(f".{kind}.air")
     subprocess.run([glslang, "-V", "--quiet", "--target-env", "vulkan1.0", "-o", spirv, shader],
                    check=True)
-    subprocess.run([spirv_cross, spirv, "--msl", "--msl-decoration-binding",
+    msl_platform = [] if sdk == "macosx" else ["--msl-ios"]
+    subprocess.run([spirv_cross, spirv, "--msl", "--msl-decoration-binding", *msl_platform,
                     "--rename-entry-point", "main", name + "_" + kind, kind, "--output", metal],
                    check=True)
-    subprocess.run(["xcrun", "-sdk", "macosx", "metal", "-Wno-unused-variable",
-                    f"-mmacosx-version-min={deployment_target}", "-c", metal, "-o", air],
+    subprocess.run(["xcrun", "-sdk", sdk, "metal", "-Wno-unused-variable",
+                    deployment_flag, "-c", metal, "-o", air],
                    check=True)
     return air
 
@@ -46,7 +47,7 @@ def emit_stage(stage):
 
 def main():
     output = pathlib.Path(sys.argv[1]).resolve()
-    glslang, spirv_cross, deployment_target = sys.argv[2:]
+    glslang, spirv_cross, sdk, deployment_flag = sys.argv[2:]
     canonical = (output / "host_shaders.h").read_text(encoding="utf-8")
     stages = re.findall(r'const char\* (\w+)_(vert|frag) = R"MAGES\((.*?)\)MAGES";',
                         canonical, re.S)
@@ -54,10 +55,10 @@ def main():
         raise ValueError("could not read all stages in the generated Impacto shader header")
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         air = list(pool.map(
-            lambda stage: compile_stage(output, glslang, spirv_cross, deployment_target, stage),
+            lambda stage: compile_stage(output, glslang, spirv_cross, sdk, deployment_flag, stage),
             stages))
     library = output / "Mages.metallib"
-    subprocess.run(["xcrun", "-sdk", "macosx", "metallib", *air, "-o", library], check=True)
+    subprocess.run(["xcrun", "-sdk", sdk, "metallib", *air, "-o", library], check=True)
     with (output / "metal_shaders.inc").open("w", encoding="utf-8") as generated:
         for kind, name in (("vert", "kVertexShaders"), ("frag", "kFragmentShaders")):
             generated.write(f"constexpr ShaderStage {name}[] = {{\n")

@@ -9,6 +9,14 @@ python3 "$AETHER_ROOT/tools/stage_n2system_runtime.py" \
     --manifest "$AETHER_NATIVE_LIB_DIR/n2system-runtime-publish.txt" \
     --destination "$frameworks_dir/n2system-runtime" --macos-bundle
 
+exhibit_notices="$(cat "$AETHER_NATIVE_LIB_DIR/exhibit-notices-path.txt")"
+if [[ -n "$exhibit_notices" ]]; then
+    mkdir -p "$resources_dir/licenses/exhibit"
+    rsync -a --delete "$exhibit_notices/" "$resources_dir/licenses/exhibit/"
+else
+    rm -rf "$resources_dir/licenses/exhibit"
+fi
+
 libraries=(libaether_native_host.dylib libaether_flash_session.dylib libengine_api.dylib)
 entisgls_library=libaether_entisgls_runtime.dylib
 if [[ "$(cat "$AETHER_NATIVE_LIB_DIR/entisgls-runtime.txt")" == "$entisgls_library" ]]; then

@@ -1,8 +1,7 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,7 +11,9 @@ import 'game_play_time.dart';
 import 'runtime_diagnostics.dart';
 import 'runtime_overlay.dart';
 import 'runtime_settings_form.dart';
+import 'runtime_platform.dart';
 import 'shell_model.dart';
+import 'siglus_platform_dialogs.dart';
 import 'softpal_editor.dart';
 
 // Event values match engine_input_event_type_t in the shared engine API.
@@ -107,6 +108,8 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   bool _updatingSoftPalName = false;
   Size? _frameSize;
   _RuntimeAspectMode? _aspectMode;
+  Size? _siglusWindowSize;
+  bool _siglusPad = false;
   bool _busy = true;
   bool _paused = false;
   bool _showControls = false;
@@ -243,6 +246,19 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         if (_session != null && request['session'] == _session && !_closing) {
           return _requestRuntimeDialog(request['argument'] as String);
         }
+      case 'runtimePopupMenu':
+        final request = call.arguments as Map<Object?, Object?>;
+        if (_session != null && request['session'] == _session && !_closing) {
+          final entries = request['entries'] as List<Object?>;
+          return _showPlatformPrompt<String>(
+            (_) => SimpleDialog(
+              children: [
+                for (final entry in entries)
+                  _runtimeMenuEntry(entry as Map<Object?, Object?>),
+              ],
+            ),
+          );
+        }
       case 'runtimePlatformDialog':
         final request = call.arguments as Map<Object?, Object?>;
         if (_session != null && request['session'] == _session && !_closing) {
@@ -259,16 +275,15 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         final request = call.arguments as Map<Object?, Object?>;
         if (_session != null && request['session'] == _session && !_closing) {
           final fields = (request['fields'] as Map).cast<String, String>();
-          return _showPlatformPrompt<String>(
-            (_) => SoftPalStandDialog(
-              fields: fields,
-              title: _text('Stand Text Editor', '立绘文本编辑'),
-              nameLabel: _text('Name', '名称'),
-              textLabel: _text('Dialogue', '对白'),
-              cancel: _text('Cancel', '取消'),
-              confirm: _text('OK', '确定'),
-            ),
+          final prompt = SoftPalStandDialog(
+            fields: fields,
+            title: _text('Stand Text Editor', '立绘文本编辑'),
+            nameLabel: _text('Name', '名称'),
+            textLabel: _text('Dialogue', '对白'),
+            cancel: _text('Cancel', '取消'),
+            confirm: _text('OK', '确定'),
           );
+          return _showPlatformPrompt<String>((_) => prompt);
         }
       case 'runtimeForm':
         final request = call.arguments as Map<Object?, Object?>;
@@ -308,6 +323,53 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
           if (mode != null && _aspectMode != mode) {
             setState(() => _aspectMode = mode);
           }
+        }
+      case 'siglusWindow':
+        final request = call.arguments;
+        if (request is Map<Object?, Object?> && _acceptsDisplayEvent(request)) {
+          final width = request['width'];
+          final height = request['height'];
+          setState(() {
+            _siglusPad = true;
+            _aspectMode = _RuntimeAspectMode.contain;
+            _siglusWindowSize =
+                request['fullscreen'] != true &&
+                    width is int &&
+                    width > 0 &&
+                    height is int &&
+                    height > 0
+                ? Size(width.toDouble(), height.toDouble())
+                : null;
+          });
+        }
+      case 'siglusShare':
+        final request = call.arguments;
+        if (request is Map<Object?, Object?> && _acceptsDisplayEvent(request)) {
+          final previewId = request['previewId'];
+          return _showPlatformPrompt<Map<String, Object>>(
+            (_) => SiglusShareDialog(
+              text: request['text'] as String? ?? '',
+              preview: request['preview'] as Uint8List?,
+              onSaveScreenshot: previewId is String
+                  ? () => _platform.invokeMethod<bool>('siglusSavePreview', {
+                      'session': request['session'],
+                      'previewId': previewId,
+                    })
+                  : null,
+            ),
+          );
+        }
+      case 'siglusBindings':
+        final request = call.arguments;
+        if (request is Map<Object?, Object?> && _acceptsDisplayEvent(request)) {
+          final bindings = (request['bindings'] as List).cast<int>();
+          if (bindings.length != 32) return null;
+          return _showPlatformPrompt<List<int>>(
+            (_) => SiglusBindingsDialog(
+              bindings: bindings,
+              devices: (request['devices'] as List).cast<String>(),
+            ),
+          );
         }
       case 'runtimeCursorWarp':
         final request = call.arguments;
@@ -382,6 +444,34 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       'viewWidth': viewSize.width,
       'viewHeight': viewSize.height,
     };
+  }
+
+  Widget _runtimeMenuEntry(Map<Object?, Object?> entry) {
+    final label = (entry['label'] as String? ?? '')
+        .split('\t')
+        .first
+        .replaceAll(RegExp(r'\(&.\)'), '');
+    if (label.isEmpty) return const Divider();
+    if (entry['children'] case final List<Object?> children) {
+      return ExpansionTile(
+        title: Text(label),
+        childrenPadding: const EdgeInsetsDirectional.only(start: 16),
+        children: [
+          for (final child in children)
+            _runtimeMenuEntry(child as Map<Object?, Object?>),
+        ],
+      );
+    }
+    return Builder(
+      builder: (context) => ListTile(
+        title: Text(label),
+        trailing: entry['checked'] == true ? const Icon(Icons.check) : null,
+        enabled: entry['enabled'] != false,
+        onTap: entry['enabled'] != false
+            ? () => Navigator.of(context).pop(entry['id'] as String?)
+            : null,
+      ),
+    );
   }
 
   void _dismissPlatformPrompt() {
@@ -567,16 +657,21 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     final message = fields['message'] ?? '';
     if (fields['text_field'] == '1') {
       final maximum = int.tryParse(fields['maximum_characters'] ?? '');
-      final text = await _showPlatformPrompt<String>(
-        (_) => _RuntimeTextPrompt(
-          title: title,
-          prompt: message,
-          initial: fields['text'] ?? '',
-          cancel: _text('Cancel', '取消'),
-          confirm: _text('OK', '确定'),
-          maxLength: maximum != null && maximum > 0 ? maximum : null,
-        ),
+      final minimumInteger = int.tryParse(fields['minimum_integer'] ?? '');
+      final maximumInteger = int.tryParse(fields['maximum_integer'] ?? '');
+      final integerRange = minimumInteger != null && maximumInteger != null
+          ? (minimumInteger, maximumInteger)
+          : null;
+      final prompt = _RuntimeTextPrompt(
+        title: title,
+        prompt: message,
+        initial: fields['text'] ?? '',
+        cancel: _text('Cancel', '取消'),
+        confirm: _text('OK', '确定'),
+        maxLength: maximum != null && maximum > 0 ? maximum : null,
+        integerRange: integerRange,
       );
+      final text = await _showPlatformPrompt<String>((_) => prompt);
       return text == null
           ? 'result=0&text='
           : 'result=1&text=${Uri.encodeComponent(text)}';
@@ -686,7 +781,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     try {
       final result = await _platform.invokeMapMethod<String, Object?>('open', {
         ...widget.game.launchArguments,
-        if (defaultTargetPlatform == TargetPlatform.iOS)
+        if (kIsWeb || defaultTargetPlatform == TargetPlatform.iOS)
           'runtime': widget.game.runtime,
       });
       if (!mounted || _cancellingLaunch) return;
@@ -710,6 +805,9 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         _textureId = texture;
         _busy = false;
       });
+      if (result?['requiresPlatformReady'] == true) {
+        await _platform.invokeMethod<void>('runtimePlatformReady', _session);
+      }
     } on MissingPluginException {
       if (!mounted || _cancellingLaunch) return;
       _record(
@@ -900,10 +998,40 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     );
   }
 
-  void _sendKey(int code, bool pressed) =>
-      _sendInput(pressed ? _Input.keyDown : _Input.keyUp, {'key': code});
+  void _sendKey(int code, bool pressed) {
+    final keyboard = HardwareKeyboard.instance;
+    // Providers use the same modifier bits as the existing Godot host.
+    final modifiers =
+        (keyboard.isShiftPressed ? 0x01 : 0) |
+        (keyboard.isAltPressed ? 0x02 : 0) |
+        (keyboard.isControlPressed ? 0x04 : 0);
+    _sendInput(pressed ? _Input.keyDown : _Input.keyUp, {
+      'key': code,
+      if (modifiers != 0) 'modifiers': modifiers,
+    });
+  }
 
   void _onPadKey(GamePadKey key, bool pressed) {
+    if (_siglusPad) {
+      final button = switch (key) {
+        GamePadKey.enter => 0,
+        GamePadKey.escape => 1,
+        GamePadKey.space => 2,
+        GamePadKey.backspace => 3,
+        GamePadKey.up => 11,
+        GamePadKey.down => 12,
+        GamePadKey.left => 13,
+        GamePadKey.right => 14,
+      };
+      unawaited(
+        _platform.invokeMethod<void>('siglusPad', {
+          'session': _session,
+          'button': button,
+          'down': pressed,
+        }),
+      );
+      return;
+    }
     if (pressed) {
       if (!_busy && !_paused && _frameSize != null) _keys.press(key, key.code);
     } else {
@@ -912,7 +1040,14 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
   }
 
   void _toggleControls() {
-    if (_showControls) _keys.releaseAll();
+    if (_showControls) {
+      _keys.releaseAll();
+      if (_siglusPad) {
+        unawaited(
+          _platform.invokeMethod<void>('siglusPad', {'session': _session}),
+        );
+      }
+    }
     setState(() => _showControls = !_showControls);
     _gameFocus.requestFocus();
   }
@@ -948,7 +1083,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     final key = _virtualKey(event.logicalKey);
-    if (key == null || _frameSize == null || _paused) {
+    if (key == null || _frameSize == null || _paused || _platformRoute != null) {
       return KeyEventResult.ignored;
     }
     if (event is KeyUpEvent) {
@@ -982,12 +1117,22 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
         if (viewport.isEmpty) return const SizedBox.shrink();
         final scaleX = viewport.width / size.width;
         final scaleY = viewport.height / size.height;
+        final window = _siglusWindowSize;
+        final scaleLimit = window == null
+            ? _maxRuntimeScale
+            : math.min(
+                _maxRuntimeScale,
+                math.min(
+                  window.width / size.width,
+                  window.height / size.height,
+                ),
+              );
         final draw = switch (mode) {
           _RuntimeAspectMode.stretch => viewport,
           _RuntimeAspectMode.native => size,
           _RuntimeAspectMode.contain => _scaledFrame(
             size,
-            math.min(math.min(scaleX, scaleY), _maxRuntimeScale),
+            math.min(math.min(scaleX, scaleY), scaleLimit),
           ),
           _RuntimeAspectMode.cover => _scaledFrame(
             size,
@@ -1018,7 +1163,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
   static double _runtimeScaleLimit() {
     final value = double.tryParse(
-      Platform.environment['AETHERKIRI_GAME_VIEW_MAX_SCALE'] ?? '',
+      runtimeEnvironment('AETHERKIRI_GAME_VIEW_MAX_SCALE') ?? '',
     );
     return value != null && value.isFinite ? value.clamp(.25, 8).toDouble() : 8;
   }
@@ -1050,7 +1195,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
       final gameInput = Focus(
         focusNode: _gameFocus,
-        autofocus: true,
+        autofocus: _platformRoute == null,
         onKeyEvent: _onKey,
         onFocusChange: _onFocusChanged,
         child: Listener(
@@ -1078,9 +1223,9 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
                 cursor: _cursorVisible || _paused
                     ? MouseCursor.defer
                     : SystemMouseCursors.none,
-                child: Texture(
-                  textureId: _textureId!,
-                  filterQuality: widget.preferences.scaling.filter,
+                child: runtimeSurface(
+                  _textureId!,
+                  widget.preferences.scaling.filter,
                 ),
               ),
               if (_overlay case final overlay?)
@@ -1407,6 +1552,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
                 child: GameControlPad(
                   opacity: widget.preferences.keyboardOpacity,
                   layout: widget.controlLayout,
+                  siglusLabels: _siglusPad,
                   onKey: _onPadKey,
                   onTextInput: _typeText,
                 ),
@@ -1426,6 +1572,7 @@ class _RuntimeTextPrompt extends StatefulWidget {
     required this.cancel,
     required this.confirm,
     this.maxLength,
+    this.integerRange,
   });
 
   final String title;
@@ -1434,6 +1581,7 @@ class _RuntimeTextPrompt extends StatefulWidget {
   final String cancel;
   final String confirm;
   final int? maxLength;
+  final (int, int)? integerRange;
 
   @override
   State<_RuntimeTextPrompt> createState() => _RuntimeTextPromptState();
@@ -1457,25 +1605,53 @@ class _RuntimeTextPromptState extends State<_RuntimeTextPrompt> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.title),
-    content: TextField(
-      controller: _text,
-      autofocus: true,
-      maxLength: widget.maxLength,
-      decoration: InputDecoration(labelText: widget.prompt),
-      textInputAction: TextInputAction.done,
-      onSubmitted: (text) => Navigator.pop(context, text),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text(widget.cancel),
+  Widget build(BuildContext context) {
+    final integerRange = widget.integerRange;
+    String? validValue(String text) {
+      if (integerRange == null) return text;
+      final value = int.tryParse(text);
+      if (value == null || value < integerRange.$1 || value > integerRange.$2) {
+        return null;
+      }
+      return value.toString();
+    }
+
+    void submit(String text) {
+      final value = validValue(text);
+      if (value != null) Navigator.pop(context, value);
+    }
+
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _text,
+        autofocus: true,
+        maxLength: widget.maxLength,
+        keyboardType: integerRange == null
+            ? null
+            : TextInputType.numberWithOptions(signed: integerRange.$1 < 0),
+        decoration: InputDecoration(
+          labelText: widget.prompt,
+          helperText: integerRange == null
+              ? null
+              : '${integerRange.$1} – ${integerRange.$2}',
+        ),
+        textInputAction: TextInputAction.done,
+        onChanged: integerRange == null ? null : (_) => setState(() {}),
+        onSubmitted: submit,
       ),
-      TextButton(
-        onPressed: () => Navigator.pop(context, _text.text),
-        child: Text(widget.confirm),
-      ),
-    ],
-  );
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(widget.cancel),
+        ),
+        TextButton(
+          onPressed: validValue(_text.text) == null
+              ? null
+              : () => submit(_text.text),
+          child: Text(widget.confirm),
+        ),
+      ],
+    );
+  }
 }

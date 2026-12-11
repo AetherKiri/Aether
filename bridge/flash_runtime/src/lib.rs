@@ -1,4 +1,4 @@
-//! Ruffle host: Godot owns presentation, audio output and all input surfaces.
+//! Ruffle backend shared by game hosts that own presentation, audio and input.
 use ruffle_core::backend::audio::{
     AudioBackend, AudioMixer, AudioMixerProxy, DecodeError, RegisterError, SoundHandle,
     SoundInstanceHandle, SoundStreamInfo, SoundTransform, swf,
@@ -15,7 +15,6 @@ use ruffle_core::{FloatDuration, Player, PlayerBuilder, impl_audio_mixer_backend
 use ruffle_render_wgpu::{backend::WgpuRenderBackend, target::TextureTarget, wgpu};
 use ruffle_video_software::backend::SoftwareVideoBackend;
 mod storage;
-use storage::Storage;
 use std::{
     any::Any,
     cell::RefCell,
@@ -26,6 +25,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+use storage::Storage;
 
 thread_local! { static ERROR: RefCell<CString> = RefCell::new(CString::default()); }
 fn fail(message: impl ToString) {
@@ -62,6 +62,19 @@ pub struct Flash {
     width: u32,
     height: u32,
 }
+
+fn offscreen_renderer(width: u32, height: u32) -> Result<WgpuRenderBackend<TextureTarget>, String> {
+    // Android Flutter displays readback pixels in a separate Surface. EGL
+    // supports that offscreen path on the emulator's software graphics driver.
+    let backend = if cfg!(all(target_os = "android", feature = "android-egl")) {
+        wgpu::Backends::GL
+    } else {
+        wgpu::Backends::PRIMARY
+    };
+    WgpuRenderBackend::for_offscreen((width, height), backend, wgpu::PowerPreference::LowPower)
+        .map_err(|error| error.to_string())
+}
+
 impl Flash {
     fn open(path: &Path, storage: &Path, legacy: Option<&Path>) -> Result<Self, String> {
         Self::open_with_log(path, storage, legacy, NullLogBackend::new())
@@ -81,12 +94,7 @@ impl Flash {
         let scale = (1920.0 / w).min(1080.0 / h).min(1.0);
         let width = (w * scale).ceil() as u32;
         let height = (h * scale).ceil() as u32;
-        let renderer = WgpuRenderBackend::for_offscreen(
-            (width, height),
-            wgpu::Backends::PRIMARY,
-            wgpu::PowerPreference::LowPower,
-        )
-        .map_err(|e| e.to_string())?;
+        let renderer = offscreen_renderer(width, height)?;
         let executor = NullExecutor::new();
         let navigator = NullNavigatorBackend::with_base_path(
             path.parent().unwrap_or(Path::new(".")),
@@ -125,6 +133,12 @@ mod tests;
 pub extern "C" fn aether_flash_error() -> *const c_char {
     ERROR.with(|e| e.borrow().as_ptr())
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn aether_flash_renderer_available() -> bool {
+    guarded(|| offscreen_renderer(1, 1).map(|_| true))
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn aether_flash_open(
     path: *const c_char,

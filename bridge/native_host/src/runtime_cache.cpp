@@ -1,4 +1,5 @@
 #include "aether/native_host/runtime_cache.h"
+#include "managed_game_identity.h"
 
 #include <filesystem>
 #include <string_view>
@@ -47,14 +48,11 @@ fs::path GameCache(const char *app_storage, const char *game_path, const char *m
     if (!SafeDirectoryOrMissing(root) || !SafeDirectoryOrMissing(parent)) return {};
 
     const auto game = fs::weakly_canonical(location);
-    std::string identity = "external:" + game.generic_u8string();
+    std::string identity;
     if (managed_library && *managed_library) {
-        const auto library = fs::weakly_canonical(fs::u8path(managed_library));
-        const auto relative = game.lexically_relative(library);
-        if (!relative.empty() && relative != "." && *relative.begin() != "..") {
-            identity = "managed:" + relative.generic_u8string();
-        }
+        identity = aether::native_host::ManagedGameIdentity(game, fs::u8path(managed_library));
     }
+    if (identity.empty()) identity = "external:" + game.generic_u8string();
     return parent / CacheKey(identity);
 }
 

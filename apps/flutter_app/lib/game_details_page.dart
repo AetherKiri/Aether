@@ -59,7 +59,15 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
   bool _saving = false;
   bool _coverBusy = false;
   bool _canSelectLaunchFile = false;
+  bool _canPlayWebRange = false;
   List<String> _suggestions = const [];
+
+  bool get _isWebRangeGame => kIsWeb && widget.game.path.startsWith('/webgames/');
+
+  Map<String, String> get _launchFolder => {
+    ...widget.game.folder,
+    if (kIsWeb) 'runtime': widget.game.runtime,
+  };
 
   @override
   void initState() {
@@ -71,11 +79,12 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
     try {
       final options = await runtimeChannel.invokeMapMethod<String, Object?>(
         'launchFileOptions',
-        widget.game.folder,
+        _launchFolder,
       );
       if (options == null || !mounted) return;
       setState(() {
         _canSelectLaunchFile = options['canSelect'] == true;
+        _canPlayWebRange = options['canPlay'] == true;
         _suggestions = (options['suggestions'] as List? ?? []).cast<String>();
       });
     } on MissingPluginException {
@@ -119,7 +128,7 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
             ? ''
             : await _chooseSuggestion();
         if (suggestion == null || !mounted) return;
-        final args = widget.game.folder;
+        final args = _launchFolder;
         if (suggestion.isEmpty) {
           final selected = await runtimeChannel.invokeMethod<String>(
             'chooseLaunchFile',
@@ -165,10 +174,11 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
             onPressed: () => Navigator.pop(context, file),
             child: Text(file),
           ),
-        SimpleDialogOption(
-          onPressed: () => Navigator.pop(context, ''),
-          child: Text(tr(context, 'Browse files', '浏览文件')),
-        ),
+        if (!kIsWeb)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, ''),
+            child: Text(tr(context, 'Browse files', '浏览文件')),
+          ),
         SimpleDialogOption(
           onPressed: () => Navigator.pop(context),
           child: Text(tr(context, 'Cancel', '取消')),
@@ -546,7 +556,9 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
       ?lastPlayed,
       if (duration > 0) _playDuration(duration),
     ];
-    final start = widget.startGame;
+    final start = !_isWebRangeGame || _canPlayWebRange
+        ? widget.startGame
+        : null;
     final selected = widget.game.copyWith(
       title: _title,
       playback: _playback,

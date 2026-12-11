@@ -36,7 +36,15 @@ Future<void> writeSystem3Fixture(Directory directory) async {
   ).writeAsString('[config]\ngame=system3_generic\nencoding=utf8\n');
 }
 
-Future<void> writeSystem35Fixture(Directory directory) async {
+const system35InlineInitialText = 'AetherInlineBase';
+
+Future<void> writeSystem35Fixture(
+  Directory directory, {
+  bool system39 = false,
+  bool numberPrompt = false,
+  bool promptAtLaunch = false,
+  bool inlineTextInput = false,
+}) async {
   final program = <int>[];
   void command(String name, List<int> arguments) {
     program.addAll(name.codeUnits);
@@ -54,7 +62,26 @@ Future<void> writeSystem35Fixture(Directory directory) async {
   command('LD', [1]); // Continue from the slot if present.
   command('PS', [1, 0, 255, 0]);
   command('CF', [0, 0, 640, 480, 1]);
-  command('A', []); // Wait for input.
+  if (!promptAtLaunch) command('A', []); // Wait for input.
+  if (numberPrompt || promptAtLaunch) {
+    // NI takes a variable reference followed by the initial/min/max values.
+    program.addAll([
+      ...'NI'.codeUnits,
+      0x81,
+      0x7f,
+      0x42,
+      0x7f,
+      0x41,
+      0x7f,
+      0x46,
+      0x7f,
+    ]);
+  }
+  if (inlineTextInput) {
+    command('MS', [1]);
+    program.addAll('$system35InlineInitialText:'.codeUnits);
+    command('MJ', [1, 96, 118, 24, 20]);
+  }
   command('QD', [1]); // The saved program counter points to the red frame.
   const headerSize = 16;
   final restoreAddress = headerSize + program.length;
@@ -69,8 +96,9 @@ Future<void> writeSystem35Fixture(Directory directory) async {
     0,
   ]); // Jump back to the red frame.
 
+  // System 3.8 and 3.9 use the S380 page header.
   final page = Uint8List(headerSize + program.length)
-    ..setRange(0, 4, 'S350'.codeUnits)
+    ..setRange(0, 4, (system39 ? 'S380' : 'S350').codeUnits)
     ..setRange(headerSize, headerSize + program.length, program);
   ByteData.sublistView(page)
     ..setUint32(4, headerSize, Endian.little)

@@ -27,6 +27,8 @@ typedef struct aether_flash_frame {
     uint64_t serial;
 } aether_flash_frame;
 
+bool aether_flash_session_renderer_available(void);
+
 // Own each session on one thread, including destruction. The caller holds
 // filesystem access for the lifetime of the session. Open renders the first
 // frame and accepts an optional legacy bank and device font.

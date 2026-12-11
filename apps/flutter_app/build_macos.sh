@@ -30,6 +30,7 @@ cmake -S "$root" -B "$build_dir" -G Ninja \
     "-DAETHERKIRI_ENABLE_SIGLUS=${AETHERKIRI_ENABLE_SIGLUS:-OFF}" \
     "-DAETHERKIRI_ENABLE_ENTISGLS=${AETHERKIRI_ENABLE_ENTISGLS:-OFF}" \
     "-DAETHERKIRI_ENABLE_EXHIBIT=${AETHERKIRI_ENABLE_EXHIBIT:-OFF}" \
+    "-DAETHERKIRI_EXHIBIT_DIR=${AETHERKIRI_EXHIBIT_DIR:-$root/packages/AetherExHIBIT}" \
     "-DAETHERKIRI_ENABLE_CMVS=${AETHERKIRI_ENABLE_CMVS:-OFF}" \
     "-DAETHERKIRI_ENABLE_SOFTPAL_RUNTIME=${AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:-OFF}" \
     "-DAETHERKIRI_ENABLE_XSYSTEM4=${AETHERKIRI_ENABLE_XSYSTEM4:-OFF}" \
@@ -45,6 +46,7 @@ cmake -S "$root" -B "$build_dir" -G Ninja \
     "-DAETHERKIRI_LEAFTTT_DIR=${AETHERKIRI_LEAFTTT_DIR:-$root/packages/AetherLeafTtt}" \
     "-DAETHERKIRI_ONSCRIPTERYURI_DIR=${AETHERKIRI_ONSCRIPTERYURI_DIR:-$root/packages/AetherONScripterYuri}" \
     -DAETHERKIRI_ENABLE_INTERNAL=OFF -DBUILD_GODOT_EXTENSION=OFF \
+    -DBUILD_FLUTTER_MACOS_HOST=ON \
     -DBUILD_NATIVE_HOST=ON -DBUILD_NATIVE_HOST_SHARED=ON -DBUILD_NATIVE_HOST_ARCHIVE_IMPORT=ON \
     -DBUILD_NATIVE_HOST_MOVIES=ON -DBUILD_NATIVE_HOST_FLASH=ON -DBUILD_NATIVE_HOST_PROVIDER_MEDIA=ON \
     ${cmake_args[@]+"${cmake_args[@]}"}
@@ -55,6 +57,7 @@ cp "$build_dir/bridge/native_host/libaether_native_host.dylib" "$stage_dir/"
 cp "$build_dir/bridge/native_host/libaether_flash_session.dylib" "$stage_dir/"
 cp "$build_dir/abi/libengine_api.dylib" "$stage_dir/"
 cp "$build_dir/n2system-runtime-publish.txt" "$stage_dir/"
+cp "$build_dir/exhibit-notices-path.txt" "$stage_dir/"
 mages_runtime="$(cat "$build_dir/mages-runtime-path.txt")"
 if [[ -n "$mages_runtime" ]]; then
     cp "$mages_runtime" "$stage_dir/"

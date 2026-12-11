@@ -27,6 +27,8 @@
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_CMVS)
 #include "cmvs_runtime_provider.h"
+#elif defined(AETHER_NATIVE_HOST_WITH_ANDROID_CMVS)
+#include "android_cmvs.h"
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SOFTPAL)
 extern "C" void AetherSoftPalRegisterRuntime();
@@ -54,6 +56,10 @@ extern "C" void AetherSoftPalRegisterRuntime();
 #if defined(AETHER_NATIVE_HOST_WITH_MAGES)
 #include "mages_runtime.h"
 #endif
+#if defined(AETHER_NATIVE_HOST_WITH_ANDROID_MAGES)
+#include "android_mages.h"
+#include <mutex>
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_SIGLUS)
 #include "siglus_runtime.h"
 #endif
@@ -73,6 +79,10 @@ extern "C" void AetherInternalRegisterArtemisRuntime();
 
 #if defined(AETHER_NATIVE_HOST_WITH_MAJIRO)
 #include "majiro_provider.h"
+#elif defined(AETHER_NATIVE_HOST_WITH_ANDROID_MAJIRO)
+#include "android_majiro.h"
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_MAJIRO) || defined(AETHER_NATIVE_HOST_WITH_ANDROID_MAJIRO)
 #include "majiro_save_path.h"
 #endif
 
@@ -91,6 +101,9 @@ extern "C" engine_result_t aetherkiri_minori_register_runtime_provider();
 #if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MOVIE)
 #include "provider_movie_host.h"
 #endif
+#if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MEDIA_TABLE)
+#include "engine_api_provider_media.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -101,6 +114,10 @@ namespace aether::native_host {
 namespace {
 
 std::atomic<bool> session_active{false};
+
+#if defined(AETHER_NATIVE_HOST_WITH_ANDROID_MAGES)
+std::atomic<bool> android_mages_available{false};
+#endif
 
 #if defined(AETHER_NATIVE_HOST_WITH_ESCUDE) || defined(AETHER_NATIVE_HOST_WITH_KAGUYA)
 template<const engine_runtime_provider_v1_t &(*Provider)()>
@@ -179,6 +196,8 @@ const std::vector<std::string> &RegisterProviders() {
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_CMVS)
         add("cmvs", aetherkiri::cmvs::RegisterRuntimeProvider);
+#elif defined(AETHER_NATIVE_HOST_WITH_ANDROID_CMVS)
+        if (const auto register_cmvs = AndroidCmvsRegistration()) add("cmvs", register_cmvs);
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_BGI)
         add("bgi", aetherkiri::bgi::RegisterRuntimeProvider);
@@ -198,8 +217,8 @@ const std::vector<std::string> &RegisterProviders() {
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEMC)
         add("systemc", [] { engine_register_runtime_provider(&aetherkiri::systemc::Provider()); });
 #endif
-#if defined(AETHER_NATIVE_HOST_WITH_MAGES)
-        add("mages", aetherkiri::mages::RegisterStandaloneMacRuntime);
+#if defined(AETHER_NATIVE_HOST_WITH_MAGES) && !defined(AETHER_NATIVE_HOST_WITH_ANDROID_MAGES)
+        add("mages", aetherkiri::mages::RegisterStandaloneAppleRuntime);
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SIGLUS)
         add("siglus", aetherkiri::siglus::RegisterRuntimeProvider);
@@ -210,17 +229,22 @@ const std::vector<std::string> &RegisterProviders() {
 #if defined(AETHER_NATIVE_HOST_WITH_ENTISGLS)
         add("entisgls", [] { engine_register_runtime_provider(AetherEntisGLSProvider()); });
 #endif
-#if defined(AETHER_NATIVE_HOST_WITH_MAJIRO)
-        add("majiro", [] {
+#if defined(AETHER_NATIVE_HOST_WITH_MAJIRO) || defined(AETHER_NATIVE_HOST_WITH_ANDROID_MAJIRO)
+#if defined(AETHER_NATIVE_HOST_WITH_ANDROID_MAJIRO)
+        const auto *majiro = AndroidMajiroProvider();
+#else
+        const auto *majiro = AetherMajiroProvider();
+#endif
+        if (majiro) add("majiro", [majiro] {
 #if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MOVIE)
-            static const auto provider = [] {
-                auto descriptor = *AetherMajiroProvider();
+            static const auto provider = [majiro] {
+                auto descriptor = *majiro;
                 descriptor.provider_user_data = StandaloneProviderMovieHost();
                 return descriptor;
             }();
             engine_register_runtime_provider(&provider);
 #else
-            engine_register_runtime_provider(AetherMajiroProvider());
+            engine_register_runtime_provider(majiro);
 #endif
         });
 #endif
@@ -236,8 +260,32 @@ const std::vector<std::string> &RegisterProviders() {
         }), ids.end());
         return ids;
     }();
+#if defined(AETHER_NATIVE_HOST_WITH_ANDROID_MAGES)
+    if (android_mages_available.load(std::memory_order_acquire)) {
+        static const auto with_mages = [] {
+            auto available = ids;
+            available.emplace_back("mages");
+            return available;
+        }();
+        return with_mages;
+    }
+#endif
     return ids;
 }
+
+#if defined(AETHER_NATIVE_HOST_WITH_ANDROID_MAGES)
+bool RegisterAndroidMages(const std::string &data_directory) {
+    // Keep the other providers available while the asset install is retried.
+    RegisterProviders();
+    static std::mutex mutex;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (android_mages_available.load(std::memory_order_relaxed)) return true;
+    aetherkiri::mages::SetDataDirectory(data_directory);
+    if (!aetherkiri::mages::RegisterStandaloneAndroidRuntime()) return false;
+    android_mages_available.store(true, std::memory_order_release);
+    return true;
+}
+#endif
 
 bool SupportsRuntime(std::string_view runtime) {
     const auto &ids = RegisterProviders();
@@ -259,6 +307,29 @@ bool RuntimeRequestedExit(std::string_view message) {
 }
 
 std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_storage) {
+    return RuntimeWritablePath(route, app_storage, nullptr);
+}
+
+std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_storage,
+                                [[maybe_unused]] const char *managed_library) {
+#if defined(__linux__) && !defined(__ANDROID__) && \
+    (defined(AETHER_NATIVE_HOST_WITH_CMVS) || defined(AETHER_NATIVE_HOST_WITH_BGI))
+    bool uses_legacy_root = false;
+#if defined(AETHER_NATIVE_HOST_WITH_CMVS)
+    uses_legacy_root = route.runtime == "cmvs";
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_BGI)
+    uses_legacy_root = uses_legacy_root || route.runtime == "bgi";
+#endif
+    if (uses_legacy_root) {
+        const auto storage = std::filesystem::u8path(app_storage);
+        if (storage.is_absolute() && storage.filename() == "aether-flutter") {
+            // Both providers own the local bank and use the application root
+            // for legacy imports and saves from read-only games.
+            return (storage.parent_path() / "godot/app_userdata/AetherKiri").u8string();
+        }
+    }
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEMC)
     if (route.runtime == "systemc") {
         return SystemCLegacyWritableRoot(std::filesystem::u8path(route.root),
@@ -271,7 +342,14 @@ std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_s
                                         std::filesystem::u8path(app_storage)).u8string();
     }
 #endif
-#if defined(AETHER_NATIVE_HOST_WITH_KAGUYA) || defined(AETHER_NATIVE_HOST_WITH_YURIS)
+#if defined(AETHER_NATIVE_HOST_WITH_YURIS) && defined(__EMSCRIPTEN__)
+    // Browser RangeFS exposes savedata as a redirect into the persistent
+    // bank. The desktop save-location validator rejects symlink paths.
+    if (route.runtime == "yuris") {
+        return (std::filesystem::u8path(route.root) / "savedata").u8string();
+    }
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_KAGUYA) || (defined(AETHER_NATIVE_HOST_WITH_YURIS) && !defined(__EMSCRIPTEN__))
     if (route.runtime == "kaguya" || route.runtime == "yuris") {
         const auto locations = ResolveSaveLocations({std::filesystem::u8path(route.root),
             std::filesystem::u8path(app_storage), route.runtime});
@@ -280,10 +358,16 @@ std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_s
             ? bank->second.root.u8string() : std::string{};
     }
 #endif
-#if defined(AETHER_NATIVE_HOST_WITH_MAJIRO)
+#if defined(AETHER_NATIVE_HOST_WITH_MAJIRO) || defined(AETHER_NATIVE_HOST_WITH_ANDROID_MAJIRO)
     if (route.runtime == "majiro") {
-        return MajiroSaveRoot(std::filesystem::u8path(route.root),
-                              std::filesystem::u8path(app_storage)).u8string();
+        const auto game = std::filesystem::u8path(route.root);
+        const auto user = std::filesystem::u8path(app_storage);
+#if defined(AETHER_NATIVE_HOST_WITH_SAVE_ARCHIVES)
+        if (managed_library && *managed_library) {
+            return PrepareMajiroWritableRoot(game, user, std::filesystem::u8path(managed_library)).u8string();
+        }
+#endif
+        return MajiroSaveRoot(game, user).u8string();
     }
 #endif
     auto local = LocalGameWritablePath(route);
@@ -329,6 +413,24 @@ engine_result_t RuntimeSession::Create(const engine_create_desc_t &description) 
         session_active.store(false);
     }
     return result;
+}
+
+engine_result_t RuntimeSession::Create(const engine_create_desc_t &description, std::string_view runtime) {
+#if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MEDIA_TABLE)
+    bool use_movies = runtime == "exhibit";
+#if defined(__ANDROID__) && defined(AETHER_NATIVE_HOST_WITH_SOFTPAL)
+    use_movies = use_movies || runtime == "softpal";
+#endif
+    if (use_movies) {
+        auto with_media = description;
+        with_media.reserved_u64[0] = aetherkiri::runtime::kFlutterProviderMediaCookie;
+        with_media.reserved_ptr[0] = StandaloneProviderMovieHost();
+        return Create(with_media);
+    }
+#else
+    (void)runtime;
+#endif
+    return Create(description);
 }
 
 engine_result_t RuntimeSession::Close() {

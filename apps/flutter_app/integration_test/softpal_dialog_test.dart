@@ -18,6 +18,46 @@ void main() {
   const editor = String.fromEnvironment('AETHER_SOFTPAL_EDITOR_FIXTURE');
   const http = String.fromEnvironment('AETHER_SOFTPAL_HTTP_FIXTURE');
   const httpPort = int.fromEnvironment('AETHER_SOFTPAL_HTTP_PORT');
+  const disabled = String.fromEnvironment('AETHER_SOFTPAL_TEST_OFF_FIXTURE');
+  final supported = Platform.isMacOS || Platform.isIOS || Platform.isAndroid;
+
+  testWidgets(
+    'Disabled mobile SoftPal keeps the existing file-only fallback',
+    (tester) async {
+      final game = await Directory.systemTemp.createTemp('aether-softpal-off-');
+      addTearDown(() => game.delete(recursive: true));
+      final archive = base64Decode(disabled);
+      final file = await File('${game.path}/data.pac').writeAsBytes(archive);
+      expect(
+        await runtimeChannel.invokeListMethod<String>('nativeSessions'),
+        isNot(contains('softpal')),
+      );
+      final location = {'path': game.path};
+      final inspected = await runtimeChannel.invokeMapMethod<String, Object?>(
+        'inspect',
+        location,
+      );
+      expect(inspected, containsPair('runtime', 'kirikiri'));
+      expect(inspected, containsPair('canPlay', false));
+      expect(
+        inspected,
+        containsPair('routeReason', 'native_session_unavailable'),
+      );
+      await expectLater(
+        runtimeChannel.invokeMethod<void>('open', location),
+        throwsA(
+          isA<PlatformException>().having(
+            (error) => error.details,
+            'route',
+            containsPair('reason', 'native_session_unavailable'),
+          ),
+        ),
+      );
+      expect(await file.readAsBytes(), archive);
+      expect(await Directory('${game.path}/savedata').exists(), false);
+    },
+    skip: !(Platform.isIOS || Platform.isAndroid) || disabled.isEmpty,
+  );
 
   testWidgets(
     'SoftPal displays native requests and returns to the library',
@@ -33,7 +73,7 @@ void main() {
       await _waitFor(tester, play);
       expect(find.byType(Texture), findsNothing);
     },
-    skip: !Platform.isMacOS || dialog.isEmpty,
+    skip: !supported || dialog.isEmpty,
   );
 
   testWidgets(
@@ -63,7 +103,7 @@ void main() {
       expect(await slot.readAsBytes(), original);
       expect(find.byType(Texture), findsNothing);
     },
-    skip: !Platform.isMacOS || save.isEmpty,
+    skip: !supported || save.isEmpty,
   );
 
   testWidgets(
@@ -86,7 +126,7 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, 'OK'));
       await _waitFor(tester, play);
     },
-    skip: !Platform.isMacOS || editor.isEmpty,
+    skip: !supported || editor.isEmpty,
   );
 
   testWidgets(
@@ -118,16 +158,24 @@ void main() {
         unawaited(response.close());
       });
       final (_, play) = await _import(tester, http);
-      final ok = find.widgetWithText(TextButton, 'OK');
+      Future<void> dismiss(String message) async {
+        final ok = find
+            .descendant(
+              of: find.widgetWithText(AlertDialog, message),
+              matching: find.widgetWithText(TextButton, 'OK'),
+            )
+            .hitTestable();
+        await _waitFor(tester, ok);
+        await tester.tap(ok);
+      }
+
       await tester.tap(play);
-      await _waitFor(tester, find.text('Response from SoftPal fixture'));
-      await tester.tap(ok);
-      await _waitFor(tester, find.text('Oversize response rejected'));
-      await tester.tap(ok);
+      await dismiss('Response from SoftPal fixture');
+      await dismiss('Oversize response rejected');
       await _waitFor(tester, play);
       expect(requests, ['/redirect?fixture=1', '/text', '/oversize']);
     },
-    skip: !Platform.isMacOS || http.isEmpty || httpPort == 0,
+    skip: !supported || http.isEmpty || httpPort == 0,
   );
 }
 

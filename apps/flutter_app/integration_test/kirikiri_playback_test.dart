@@ -4,6 +4,7 @@ import 'package:aether_player/astryx.dart';
 import 'package:aether_player/main.dart';
 import 'package:aether_player/shell_model.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -38,6 +39,44 @@ void main() {
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.benchmarkLive;
 
   testWidgets(
+    'A provider-off build recognizes KiriKiri and leaves its saves alone',
+    (tester) async {
+      final game = await Directory.systemTemp.createTemp(
+        'aether-kirikiri-off-',
+      );
+      addTearDown(() => game.delete(recursive: true));
+      await File('${game.path}/startup.tjs').writeAsString(_startup);
+      final saved = File('${game.path}/savedata/legacy-slot');
+      await saved.parent.create();
+      await saved.writeAsString('existing save');
+      final arguments = {'path': game.path, 'runtime': 'kirikiri'};
+      final runtimes = await runtimeChannel.invokeListMethod<String>(
+        'nativeSessions',
+      );
+      expect(runtimes, isNot(contains('kirikiri')));
+      final metadata = await runtimeChannel.invokeMapMethod<String, Object?>(
+        'inspect',
+        arguments,
+      );
+      expect(metadata, containsPair('runtime', 'kirikiri'));
+      expect(metadata, containsPair('canPlay', false));
+      await expectLater(
+        runtimeChannel.invokeMethod<Object?>('open', arguments),
+        throwsA(
+          isA<PlatformException>().having(
+            (error) => error.details,
+            'launch route',
+            containsPair('reason', 'native_session_unavailable'),
+          ),
+        ),
+      );
+      expect(await saved.readAsString(), 'existing save');
+      expect(await saved.parent.list().length, 1);
+    },
+    skip: !const bool.fromEnvironment('AETHER_EXPECT_KIRIKIRI_OFF'),
+  );
+
+  testWidgets(
     'KiriKiri imports, plays and reopens the saved canvas',
     (tester) async {
       final game = await Directory.systemTemp.createTemp('aether-kirikiri-');
@@ -51,6 +90,10 @@ void main() {
         }
       });
       await File('${game.path}/startup.tjs').writeAsString(_startup);
+      expect(
+        await runtimeChannel.invokeListMethod<String>('nativeSessions'),
+        contains('kirikiri'),
+      );
       await const ShellData(
         appearance: (dark: false, backgroundEffects: false, language: 'en'),
       ).save();

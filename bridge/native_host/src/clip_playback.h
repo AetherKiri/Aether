@@ -18,7 +18,9 @@ public:
     explicit operator bool() const { return active_; }
 
 private:
+#if !defined(__EMSCRIPTEN__)
     PFNALCSETTHREADCONTEXTPROC set_ = nullptr;
+#endif
     ALCcontext *previous_ = nullptr;
     bool active_ = false;
 };

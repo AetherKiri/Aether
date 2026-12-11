@@ -13,6 +13,7 @@ struct SaveLocationRequest {
     std::string startup_script;
     std::string rfvp_encoding;
     std::string rfvp_encoding_override;
+    std::filesystem::path managed_library = {};
 };
 
 struct SaveLocations {
@@ -20,8 +21,7 @@ struct SaveLocations {
     SaveBanks for_restore;
     std::string export_error;
     std::string restore_error;
-    // Banks with app-local data that may need to be brought forward before
-    // restoring into their game-local location.
+    // Banks that may need to be brought forward before restoring saves.
     std::map<std::string, std::filesystem::path> migration_sources;
 };
 
@@ -42,9 +42,20 @@ std::filesystem::path PrepareWa2SystemFlags(const std::filesystem::path &game_ro
 std::filesystem::path PrepareTyranoStorage(const std::filesystem::path &game_root,
                                            const std::filesystem::path &user_root);
 
+#if defined(__linux__) && !defined(__ANDROID__)
+std::filesystem::path PrepareRenpyStorage(const std::filesystem::path &game_root,
+                                         const std::filesystem::path &user_root,
+                                         const std::filesystem::path &godot_user_root);
+#endif
+
 // Prepares the current MAGES profile bank and returns the engine's writable root.
 std::filesystem::path PrepareMagesWritableRoot(const std::filesystem::path &game_root,
                                                const std::filesystem::path &user_root);
+
+// Prepares the managed Majiro bank and returns the engine's writable root.
+std::filesystem::path PrepareMajiroWritableRoot(const std::filesystem::path &game_root,
+                                                const std::filesystem::path &user_root,
+                                                const std::filesystem::path &managed_library);
 
 SaveArchiveResult ExportGameSaveArchive(std::string_view title, const SaveLocationRequest &request,
                                        const std::filesystem::path &output);

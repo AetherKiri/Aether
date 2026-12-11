@@ -540,6 +540,8 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
     AetherSoftPalHttpRequest *_softPalHttp;
     // Accessed only from the AppKit thread.
     NSSavePanel *_runtimeFilePanel;
+    NSAlert *_exhibitDisplaySettings;
+    NSInteger _exhibitAspect;
     __weak NSWindow *_runtimeTitleWindow;
     NSString *_previousWindowTitle;
     // Main owns the pointer. The serial worker borrows it until completion.
@@ -547,7 +549,7 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
     routing::RuntimeSession _session;
     std::unique_ptr<routing::RuntimeAudio> _audio;
     bool _yurisFullscreen;
-    std::optional<bool> _advhdOriginalFullscreen;
+    std::optional<bool> _runtimeOriginalFullscreen;
     std::unique_ptr<YurisFlashPlayback> _yurisFlash;
     AetherHostedFlashAudio *_yurisFlashAudio;
     uint64_t _presentedYurisFlashRevision;
@@ -1172,7 +1174,7 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
     description.api_version = ENGINE_API_VERSION;
     description.writable_path_utf8 = writable.c_str();
     description.cache_path_utf8 = cache.c_str();
-    if (_session.Create(description) != ENGINE_RESULT_OK) {
+    if (_session.Create(description, route.runtime) != ENGINE_RESULT_OK) {
         Complete(result, PlayerError(EngineError(nullptr)));
         return;
     }
@@ -1273,6 +1275,11 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
     _runtimeFileScopes = nil;
     dispatch_async(dispatch_get_main_queue(), ^{
         [self->_runtimeFilePanel cancel:nil];
+        if (self->_exhibitDisplaySettings) {
+            NSWindow *sheet = self->_exhibitDisplaySettings.window;
+            [sheet.sheetParent endSheet:sheet returnCode:NSModalResponseCancel];
+        }
+        self->_exhibitAspect = 0;
         if (self->_previousWindowTitle) self->_runtimeTitleWindow.title = self->_previousWindowTitle;
         self->_previousWindowTitle = nil;
         self->_runtimeTitleWindow = nil;
@@ -1287,14 +1294,14 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
         [self requestWindowMode:"windowed"];
         _yurisFullscreen = false;
     }
-    if (_runtime == "advhd") {
+    if (_runtime == "advhd" || _runtime == "exhibit") {
         dispatch_async(dispatch_get_main_queue(), ^{
-            NSWindow *window = NSApp.keyWindow;
-            if (self->_advhdOriginalFullscreen && window &&
-                bool(window.styleMask & NSWindowStyleMaskFullScreen) != *self->_advhdOriginalFullscreen) {
+            NSWindow *window = self->_flutterView.window ?: NSApp.keyWindow;
+            if (self->_runtimeOriginalFullscreen && window &&
+                bool(window.styleMask & NSWindowStyleMaskFullScreen) != *self->_runtimeOriginalFullscreen) {
                 [window toggleFullScreen:nil];
             }
-            self->_advhdOriginalFullscreen.reset();
+            self->_runtimeOriginalFullscreen.reset();
         });
     }
     _runtime.clear();
@@ -1386,8 +1393,9 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
     event.delta_y = [input[@"scroll"] doubleValue];
     event.button = [input[@"button"] intValue];
     event.pointer_id = [input[@"pointer"] intValue];
+    event.modifiers = [input[@"modifiers"] intValue];
     if ([input[@"cancelled"] boolValue]) {
-        event.modifiers = ENGINE_INPUT_MODIFIER_POINTER_CANCEL;
+        event.modifiers |= ENGINE_INPUT_MODIFIER_POINTER_CANCEL;
     }
     if (_movies && event.type == ENGINE_INPUT_EVENT_POINTER_DOWN && _movies->SkipOnPointerDown()) return;
     engine_send_input(_session.handle(), &event);
@@ -1659,6 +1667,7 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
                          respond:(void (^)(engine_handle_t, NSURL *))respond {
     const auto session = _sessionGeneration.load();
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_sessionGeneration != session) return;
         NSSavePanel *panel;
         if (saving) {
             panel = [NSSavePanel savePanel];
@@ -1699,6 +1708,81 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
             [panel beginWithCompletionHandler:selected];
         }
     });
+}
+
+- (void)requestExhibitShortcutFile:(const std::string &)operation {
+    const BOOL saving = operation == "export";
+    if (!saving && operation != "import") return;
+    [self requestRuntimeFileSaving:saving
+                            title:saving ? @"Export shortcut profile" : @"Import shortcut profile"
+                        directory:nil name:@"Shortcuts.rnf" type:[UTType typeWithFilenameExtension:@"rnf"]
+                  allowOtherTypes:NO retainAccess:NO respond:^(engine_handle_t engine, NSURL *file) {
+        engine_submit_platform_response(engine, "exhibit_shortcut_file", file.fileSystemRepresentation ?: "");
+    }];
+}
+
+- (void)requestExhibitDisplaySettings {
+    const auto session = _sessionGeneration.load();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSWindow *window = self->_flutterView.window ?: NSApp.keyWindow;
+        if (!window || self->_sessionGeneration != session || self->_exhibitDisplaySettings) return;
+
+        NSAlert *settings = [[NSAlert alloc] init];
+        settings.messageText = @"Display settings";
+        NSPopUpButton *aspect = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 220, 26) pullsDown:NO];
+        [aspect addItemsWithTitles:@[@"Fit", @"Original size", @"Fill and crop", @"Stretch"]];
+        [aspect selectItemAtIndex:self->_exhibitAspect];
+        settings.accessoryView = aspect;
+        [settings addButtonWithTitle:@"Apply"];
+        [settings addButtonWithTitle:@"Cancel"];
+        [settings addButtonWithTitle:@"Keyboard shortcuts"];
+        self->_exhibitDisplaySettings = settings;
+        [settings beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
+            self->_exhibitDisplaySettings = nil;
+            if (self->_sessionGeneration != session) return;
+            if (response == NSAlertFirstButtonReturn) {
+                const char *const modes[] = {"contain", "native", "cover", "stretch"};
+                self->_exhibitAspect = aspect.indexOfSelectedItem;
+                [self requestRuntimeAspect:modes[self->_exhibitAspect] softPal:NO];
+            } else if (response == NSAlertThirdButtonReturn) {
+                PostPlaybackWork(self->_ownerThread.get(), self->_queue, ^{
+                    const auto engine = self->_session.handle();
+                    if (engine && self->_sessionGeneration == session) {
+                        engine_submit_platform_response(engine, "exhibit_shortcut_editor", "");
+                    }
+                });
+            }
+        }];
+    });
+}
+
+- (void)requestExhibitScreenshot {
+    engine_frame_desc_t frame{};
+    frame.struct_size = sizeof(frame);
+    const auto engine = _session.handle();
+    if (engine_get_frame_desc(engine, &frame) != ENGINE_RESULT_OK ||
+        frame.width == 0 || frame.height == 0 || frame.pixel_format != ENGINE_PIXEL_FORMAT_RGBA8888 ||
+        frame.stride_bytes < static_cast<size_t>(frame.width) * 4) return;
+
+    NSMutableData *pixels = [NSMutableData dataWithLength:static_cast<size_t>(frame.stride_bytes) * frame.height];
+    if (engine_read_frame_rgba(engine, pixels.mutableBytes, pixels.length) != ENGINE_RESULT_OK) return;
+    CGDataProviderRef bytes = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
+    if (!bytes) return;
+    CGColorSpaceRef colors = CGColorSpaceCreateDeviceRGB();
+    CGImageRef image = CGImageCreate(frame.width, frame.height, 8, 32, frame.stride_bytes, colors,
+                                    kCGImageAlphaNoneSkipLast, bytes, nullptr, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(colors);
+    CGDataProviderRelease(bytes);
+    if (!image) return;
+    NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:image];
+    CGImageRelease(image);
+    NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    if (!png) return;
+    [self requestRuntimeFileSaving:YES title:@"Save game screenshot" directory:nil name:@"Screenshot.png"
+                             type:UTTypePNG allowOtherTypes:NO retainAccess:NO
+                          respond:^(engine_handle_t, NSURL *file) {
+        if (file && ![png writeToURL:file atomically:YES]) NSLog(@"Could not save the ExHIBIT screenshot");
+    }];
 }
 
 - (void)requestSoftPalWindowGeometry {
@@ -1977,14 +2061,15 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
     });
 }
 
-- (void)requestAdvhdWindowMode:(const std::string &)mode {
+- (void)requestSessionWindowMode:(const std::string &)mode {
     const BOOL fullscreen = mode == "fullscreen";
     if (!fullscreen && mode != "windowed") return;
+    const auto session = _sessionGeneration.load();
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSWindow *window = NSApp.keyWindow;
-        if (!window) return;
+        NSWindow *window = self->_flutterView.window ?: NSApp.keyWindow;
+        if (!window || self->_sessionGeneration != session) return;
         const bool current = bool(window.styleMask & NSWindowStyleMaskFullScreen);
-        if (!self->_advhdOriginalFullscreen) self->_advhdOriginalFullscreen = current;
+        if (!self->_runtimeOriginalFullscreen) self->_runtimeOriginalFullscreen = current;
         if (current != fullscreen) [window toggleFullScreen:nil];
     });
 }
@@ -2038,6 +2123,7 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
     const bool majiro = _runtime == "majiro";
     const bool siglus = _runtime == "siglus";
     const bool catSystem = _runtime == "catsystem2";
+    const bool exhibit = _runtime == "exhibit";
     const bool kaguya = _runtime == "kaguya";
     const bool softPal = _runtime == "softpal";
     const bool escude = _runtime == "escude";
@@ -2045,7 +2131,8 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
     const bool systemC = _runtime == "systemc";
     const bool advhd = _runtime == "advhd";
     const bool handlesRuntimeRequests = _audio || _movies || _presentation || systemNnn || entisGls ||
-        majiro || siglus || catSystem || kaguya || softPal || escude || yuris || systemC || advhd || _runtime == "xsystem4";
+        majiro || siglus || catSystem || exhibit || kaguya || softPal || escude || yuris || systemC || advhd ||
+        _runtime == "xsystem4";
     routing::PlatformRequest request;
     for (size_t count = 0; count < 256 && routing::PollPlatformRequest(engine, request); ++count) {
         if (request.operation == "runtime_aspect_mode" || (softPal && request.operation == "softpal_aspect_mode")) {
@@ -2064,7 +2151,14 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
                 if (catSystem || softPal) [self requestRuntimePlatformDialog:request.argument];
                 else [self requestRuntimeDialog:request.argument];
             }
-            if (catSystem && request.operation == "runtime_form") [self requestRuntimeForm:request.argument];
+            if ((catSystem || exhibit) && request.operation == "runtime_form") {
+                [self requestRuntimeForm:request.argument];
+            }
+            if (exhibit && request.operation == "exhibit_shortcut_file") {
+                [self requestExhibitShortcutFile:request.argument];
+            }
+            if (exhibit && request.operation == "runtime_display_settings") [self requestExhibitDisplaySettings];
+            if (exhibit && request.operation == "runtime_screenshot_game") [self requestExhibitScreenshot];
             if (softPal && request.operation == "softpal_file_dialog") [self requestSoftPalFile:request.argument];
             if (softPal && request.operation == "softpal_http_get") [self requestSoftPalHttp:request.argument];
             if (softPal && request.operation == "softpal_open_target") [self requestSoftPalTarget:request.argument];
@@ -2080,7 +2174,7 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
             if (request.operation == "text_input") [self requestTextInput:request.argument];
             if (majiro && request.operation == "majiro_message") [self requestMajiroMessage:request.argument];
             if (_presentation && request.operation == "minori_select") [self requestMinoriChoice:request.argument];
-            if ((systemNnn && request.operation == "runtime_open_url") ||
+            if (((systemNnn || exhibit) && request.operation == "runtime_open_url") ||
                 (escude && request.operation == "escude.shell")) [self requestRuntimeUrl:request.argument];
             if (escude && request.operation == "escude.dialog") [self requestEscudeDialog:request.argument];
             if (escude && request.operation == "escude.caption") {
@@ -2094,10 +2188,10 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
             if ((systemNnn || entisGls || majiro || kaguya || systemC) && request.operation == "runtime_window_mode") {
                 [self requestWindowMode:request.argument];
             }
-            if (advhd && request.operation == "runtime_window_mode") {
-                [self requestAdvhdWindowMode:request.argument];
+            if ((advhd || exhibit) && request.operation == "runtime_window_mode") {
+                [self requestSessionWindowMode:request.argument];
             }
-            if (((entisGls || majiro || kaguya || softPal || systemC) && request.operation == "runtime_end") ||
+            if (((entisGls || majiro || kaguya || softPal || systemC || exhibit) && request.operation == "runtime_end") ||
                 (escude && request.operation == "escude.end") || (yuris && request.operation == "yuris.end")) {
                 [self failSession:nil];
                 return;

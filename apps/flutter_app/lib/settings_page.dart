@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 
 import 'package:flutter/cupertino.dart' show CupertinoSwitch;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -10,6 +10,7 @@ import 'game_controls.dart';
 import 'runtime_cache.dart';
 import 'runtime_diagnostics.dart';
 import 'runtime_diagnostics_page.dart';
+import 'runtime_platform.dart';
 import 'shell_model.dart';
 
 enum _Section {
@@ -431,7 +432,12 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           _row(
             _t('Imported files', '导入文件'),
-            Platform.isAndroid
+            kIsWeb
+                ? _t(
+                    'Imported folders and saves are stored in this browser.',
+                    '导入的目录和存档会保存在此浏览器中。',
+                  )
+                : runtimeIsAndroid
                 ? _t(
                     'Imported folders and new saves are stored in the app’s private game library.',
                     '导入的目录和新存档会保存在应用的专用游戏库。',
@@ -441,7 +447,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     '目录导入会使用原文件夹，压缩包会解压到应用的 Games 文件夹。',
                   ),
           ),
-          if (!Platform.isAndroid)
+          if (!kIsWeb && !runtimeIsAndroid)
             _row(
               _t('Save backups', '存档备份'),
               _t(
@@ -659,7 +665,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final version = widget.appVersion ?? _t('Version unavailable', '无法读取版本');
     final summary = [
       'Aether $version',
-      '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+      '$runtimeOperatingSystem $runtimeOperatingSystemVersion',
       _availableRuntimes,
     ].join('\n');
     return [

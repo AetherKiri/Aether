@@ -27,8 +27,26 @@ internal object NativeRuntime {
     }
 
     private external fun initialize(context: Context)
+    private external fun magesDataLinked(): Boolean
+    private external fun registerMagesWithData(path: ByteArray): Boolean
+    private val magesData = MagesDataPreparation()
+
+    // The playback owner thread retries an incomplete install on later operations.
+    fun prepareMagesData(context: Context) {
+        try {
+            magesData.prepare(::magesDataLinked) {
+                registerMagesWithData(runtimeMagesData(context).absolutePath.toByteArray())
+            }
+        } catch (error: java.io.IOException) {
+            Log.e("AetherMages", "Could not install MAGES runtime assets", error)
+        }
+    }
+
     external fun providers(): String
-    external fun inspect(path: ByteArray, tyranoAvailable: Boolean): String?
+    external fun flashPlaybackLinked(): Boolean
+    external fun flashCatalog(root: ByteArray, relative: ByteArray, query: Int): String?
+    external fun inspect(path: ByteArray, tyranoAvailable: Boolean, renpyAvailable: Boolean): String?
+    external fun prepareRenpy(path: ByteArray, storage: ByteArray, library: ByteArray): String
     external fun createTyranoJob(): Long
     external fun cancelTyranoJob(handle: Long)
     external fun tyranoJobProgress(handle: Long): Int
@@ -59,12 +77,23 @@ internal object NativeRuntime {
         scroll: Double,
         button: Int,
         pointer: Int,
+        modifiers: Int,
         cancelled: Boolean,
     )
 
     external fun pollRequest(handle: Long): String?
     external fun submitResponse(handle: Long, operation: ByteArray, argument: ByteArray): Boolean
+    external fun siglusKey(handle: Long, key: Int, pressed: Boolean)
+    external fun copyFrame(handle: Long): ByteArray?
     external fun readFrame(handle: Long): Long
     external fun invalidateFrame(handle: Long)
     external fun drawFrame(handle: Long, surface: Surface): Boolean
+}
+
+internal class MagesDataPreparation {
+    private var ready = false
+
+    fun prepare(linked: () -> Boolean, register: () -> Boolean) {
+        if (!ready) ready = !linked() || register()
+    }
 }

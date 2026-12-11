@@ -21,19 +21,69 @@ if [[ -z "$configuration" ]]; then
 fi
 
 build_root="$root/out/flutter-native/ios/$sdk"
-dependencies="${VCPKG_INSTALLED_DIR:-$build_root/dependencies}"
 stage="$app_dir/build/aether_ios/$sdk"
 triplets="$app_dir/native/ios/triplets"
 mkdir -p "$stage"
 frameworks=()
 entisgls_frameworks=()
+mages="${AETHERKIRI_ENABLE_MAGES:-OFF}"
+mages_data=""
+mages_dependencies=()
+mages_install_options=()
+ffmpeg='ffmpeg[core,avcodec,avformat,swresample,swscale]'
+dependency_cache="$build_root/dependencies"
+if [[ "$mages" == ON ]]; then
+    # Keep the optional AV dependencies separate from the default iOS package.
+    dependency_cache="$build_root/dependencies-mages"
+    ffmpeg='ffmpeg[core,avcodec,avformat,swresample,swscale,bink2]'
+    mages_dependencies=('sdl3[core]' 'avcpp[core]' libass dav1d libvorbis glm pugixml utfcpp
+        unordered-dense concurrentqueue readerwriterqueue boost-circular-buffer toml11)
+    mages_install_options=(--recurse)
+fi
+dependencies="${VCPKG_INSTALLED_DIR:-$dependency_cache}"
+if [[ "$mages" == ON ]]; then
+    host_triplet=arm64-osx
+    if [[ "$(uname -m)" == x86_64 ]]; then host_triplet=x64-osx; fi
+    "$VCPKG_ROOT/vcpkg" install --classic --triplet "$host_triplet" \
+        --x-install-root="$dependencies" --overlay-triplets="$root/vcpkg/triplets" \
+        'glslang[tools]' spirv-cross
+fi
 entisgls_dependencies=()
 if [[ "${AETHERKIRI_ENABLE_ENTISGLS:-OFF}" == ON ]]; then
     entisgls_dependencies=(freetype oniguruma boost-locale)
 fi
+exhibit_dependencies=()
+if [[ "${AETHERKIRI_ENABLE_EXHIBIT:-OFF}" == ON ]]; then
+    exhibit_dependencies=(boost-locale freetype libvorbis)
+fi
+softpal_dependencies=()
+if [[ "${AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:-OFF}" == ON ]]; then
+    softpal_dependencies=(boost-locale freetype)
+fi
 system4_dependencies=()
 if [[ "${AETHERKIRI_ENABLE_XSYSTEM4:-OFF}" == ON ]]; then
     system4_dependencies=(cglm libffi libpng 'libsndfile[core,external-libs]')
+fi
+kirikiri_dependencies=()
+if [[ "${AETHERKIRI_ENABLE_KRKR2:-OFF}" == ON ]]; then
+    kirikiri_dependencies=(7zip tinyxml2 unrar libxml2 minizip libsodium highway jxrlib
+        'opencv4[core]' boost-locale oniguruma opusfile libgdiplus)
+fi
+wa2="${AETHERKIRI_ENABLE_WA2:-OFF}"
+minori="${AETHERKIRI_ENABLE_MINORI:-OFF}"
+bgi="${AETHERKIRI_ENABLE_BGI:-OFF}"
+internal_dir="${AETHERKIRI_INTERNAL_DIR:-$root/packages/AetherInternal}"
+bgi_dependencies=()
+if [[ "$bgi" == ON ]]; then
+    if [[ ! -f "$internal_dir/src/bgi_runtime/CMakeLists.txt" ]]; then
+        printf '%s\n' 'Initialize the pinned packages/AetherInternal submodule for Flutter iOS BGI.' >&2
+        exit 1
+    fi
+    bgi_dependencies=(freetype boost-locale openssl)
+fi
+provider_media=OFF
+if [[ "$wa2" == ON || "$minori" == ON || "$bgi" == ON ]]; then
+    provider_media=ON
 fi
 for arch in "${architectures[@]}"; do
     triplet=arm64-ios-flutter
@@ -43,18 +93,43 @@ for arch in "${architectures[@]}"; do
             x86_64) triplet=x64-ios-simulator-flutter ;;
         esac
     fi
+    minori_arguments=()
+    if [[ "$minori" == ON ]]; then
+        # Minori's pinned CMake checks the SDK name after CMake expands it.
+        case "$triplet" in
+            arm64-ios-flutter) minori_target=aarch64-apple-ios ;;
+            arm64-ios-simulator-flutter) minori_target=aarch64-apple-ios-sim ;;
+            x64-ios-simulator-flutter) minori_target=x86_64-apple-ios ;;
+        esac
+        minori_arguments=("-DAETHERKIRI_RUST_TARGET=$minori_target")
+    fi
     build_dir="$build_root/$triplet/$configuration"
+    cmake_environment=()
+    if [[ "${AETHERKIRI_ENABLE_KRKR2:-OFF}" == ON || "$mages" == ON ]]; then
+        # libgdiplus and Impacto use target pkg-config packages.
+        pkgconfig="$dependencies/$triplet/lib/pkgconfig:$dependencies/$triplet/share/pkgconfig"
+        if [[ "$configuration" == Debug ]]; then
+            pkgconfig="$dependencies/$triplet/debug/lib/pkgconfig:$pkgconfig"
+        fi
+        cmake_environment=(env PKG_CONFIG_PATH= "PKG_CONFIG_LIBDIR=$pkgconfig")
+    fi
     "$VCPKG_ROOT/vcpkg" install --classic --triplet "$triplet" \
         --x-install-root="$dependencies" \
         --overlay-ports="$root/vcpkg/ports" --overlay-triplets="$triplets" \
         --overlay-triplets="$root/vcpkg/triplets" \
+        ${mages_install_options[@]+"${mages_install_options[@]}"} \
         nlohmann-json spdlog 'libarchive[aether-unzip]' brotli bzip2 liblzma lz4 zstd zlib \
-        'ffmpeg[core,avcodec,avformat,swresample,swscale]' openal-soft \
+        "$ffmpeg" openal-soft \
         lua libjpeg-turbo libpng sdl2 'sdl2-image[libjpeg-turbo,libwebp]' \
         'sdl2-mixer[mpg123]' 'sdl2-ttf[harfbuzz]' uchardet \
         ${system4_dependencies[@]+"${system4_dependencies[@]}"} \
-        ${entisgls_dependencies[@]+"${entisgls_dependencies[@]}"}
-    cmake -S "$root" -B "$build_dir" -G Ninja \
+        ${entisgls_dependencies[@]+"${entisgls_dependencies[@]}"} \
+        ${kirikiri_dependencies[@]+"${kirikiri_dependencies[@]}"} \
+        ${exhibit_dependencies[@]+"${exhibit_dependencies[@]}"} \
+        ${softpal_dependencies[@]+"${softpal_dependencies[@]}"} \
+        ${bgi_dependencies[@]+"${bgi_dependencies[@]}"} \
+        ${mages_dependencies[@]+"${mages_dependencies[@]}"}
+    "${cmake_environment[@]+"${cmake_environment[@]}"}" cmake -S "$root" -B "$build_dir" -G Ninja \
         -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_BUILD_TYPE="$configuration" \
         -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_OSX_ARCHITECTURES="$arch" \
         -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
@@ -67,11 +142,27 @@ for arch in "${architectures[@]}"; do
         "-DAETHERKIRI_ENABLE_N2SYSTEM=${AETHERKIRI_ENABLE_N2SYSTEM:-OFF}" \
         "-DAETHERKIRI_ENABLE_XSYSTEM4=${AETHERKIRI_ENABLE_XSYSTEM4:-OFF}" \
         "-DAETHERKIRI_ENABLE_RFVP=${AETHERKIRI_ENABLE_RFVP:-OFF}" \
+        "-DAETHERKIRI_ENABLE_SIGLUS=${AETHERKIRI_ENABLE_SIGLUS:-OFF}" \
+        "-DAETHERKIRI_ENABLE_EXHIBIT=${AETHERKIRI_ENABLE_EXHIBIT:-OFF}" \
+        "-DAETHERKIRI_ENABLE_SOFTPAL_RUNTIME=${AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:-OFF}" \
+        "-DAETHERKIRI_ENABLE_CMVS=${AETHERKIRI_ENABLE_CMVS:-OFF}" \
+        "-DAETHERKIRI_ENABLE_MAGES=$mages" \
+        "-DAETHERKIRI_ENABLE_MAJIRO=${AETHERKIRI_ENABLE_MAJIRO:-OFF}" \
+        "-DAETHERKIRI_ENABLE_KRKR2=${AETHERKIRI_ENABLE_KRKR2:-OFF}" \
+        "-DAETHERKIRI_ENABLE_BGI=$bgi" "-DAETHERKIRI_INTERNAL_DIR=$internal_dir" \
+        "-DBUILD_NATIVE_HOST_KIRIKIRI_METAL=${BUILD_NATIVE_HOST_KIRIKIRI_METAL:-OFF}" \
+        "-DAETHERKIRI_ENABLE_WA2=$wa2" "-DAETHERKIRI_ENABLE_MINORI=$minori" \
+        "-DBUILD_NATIVE_HOST_PROVIDER_MEDIA=$provider_media" \
+        ${minori_arguments[@]+"${minori_arguments[@]}"} \
         -DBUILD_GODOT_EXTENSION=OFF -DBUILD_NATIVE_HOST=ON -DBUILD_FLUTTER_IOS_HOST=ON \
         -DBUILD_NATIVE_HOST_ARCHIVE_IMPORT=ON -DBUILD_NATIVE_HOST_MOVIES=ON -DBUILD_NATIVE_HOST_FLASH=ON \
         -DBUILD_TOOLS=OFF -DENABLE_TESTS=OFF
-    cmake --build "$build_dir" --target AetherFlutterNative --parallel "${JOBS:-4}"
+    "${cmake_environment[@]+"${cmake_environment[@]}"}" cmake --build "$build_dir" \
+        --target AetherFlutterNative --parallel "${JOBS:-4}"
     frameworks+=("$build_dir/apps/flutter_app/native/ios/AetherFlutterNative.framework")
+    if [[ "$mages" == ON ]]; then
+        mages_data="$build_dir/bridge/mages_runtime/mages-data"
+    fi
     entisgls_binary="$(cat "$build_dir/entisgls-runtime-path.txt")"
     if [[ -n "$entisgls_binary" ]]; then
         entisgls_frameworks+=("$entisgls_binary")
@@ -79,6 +170,10 @@ for arch in "${architectures[@]}"; do
 done
 
 /usr/bin/ditto "${frameworks[0]}" "$stage/AetherFlutterNative.framework"
+rm -rf "$stage/AetherFlutterNative.framework/mages-data"
+if [[ -n "$mages_data" ]]; then
+    /usr/bin/ditto "$mages_data" "$stage/AetherFlutterNative.framework/mages-data"
+fi
 if [[ -n "${AETHER_RENPY_SDK:-}" ]]; then
     (cd "$AETHER_RENPY_SDK" && pwd) > "$stage/renpy-runtime-publish.txt"
 else

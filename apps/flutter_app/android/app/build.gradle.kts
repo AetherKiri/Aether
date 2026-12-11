@@ -5,6 +5,10 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}
+
 val flutterPlatform = providers.gradleProperty("target-platform").orNull
 val defaultAetherAbi = if (flutterPlatform == "android-x64") "x86_64" else "arm64-v8a"
 val aetherAbi = providers.gradleProperty("aetherAndroidAbi").orElse(defaultAetherAbi).get()
@@ -38,10 +42,24 @@ android {
 
     for (mode in listOf("debug", "profile", "release")) {
         sourceSets.maybeCreate(mode).apply {
+            if (mode == "release" && aetherStage.file("$mode/assets/licenses/softpal/AetherSoftPal.txt").asFile.isFile) {
+                manifest.srcFile("src/softpal/AndroidManifest.xml")
+            }
             jniLibs.srcDir(aetherStage.dir("$mode/jni"))
             assets.srcDir(aetherStage.dir("$mode/assets"))
+            val renpy = aetherStage.dir("$mode/renpy")
+            java.srcDir(renpy.dir("java"))
+            jniLibs.srcDir(renpy.dir("jni"))
+            assets.srcDir(renpy.dir("assets"))
         }
     }
+
+    buildTypes.configureEach { proguardFiles(file("renpy-rules.pro")) }
+}
+
+androidComponents.onVariants { variant ->
+    val renpy = aetherStage.dir("${variant.buildType}/renpy")
+    variant.manifestPlaceholders.put("aetherRenpyEnabled", renpy.file(".complete").asFile.isFile.toString())
 }
 
 for (mode in listOf("debug", "profile", "release")) {

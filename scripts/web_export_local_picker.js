@@ -502,6 +502,8 @@ if (!game) throw new Error("Local game is no longer available. Please import it 
 return JSON.stringify(game.manifest);
 };
 
+window.AetherKiriLocalGameId = stableGameId;
+
 window.AetherKiriLocalGameAvailable = function (gameId) {
 return !!store.games[gameId];
 };

@@ -26,17 +26,24 @@ if(ANDROID)
     if(_flash_cc_triple STREQUAL "armv7-linux-androideabi")
         set(_flash_cc_triple "armv7a-linux-androideabi")
     endif()
+    set(_flash_api 26)
+    if(BUILD_FLUTTER_ANDROID_HOST AND NOT BUILD_GODOT_EXTENSION AND ANDROID_NATIVE_API_LEVEL)
+        set(_flash_api "${ANDROID_NATIVE_API_LEVEL}")
+    endif()
     list(APPEND _flash_env
-        "CC_${_flash_triple}=${_flash_ndk_bin}/${_flash_cc_triple}26-clang"
-        "CXX_${_flash_triple}=${_flash_ndk_bin}/${_flash_cc_triple}26-clang++"
+        "CC_${_flash_triple}=${_flash_ndk_bin}/${_flash_cc_triple}${_flash_api}-clang"
+        "CXX_${_flash_triple}=${_flash_ndk_bin}/${_flash_cc_triple}${_flash_api}-clang++"
         "AR_${_flash_triple}=${_flash_ndk_bin}/llvm-ar"
-        "CARGO_TARGET_${_flash_target_env}_LINKER=${_flash_ndk_bin}/${_flash_cc_triple}26-clang")
+        "CARGO_TARGET_${_flash_target_env}_LINKER=${_flash_ndk_bin}/${_flash_cc_triple}${_flash_api}-clang")
 endif()
 set(_flash_profile debug)
 set(_flash_flags "")
 if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(_flash_profile release)
     set(_flash_flags --release)
+endif()
+if(ANDROID AND BUILD_FLUTTER_ANDROID_HOST AND NOT BUILD_GODOT_EXTENSION)
+    list(APPEND _flash_flags --features android-egl)
 endif()
 set(_flash_archive "${CMAKE_CURRENT_BINARY_DIR}/cargo/${FLASH_RUST_TARGET}/${_flash_profile}/libaether_flash.a")
 if(WIN32)

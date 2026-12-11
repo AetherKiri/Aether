@@ -29,6 +29,242 @@ title, settings, and story slot through the Flutter library. Validation uses
 generated software-rendered content. E-mote model playback on older macOS
 versions has not been verified.
 
+### Linux x86_64 preview
+
+The GTK desktop runner imports local ONScripterYuri folders. It displays the
+shared native runtime's RGBA frame and forwards mouse and keyboard input.
+Library settings are stored under `${XDG_DATA_HOME:-$HOME/.local/share}/aether-flutter`
+and ONS slots use the game's existing `savedata` directory.
+
+Install Flutter 3.41.6 or newer, CMake 3.28 or newer, Ninja and the Linux
+development libraries. The commands below build the standalone ONS runner on
+Debian 13.
+
+```sh
+sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev g++ \
+  nlohmann-json3-dev libspdlog-dev libsdl2-dev libsdl2-image-dev \
+  libsdl2-mixer-dev libsdl2-ttf-dev libbz2-dev libjpeg-dev liblua5.4-dev
+git submodule update --init packages/AetherONScripterYuri
+apps/flutter_app/build_linux.sh
+apps/flutter_app/build/linux/x64/release/bundle/aether_player
+```
+
+Run the desktop smoke with an x86_64 Linux graphical session.
+
+```sh
+apps/flutter_app/build_linux.sh --debug --native-only
+(cd apps/flutter_app && flutter test -d linux integration_test/linux_playback_test.dart)
+```
+
+AliceSoft System 1–3 is available as an opt-in. Include its pinned YMFM
+dependency and enable the provider when building.
+
+```sh
+git submodule update --init --recursive packages/AetherSystem3
+AETHERKIRI_ENABLE_SYSTEM3=ON apps/flutter_app/build_linux.sh
+```
+
+System 1–3 uses the same per-game slot directory under `savedata/system3`
+as the other native hosts. Run the AliceSoft test with the provider enabled.
+
+```sh
+AETHERKIRI_ENABLE_SYSTEM3=ON apps/flutter_app/build_linux.sh --debug --native-only
+(cd apps/flutter_app && flutter test -d linux --dart-define=AETHER_EXPECT_SYSTEM3=true integration_test/linux_alice_playback_test.dart)
+```
+
+System 3.5/3.9 is also opt-in. It uses the same game-local slot directory under
+`savedata/xsystem35` as the other native hosts. Install the Linux development
+libraries and initialize its pinned package.
+
+```sh
+sudo apt install libfreetype-dev libwebp-dev libuchardet-dev
+git submodule update --init packages/AetherSystem35
+AETHERKIRI_ENABLE_XSYSTEM35=ON apps/flutter_app/build_linux.sh
+```
+
+Run the System 3.5/3.9 playback test with its provider enabled.
+
+```sh
+AETHERKIRI_ENABLE_XSYSTEM35=ON apps/flutter_app/build_linux.sh --debug --native-only
+(cd apps/flutter_app && flutter test -d linux --dart-define=AETHER_EXPECT_XSYSTEM35=true integration_test/linux_alice_playback_test.dart)
+```
+
+System 4 is opt-in and uses the embedded xsystem4 renderer through EGL and OpenGL
+ES 3. Its dialogs use the Flutter player and its slots stay under
+`savedata/xsystem4` in the game folder.
+
+```sh
+sudo apt install libsndfile1-dev libcglm-dev libffi-dev libavcodec-dev \
+  libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
+  libturbojpeg0-dev libuchardet-dev libpng-dev libwebp-dev zlib1g-dev \
+  libegl-dev libgles-dev bison flex
+git submodule update --init packages/AetherSystem4
+AETHERKIRI_ENABLE_XSYSTEM4=ON apps/flutter_app/build_linux.sh
+```
+
+Build the debug provider and run its dialog, frame and save smoke.
+
+```sh
+AETHERKIRI_ENABLE_XSYSTEM4=ON apps/flutter_app/build_linux.sh --debug --native-only
+(cd apps/flutter_app && flutter test -d linux --dart-define=AETHER_EXPECT_XSYSTEM4=true \
+  --dart-define=AETHER_EXPECT_XSYSTEM4_FRAME=true integration_test/linux_system4_playback_test.dart)
+```
+
+To check the unavailable notice, build with `AETHERKIRI_ENABLE_XSYSTEM4=OFF`
+and run the same test file without the two Dart defines.
+
+BGI/Ethornell is opt-in and uses the pinned AetherInternal package. It uses
+the shared movie and audio playback and writes to the existing game-local
+`savedata/BGI.gdb` when the game directory is writable. The provider also uses
+the existing Godot user data directory for legacy slot imports and read-only
+game storage.
+
+```sh
+sudo apt install libboost-locale-dev libfreetype-dev zlib1g-dev libzstd-dev \
+  libssl-dev liblzma-dev libopenal-dev libavcodec-dev libavformat-dev \
+  libavutil-dev libswresample-dev libswscale-dev
+git submodule update --init packages/AetherInternal
+AETHERKIRI_ENABLE_BGI=ON apps/flutter_app/build_linux.sh
+```
+
+WA2 is opt-in. It uses the distribution FFmpeg and OpenAL libraries for
+movies, SDL2_mixer for game audio, and the existing game-local
+`savedata/wa2/sysflags.bin` for system flags.
+
+```sh
+sudo apt install libavcodec-dev libavformat-dev libavutil-dev libswresample-dev \
+  libswscale-dev libopenal-dev libssl-dev
+git submodule update --init packages/AetherLeafTtt
+AETHERKIRI_ENABLE_WA2=ON apps/flutter_app/build_linux.sh
+```
+
+Install the `ffmpeg` command to generate the original ASF from the WA2 test
+instructions below. Build the debug native host with
+`AETHERKIRI_ENABLE_WA2=ON apps/flutter_app/build_linux.sh --debug --native-only`
+and select `-d linux` in the Flutter test command.
+
+Minori is opt-in and reuses the same media libraries. Its dialogue and choices
+appear in the Flutter player and its slots stay under `savedata/minori/save`
+in the game folder. Use a Rust toolchain with Cargo and support for integer
+`is_multiple_of`, available from Rust 1.87. The Linux smoke uses Rust 1.99.
+
+```sh
+git submodule update --init packages/AetherMinori
+AETHERKIRI_ENABLE_MINORI=ON apps/flutter_app/build_linux.sh
+```
+
+To include a movie in the Linux playback smoke, generate an original AVI and
+use it with the repository's Minori fixture generator.
+
+```sh
+ffmpeg -f lavfi -i color=0x42b785:s=160x120:r=24 -t 9 \
+  -c:v mpeg4 /tmp/aether-minori-teaser.avi
+python3 tests/minori_native/make_playback_fixture.py \
+  --crypto /usr/lib/x86_64-linux-gnu/libcrypto.so \
+  --movie /tmp/aether-minori-teaser.avi /tmp/aether-minori-fixture.json
+AETHERKIRI_ENABLE_MINORI=ON apps/flutter_app/build_linux.sh --debug --native-only
+(cd apps/flutter_app && flutter test -d linux \
+  --dart-define-from-file=/tmp/aether-minori-fixture.json \
+  integration_test/minori_playback_test.dart)
+```
+
+SystemNNN is opt-in. It uses SDL for game rendering and the shared FFmpeg
+and OpenAL movie host. The PC player reuses the game's existing `sav` directory,
+including case variants such as `SaV`.
+
+```sh
+sudo apt install libpng-dev libavcodec-dev libavformat-dev libavutil-dev \
+  libswresample-dev libswscale-dev libopenal-dev
+git submodule update --init packages/AetherSystemNNN
+AETHERKIRI_ENABLE_SYSTEMNNN=ON apps/flutter_app/build_linux.sh
+```
+
+The Linux smoke includes the original startup movie, desktop input, and a PC
+quicksave and quickload.
+
+```sh
+AETHERKIRI_ENABLE_SYSTEMNNN=ON apps/flutter_app/build_linux.sh --debug --native-only
+(cd apps/flutter_app && flutter test -d linux \
+  --dart-define=AETHER_EXPECT_SYSTEMNNN=true integration_test/linux_systemnnn_playback_test.dart)
+```
+
+RFVP is opt-in for FVP folders containing an HCB script. It uses the pinned
+software renderer and keeps slots in the existing game-local `savedata/rfvp`
+bank. Install a current stable Rust toolchain with Cargo and the ALSA
+development library.
+
+```sh
+sudo apt install libasound2-dev
+git submodule update --init packages/rfvp
+AETHERKIRI_ENABLE_RFVP=ON apps/flutter_app/build_linux.sh
+```
+
+RFVP bundles include provider, Cargo target dependency and Rust standard
+library notices in `licenses/providers/rfvp`.
+
+N2System is opt-in. It uses the .NET 10 SDK at build time, FreeType and OpenAL
+development libraries, and the FFmpeg 8.1 shared library ABI. At playback it
+uses the host's FreeType, OpenAL and Vulkan libraries. An FFmpeg 8.1 prefix can
+be supplied separately when the distribution provides an older version for
+WA2, Minori or SystemNNN.
+
+```sh
+git submodule update --init packages/AetherN2System
+AETHERKIRI_ENABLE_N2SYSTEM=ON AETHERKIRI_N2SYSTEM_FFMPEG_ROOT=/opt/ffmpeg-8.1 \
+  apps/flutter_app/build_linux.sh
+```
+
+Omit `AETHERKIRI_N2SYSTEM_FFMPEG_ROOT` when pkg-config already resolves FFmpeg
+8.1. The Linux bundle stages the NativeAOT image, FFmpeg libraries, fonts and
+notices under `lib/n2system-runtime`. Keep the matching FFmpeg notices in
+`share/licenses/ffmpeg` inside a custom prefix to include them in the bundle.
+Existing checkpoints remain in the game's `savedata/AetherN2System` directory.
+
+EntisGLS / Cotopha is opt-in. It uses the pinned provider's SDL3/OpenGL
+renderer and keeps its saves in the game's existing `savedata` directory.
+
+```sh
+sudo apt install bison libboost-locale-dev libegl-dev libfreetype-dev \
+  libglu1-mesa-dev libglx-dev liblua5.4-dev libonig-dev libssl-dev libzstd-dev
+git submodule update --init packages/AetherEntisGLS
+AETHERKIRI_ENABLE_ENTISGLS=ON apps/flutter_app/build_linux.sh
+```
+
+The bundle includes the original provider notices in `licenses/providers/entisgls`.
+
+Ren’Py is opt-in with the prepared Linux x86_64 Ren’Py 8.5.3 SDK.
+The dedicated player requires an X11 display with GLX. On a Wayland desktop,
+it can run under XWayland by starting Aether with `GDK_BACKEND=x11`.
+The library can still import and identify Ren’Py projects when playback is
+unavailable. The player keeps an existing project `savedata` bank. When a
+project has no local saves, it brings forward the complete Godot bank,
+including the signing keys. Read-only projects use a writable per-game bank.
+
+```sh
+sudo apt install libx11-dev libgl1 libssl-dev
+renpy_sdk="$(python3 tools/prepare_renpy_runtime.py linux --arch x86_64)"
+AETHER_RENPY_SDK="$renpy_sdk" apps/flutter_app/build_linux.sh
+```
+
+#### Linux Flash playback
+
+The Linux Flash tab can import a SWF file or a folder without moving the
+original files. The optional Ruffle player uses the same local
+`savedata/flash` bank as Godot and can read legacy SharedObjects from the old
+Godot user directory. The first Flutter catalog can browse the existing Godot
+Flash sources. Subsequent catalog edits are stored independently.
+
+Enable playback with stable Rust, Java 17 or newer, SDL2 development libraries,
+and a working Vulkan driver:
+
+```sh
+git submodule update --init packages/ruffle
+AETHERKIRI_ENABLE_FLASH=ON apps/flutter_app/build_linux.sh
+```
+
+Building again without the option keeps the Flash catalog available and omits
+the renderer from the package.
+
 ### iOS preview
 
 On a Mac with Xcode 26 or newer, Flutter 3.41.6, CocoaPods, CMake, Ninja,
@@ -161,6 +397,216 @@ quick-save and quick-load. Add `--dart-define=AETHER_EXPECT_SYSTEMNNN=true`
 to the Android integration suite to exercise the startup movie, game input,
 and reopening a PC save.
 
+The Android N2System preview is opt-in and requires arm64 with Vulkan.
+Build on macOS or Linux with the .NET 10 SDK. The first build downloads
+the checksum-pinned Veldrid source and builds the Android Vulkan loader fix.
+The APK includes the NativeAOT host, OpenAL, FreeType and FFmpeg, along with
+Veldrid's MIT license.
+[Veldrid source](https://github.com/veldrid2/veldrid2/tree/d07d54f013203b1d9eb5b0af951e30c20c5d970a)
+
+```sh
+git submodule update --init packages/AetherN2System
+AETHERKIRI_ENABLE_N2SYSTEM=ON apps/flutter_app/build_android.sh --debug --no-pub
+```
+
+Import an N2System folder through Android's picker. Native NSS saves use
+the copied game's `savedata/AetherN2System` bank. The focused fixture checks
+rendered frames, touch input and reopening its NSS slot from the library.
+Use a disposable emulator because Flutter's integration runner uninstalls
+the app after the test.
+
+```sh
+cd apps/flutter_app
+flutter -d emulator-5554 test integration_test/android_playback_test.dart \
+  --name 'Android N2System' \
+  "--dart-define=AETHER_N2SYSTEM_SAVE_SCRIPT=$(base64 < ../../tests/fixtures/n2system_smoke/nss/persistent.nss | tr -d '\n')"
+```
+
+The Android KiriKiri preview uses the original KiriKiri2 runtime and CPU
+renderer. Install Bison 3.7.4 or newer and Python 3 for the TJS parser
+build, then initialize both packages and enable the provider.
+
+```sh
+git submodule update --init --recursive packages/AetherKrkr packages/psdfile
+AETHERKIRI_ENABLE_KRKR2=ON apps/flutter_app/build_android.sh --debug --no-pub
+```
+
+Use **Import** to add a game folder containing `startup.tjs`. Android Flutter copies
+the folder to the private library, and KiriKiri uses that copy's `savedata`
+directory. Default builds recognize the same folders and report playback
+unavailable.
+
+The Android EntisGLS / Cotopha preview is opt-in. Put Bison 3.8.2 or newer
+and Python 3 on `PATH`, then initialize the runtime and build the APK.
+
+```sh
+git submodule update --init packages/AetherEntisGLS
+AETHERKIRI_ENABLE_ENTISGLS=ON apps/flutter_app/build_android.sh --debug --no-pub
+```
+
+Import a game with its original launcher and resources or an
+`entis-launcher.xml` or `cotopha.xml`. The embedded renderer uses Flutter's
+game surface. Saves stay in the imported copy's `savedata` directory, and the
+provider applies `aether.lua` resource overrides. Setting
+`AETHERKIRI_ENABLE_ENTISGLS=OFF` removes the provider and restores the existing
+detector fallback for these folders.
+
+The APK includes the EntisGLS SDK and its dependencies' notices under
+`assets/licenses/entisgls`. EntisGLS is copyright © 1998–2025 Leshade Entis,
+Entis soft. Portions of this software are copyright © 2026 The FreeType Project.
+
+Run the focused library playback test on a disposable emulator because the
+Flutter runner removes the preview app after the test. Pass
+`--dart-define=AETHER_EXPECT_ENTISGLS=false` for a build with both EntisGLS and
+KiriKiri off to check the unavailable fallback route.
+
+```sh
+cd apps/flutter_app
+flutter -d emulator-5554 test integration_test/android_playback_test.dart \
+  --name 'Android EntisGLS' --dart-define=AETHER_EXPECT_ENTISGLS=true
+```
+
+The Android Majiro preview is opt-in. It uses the pinned ReMajiro provider
+with offscreen rendering and requires Android 8.0 (API 26) or newer. The app's
+minimum Android version remains API 24. Without a registered Majiro provider,
+a folder containing only `scenario.arc` follows the KiriKiri fallback and
+reports that playback is unavailable when KiriKiri is also disabled.
+
+```sh
+git submodule update --init packages/ReMajiro packages/AetherUnzip
+rustup target add aarch64-linux-android
+AETHERKIRI_ENABLE_MAJIRO=ON apps/flutter_app/build_android.sh --debug --no-pub
+```
+
+Use `x86_64-linux-android` with `AETHER_ANDROID_ABI=x86_64` for an x86-64 build.
+Majiro uses the shared managed save location under
+`majiro/<game-id-sha256>/savedata` in the app's files directory. This preview
+handles engine messages and supported settings forms. Desktop window controls,
+custom cursor images, local manuals, screenshots, save thumbnails, and
+external file dialogs have no Android presentation.
+ReMajiro and native dependency notices are packaged under
+`assets/licenses/majiro`.
+
+The Android ExHIBIT preview is opt-in and uses the pinned ExHIBIT provider
+with the original RLD probe and save format.
+
+```sh
+git submodule update --init packages/AetherExHIBIT
+AETHERKIRI_ENABLE_EXHIBIT=ON apps/flutter_app/build_android.sh --debug --no-pub
+```
+
+Import a folder containing `ExHIBIT.ini` and the original RLD scripts and
+resources. The provider writes saves under `savedata` in the imported
+copy. The player renders the original frames, uses SDL2/Vorbis for game
+audio and plays in-game movies through the shared FFmpeg/OpenAL host.
+Game prompts appear in Flutter, and shortcut profiles can be imported or
+exported through Android Files. The embedded player retains its window
+mode and has no dedicated desktop display settings or screenshot service.
+Third-party notices are bundled under `assets/licenses/exhibit`.
+
+The default APK still recognizes ExHIBIT folders and reports that playback
+is unavailable. The synthetic `integration_test/exhibit_playback_test.dart`
+can run against either build with `AETHER_EXPECT_EXHIBIT` set to match.
+
+The Android SiglusEngine preview is opt-in. It uses the pinned Rust VM,
+offscreen WGPU frames and the shared OpenAL output. It embeds the app's
+OFL-licensed CJK fallback font in the runtime. Install the Rust target for
+the APK and initialize both source packages.
+
+```sh
+git submodule update --init packages/AetherSiglus packages/AetherKrkr
+rustup target add aarch64-linux-android
+AETHERKIRI_ENABLE_SIGLUS=ON apps/flutter_app/build_android.sh --debug --no-pub
+```
+
+For x86-64, install `x86_64-linux-android` and set `AETHER_ANDROID_ABI=x86_64`.
+Import a game with `Gameexe.ini` or `Gameexe.dat` and its original resources.
+Saves use the game's `savedata` or `save_chs` directory inside the imported
+copy. Android Files saves PNG or BMP captures and opens BMP captures with
+Siglus metadata. The sharing dialog lets you edit the game-supplied text
+and optionally attach the game frame before opening the Android sharesheet.
+Its **Save screenshot…** action writes the preview as a PNG through Android
+Files and keeps the sharing dialog open.
+The gamepad dialog edits 32 button bindings. Connected controllers and the
+on-screen gamepad send raw buttons and their configured keyboard bindings.
+Siglus fullscreen requests use Android's immersive display mode.
+The default APK recognizes SiglusEngine folders and reports that playback
+is unavailable. Rust and native notices are bundled under
+`assets/licenses/siglus`.
+
+The Android SoftPal preview uses the pinned provider, the existing
+`savedata/softpal` bank, SDL2_mixer audio, and the shared movie player.
+Enable it with access to the SoftPal package.
+
+```sh
+git submodule update --init packages/AetherSoftPal
+AETHERKIRI_ENABLE_SOFTPAL_RUNTIME=ON apps/flutter_app/build_android.sh --debug --no-pub
+```
+
+The player supports the in-game name and stand editors. Android Files stages
+the selected document for the engine's native read or write, and the player
+copies engine writes back to a document chosen for export. Android's network
+policy applies to script HTTP requests. A build with SoftPal disabled keeps
+the existing automatic fallback. The opt-in APK bundles the dependency
+notices in `assets/licenses/softpal`.
+
+The Android CMVS preview is opt-in. On Android 8.0 or newer it loads the
+pinned CPU renderer and the provider's native AAudio output. The base APK
+keeps the Android 7.0 minimum. CMVS detection still works when the provider
+is disabled or the Android version is too old to load it.
+
+```sh
+git submodule update --init packages/AetherCMVS
+rustup target add aarch64-linux-android
+AETHERKIRI_ENABLE_CMVS=ON apps/flutter_app/build_android.sh --debug --no-pub
+```
+
+The provider uses each game's original profile matching and preserves its
+`savedata` folder, including `saveNNN.dat`, `system.dat` and `cmvs.cfg`.
+Legacy per-game saves migrate using the provider's existing rules.
+The opt-in APK bundles the dependency notices in `assets/licenses/cmvs`.
+
+The Android MAGES. preview is opt-in. It runs the embedded Impacto provider
+with OpenGL ES 3.0 and the existing Flutter texture player. Profiles,
+`gamedefinitions.lua`, and the engine resource tree come from the pinned
+AetherMAGES package. The save bank uses `savedata/mages/saves/<profile>`.
+Game detection continues to identify MAGES. installations when playback is
+unavailable.
+
+```sh
+git submodule update --init packages/AetherMAGES packages/AetherKrkr packages/AetherUnzip
+AETHERKIRI_ENABLE_MAGES=ON apps/flutter_app/build_android.sh --debug --no-pub
+```
+
+The Android Ren’Py preview is opt-in and supports Ren’Py 8 projects on
+Android 8 or newer. Prepare the native SDK variant with Python 3.12 before
+building. Substitute `x86_64` for `arm64` and set `AETHER_ANDROID_ABI=x86_64`
+when targeting an x86-64 emulator.
+
+```sh
+renpy_sdk="$(python3 tools/prepare_renpy_runtime.py android --android-flutter \
+  --arch arm64 --ndk "$ANDROID_HOME/ndk/28.2.13676358" | tail -n 1)"
+AETHER_RENPY_RUNTIME_DIR="$renpy_sdk" apps/flutter_app/build_android.sh --debug --no-pub
+```
+
+Use **Import** to add a game folder containing its Ren’Py scripts. The game
+runs in a dedicated native SDL window. Android Back returns to the Flutter
+library after confirmation. Saves stay in the imported copy's `savedata`
+directory. Builds without the SDK still detect and import Ren’Py games.
+
+The Android Flash preview is opt-in. Install Rust's Android target for the
+APK ABI, initialize Ruffle, and enable Flash before building.
+
+```sh
+rustup target add aarch64-linux-android
+git submodule update --init packages/ruffle
+AETHERKIRI_ENABLE_FLASH=ON apps/flutter_app/build_android.sh --debug --no-pub
+```
+
+The Flash library accepts individual SWFs and folders through Android's
+system picker. It reopens the private library copy after a restart.
+SharedObjects use the copied movie folder's `savedata/flash` bank.
+
 ### macOS playback preview
 
 Install Flutter 3.41.6, Xcode, CocoaPods, CMake, Ninja, vcpkg, current stable
@@ -192,7 +638,7 @@ directory, including existing case variants. On both Apple platforms the
 fixture exercises its startup movie, pause and resume, and PC quicksave
 and quickload. Use a game copy for compatibility testing.
 
-The optional macOS MAGES. player runs Impacto with a Metal renderer and the same
+The optional macOS and iOS MAGES. player runs Impacto with a Metal renderer and the same
 `savedata/mages/saves/<profile>` save bank as Godot. Install Xcode’s Metal
 Toolchain component and use CMake 4.4.3 or newer for the pinned avcpp
 dependency. Make the `glslang` and `spirv-cross` command-line
@@ -201,12 +647,14 @@ tools available on `PATH` or in your vcpkg installation.
 ```sh
 git submodule update --init packages/AetherMAGES packages/AetherKrkr
 AETHERKIRI_ENABLE_MAGES=ON apps/flutter_app/build_macos.sh
+AETHERKIRI_ENABLE_MAGES=ON apps/flutter_app/build_ios.sh --simulator
 ```
 
-The build bundles the pinned Impacto library and engine data. The app lists
-MAGES. playback when its Metal device and engine data are available.
+The build bundles the pinned Impacto library and engine data. The iOS script
+installs the host shader tools and links Impacto into the native framework.
+The app lists MAGES. playback when its Metal device and engine data are available.
 
-The optional macOS SiglusEngine player uses the pinned Siglus VM and its
+The optional SiglusEngine player for macOS and iOS uses the pinned Siglus VM and its
 offscreen WGPU renderer. The engine keeps its existing game-local `savedata`
 or `save_chs` directory, which the library’s save transfer also uses.
 
@@ -215,7 +663,30 @@ git submodule update --init packages/AetherSiglus packages/AetherKrkr
 AETHERKIRI_ENABLE_SIGLUS=ON apps/flutter_app/build_macos.sh
 ```
 
-The optional macOS BGI/Ethornell player uses the pinned AetherInternal
+For iOS, install the stable Rust target for the SDK you are building and run
+`AETHERKIRI_ENABLE_SIGLUS=ON apps/flutter_app/build_ios.sh`. The device build
+uses `aarch64-apple-ios`. A `--simulator` build uses both
+`aarch64-apple-ios-sim` and `x86_64-apple-ios`. The iOS player handles touch
+and keyboard input. Siglus capture file, tweet and controller configuration
+dialogs return cancellation on iOS.
+
+The iOS smoke test uses an original scripted choice, then closes the game,
+loads its first save and advances with the keyboard.
+
+```sh
+fixture="$(mktemp -d)/siglus-smoke"
+python3 tests/fixtures/siglus_smoke/make_fixture.py "$fixture"
+cd apps/flutter_app
+flutter test -d "${SIMULATOR_UDID:?Set the booted simulator UUID}" \
+  "--dart-define=AETHER_SIGLUS_CONFIG=$(base64 < "$fixture/Gameexe.ini" | tr -d '\n')" \
+  "--dart-define=AETHER_SIGLUS_SCENE=$(base64 < "$fixture/Scene.pck" | tr -d '\n')" \
+  integration_test/siglus_playback_test.dart
+```
+
+Use `--dart-define=AETHER_EXPECT_SIGLUS_OFF=true` in a build with the provider
+disabled to check detection and the existing save directory.
+
+The optional macOS and iOS BGI/Ethornell players use the pinned AetherInternal
 provider and the shared audio and movie adapters. BGI keeps its game-local
 `savedata` directory, with a per-game fallback in app storage when the game
 directory cannot host a save bank. With access to AetherInternal, run:
@@ -223,6 +694,7 @@ directory cannot host a save bank. With access to AetherInternal, run:
 ```sh
 git submodule update --init packages/AetherInternal
 AETHERKIRI_ENABLE_BGI=ON apps/flutter_app/build_macos.sh
+AETHERKIRI_ENABLE_BGI=ON apps/flutter_app/build_ios.sh
 ```
 
 The optional macOS KaGuYa player uses the pinned AetherInternal provider.
@@ -277,6 +749,11 @@ git submodule update --init packages/AetherInternal
 AETHERKIRI_ENABLE_SYSTEMC=ON apps/flutter_app/build_macos.sh
 ```
 
+With the Web toolchain active, `AETHERKIRI_ENABLE_SYSTEMC=ON apps/flutter_app/build_web.sh`
+enables the software SystemC player. Import the game through the folder
+picker. The browser stores saves locally and can import matching saves
+from the same-origin Godot Web library.
+
 The optional macOS Ren’Py player embeds the existing SDL and Python host.
 Stage the pinned SDK with Python 3.12 or newer and pass its output
 directory to the Flutter build.
@@ -308,9 +785,44 @@ checks fallback title frames and reopens the session. The public workflow
 exercises media through synthetic providers. Playback with retail WA2
 assets is pending.
 
-For the optional macOS Minori preview, initialize `packages/AetherMinori`
-and set `AETHERKIRI_ENABLE_MINORI=ON` when running `build_macos.sh`.
-Minori uses its existing game-local `savedata/minori` directory.
+The same option is available for the iOS Flutter host. The iOS arm64
+simulator test uses an original synthetic WA2 script to play a short ASF
+clip and update the game-local system flags.
+
+```sh
+AETHERKIRI_ENABLE_WA2=ON apps/flutter_app/build_ios.sh --simulator
+ffmpeg -f lavfi -i color=0x42b785:s=160x120:r=24 \
+  -f lavfi -i sine=frequency=523.25:sample_rate=44100 -t 2.5 \
+  -c:v wmv2 -c:a wmav2 -f asf /tmp/aether-wa2-teaser.pak
+cd apps/flutter_app
+movie="$(base64 < /tmp/aether-wa2-teaser.pak | tr -d '\n')"
+flutter test -d "${SIMULATOR_UDID:?Set the booted simulator UUID}" \
+  "--dart-define=AETHER_WA2_MOVIE=$movie" \
+  integration_test/wa2_playback_test.dart
+```
+
+Android can enable the same WA2 provider and media adapters. Initialize
+`packages/AetherLeafTtt` and `packages/AetherUnzip`, then run
+`AETHERKIRI_ENABLE_WA2=ON apps/flutter_app/build_android.sh`.
+For the integration fixture, use a dedicated Android test emulator and
+pass its ID in place of the iOS simulator UUID.
+
+For the optional Minori preview, initialize `packages/AetherMinori`
+and set `AETHERKIRI_ENABLE_MINORI=ON` when running `build_macos.sh`,
+`build_ios.sh` or `build_android.sh`. For Android, install the Rust target for
+the selected ABI, such as `rustup target add aarch64-linux-android` for
+`arm64-v8a`. Minori uses the existing game-local `savedata/minori` directory.
+Run `integration_test/minori_playback_test.dart` with the generated fixture
+described below. Use a dedicated test emulator on Android. Add
+`--movie path/to/160x120.avi` to the fixture generator with a clip longer
+than seven seconds to exercise the skippable native movie path.
+
+The iOS ExHIBIT preview is opt-in with `AETHERKIRI_ENABLE_EXHIBIT=ON`
+when running `build_ios.sh`. Initialize `packages/AetherExHIBIT` first.
+The provider uses Flutter's bundled CJK font, keeps the game's
+`savedata` directory and composes films through the shared native media host.
+The existing `integration_test/exhibit_playback_test.dart` exercises the
+library and playback entry on macOS and iOS with a generated RLD fixture.
 
 For the optional macOS AliceSoft System 4 preview, initialize
 `packages/AetherSystem4` recursively, put Bison 3 and Flex on `PATH`, and set
@@ -323,13 +835,26 @@ The same option enables System 4 when running `build_ios.sh`. The iOS build
 installs the provider's additional vcpkg dependencies for each target.
 
 For the optional macOS ExHIBIT preview, initialize `packages/AetherExHIBIT` and
-set `AETHERKIRI_ENABLE_EXHIBIT=ON` when running `build_macos.sh`. The native
-session handles RLD games, using the provider's software frames and save layout.
+run `AETHERKIRI_ENABLE_EXHIBIT=ON apps/flutter_app/build_macos.sh` from the
+repository root. Use `AETHERKIRI_EXHIBIT_DIR` to point to another checkout of
+the pinned package. Import a game folder containing RLD scripts. The native
+session uses the provider's original `savedata` layout and plays WMV through
+the native movie and audio services. The game's display settings offer image
+scaling and access to the keyboard shortcut editor. Import, export, and
+screenshot requests open a macOS file panel. The app bundles third-party
+notices under `Contents/Resources/licenses/exhibit`. ExHIBIT is off by default.
 
-For the optional macOS CMVS preview, initialize `packages/AetherCMVS` and set
-`AETHERKIRI_ENABLE_CMVS=ON` when running `build_macos.sh`. Choose a directory
-recognized by the provider's game profile database. The provider keeps its
-existing `savedata` directory and per-game fallback storage.
+For the optional CMVS preview on macOS or iOS, initialize `packages/AetherCMVS`
+and set `AETHERKIRI_ENABLE_CMVS=ON` when running `build_macos.sh` or
+`build_ios.sh`. Choose a directory recognized by the provider's game profile
+database. The provider keeps its existing `savedata` directory and per-game
+fallback storage.
+
+Linux x86-64 also supports optional CMVS through `build_linux.sh` with
+`AETHERKIRI_ENABLE_CMVS=ON`. Initialize `packages/AetherCMVS`, install the
+ALSA development headers and use Rust 1.90 or newer. The ALSA library is
+supplied by the system. The bundle includes
+the provider and linked Cargo notices under `licenses/providers/cmvs`.
 
 For the optional macOS KiriKiri preview, initialize `packages/AetherKrkr` and
 `packages/psdfile` recursively and set `AETHERKIRI_ENABLE_KRKR2=ON` when running
@@ -341,6 +866,13 @@ textures and transfer to Flutter's IOSurface. Other drawing operations use the
 engine's software implementations. The CPU renderer remains available when
 Metal initialization fails.
 
+`AETHERKIRI_ENABLE_KRKR2=ON` also enables KiriKiri when running
+`build_ios.sh`. The iOS preview defaults to CPU rendering on a fixed
+playback thread and keeps the game-local `savedata` directory.
+`BUILD_NATIVE_HOST_KIRIKIRI_METAL=ON` enables the same Metal drawing
+operations and presents the resulting IOSurface to Flutter. The CPU frame
+path stays available when Metal presentation fails.
+
 For the optional macOS Artemis Debug preview, use the pinned `AetherInternal`
 checkout with its official macOS arm64 E-mote SDK. Set
 `AETHERKIRI_ENABLE_KRKR2=ON` and `AETHERKIRI_ENABLE_ARTEMIS_RUNTIME=ON` when
@@ -348,15 +880,19 @@ running `build_macos.sh`. The standalone app exposes Artemis in Debug builds
 with the registered provider. Game folders keep automatic engine selection and
 the existing Artemis save path configured by the game.
 
-The optional macOS SoftPal preview uses the pinned SoftPal provider. It
+The optional SoftPal preview on macOS and iOS uses the pinned SoftPal provider. It
 keeps the game-local `savedata/softpal` bank and imports eligible older slots
 through the provider's existing migration. The preview handles game dialogs,
-native file selection, window geometry, game-directed aspect modes and cursor
-positioning, in-game name and stand text editors, and short HTTP(S) requests.
+native file selection, window geometry, game-directed aspect modes, in-game name
+and stand text editors, and short HTTP(S) requests. macOS also handles cursor
+positioning. On iOS the Files picker selects a file to open or a destination
+folder for the game's requested save filename. Network requests follow the
+app's existing iOS transport policy.
 
 ```sh
 git submodule update --init packages/AetherSoftPal
 AETHERKIRI_ENABLE_SOFTPAL_RUNTIME=ON apps/flutter_app/build_macos.sh
+AETHERKIRI_ENABLE_SOFTPAL_RUNTIME=ON apps/flutter_app/build_ios.sh --simulator
 python3 tests/softpal_native/make_dialog_fixture.py out/softpal-dialog
 python3 tests/softpal_native/make_dialog_fixture.py out/softpal-save --case save
 python3 tests/softpal_native/make_dialog_fixture.py out/softpal-editor --case editor
@@ -375,11 +911,17 @@ flutter test -d macos integration_test/softpal_dialog_test.dart \
   "--dart-define=AETHER_SOFTPAL_HTTP_PORT=$port"
 ```
 
-For the optional macOS Majiro preview, initialize `packages/ReMajiro` at its
-pinned revision and use a current stable Rust toolchain on `PATH`. The native
-player reads `scenario.arc` and sends Metal frames to Flutter. Saves and save
-archives use `majiro/<game-root-sha256>/savedata` in the preview's application
-storage. Build and exercise the synthetic fixture from the repository root.
+For the optional Majiro preview on macOS or iOS, initialize
+`packages/ReMajiro` at its pinned revision and use a current stable Rust
+toolchain on `PATH`. The native player reads `scenario.arc` and renders with
+offscreen Metal. Saves and save archives use
+`majiro/<game-id-sha256>/savedata` in the preview's application storage.
+iOS games under the managed library use a library-relative identity so their
+saves survive an application container move. External folders retain the
+original path-based identity.
+On iOS, enable the provider with
+`AETHERKIRI_ENABLE_MAJIRO=ON apps/flutter_app/build_ios.sh`. The same
+generated fixture runs on an iOS simulator using its device UUID.
 
 ```sh
 git submodule update --init packages/ReMajiro
@@ -514,3 +1056,255 @@ is unwritable.
 Playback on additional platforms, the remaining Godot
 settings and GPU shared frames are tracked in
 [the migration plan](https://github.com/AetherKiri/Aether/issues/596).
+
+## Flutter preview on Windows x64
+
+Use an x64 Windows 10 (1903 or later) or Windows 11 development host with
+Flutter, Git, CMake 3.28 or later, and Visual Studio 2022 with the Desktop
+development with C++ workload and Windows SDK. Set `VCPKG_ROOT` to a
+bootstrapped vcpkg checkout. Enable Windows Developer Mode and clone with
+`git clone -c core.symlinks=true` so Flutter can resolve the shared assets link.
+
+From the Flutter app directory in PowerShell:
+
+```powershell
+git submodule update --init ../../packages/AetherONScripterYuri
+.\build_windows.ps1 -Configuration Release
+```
+
+Use the complete `build/windows/x64/runner/Release` directory. It contains
+`aether_player.exe`, the Flutter and Aether DLLs, and the runtime data. The
+release bundle requires the x64 Microsoft Visual C++ runtime.
+The `licenses` directory contains the bundled font and vcpkg notices.
+
+The first Windows build supports importing ONScripter game folders, rendering
+frames through a Flutter texture, pause and input, and writing saves to the
+shared runtime's existing `savedata` location. Flutter library settings live
+under `%LOCALAPPDATA%\Aether\Flutter`. The Godot build and launcher remain
+available independently.
+
+```powershell
+.\build_windows.ps1 -Configuration Debug -NativeOnly -TestNative
+flutter test integration_test/windows_playback_test.dart -d windows
+```
+
+The native fixture verifies frame colors, pause, input, save creation and
+save restoration. The Flutter fixture exercises the library, texture and
+control flow with a synthetic game in a Unicode-named directory.
+
+The optional AliceSoft System 1–3 provider uses the same folder import and
+keeps its slots under the game's `savedata/system3` directory. Initialize
+its pinned YMFM dependency before enabling the provider.
+
+```powershell
+git submodule update --init --recursive ../../packages/AetherSystem3
+.\build_windows.ps1 -System3 -Configuration Release
+.\build_windows.ps1 -System3 -Configuration Debug -NativeOnly -TestNative
+flutter test integration_test/windows_playback_test.dart -d windows --dart-define=AETHER_EXPECT_SYSTEM3=true
+```
+
+System 3.5/3.9 is a separate opt-in. Its ALD folders use the embedded player,
+the Flutter input dialogs, and the game-local `savedata/xsystem35` bank.
+The build includes the General MIDI soundfont and its notices.
+
+```powershell
+git submodule update --init ../../packages/AetherSystem35
+.\build_windows.ps1 -XSystem35 -Configuration Release
+.\build_windows.ps1 -XSystem35 -Configuration Debug -NativeOnly -TestNative
+flutter test integration_test/windows_playback_test.dart -d windows --dart-define=AETHER_EXPECT_XSYSTEM35=true
+```
+
+RFVP is a separate opt-in for FVP game folders containing an HCB script.
+The Windows host uses the pinned provider's software renderer in its Flutter
+texture. Saves use the same game-local `savedata/rfvp` bank as other
+standalone hosts. Install Rust with the `x86_64-pc-windows-msvc` target before
+enabling it.
+
+```powershell
+git submodule update --init ../../packages/rfvp
+rustup target add x86_64-pc-windows-msvc
+.\build_windows.ps1 -Rfvp -Configuration Release
+.\build_windows.ps1 -Rfvp -Configuration Debug -NativeOnly -TestNative
+flutter test integration_test/windows_playback_test.dart -d windows --dart-define=AETHER_EXPECT_RFVP=true
+```
+
+The RFVP native test writes an original HCB fixture, checks its RGBA frames
+and input, and loads its F5 save with F9 in a second process. The Flutter test
+uses the fixture generated by `-TestNative`. Bundles with RFVP enabled include
+its license, target Cargo dependency notices, and the Rust standard library
+copyright file in `licenses/providers/rfvp`.
+
+N2System is an opt-in for NitroSharp profiles and supported NPA game folders.
+Install the x64 .NET 10 SDK on the Windows build machine and initialize
+`AetherN2System` before running the same desktop build.
+
+```powershell
+git submodule update --init ../../packages/AetherN2System
+.\build_windows.ps1 -N2System -Configuration Release
+.\build_windows.ps1 -N2System -Configuration Release -NativeOnly -TestNative
+```
+
+The player loads the NativeAOT host, FFmpeg, OpenAL, FreeType and fonts from
+the private `n2system-runtime` directory beside the Flutter executable.
+Keep that directory with the bundle. It also contains provider notices, and
+the player machine can run without a .NET SDK. The game keeps its saves under
+`savedata/AetherN2System`.
+
+The native check renders the fixture's NSS scenes, writes a game-local slot,
+and restores it in a second process. Omit `-N2System` to build without the
+provider and remove the staged runtime. The default native check verifies
+that the folder is still recognized and ONScripter can play.
+
+## Flutter preview on Web
+
+From the repository root, activate the Emscripten SDK and set `VCPKG_ROOT` to
+a bootstrapped vcpkg checkout.
+
+```bash
+source /path/to/emsdk/emsdk_env.sh
+git submodule update --init packages/AetherONScripterYuri
+apps/flutter_app/build_web.sh --release
+npm ci
+AETHERKIRI_WEB_DIR=apps/flutter_app/build/web npm exec -- vite preview --outDir . --host 127.0.0.1
+```
+
+Serve the complete `apps/flutter_app/build/web` directory over HTTPS or
+localhost. Use a browser with WebAssembly threads and SIMD, SharedArrayBuffer,
+directory selection, IndexedDB and Web Locks. Set
+`Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp`. The repository’s Vite server
+already sets those headers.
+The `licenses` directory contains the bundled font and vcpkg notices.
+
+The preview imports ONScripter game folders and copies them into the site’s
+IndexedDB-backed `/userfs/aether-flutter` store. Game-local `savedata` is
+flushed when playback closes or pauses. Keep one Flutter game-library tab
+open per origin. The browser’s storage quota applies to imported game files.
+The Godot Web export is still available through `./build.sh web release`.
+
+To build the optional KiriKiri CPU player, initialize the pinned engine and
+PSD parser and enable KiriKiri:
+
+```bash
+git submodule update --init --recursive packages/AetherKrkr packages/psdfile
+AETHERKIRI_ENABLE_KRKR2=ON apps/flutter_app/build_web.sh --release
+```
+
+Import a game directory or select a standalone XP3 archive. For imported
+directories, the game details can select a specific top-level XP3. Files are
+stored as browser Blobs and read on demand using the same RangeFS as the Godot
+Web export. Game-local saves use KiriKiri's original layout in IndexedDB.
+The first import also reads the matching Godot Web save bank when it exists
+on the same origin. The browser's storage quota applies to Blob imports.
+KiriKiri is off by default. It can be enabled alongside WA2 and Minori.
+
+KaGuYa is off by default. With the Web toolchain active and access to the
+pinned AetherInternal package, run:
+
+```bash
+git submodule update --init packages/AetherInternal
+AETHERKIRI_ENABLE_KAGUYA=ON apps/flutter_app/build_web.sh --release
+```
+
+Import a game with the folder picker. KaGuYa can read existing game-local
+`Save` files and recover the matching per-game bank from the same-origin
+Godot Web library.
+
+Escu:de is off by default. With access to the pinned AetherInternal package,
+enable its browser player and use the game folder picker.
+
+```bash
+git submodule update --init packages/AetherInternal
+AETHERKIRI_ENABLE_ESCUDE=ON apps/flutter_app/build_web.sh --release
+```
+
+The browser keeps the game's existing `savedata` files in its portable bank.
+It also reads the matching same-origin Godot Web bank. The Web player uses
+OpenAL for WAV and Vorbis with pitch, pan and loop points. DirectSound filters
+are available through the Godot player.
+
+YU-RIS is off by default. With the Web toolchain active and access to the
+pinned AetherInternal package, enable the provider and import a game folder.
+
+```bash
+git submodule update --init packages/AetherInternal
+AETHERKIRI_ENABLE_YURIS=ON apps/flutter_app/build_web.sh --release
+```
+
+The Web player supports local YPF and loose projects, YMV and FFmpeg movies,
+and audio through OpenAL. Games keep their original `savedata`, and a matching
+Godot Web save bank can be read from IndexedDB on the same origin. An existing
+portable bank takes precedence over an older hashed bank so that each slot
+stays together. Official E-mote and embedded Flash require a supported native
+build. YU-RIS can change the browser tab title and request fullscreen. The
+browser shell keeps control of its own visibility and size, so game requests
+to hide, minimize, end the main window, or create a native child window have
+no window effect. The runtime can still end playback through its exit command.
+
+With private access to AetherLeafTtt, enable the WHITE ALBUM2 preview when
+building the standalone Flutter player:
+
+```bash
+git submodule update --init packages/AetherLeafTtt
+AETHERKIRI_ENABLE_WA2=ON apps/flutter_app/build_web.sh --release
+```
+
+The opt-in build uses the same provider, bundled font, and game-local save
+layout as the native player. The browser plays WAV and Ogg clips through SDL
+and decodes local ASF movies with Windows Media audio and video. System flags
+at `savedata/wa2/sysflags.bin` and save slots in the imported copy are stored
+in IndexedDB. The default ONS-only build retains the shared detector's
+fallback and reports that the native session is unavailable for WA2 folders.
+
+To verify the shared WebAssembly playback session independently of the UI:
+
+```bash
+apps/flutter_app/build_web.sh --release --native-only
+node apps/flutter_app/native/web/playback_smoke.cjs \
+  out/flutter-native/web/Release/apps/flutter_app/native/web/aether_runtime.js
+```
+
+For the opt-in build, use `Release-wa2` in that path and pass `--wa2` to
+the smoke script. To exercise WA2 in the Flutter browser UI, generate a small
+fixture using a local FFmpeg installation:
+
+```bash
+node apps/flutter_app/native/web/wa2_smoke_fixture.cjs /tmp/aether-wa2-web-fixture
+```
+
+Import the fixture using the library's folder picker. Start New Game on the
+title screen to play a short tone followed by a green movie with its own audio
+track. Return to the library after the story frame appears, then reload the
+page to reopen the installed copy. The fixture sets system flags 10 and 11
+while preserving the pre-existing value of flag 18.
+
+Minori is a separate opt-in for supported PAZ game folders. The browser build
+uses the same game-local `savedata/minori/save` layout and presents dialogue,
+choices, and save names in Flutter. The AVI profile includes MPEG-4 and DivX
+video with MP3 or 16-bit PCM audio. Use Rust nightly with `rust-src` to
+build the threaded Emscripten standard library.
+
+```bash
+rustup toolchain install nightly --profile minimal --component rust-src
+git submodule update --init packages/AetherMinori
+RUSTUP_TOOLCHAIN=nightly AETHERKIRI_ENABLE_MINORI=ON apps/flutter_app/build_web.sh --release
+```
+
+The bundle stores the selected Rust dependencies' notices with the Minori
+and Rust standard library notices under `licenses/minori`. Setting
+`AETHERKIRI_ENABLE_MINORI=OFF` removes that provider and its package notices.
+The opt-out build retains the shared detector's existing legacy fallback.
+
+Run the native Wasm smoke with the asset-free fixture from
+`tests/minori_native/make_playback_fixture.py`. The optional AVI in the fixture
+also tests movie presentation and skipping.
+
+```bash
+node apps/flutter_app/native/web/minori_smoke.cjs \
+  out/flutter-native/web/Release-minori/apps/flutter_app/native/web/aether_runtime.js \
+  /tmp/aether-minori-fixture.json
+```
+
+Use the `Release` native build and append `off` to exercise the provider
+fallback. The smoke writes a save in one Wasm process and resumes its named
+script branch in a second process.

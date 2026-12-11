@@ -8,22 +8,43 @@ endif()
 
 find_package(SDL2 CONFIG REQUIRED)
 find_package(Freetype REQUIRED)
-find_package(SndFile CONFIG REQUIRED)
-find_package(cglm CONFIG REQUIRED)
-find_package(unofficial-libffi CONFIG REQUIRED)
 find_package(uchardet CONFIG REQUIRED)
 find_package(libjpeg-turbo CONFIG REQUIRED)
-find_package(FFMPEG REQUIRED)
 find_package(Threads REQUIRED)
-if(APPLE)
-    # Keep any debug/optimized qualifier attached to a link item. The
-    # Threads target supplies the platform's thread flags, if needed.
-    list(TRANSFORM FFMPEG_LIBRARIES REPLACE "^-pthread$" "Threads::Threads")
+if(LINUX AND AETHERKIRI_LINUX_SYSTEM_DEPENDENCIES AND BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION)
+    set(xsystem4_system_libraries ON)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(XSYSTEM4_SYSTEM_LIBRARIES REQUIRED IMPORTED_TARGET
+        sndfile cglm libffi libavcodec libavformat libavutil libswresample libswscale)
+    set(xsystem4_libraries Threads::Threads uchardet::libuchardet PkgConfig::XSYSTEM4_SYSTEM_LIBRARIES)
+else()
+    find_package(SndFile CONFIG REQUIRED)
+    find_package(cglm CONFIG REQUIRED)
+    find_package(unofficial-libffi CONFIG REQUIRED)
+    find_package(FFMPEG REQUIRED)
+    if(APPLE)
+        # Keep any debug/optimized qualifier attached to a link item. The
+        # Threads target supplies the platform's thread flags, if needed.
+        list(TRANSFORM FFMPEG_LIBRARIES REPLACE "^-pthread$" "Threads::Threads")
+    endif()
+    set(xsystem4_libraries SndFile::sndfile cglm::cglm unofficial::libffi::libffi
+        Threads::Threads uchardet::libuchardet ${FFMPEG_LIBRARIES})
+    set(xsystem4_media_includes ${FFMPEG_INCLUDE_DIRS})
 endif()
 find_package(FLEX REQUIRED)
 find_package(BISON REQUIRED)
 set(CMAKE_DISABLE_FIND_PACKAGE_libdeflate TRUE)
 add_subdirectory("${AETHERKIRI_XSYSTEM4_DIR}/subprojects/libsys4" "${CMAKE_CURRENT_BINARY_DIR}/libsys4")
+if(xsystem4_system_libraries)
+    # libsys4 prefers the static target when both variants exist. Debian's
+    # static archive has non-PIC TLS relocations in the shared Flutter host.
+    set(turbojpeg_selector "$<IF:$<TARGET_EXISTS:libjpeg-turbo::turbojpeg-static>,libjpeg-turbo::turbojpeg-static,libjpeg-turbo::turbojpeg>")
+    foreach(link_property IN ITEMS LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+        get_target_property(links sys4 ${link_property})
+        string(REPLACE "${turbojpeg_selector}" "libjpeg-turbo::turbojpeg" links "${links}")
+        set_property(TARGET sys4 PROPERTY ${link_property} "${links}")
+    endforeach()
+endif()
 
 set(generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${generated}")
@@ -60,11 +81,10 @@ if(APPLE)
     endif()
 endif()
 target_include_directories(aether_xsystem4_runtime PUBLIC "${CMAKE_CURRENT_LIST_DIR}/include" PRIVATE
-    "${CMAKE_CURRENT_LIST_DIR}/../../abi/include" "${AETHERKIRI_XSYSTEM4_DIR}/include" "${generated}" ${FFMPEG_INCLUDE_DIRS})
+    "${CMAKE_CURRENT_LIST_DIR}/../../abi/include" "${AETHERKIRI_XSYSTEM4_DIR}/include" "${generated}" ${xsystem4_media_includes})
 target_link_libraries(aether_xsystem4_runtime PRIVATE sys4
     $<IF:$<TARGET_EXISTS:SDL2::SDL2>,SDL2::SDL2,SDL2::SDL2-static>
-    Freetype::Freetype SndFile::sndfile cglm::cglm unofficial::libffi::libffi
-    Threads::Threads uchardet::libuchardet ${FFMPEG_LIBRARIES})
+    Freetype::Freetype ${xsystem4_libraries})
 set_target_properties(aether_xsystem4_runtime PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(APPLE)
     target_sources(aether_xsystem4_runtime PRIVATE src/offscreen_context_apple.mm)

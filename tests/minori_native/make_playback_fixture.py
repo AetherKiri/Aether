@@ -71,6 +71,7 @@ def solid_png(width, height, color):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--crypto", type=Path, required=True, help="path to libcrypto")
+    parser.add_argument("--movie", type=Path, help="optional 160×120 AVI for the playback test")
     parser.add_argument("output", type=Path, help="path to the Flutter dart-defines JSON file")
     options = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
@@ -101,9 +102,10 @@ def main():
         "saveloadLoad.png": (96, 24, (170, 123, 125, 255)),
         "saveload_Page1.png": (96, 24, (184, 154, 155, 255)),
     }
-    scenario = """\
+    movie_command = ".movie 9989 teaser.avi 160 120 t\n" if options.movie else ""
+    scenario = f"""\
 .panel 1
-.message 100  語り手 テストです
+{movie_command}.message 100  語り手 テストです
 .select 港:HARBOR 山:MOUNTAIN
 .label HARBOR
 .message 101   港に着いた
@@ -116,9 +118,13 @@ def main():
 """.encode("cp932")
     cipher = Blowfish(options.crypto)
     sys_paz = make_paz({name: solid_png(*image) for name, image in images.items()}, keys["sys"], cipher)
-    scr_paz = make_paz({"test.sc": scenario}, keys["scr"], cipher)
+    scripts = {"test.sc": scenario}
+    if options.movie:
+        scripts["teaser.avi"] = options.movie.read_bytes()
+    scr_paz = make_paz(scripts, keys["scr"], cipher)
     options.output.write_text(json.dumps({
         "AETHER_EXPECT_MINORI": "true",
+        "AETHER_EXPECT_MINORI_MOVIE": "true" if options.movie else "false",
         "AETHER_MINORI_SYS_PAZ": base64.b64encode(sys_paz).decode("ascii"),
         "AETHER_MINORI_SCR_PAZ": base64.b64encode(scr_paz).decode("ascii"),
     }), encoding="utf-8")

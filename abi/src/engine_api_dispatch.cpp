@@ -22,7 +22,13 @@
 #include <vector>
 
 #include <spdlog/spdlog.h>
+#if defined(_WIN32) && defined(AETHER_ENGINE_SESSION_PROVIDER_LOG)
+#include <filesystem>
+#include <fstream>
+#include <spdlog/sinks/ostream_sink.h>
+#else
 #include <spdlog/sinks/basic_file_sink.h>
+#endif
 
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
@@ -39,6 +45,9 @@
 #define AETHER_DISPATCH_DIAG_LOG(message) ((void)0)
 #endif
 
+#if defined(ENGINE_API_FLUTTER_PROVIDER_MEDIA)
+#include "engine_api_provider_media.h"
+#endif
 #include "engine_runtime_provider_registry.h"
 #include "engine_startup_thread.h"
 #include "engine_api_crash_capture.h"
@@ -99,6 +108,9 @@ struct DispatchHandle {
   StartupThread startup_thread;
   uint32_t startup_state = ENGINE_STARTUP_STATE_IDLE;
   std::deque<std::string> startup_logs;
+#if defined(AETHER_ENGINE_SESSION_PROVIDER_LOG)
+  std::unique_ptr<spdlog::logger> provider_logger;
+#endif
   struct PlatformRequest {
     std::string operation;
     std::string argument;
@@ -360,18 +372,46 @@ void StartTextTranslationLoading() {
 #endif
 }
 
+#if !defined(AETHER_ENGINE_SESSION_PROVIDER_LOG)
 std::mutex g_provider_log_sink_mutex;
 std::shared_ptr<spdlog::sinks::sink> g_provider_log_sink;
+#endif
+
+#if defined(_WIN32) && defined(AETHER_ENGINE_SESSION_PROVIDER_LOG)
+struct WindowsProviderLog {
+  explicit WindowsProviderLog(const std::filesystem::path& path)
+      : stream(path, std::ios::binary | std::ios::trunc), sink(stream) {
+    stream.exceptions(std::ios::failbit | std::ios::badbit);
+  }
+
+  std::ofstream stream;
+  spdlog::sinks::ostream_sink_mt sink;
+};
+
+std::shared_ptr<spdlog::sinks::sink> OpenWindowsProviderLog(
+    const std::string& utf8_path) {
+  const auto path = std::filesystem::u8path(utf8_path);
+  std::filesystem::create_directories(path.parent_path());
+  auto output = std::make_shared<WindowsProviderLog>(path);
+  // Keep the wide-path stream alive for the lifetime of its spdlog sink.
+  return {output, &output->sink};
+}
+#endif
 
 // Runtime-provider engines (CatSystem2, Artemis, WA2) emit their logs through
 // the provider host callback instead of the legacy KiriKiri "core"/"tjs2"
-// loggers, so krkr2.log never receives them. Attach a per-game sidecar file
-// sink to the spdlog default logger so provider diagnostics survive windowed
-// release exports that have no console. The sink flushes on every message to
-// keep the tail readable after a hard crash.
-void AttachProviderGameLogFileSink(const std::string& game_root,
-                                   const std::string& writable_path) {
+// loggers, so krkr2.log never receives them. Flush the per-game sidecar on each
+// message so windowed release exports preserve diagnostics after a crash.
+void AttachProviderGameLogFileSink(DispatchHandle* handle,
+                                  const std::string& game_root) {
+#if defined(AETHER_ENGINE_SESSION_PROVIDER_LOG)
+  // Close the previous log before opening a new game on this handle. Windows
+  // keeps the file locked for moves and deletion while its sink is alive.
+  handle->provider_logger.reset();
+#else
   std::lock_guard<std::mutex> sink_guard(g_provider_log_sink_mutex);
+#endif
+  const auto& writable_path = handle->writable_path;
   std::vector<std::string> candidates;
   if (!game_root.empty()) {
     std::string root = game_root;
@@ -389,8 +429,19 @@ void AttachProviderGameLogFileSink(const std::string& game_root,
   }
   for (const std::string& candidate : candidates) {
     try {
+#if defined(_WIN32) && defined(AETHER_ENGINE_SESSION_PROVIDER_LOG)
+      auto sink = OpenWindowsProviderLog(candidate);
+#else
       auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(
           candidate, true);
+#endif
+#if defined(AETHER_ENGINE_SESSION_PROVIDER_LOG)
+      auto logger = std::make_unique<spdlog::logger>("provider", sink);
+      logger->set_level(spdlog::default_logger()->level());
+      logger->flush_on(spdlog::level::trace);
+      logger->info("aetherkiri provider engine log attached: {}", candidate);
+      handle->provider_logger = std::move(logger);
+#else
       auto logger = spdlog::default_logger();
       // Drop any previously attached provider sink before adding the new one.
       if (g_provider_log_sink != nullptr) {
@@ -406,6 +457,7 @@ void AttachProviderGameLogFileSink(const std::string& game_root,
       logger->sinks().push_back(sink);
       g_provider_log_sink = sink;
       logger->flush_on(spdlog::level::trace);
+#endif
       spdlog::info("aetherkiri provider engine log attached: {}", candidate);
       return;
     } catch (const std::exception&) {
@@ -433,9 +485,8 @@ void HostLog(void* user_data, uint32_t level, const char* subsystem,
     line += "] ";
   }
   line += message != nullptr ? message : "";
-  // Mirror into the spdlog default logger so provider logs reach the per-game
-  // sidecar file even when the UI log view is disabled. This must run before
-  // line is moved into the startup log queue.
+  // Mirror logs to the console and sidecar even when the UI log view is
+  // disabled. Do this before moving the line into the startup log queue.
   const spdlog::level::level_enum spdlog_level =
       level == ENGINE_RUNTIME_LOG_ERROR   ? spdlog::level::err
       : level == ENGINE_RUNTIME_LOG_WARNING ? spdlog::level::warn
@@ -443,6 +494,11 @@ void HostLog(void* user_data, uint32_t level, const char* subsystem,
       : level == ENGINE_RUNTIME_LOG_TRACE  ? spdlog::level::trace
                                             : spdlog::level::info;
   spdlog::default_logger()->log(spdlog_level, "{}", line);
+#if defined(AETHER_ENGINE_SESSION_PROVIDER_LOG)
+  if (handle->provider_logger) {
+    handle->provider_logger->log(spdlog_level, "{}", line);
+  }
+#endif
   handle->startup_logs.push_back(std::move(line));
 }
 
@@ -923,6 +979,15 @@ engine_result_t engine_create(const engine_create_desc_t* desc,
   handle->media_host.set_volume = HostMediaSetVolume;
   handle->media_host.get_state = HostMediaGetState;
   handle->media_host.read_frame_rgba = HostMediaReadFrame;
+#if defined(ENGINE_API_FLUTTER_PROVIDER_MEDIA)
+  if (desc->reserved_u64[0] == aetherkiri::runtime::kFlutterProviderMediaCookie &&
+      desc->reserved_ptr[0] != nullptr) {
+    handle->media_host = *static_cast<const engine_runtime_media_host_v1_t*>(
+        desc->reserved_ptr[0]);
+    handle->create_desc.reserved_u64[0] = 0;
+    handle->create_desc.reserved_ptr[0] = nullptr;
+  }
+#endif
   handle->host.reserved_ptr[1] = &handle->media_host;
 
   // The legacy KiriKiri handle is created lazily on first use (backend
@@ -1243,7 +1308,7 @@ engine_result_t engine_open_game(engine_handle_t public_handle,
     return result;
   }
   handle->startup_state = ENGINE_STARTUP_STATE_RUNNING;
-  AttachProviderGameLogFileSink(game_root_path_utf8, handle->writable_path);
+  AttachProviderGameLogFileSink(handle, game_root_path_utf8);
   AETHER_DISPATCH_DIAG_LOG("engine_open_game before provider open_game");
   result = RunProviderOpen(handle, game_root_path_utf8, startup_script_utf8);
   AETHER_DISPATCH_DIAG_LOG("engine_open_game after provider open_game");
@@ -1295,7 +1360,7 @@ engine_result_t engine_open_game_async(engine_handle_t public_handle,
                                   ? startup_script_utf8
                                   : "";
   handle->startup_state = ENGINE_STARTUP_STATE_RUNNING;
-  AttachProviderGameLogFileSink(game_root_path_utf8, handle->writable_path);
+  AttachProviderGameLogFileSink(handle, game_root_path_utf8);
   try {
     handle->startup_thread = StartupThread([handle, root, startup]() {
       const char* startup_value = startup.empty() ? nullptr : startup.c_str();

@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
-/// Presents the ordered label/select fields of a native settings request.
+/// Presents native settings, confirmation and text forms.
 Widget? runtimeSettingsForm(String argument) {
   final Object? form;
   try {
@@ -16,8 +16,8 @@ Widget? runtimeSettingsForm(String argument) {
   final title = form['title'] as String;
   final items = form['items'] as List;
   if (items.isEmpty || items.length > 256) return null;
-  final fields = <({String id, String label, List<String> options})>[];
-  final values = <String, int>{};
+  final fields = <Widget>[];
+  final values = <String, Object>{};
   final actions = <String, String>{};
   String? label;
   for (final item in items) {
@@ -43,66 +43,88 @@ Widget? runtimeSettingsForm(String argument) {
             selected >= options.length) {
           return null;
         }
-        fields.add((id: id, label: label, options: options.cast<String>()));
+        fields.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: DropdownButtonFormField<int>(
+              key: ValueKey('runtime-setting-$id'),
+              initialValue: selected,
+              isExpanded: true,
+              decoration: InputDecoration(labelText: label),
+              items: [
+                for (final (index, option) in options.cast<String>().indexed)
+                  DropdownMenuItem(value: index, child: Text(option)),
+              ],
+              onChanged: (value) {
+                if (value != null) values[id] = value;
+              },
+            ),
+          ),
+        );
         values[id] = selected;
         label = null;
+      case 'multiline':
+        final id = item['id'];
+        final value = item['value'];
+        if (label != null ||
+            id is! String ||
+            id.isEmpty ||
+            values.containsKey(id) ||
+            value is! String) {
+          return null;
+        }
+        values[id] = value;
+        fields.add(
+          TextFormField(
+            key: ValueKey('runtime-setting-$id'),
+            initialValue: value,
+            minLines: 1,
+            maxLines: 6,
+            onChanged: (value) => values[id] = value,
+          ),
+        );
       case 'button':
         final id = item['id'];
         final text = item['text'];
-        if ((id != '1' && id != '2') ||
+        if (id is! String ||
+            id.isEmpty ||
             text is! String ||
             actions.containsKey(id)) {
           return null;
         }
-        actions[id as String] = text;
+        actions[id] = text;
       default:
         return null;
     }
   }
-  if (label != null || fields.isEmpty || actions.length != 2) return null;
+  if (label != null || actions.isEmpty) return null;
 
-  return StatefulBuilder(
-    builder: (context, setState) => AlertDialog(
-      title: Text(title),
-      scrollable: true,
-      content: SizedBox(
-        width: 380,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final field in fields)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: DropdownButtonFormField<int>(
-                  key: ValueKey('runtime-setting-${field.id}'),
-                  initialValue: values[field.id],
-                  isExpanded: true,
-                  decoration: InputDecoration(labelText: field.label),
-                  items: [
-                    for (final (index, option) in field.options.indexed)
-                      DropdownMenuItem(value: index, child: Text(option)),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) setState(() => values[field.id] = value);
-                  },
-                ),
-              ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(actions['2']!),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(
-            context,
-            jsonEncode({'result': '1', 'values': values}),
+  return AlertDialog(
+    title: Text(title),
+    scrollable: true,
+    content: fields.isEmpty
+        ? null
+        : SizedBox(
+            width: 380,
+            child: Column(mainAxisSize: MainAxisSize.min, children: fields),
           ),
-          child: Text(actions['1']!),
+    actions: [
+      for (final action in actions.entries)
+        Builder(
+          builder: (context) {
+            void submit() => Navigator.pop(
+              context,
+              jsonEncode({'result': action.key, 'values': values}),
+            );
+            final caption = Text(action.value);
+            return switch (action.key) {
+              '1' ||
+              'accept' ||
+              'apply' => FilledButton(onPressed: submit, child: caption),
+              _ => TextButton(onPressed: submit, child: caption),
+            };
+          },
         ),
-      ],
-    ),
+    ],
   );
 }

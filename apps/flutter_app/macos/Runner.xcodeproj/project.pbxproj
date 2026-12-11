@@ -415,6 +415,7 @@
 				"$(SRCROOT)/stage_native.sh",
 				"$(AETHER_ROOT)/tools/stage_n2system_runtime.py",
 				"$(AETHER_NATIVE_LIB_DIR)/n2system-runtime-publish.txt",
+				"$(AETHER_NATIVE_LIB_DIR)/exhibit-notices-path.txt",
 				"$(AETHER_NATIVE_LIB_DIR)/entisgls-runtime.txt",
 				"$(AETHER_NATIVE_LIB_DIR)/majiro-runtime.txt",
 				"$(AETHER_NATIVE_LIB_DIR)/renpy-runtime-publish.txt",

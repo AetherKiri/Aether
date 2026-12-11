@@ -35,8 +35,8 @@ if(WEB OR EMSCRIPTEN)
     target_compile_definitions(aether_krkr2_runtime PRIVATE
         ENGINE_API_EXPORT_SYMBOLS)
 elseif(IOS)
-    # The iOS static objects are consumed only by the statically linked Godot
-    # host. Keep them out of the final Mach-O dynamic export surface.
+    # The iOS hosts consume these static objects through the legacy table.
+    # Keep them out of the final Mach-O dynamic export surface.
     set_target_properties(aether_krkr2_runtime PROPERTIES
         C_VISIBILITY_PRESET hidden
         CXX_VISIBILITY_PRESET hidden

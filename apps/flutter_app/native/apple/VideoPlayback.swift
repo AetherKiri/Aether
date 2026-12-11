@@ -246,6 +246,12 @@ final class MediaTexture: NSObject, FlutterTexture {
     return latest.map(Unmanaged.passRetained)
   }
 
+  func publish(_ pixels: CVPixelBuffer) {
+    lock.lock()
+    latest = pixels
+    lock.unlock()
+  }
+
   func update(_ bytes: UnsafePointer<UInt8>, width: UInt32, height: UInt32, stride: UInt32) -> Bool {
     if size?.0 != width || size?.1 != height {
       let attributes = [
@@ -273,9 +279,7 @@ final class MediaTexture: NSObject, FlutterTexture {
                                    rowBytes: CVPixelBufferGetBytesPerRow(pixels))
     guard vImagePermuteChannels_ARGB8888(&source, &destination, [2, 1, 0, 3], vImage_Flags(kvImageNoFlags))
             == kvImageNoError else { return false }
-    lock.lock()
-    latest = pixels
-    lock.unlock()
+    publish(pixels)
     return true
   }
 }

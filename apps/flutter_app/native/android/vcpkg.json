@@ -4,6 +4,123 @@
   "builtin-baseline": "9eec002df1cd109f8f104cd966a763daf9751489",
   "dependencies": ["nlohmann-json", "openssl", "spdlog"],
   "features": {
+    "entisgls": {
+      "description": "Dependencies for embedded EntisGLS and its Lua game hooks",
+      "dependencies": [
+        {"name": "boost-locale", "default-features": false},
+        "freetype",
+        "lua",
+        "oniguruma",
+        "zlib",
+        "zstd"
+      ]
+    },
+    "exhibit": {
+      "description": "Dependencies for embedded ExHIBIT graphics, audio and movies",
+      "dependencies": [
+        {"name": "boost-locale", "default-features": false},
+        {"name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "swresample", "swscale"]},
+        "freetype",
+        "libiconv",
+        "libvorbis",
+        "lua",
+        {"name": "openal-soft", "default-features": false},
+        {"name": "sdl2", "default-features": false},
+        "zlib",
+        "zstd"
+      ]
+    },
+    "kirikiri": {
+      "description": "Dependencies for the KiriKiri CPU renderer and runtime",
+      "dependencies": [
+        "7zip",
+        {"name": "boost-locale", "default-features": false},
+        "expat",
+        {"name": "ffmpeg", "default-features": false, "features": ["avcodec", "avfilter", "avformat", "swresample", "swscale"]},
+        "freetype",
+        "highway",
+        "jxrlib",
+        "libarchive",
+        "libgdiplus",
+        "libiconv",
+        "libjpeg-turbo",
+        "libpng",
+        "libsodium",
+        "libvorbis",
+        "libwebp",
+        "libxml2",
+        "lua",
+        "lz4",
+        "minizip",
+        "oboe",
+        "oniguruma",
+        {"name": "openal-soft", "default-features": false},
+        {"name": "opencv4", "default-features": false},
+        {"name": "opusfile", "default-features": false},
+        {"name": "sdl2", "default-features": false},
+        "tinyxml2",
+        "uchardet",
+        "unrar",
+        "zlib",
+        "zstd"
+      ]
+    },
+    "mages": {
+      "description": "Dependencies for the embedded MAGES. host",
+      "dependencies": [
+        { "name": "avcpp", "default-features": false },
+        "boost-circular-buffer",
+        "concurrentqueue",
+        "dav1d",
+        { "name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "bink2", "swresample", "swscale"] },
+        "fmt",
+        "freetype",
+        "glm",
+        "harfbuzz",
+        "libass",
+        { "name": "libarchive", "features": ["aether-unzip"] },
+        "libogg",
+        "libvorbis",
+        "libwebp",
+        { "name": "openal-soft", "default-features": false },
+        "pugixml",
+        "readerwriterqueue",
+        { "name": "sdl3", "default-features": false },
+        "toml11",
+        "unordered-dense",
+        "utfcpp",
+        "zlib"
+      ]
+    },
+    "majiro": {
+      "description": "Dependencies for embedded ReMajiro fonts, movies and save archives",
+      "dependencies": [
+        {"name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "swresample", "swscale"]},
+        "freetype",
+        {"name": "libarchive", "features": ["aether-unzip"]},
+        "libiconv",
+        {"name": "openal-soft", "default-features": false}
+      ]
+    },
+    "minori": {
+      "description": "Dependencies for Minori audio and movies",
+      "dependencies": [
+        {"name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "swresample", "swscale"]},
+        "libiconv",
+        {"name": "openal-soft", "default-features": false},
+        {"name": "sdl2", "default-features": false},
+        {"name": "sdl2-mixer", "features": ["mpg123"]}
+      ]
+    },
+    "n2system": {
+      "description": "Dependencies for embedded N2System NativeAOT and its media support",
+      "dependencies": [
+        {"name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "swresample", "swscale"]},
+        "freetype",
+        "libiconv",
+        {"name": "openal-soft", "default-features": false}
+      ]
+    },
     "onscripter": {
       "description": "Dependencies for embedded ONScripterYuri",
       "dependencies": [
@@ -22,6 +139,30 @@
       "dependencies": [
         {"name": "sdl2", "default-features": false},
         {"name": "sdl2-ttf", "features": ["harfbuzz"]}
+      ]
+    },
+    "siglus": {
+      "description": "Dependencies for embedded Siglus audio and JPEG decoding",
+      "dependencies": [
+        "libjpeg-turbo",
+        {"name": "openal-soft", "default-features": false}
+      ]
+    },
+    "softpal": {
+      "description": "Dependencies for embedded SoftPal graphics, audio and movies",
+      "dependencies": [
+        {"name": "boost-locale", "default-features": false},
+        "bzip2",
+        {"name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "swresample", "swscale"]},
+        "freetype",
+        "libiconv",
+        "libpng",
+        "lua",
+        {"name": "openal-soft", "default-features": false},
+        {"name": "sdl2", "default-features": false},
+        {"name": "sdl2-mixer", "default-features": false},
+        "zlib",
+        "zstd"
       ]
     },
     "xsystem35": {
@@ -46,6 +187,18 @@
         {"name": "sdl2", "default-features": false},
         {"name": "sdl2-ttf", "features": ["harfbuzz"]},
         "zlib"
+      ]
+    },
+    "wa2": {
+      "description": "Dependencies for WHITE ALBUM2 audio, movies and system flags",
+      "dependencies": [
+        "brotli",
+        {"name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "swresample", "swscale"]},
+        {"name": "libarchive", "features": ["aether-unzip"]},
+        "libiconv",
+        {"name": "openal-soft", "default-features": false},
+        {"name": "sdl2", "default-features": false},
+        {"name": "sdl2-mixer", "features": ["mpg123"]}
       ]
     },
     "xsystem4": {

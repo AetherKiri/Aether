@@ -1,0 +1,15 @@
+diff --git a/image/decode/JXRTranscode.c b/image/decode/JXRTranscode.c
+--- a/image/decode/JXRTranscode.c
++++ b/image/decode/JXRTranscode.c
+@@ -43,3 +43,3 @@
+ EXTERN_C Void predACDec(CWMImageStrCodec *);
+-EXTERN_C Void StrIODecTerm(CWMImageStrCodec *);
++EXTERN_C Int StrIODecTerm(CWMImageStrCodec *);
+ EXTERN_C Void FreeCodingContextDec(CWMImageStrCodec *);
+@@ -47,5 +47,5 @@
+ EXTERN_C Int StrEncInit(CWMImageStrCodec *);
+-EXTERN_C Void StrIOEncTerm(CWMImageStrCodec *);
++EXTERN_C Int StrIOEncTerm(CWMImageStrCodec *);
+ EXTERN_C Void FreeCodingContextEnc(CWMImageStrCodec *);
+ EXTERN_C Int  encodeMB(CWMImageStrCodec *, Int, Int);
+ EXTERN_C Int  writeIndexTableNull(CWMImageStrCodec *);

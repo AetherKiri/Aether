@@ -71,6 +71,9 @@ class Renderer {
 public:
     ~Renderer() {
         if (cache_) CFRelease(cache_);
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
+        if (presentation_pool_) CFRelease(presentation_pool_);
+#endif
     }
 
     bool Initialize() {
@@ -423,6 +426,43 @@ public:
         return presented;
     }
 
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
+    CVPixelBufferRef CopyPresentedFrame(uint64_t handle, uint32_t width, uint32_t height) {
+        if (!presentation_pool_ || presentation_width_ != width || presentation_height_ != height) {
+            NSDictionary *attributes = @{
+                (__bridge NSString *)kCVPixelBufferWidthKey: @(width),
+                (__bridge NSString *)kCVPixelBufferHeightKey: @(height),
+                (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+                (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{},
+                (__bridge NSString *)kCVPixelBufferMetalCompatibilityKey: @YES,
+            };
+            CVPixelBufferPoolRef pool = nullptr;
+            if (CVPixelBufferPoolCreate(nullptr, nullptr, (__bridge CFDictionaryRef)attributes, &pool)
+                    != kCVReturnSuccess) return nullptr;
+            if (presentation_pool_) CFRelease(presentation_pool_);
+            presentation_pool_ = pool;
+            presentation_width_ = width;
+            presentation_height_ = height;
+        }
+
+        NSDictionary *limit = @{(__bridge NSString *)kCVPixelBufferPoolAllocationThresholdKey: @3};
+        CVPixelBufferRef buffer = nullptr;
+        if (CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nullptr, presentation_pool_,
+                (__bridge CFDictionaryRef)limit, &buffer) != kCVReturnSuccess) return nullptr;
+        if (Present(handle, buffer)) {
+#if defined(DEBUG)
+            if (!reported_presentation_) {
+                NSLog(@"Aether KiriKiri published its first iOS Metal frame");
+                reported_presentation_ = true;
+            }
+#endif
+            return buffer;
+        }
+        CFRelease(buffer);
+        return nullptr;
+    }
+#endif
+
 private:
 #if defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_FRAGMENTS)
     struct FragmentPipeline {
@@ -533,6 +573,14 @@ private:
     uint64_t batch_token_ = 0;
     bool batch_failed_ = false;
     CVMetalTextureCacheRef cache_ = nullptr;
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
+    CVPixelBufferPoolRef presentation_pool_ = nullptr;
+    uint32_t presentation_width_ = 0;
+    uint32_t presentation_height_ = 0;
+#if defined(DEBUG)
+    bool reported_presentation_ = false;
+#endif
+#endif
     std::unordered_map<uint64_t, id<MTLTexture>> textures_;
 };
 
@@ -692,6 +740,12 @@ bool PresentKirikiriMetalFrame(uint64_t texture, CVPixelBufferRef destination) {
 bool ReadKirikiriMetalFrame(uint64_t texture, void *pixels, size_t size, uint32_t stride) {
     return WithRenderer([&](Renderer &current) { return current.Read(texture, pixels, size, stride); });
 }
+
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_KIRIKIRI_METAL)
+CVPixelBufferRef CopyKirikiriMetalFrame(uint64_t texture, uint32_t width, uint32_t height) {
+    return WithRenderer([&](Renderer &current) { return current.CopyPresentedFrame(texture, width, height); });
+}
+#endif
 #endif
 
 #if defined(AETHER_NATIVE_HOST_WITH_METAL_PROVIDER_GPU)

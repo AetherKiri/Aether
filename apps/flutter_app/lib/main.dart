@@ -1,8 +1,7 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 
 import 'package:aether_ios_tab_bar/aether_ios_tab_bar.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -15,11 +14,16 @@ import 'runtime_cache.dart';
 import 'runtime_diagnostics.dart';
 import 'runtime_player.dart';
 import 'settings_page.dart';
+import 'runtime_platform.dart';
 import 'shell_model.dart';
 import 'media_library_page.dart';
 import 'dedicated_player_page.dart';
 
-void main() => runApp(const AetherPlayerApp());
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  initializeRuntimePlatform();
+  runApp(const AetherPlayerApp());
+}
 
 typedef _GamePlaybackEdit = ({GamePlaybackOverrides value, int revision});
 
@@ -77,7 +81,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
   @override
   void initState() {
     super.initState();
-    if (defaultTargetPlatform == TargetPlatform.iOS) {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
       saveSyncChannel.setMethodCallHandler((call) async {
         if (call.method != 'warning') return;
         if (call.arguments case final String message) {
@@ -87,6 +91,11 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       });
     }
     _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+          unawaited(_loadNativeSessions());
+        }
+      },
       onInactive: () {
         _flushPendingSettings();
         if (_gamePlaybackTimer != null) _flushGamePlayback();
@@ -106,7 +115,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     _flushPendingSettings();
     if (_gamePlaybackTimer != null) _flushGamePlayback();
     _lifecycle.dispose();
-    if (defaultTargetPlatform == TargetPlatform.iOS) {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
       saveSyncChannel.setMethodCallHandler(null);
     }
     unawaited(_cameraPosition?.cancel());
@@ -187,14 +196,14 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
 
   Future<void> _loadDedicatedPlayer(String runtime, String viewType) async {
     try {
-      final available = await MethodChannel(viewType).invokeMethod<bool>(
-        'available',
-      );
+      final available = await MethodChannel(
+        viewType,
+      ).invokeMethod<bool>('available');
       if (mounted && available == true) {
         setState(() => _availableDedicatedPlayers.add(runtime));
       }
     } on MissingPluginException {
-      // The dedicated player is registered by the Apple runners.
+      // Dedicated players are registered by their platform runners.
     } on PlatformException catch (error) {
       debugPrint('Could not read $runtime capability: ${error.code}');
     }
@@ -311,6 +320,12 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       ) ??
       false;
 
+  bool get _folderOnlyImport =>
+      kIsWeb ||
+      runtimeIsAndroid ||
+      defaultTargetPlatform == TargetPlatform.linux ||
+      defaultTargetPlatform == TargetPlatform.windows;
+
   Future<void> _import(BuildContext context) async {
     if (_libraryBusy) return;
     setState(() => _busy = true);
@@ -320,7 +335,8 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         final path = await choose();
         folder = path == null ? null : {'path': path};
       } else {
-        final archive = Platform.isAndroid
+        final webArchives = kIsWeb && _nativeSessions.contains('kirikiri');
+        final archive = _folderOnlyImport && !webArchives
             ? false
             : await showDialog<bool>(
                 context: context,
@@ -333,7 +349,11 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                     ),
                     SimpleDialogOption(
                       onPressed: () => Navigator.pop(context, true),
-                      child: Text(tr(context, 'Compressed archive', '压缩包')),
+                      child: Text(
+                        webArchives
+                            ? tr(context, 'KiriKiri XP3 archive', '吉里吉里 XP3 封包')
+                            : tr(context, 'Compressed archive', '压缩包'),
+                      ),
                     ),
                   ],
                 ),
@@ -342,7 +362,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         folder = await runtimeChannel.invokeMapMethod<String, String>(
           archive ? 'chooseArchive' : 'chooseFolder',
         );
-        if (archive && folder != null && context.mounted) {
+        if (archive && !webArchives && folder != null && context.mounted) {
           final selection = folder;
           folder = await showDialog<Map<String, String>>(
             context: context,
@@ -592,7 +612,9 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                 changePlayback: (value) =>
                     _changeGamePlayback(game.path, value),
                 backgroundEffects: _preferences.appearance.backgroundEffects,
-                startGame: (_availableDedicatedPlayers.contains(game.runtime) ||
+                startGame:
+                    ((kIsWeb && game.path.startsWith('/webgames/')) ||
+                        _availableDedicatedPlayers.contains(game.runtime) ||
                         _nativeSessions.contains(game.runtime))
                     ? (selected) {
                         Navigator.of(context).pop();
@@ -884,10 +906,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
           unawaited(_runCacheOperation(operation)),
       notify: _notify,
       games: _data.games.length,
-      nativeSessions: [
-        ..._nativeSessions,
-        ..._availableDedicatedPlayers,
-      ],
+      nativeSessions: [..._nativeSessions, ..._availableDedicatedPlayers],
       bottomInset: bottomInset,
     ),
     ShellPage.videos || ShellPage.flash => MediaLibraryPage(
@@ -904,6 +923,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       busy: _libraryBusy,
       loading: _loading,
       importing: _importing,
+      folderOnlyImport: _folderOnlyImport,
       retryLoad: _loadFailed ? _retryLoad : null,
       importGame: () => unawaited(_import(context)),
       changeDisplay: _changeDisplay,

@@ -22,6 +22,7 @@ add_test(NAME system3-encoding-contract COMMAND aether_system3_encoding_contract
 # embedded lifecycle for each interpreter variant, without game assets.
 add_executable(aether_system3_scenario_contract "${CMAKE_CURRENT_LIST_DIR}/scenario.cpp")
 target_compile_features(aether_system3_scenario_contract PRIVATE cxx_std_17)
+target_compile_definitions(aether_system3_scenario_contract PRIVATE SDL_MAIN_HANDLED)
 target_include_directories(aether_system3_scenario_contract PRIVATE "${AETHERKIRI_SYSTEM3_DIR}/src")
 target_link_libraries(aether_system3_scenario_contract PRIVATE aether_system3_core
     $<IF:$<TARGET_EXISTS:SDL2::SDL2>,SDL2::SDL2,SDL2::SDL2-static>)

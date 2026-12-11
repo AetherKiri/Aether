@@ -42,6 +42,10 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
   String get _engine => widget.game.engineLabel;
   String get _viewType => dedicatedPlayers[_runtime]!.viewType;
   String get _key => dedicatedPlayers[_runtime]!.key;
+  bool get _androidRenpy =>
+      defaultTargetPlatform == TargetPlatform.android && _runtime == 'renpy';
+  bool get _linuxRenpy =>
+      defaultTargetPlatform == TargetPlatform.linux && _runtime == 'renpy';
 
   late final _playTime = GamePlayTime(
     save: widget.savePlayTime,
@@ -49,6 +53,9 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
   );
   late final AppLifecycleListener _lifecycle;
   final _launchTime = Stopwatch();
+  final _linuxViewport = GlobalKey();
+  Rect? _linuxBounds;
+  bool _linuxOpened = false;
   MethodChannel? _view;
   Timer? _pollTimer;
   Timer? _playCheckpoint;
@@ -81,6 +88,11 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
       },
     );
     _record('launch_requested');
+    if (_androidRenpy) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_closing) unawaited(_openAndroidRenpy());
+      });
+    }
   }
 
   @override
@@ -93,28 +105,103 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
     super.dispose();
   }
 
-  void _record(String event, {String? code}) => widget.diagnostics?.record(
-    'playback',
-    event,
-    failed: code != null,
-    data: {
-      'requestedRuntime': _runtime,
-      'host': 'dedicated',
-      'player': _runtime,
-      'code': ?code,
-      if (event == 'first_frame') 'elapsedMs': _launchTime.elapsedMilliseconds,
-    },
-  );
+  void _record(String event, {String? code, int? elapsedMs}) =>
+      widget.diagnostics?.record(
+        'playback',
+        event,
+        failed: code != null,
+        data: {
+          'requestedRuntime': _runtime,
+          'host': 'dedicated',
+          'player': _runtime,
+          'code': ?code,
+          if (event == 'first_frame')
+            'elapsedMs': elapsedMs ?? _launchTime.elapsedMilliseconds,
+        },
+      );
+
+  Future<void> _openAndroidRenpy() async {
+    try {
+      final result = await MethodChannel(
+        _viewType,
+      ).invokeMapMethod<String, Object?>('open', widget.game.folder);
+      if (!mounted || _closing) return;
+      final firstFrame = result?['firstFrameMillis'] as int? ?? -1;
+      if (firstFrame >= 0) {
+        _ready = true;
+        _record('first_frame', elapsedMs: firstFrame);
+        widget.onStarted();
+        final seconds = result?['playSeconds'] as int? ?? 0;
+        Future<void> save() async {
+          if (!await widget.savePlayTime(seconds)) {
+            widget.onPlayTimeSaveFailure(() => unawaited(save()));
+          }
+        }
+
+        if (seconds > 0) unawaited(save());
+      }
+      await _finish(code: result?['error'] as String?);
+    } on PlatformException catch (error) {
+      if (mounted) await _finish(code: error.code);
+    } on MissingPluginException {
+      if (mounted) await _finish(code: 'player_unavailable');
+    }
+  }
 
   void _onViewCreated(int id) {
+    _observeView(MethodChannel('$_viewType/$id'));
+  }
+
+  void _observeView(MethodChannel channel) {
     if (!mounted || _closing) return;
-    _view = MethodChannel('$_viewType/$id');
+    _view = channel;
     _updatePause();
     _pollTimer = Timer.periodic(
       const Duration(milliseconds: 100),
       (_) => unawaited(_pollState()),
     );
     unawaited(_pollState());
+  }
+
+  List<double> _nativeBounds(Rect rect) => [
+    rect.left,
+    rect.top,
+    rect.width,
+    rect.height,
+  ];
+
+  Future<void> _updateLinuxViewport() async {
+    if (!mounted || _closing) return;
+    final box = _linuxViewport.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize || box.size.isEmpty) return;
+    final bounds = box.localToGlobal(Offset.zero) & box.size;
+    if (bounds == _linuxBounds) return;
+    _linuxBounds = bounds;
+    try {
+      if (_view == null) {
+        final channel = MethodChannel(_viewType);
+        _view = channel;
+        await channel.invokeMethod<void>('open', {
+          ...widget.game.folder,
+          'bounds': _nativeBounds(bounds),
+        });
+        if (!mounted || _closing) return;
+        _linuxOpened = true;
+        if (_linuxBounds != bounds) {
+          await channel.invokeMethod<void>(
+            'setBounds',
+            _nativeBounds(_linuxBounds!),
+          );
+        }
+        _observeView(channel);
+      } else if (_linuxOpened) {
+        await _view!.invokeMethod<void>('setBounds', _nativeBounds(bounds));
+      }
+    } on PlatformException catch (error) {
+      if (mounted) await _finish(code: error.code);
+    } on MissingPluginException {
+      if (mounted) await _finish(code: 'player_unavailable');
+    }
   }
 
   Future<void> _pollState() async {
@@ -190,7 +277,8 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
 
   Future<void> _closeNativeView() async {
     try {
-      await _view?.invokeMethod<void>('close');
+      await (_androidRenpy ? MethodChannel(_viewType) : _view)
+          ?.invokeMethod<void>('close');
     } on PlatformException catch (error) {
       if (mounted) _record('close_failed', code: error.code);
     } on MissingPluginException {
@@ -297,6 +385,7 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
       creationParamsCodec: const StandardMessageCodec(),
       onPlatformViewCreated: _onViewCreated,
     ),
+    TargetPlatform.android when _androidRenpy => const SizedBox.expand(),
     TargetPlatform.android => AndroidView(
       viewType: _viewType,
       creationParams: widget.game.folder,
@@ -304,6 +393,14 @@ class _DedicatedPlayerPageState extends State<DedicatedPlayerPage> {
       onPlatformViewCreated: _onViewCreated,
       gestureRecognizers: {
         Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new),
+      },
+    ),
+    TargetPlatform.linux when _linuxRenpy => LayoutBuilder(
+      builder: (context, constraints) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          unawaited(_updateLinuxViewport());
+        });
+        return SizedBox.expand(key: _linuxViewport);
       },
     ),
     _ => const SizedBox.shrink(),

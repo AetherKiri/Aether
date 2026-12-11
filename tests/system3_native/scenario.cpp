@@ -17,7 +17,8 @@ int main(int argc, char **argv) {
     // directory atomically so they cannot overwrite each other's game files.
     fs::path root;
     for(unsigned attempt = 0;; ++attempt) {
-        root = prefix.string() + "-" + std::to_string(attempt);
+        root = prefix;
+        root += "-" + std::to_string(attempt);
         if(fs::create_directory(root))
             break;
     }
@@ -37,9 +38,10 @@ int main(int argc, char **argv) {
                    *static_cast<std::chrono::steady_clock::time_point *>(p));
     };
     host.log = [](void *, int, const char *text) { std::cerr << text << '\n'; };
+    const auto game = (root / "game").u8string();
+    const auto saves = (root / "saves").u8string();
     const int result =
-        system3_host_run(&host, (root / "game").c_str(),
-                         (root / "saves").c_str(), argv[3], "auto", true);
+        system3_host_run(&host, game.c_str(), saves.c_str(), argv[3], "auto", true);
     fs::remove_all(root);
     return result;
 }

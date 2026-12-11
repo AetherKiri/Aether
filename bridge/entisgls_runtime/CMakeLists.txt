@@ -9,6 +9,9 @@ endif()
 set(AETHER_ENTISGLS_HOST_ROOT "${CMAKE_SOURCE_DIR}")
 add_subdirectory("${AETHERKIRI_ENTISGLS_DIR}/aether_runtime"
     "${CMAKE_CURRENT_BINARY_DIR}/runtime")
+if(BUILD_FLUTTER_ANDROID_HOST)
+    include("${CMAKE_CURRENT_LIST_DIR}/PrepareFlutterAndroidProvider.cmake")
+endif()
 
 # Keep diagnostics in the port code, but treat the original SDK and the
 # generated SDK headers as external headers at the embedding boundary.

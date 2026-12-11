@@ -13,6 +13,8 @@ import UniformTypeIdentifiers
   private var coverPhoto: (picker: PHPickerViewController, game: [String: String], reply: FlutterResult)?
   private var pendingPathOnly = false
   private var pendingSaveExport = false
+  private var runtimeFileDialog: RuntimeFileDialog?
+  private var nextRuntimeFile: (fields: [String: String], reply: (URL?, URL?) -> Void)?
   private var pickerDirectoryScope: URL?
   // Main owns the pointer. The inspection queue borrows it until completion.
   private var archiveJob: OpaquePointer?
@@ -35,6 +37,11 @@ import UniformTypeIdentifiers
     )
     let saveSync = FlutterMethodChannel(name: "aether/save_sync", binaryMessenger: registrar.messenger())
     let playback = RuntimePlayback(channel: channel, saveSyncChannel: saveSync, registry: registrar.textures())
+    playback.chooseRuntimeFile = { [weak self] fields, completion in
+      guard let self else { completion(nil, nil); return }
+      self.chooseRuntimeDocument(fields, completion: completion)
+    }
+    playback.cancelRuntimeFile = { [weak self] in self?.cancelRuntimeDocument() }
     saveSync.setMethodCallHandler { call, result in
       guard call.method == "enabled" || call.method == "setEnabled" else {
         result(FlutterMethodNotImplemented)
@@ -241,6 +248,15 @@ import UniformTypeIdentifiers
                       storage: Self.appStorage(), result: result)
       case "setPaused":
         playback.setPaused(call.arguments as? Bool == true, result: result)
+      case "runtimePlatformReady":
+        playback.platformReady((call.arguments as? NSNumber)?.uint64Value)
+        result(nil)
+      case "softPalNameChanged":
+        if let fields = call.arguments as? [String: Any],
+           let session = fields["session"] as? NSNumber, let value = fields["argument"] as? String {
+          playback.softPalNameChanged(session.uint64Value, value: value)
+        }
+        result(nil)
       case "input":
         if let input = call.arguments as? [String: NSNumber] { playback.input(input) }
         result(nil)
@@ -285,7 +301,8 @@ import UniformTypeIdentifiers
 
   private func chooseLocation(_ types: [UTType], directory: URL? = nil,
                               pathOnly: Bool = false, result: @escaping FlutterResult) {
-    guard pendingSelection == nil, coverPhoto == nil, let presenter = filePresenter() else {
+    guard pendingSelection == nil, coverPhoto == nil, runtimeFileDialog == nil,
+          let presenter = filePresenter() else {
       result(Self.importError(nil))
       return
     }
@@ -299,6 +316,37 @@ import UniformTypeIdentifiers
     picker.directoryURL = directory
     picker.presentationController?.delegate = self
     presenter.present(picker, animated: true)
+  }
+
+  private func chooseRuntimeDocument(_ fields: [String: String], completion: @escaping (URL?, URL?) -> Void) {
+    if runtimeFileDialog?.isFinishing == true, nextRuntimeFile == nil {
+      nextRuntimeFile = (fields, completion)
+      return
+    }
+    guard pendingSelection == nil, coverPhoto == nil, runtimeFileDialog == nil,
+          let presenter = filePresenter() else {
+      completion(nil, nil)
+      return
+    }
+    let dialog = RuntimeFileDialog(fields, presenter: presenter) { [weak self] resource, destination in
+      self?.runtimeFileDialog = nil
+      completion(resource, destination)
+      if let self, let next = self.nextRuntimeFile {
+        self.nextRuntimeFile = nil
+        self.chooseRuntimeDocument(next.fields, completion: next.reply)
+      }
+    }
+    runtimeFileDialog = dialog
+    dialog.start()
+  }
+
+  private func cancelRuntimeDocument() {
+    if let next = nextRuntimeFile {
+      nextRuntimeFile = nil
+      next.reply(nil, nil)
+    } else {
+      runtimeFileDialog?.cancel()
+    }
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
@@ -338,7 +386,8 @@ import UniformTypeIdentifiers
   }
 
   private func chooseCoverPhoto(_ game: [String: String], result: @escaping FlutterResult) {
-    guard pendingSelection == nil, coverPhoto == nil, let presenter = filePresenter() else {
+    guard pendingSelection == nil, coverPhoto == nil, runtimeFileDialog == nil,
+          let presenter = filePresenter() else {
       result(Self.saveError("cover_photo_unavailable"))
       return
     }
@@ -410,7 +459,8 @@ import UniformTypeIdentifiers
   }
 
   private func presentFileExport(_ file: URL, result: @escaping FlutterResult) {
-    guard pendingSelection == nil, coverPhoto == nil, let presenter = filePresenter() else {
+    guard pendingSelection == nil, coverPhoto == nil, runtimeFileDialog == nil,
+          let presenter = filePresenter() else {
       result(Self.saveError("export_busy"))
       return
     }
@@ -448,7 +498,8 @@ import UniformTypeIdentifiers
                                 result: @escaping FlutterResult) {
     let id = upload ? identifier : UUID().uuidString
     let files = FileManager.default
-    guard pendingSelection == nil, let id, let archive = Self.saveArchiveURL(id, previous: false),
+    guard pendingSelection == nil, runtimeFileDialog == nil,
+          let id, let archive = Self.saveArchiveURL(id, previous: false),
           !upload || files.fileExists(atPath: archive.path) else {
       result(Self.saveError("save_file_access"))
       return
@@ -512,8 +563,8 @@ import UniformTypeIdentifiers
     var accessError: NSError?
     var report: [String: Any]?
     func exchange(_ root: URL, _ archive: URL) {
-      let result = aether_save_exchange(root.path, user.path, title, runtime, arguments["launchFile"] ?? "",
-                                        archive.path, restore ? output.path : nil)
+      let result = aether_save_exchange_with_library(root.path, user.path, title, runtime,
+        arguments["launchFile"] ?? "", archive.path, restore ? output.path : nil, managedLibrary.path)
       if let result {
         defer { aether_save_exchange_free(result) }
         let data = Data(bytes: result, count: strlen(result))
@@ -803,7 +854,286 @@ import UniformTypeIdentifiers
                  details: nil)
   }
 
-  nonisolated private static func localized(_ en: String, _ zh: String) -> String {
+  nonisolated fileprivate static func localized(_ en: String, _ zh: String) -> String {
     Locale.preferredLanguages.first?.hasPrefix("zh") == true ? zh : en
+  }
+}
+
+@MainActor
+private final class RuntimeFileDialog: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+  private static let files = DispatchQueue(label: "org.github.krkr2.flutter.runtime.files",
+                                           qos: .utility, attributes: .concurrent)
+  private weak var presenter: UIViewController?
+  private weak var modal: UIViewController?
+  private var completion: ((URL?, URL?) -> Void)?
+  private var directoryScope: URL?
+  private var saveName: String?
+  private let saving: Bool
+  private let title: String
+  private let initial: String
+  private let preferredExtension: String
+  private let folder: Int
+
+  var isFinishing: Bool { completion == nil }
+
+  init(_ fields: [String: String], presenter: UIViewController, completion: @escaping (URL?, URL?) -> Void) {
+    self.presenter = presenter
+    self.completion = completion
+    saving = fields["save"] == "1"
+    initial = (fields["initial"] ?? "").replacingOccurrences(of: "\\", with: "/")
+    preferredExtension = fields["extension"] ?? ""
+    folder = Int(fields["folder"] ?? "") ?? 0
+    let requestedTitle = fields["title"] ?? ""
+    title = requestedTitle.isEmpty
+      ? (saving ? AppDelegate.localized("Save File", "保存文件") : AppDelegate.localized("Open File", "打开文件"))
+      : requestedTitle
+  }
+
+  func start() {
+    let name = initial.hasSuffix("/") ? "" : (initial as NSString).lastPathComponent
+    if saving {
+      enterName(name)
+      return
+    }
+    let hint = name.isEmpty ? nil : AppDelegate.localized("Suggested file: \(name)", "建议文件：\(name)")
+    let alert = UIAlertController(title: title, message: hint, preferredStyle: .alert)
+    if !preferredExtension.isEmpty, let type = UTType(filenameExtension: preferredExtension, conformingTo: .data) {
+      alert.addAction(UIAlertAction(title: AppDelegate.localized(
+        ".\(preferredExtension) Files", ".\(preferredExtension) 文件"), style: .default) { [weak self, weak alert] _ in
+        guard let alert else { return }
+        self?.afterAlert(alert) { self?.browse([type]) }
+      })
+    }
+    alert.addAction(UIAlertAction(title: AppDelegate.localized("All Files", "所有文件"), style: .default) { [weak self, weak alert] _ in
+      guard let alert else { return }
+      self?.afterAlert(alert) { self?.browse([.data]) }
+    })
+    addCancel(to: alert)
+    present(alert)
+  }
+
+  func cancel() { finish() }
+
+  private func addCancel(to alert: UIAlertController) {
+    alert.addAction(UIAlertAction(title: AppDelegate.localized("Cancel", "取消"), style: .cancel) { [weak self, weak alert] _ in
+      guard let alert else { return }
+      self?.afterAlert(alert) { self?.finish() }
+    })
+  }
+
+  private func enterName(_ name: String, in directory: URL? = nil) {
+    let hint = preferredExtension.isEmpty ? nil : AppDelegate.localized(
+      "Default extension: .\(preferredExtension)", "默认扩展名：.\(preferredExtension)")
+    let alert = UIAlertController(title: title, message: hint, preferredStyle: .alert)
+    alert.addTextField { field in
+      field.text = name
+      field.placeholder = AppDelegate.localized("Filename", "文件名")
+      field.autocapitalizationType = .none
+      field.autocorrectionType = .no
+    }
+    guard let field = alert.textFields?.first else { finish(); return }
+    let action = UIAlertAction(title: directory == nil
+      ? AppDelegate.localized("Choose Folder", "选择文件夹") : AppDelegate.localized("Save", "保存"),
+      style: .default) { [weak self, weak field, weak alert] _ in
+      guard let self, let alert, let name = self.filename(field?.text) else { return }
+      self.afterAlert(alert) {
+        if let directory { self.checkDestination(in: directory, name: name) }
+        else { self.saveName = name; self.browse([.folder]) }
+      }
+    }
+    action.isEnabled = filename(field.text) != nil
+    field.addAction(UIAction { [weak self, weak field, weak action] _ in
+      action?.isEnabled = self?.filename(field?.text) != nil
+    }, for: .editingChanged)
+    alert.addAction(action)
+    addCancel(to: alert)
+    present(alert)
+  }
+
+  private func filename(_ name: String?) -> String? {
+    guard let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          name != ".", name != "..", !name.contains("/"), !name.contains("\\"),
+          !name.contains("\0") else { return nil }
+    if !preferredExtension.isEmpty, !preferredExtension.contains("/"), !preferredExtension.contains("\\"),
+       !preferredExtension.contains("\0"), (name as NSString).pathExtension.isEmpty {
+      return name + "." + preferredExtension
+    }
+    return name
+  }
+
+  private func browse(_ types: [UTType]) {
+    let initial = self.initial
+    let folder = self.folder
+    Self.files.async { [weak self] in
+      let directory = Self.startingDirectory(initial, folder: folder)
+      DispatchQueue.main.async {
+        guard let self, self.completion != nil else { return }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types)
+        if let directory, directory.startAccessingSecurityScopedResource() { self.directoryScope = directory }
+        picker.directoryURL = directory
+        picker.delegate = self
+        picker.presentationController?.delegate = self
+        picker.shouldShowFileExtensions = true
+        self.present(picker)
+      }
+    }
+  }
+
+  nonisolated private static func startingDirectory(_ initial: String, folder: Int) -> URL? {
+    let files = FileManager.default
+    if initial.hasPrefix("/") {
+      let path = initial.hasSuffix("/") ? initial : (initial as NSString).deletingLastPathComponent
+      let directory = URL(fileURLWithPath: path, isDirectory: true)
+      var isDirectory: ObjCBool = false
+      if files.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue { return directory }
+    }
+    let kind: FileManager.SearchPathDirectory
+    switch folder & 0xff {
+    case 0x00, 0x10: kind = .desktopDirectory
+    case 0x0d: kind = .musicDirectory
+    case 0x0e: kind = .moviesDirectory
+    case 0x27: kind = .picturesDirectory
+    case 0x1a, 0x1c, 0x23: kind = .applicationSupportDirectory
+    default: kind = .documentDirectory
+    }
+    for directory in files.urls(for: kind, in: .userDomainMask) {
+      var isDirectory: ObjCBool = false
+      if files.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue { return directory }
+    }
+    return files.urls(for: .documentDirectory, in: .userDomainMask).first
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    guard modal === controller else { return }
+    guard let selection = urls.first else { finish(); return }
+    if let saveName {
+      dismiss(controller) { [weak self] in self?.checkDestination(in: selection, name: saveName) }
+    } else {
+      finish(resource: selection, destination: selection)
+    }
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    if modal === controller { finish() }
+  }
+
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    if modal === presentationController.presentedViewController { finish() }
+  }
+
+  private enum Destination { case available, existingFile, unavailable }
+
+  nonisolated private static func destination(in directory: URL, name: String) -> Destination {
+    let scoped = directory.startAccessingSecurityScopedResource()
+    defer { if scoped { directory.stopAccessingSecurityScopedResource() } }
+    var result = Destination.unavailable
+    var error: NSError?
+    NSFileCoordinator().coordinate(readingItemAt: directory, options: .withoutChanges, error: &error) { folder in
+      let files = FileManager.default
+      guard files.isWritableFile(atPath: folder.path) else { return }
+      let path = folder.appendingPathComponent(name, isDirectory: false).path
+      do {
+        let attributes = try files.attributesOfItem(atPath: path)
+        if attributes[.type] as? FileAttributeType == .typeRegular, files.isWritableFile(atPath: path) {
+          result = .existingFile
+        }
+      } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+        result = .available
+      } catch {}
+    }
+    return error == nil ? result : .unavailable
+  }
+
+  private func checkDestination(in directory: URL, name: String) {
+    guard completion != nil else { return }
+    Self.files.async { [weak self] in
+      let status = Self.destination(in: directory, name: name)
+      DispatchQueue.main.async {
+        guard let self, self.completion != nil else { return }
+        let path = directory.appendingPathComponent(name, isDirectory: false)
+        switch status {
+        case .available: self.finish(resource: directory, destination: path)
+        case .existingFile, .unavailable: self.confirmDestination(status, in: directory, path: path, name: name)
+        }
+      }
+    }
+  }
+
+  private func confirmDestination(_ status: Destination, in directory: URL, path: URL, name: String) {
+    let existing = status == .existingFile
+    let title = existing ? AppDelegate.localized("Replace “\(name)”?", "替换“\(name)”？")
+      : AppDelegate.localized("“\(name)” cannot be saved in this folder.", "无法将“\(name)”保存到此文件夹。")
+    let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+    if existing {
+      alert.addAction(UIAlertAction(title: AppDelegate.localized("Replace", "替换"), style: .destructive) { [weak self, weak alert] _ in
+        guard let alert else { return }
+        self?.afterAlert(alert) { self?.finish(resource: directory, destination: path) }
+      })
+    }
+    alert.addAction(UIAlertAction(title: AppDelegate.localized("Choose Another Name", "使用其他名称"),
+                                  style: .default) { [weak self, weak alert] _ in
+      guard let alert else { return }
+      self?.afterAlert(alert) { self?.enterName(name, in: directory) }
+    })
+    if !existing {
+      alert.addAction(UIAlertAction(title: AppDelegate.localized("Choose Another Folder", "选择其他文件夹"),
+                                    style: .default) { [weak self, weak alert] _ in
+        guard let self, let alert else { return }
+        self.afterAlert(alert) { self.saveName = name; self.browse([.folder]) }
+      })
+    }
+    addCancel(to: alert)
+    present(alert)
+  }
+
+  private func present(_ controller: UIViewController) {
+    guard completion != nil, let presenter, presenter.presentedViewController == nil else { finish(); return }
+    modal = controller
+    presenter.present(controller, animated: true) {
+      if self.completion == nil, controller.presentingViewController != nil, !controller.isBeingDismissed {
+        controller.dismiss(animated: true)
+      }
+    }
+  }
+
+  private func afterAlert(_ alert: UIAlertController, then next: @escaping () -> Void) {
+    DispatchQueue.main.async {
+      guard self.completion != nil, self.modal === alert else { return }
+      self.dismiss(alert, then: next)
+    }
+  }
+
+  private func dismiss(_ controller: UIViewController, then next: @escaping () -> Void) {
+    if let picker = controller as? UIDocumentPickerViewController {
+      picker.presentationController?.delegate = nil
+      picker.delegate = nil
+    }
+    let complete = {
+      if self.modal === controller {
+        self.modal = nil
+        self.directoryScope?.stopAccessingSecurityScopedResource()
+        self.directoryScope = nil
+      }
+      next()
+    }
+    if controller.isBeingDismissed, let transition = controller.transitionCoordinator,
+       transition.animate(alongsideTransition: nil, completion: { _ in complete() }) { return }
+    if controller.presentingViewController != nil {
+      controller.dismiss(animated: true, completion: complete)
+    } else {
+      complete()
+    }
+  }
+
+  private func finish(resource: URL? = nil, destination: URL? = nil) {
+    guard let completion else { return }
+    self.completion = nil
+    if let modal {
+      dismiss(modal) { completion(resource, destination) }
+    } else {
+      directoryScope?.stopAccessingSecurityScopedResource()
+      directoryScope = nil
+      completion(resource, destination)
+    }
   }
 }

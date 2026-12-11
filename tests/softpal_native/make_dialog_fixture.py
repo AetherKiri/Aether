@@ -61,6 +61,27 @@ def game(case, http_url=None):
         cancel = len(script) - 12
         script += call(0xF0001, label("File cancelled")) + quit_game
         points = table(b"_POINT_LIST_", 16, 1) + words(cancel)
+    elif case == "document":
+        extension = label("txt")
+        destination = 0x40000001
+        result = 0x40000000
+        script += words(0x10001, destination, 1, 0x1001B, destination, 28)
+        script += call(0x120088, extension, label("Open original document"), label("original.txt"), 0, 0x00)
+        script += words(0x1000C, result, 1, 0x1000A, 1, result)
+        script += call(0xF0001, label("Input accepted"))
+        script += call(0x120089, extension, label("Export original document"), label(""), 0, 0x00)
+        script += words(0x1000C, result, 1, 0x1000A, 1, result)
+        script += call(0x12008A, destination)
+        for line in ("SoftPal export\\n", "Second write.\\n"):
+            script += call(0x120037, label(line), destination)
+            written = len(line.replace("\\n", "\r\n").encode("cp932"))
+            script += words(0x1000C, result, written, 0x1000A, 2, result)
+        script += call(0xF0001, label("Document written")) + quit_game
+        cancelled = len(script) - 12
+        script += call(0xF0001, label("Document cancelled")) + quit_game
+        failed = len(script) - 12
+        script += call(0xF0001, label("Document write failed")) + quit_game
+        points = table(b"_POINT_LIST_", 16, 2) + words(failed, cancelled)
     elif case == "editor":
         result = 0x40000000
         script += call(0x120016, 28, 54, 345, 280, 300, 2, label("初期"))
@@ -130,7 +151,7 @@ def archive(entries):
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--case", choices=("dialog", "file", "editor", "http", "save"), default="dialog")
+    parser.add_argument("--case", choices=("dialog", "file", "document", "editor", "http", "save"), default="dialog")
     parser.add_argument("--http-url")
     args = parser.parse_args()
     if args.case == "http" and not args.http_url:

@@ -23,11 +23,71 @@ extern "C" {
 #include <vector>
 #include <uchardet/uchardet.h>
 
+#if defined(AETHER_XSYSTEM35_WINDOWS_HOST)
+#include "windows/windows_dialog.h"
+#include <optional>
+#include <string_view>
+#endif
 
 namespace aetherkiri::xsystem35 {
     namespace {
         namespace fs = std::filesystem;
         std::atomic<void *> active_runtime{ nullptr };
+#if defined(AETHER_XSYSTEM35_WINDOWS_HOST)
+        constexpr char dialog_operation[] = "xsystem35_dialog";
+
+        void AddDialogField(std::string &form, std::string_view key, std::string_view value) {
+            constexpr char hex[] = "0123456789ABCDEF";
+            if(!form.empty()) form.push_back('&');
+            form.append(key);
+            form.push_back('=');
+            for(unsigned char byte : value) {
+                if((byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'z') ||
+                   (byte >= 'A' && byte <= 'Z') || byte == '-' || byte == '_') {
+                    form.push_back(static_cast<char>(byte));
+                } else {
+                    form.push_back('%');
+                    form.push_back(hex[byte >> 4]);
+                    form.push_back(hex[byte & 15]);
+                }
+            }
+        }
+
+        struct DialogResponse {
+            int result = 0;
+            std::string text;
+        };
+
+        DialogResponse ParseDialogResponse(std::string_view response) {
+            constexpr std::string_view result_key = "result=";
+            constexpr std::string_view text_key = "&text=";
+            if(response.substr(0, result_key.size()) != result_key) return {};
+            response.remove_prefix(result_key.size());
+            int result;
+            const auto end = response.data() + response.size();
+            const auto parsed = std::from_chars(response.data(), end, result);
+            if(parsed.ec != std::errc{}) return {};
+            std::string_view text(parsed.ptr, static_cast<size_t>(end - parsed.ptr));
+            if(text.substr(0, text_key.size()) != text_key) return {};
+            text.remove_prefix(text_key.size());
+            DialogResponse reply{result, {}};
+            for(size_t i = 0; i < text.size(); ++i) {
+                if(text[i] == '%') {
+                    if(text.size() - i < 3) return {};
+                    unsigned value;
+                    const auto after = text.data() + i + 3;
+                    const auto escape = std::from_chars(text.data() + i + 1, after, value, 16);
+                    if(escape.ec != std::errc{} || escape.ptr != after || value == 0)
+                        return {};
+                    reply.text.push_back(static_cast<char>(value));
+                    i += 2;
+                } else {
+                    reply.text.push_back(text[i] == '+' ? ' ' : text[i]);
+                }
+            }
+            return reply;
+        }
+#endif
         std::string Lower(std::string value) {
             for(char &c : value)
                 if(c >= 'A' && c <= 'Z')
@@ -167,6 +227,24 @@ namespace aetherkiri::xsystem35 {
             std::chrono::steady_clock::time_point next_button_event;
             int mouse_x = 0, mouse_y = 0;
             std::chrono::steady_clock::time_point last_present;
+#if defined(AETHER_XSYSTEM35_WINDOWS_HOST)
+            bool requesting_dialog = false;
+            std::optional<std::string> dialog_form;
+            std::optional<std::string> dialog_reply;
+
+            std::optional<DialogResponse> request_dialog(const std::string &form) {
+                std::unique_lock<std::mutex> lock(mutex);
+                if(!ready || !host.platform_request || stopping) return std::nullopt;
+                dialog_form = form;
+                dialog_reply.reset();
+                requesting_dialog = true;
+                condition.wait(lock, [&] { return stopping || dialog_reply.has_value(); });
+                requesting_dialog = false;
+                dialog_form.reset();
+                if(stopping) return DialogResponse{};
+                return ParseDialogResponse(*dialog_reply);
+            }
+#endif
             Runtime(const engine_runtime_host_v1_t *h,
                     const engine_create_desc_t *desc) : host(*h) {
                 if(desc->writable_path_utf8)
@@ -339,6 +417,30 @@ namespace aetherkiri::xsystem35 {
                 return 0;
             }
         }
+#if defined(AETHER_XSYSTEM35_WINDOWS_HOST)
+        engine_result_t SubmitDialog(void *opaque, const char *operation, const char *response) {
+            if(!opaque || !operation || !response || std::strcmp(operation, dialog_operation))
+                return ENGINE_RESULT_INVALID_ARGUMENT;
+            auto &self = *static_cast<Runtime *>(opaque);
+            std::lock_guard<std::mutex> lock(self.mutex);
+            if(!self.requesting_dialog || self.dialog_reply) return ENGINE_RESULT_INVALID_STATE;
+            self.dialog_reply = response;
+            self.condition.notify_all();
+            return ENGINE_RESULT_OK;
+        }
+
+        std::optional<DialogResponse> RequestDialog(const std::string &form) {
+            auto *self = static_cast<Runtime *>(active_runtime.load());
+            return self ? self->request_dialog(form) : std::nullopt;
+        }
+
+        std::string PromptForm(const char *title, const char *initial) {
+            std::string form = "text_field=1";
+            AddDialogField(form, "title", title ? title : "");
+            AddDialogField(form, "text", initial ? initial : "");
+            return form;
+        }
+#endif
         engine_result_t Create(void *, const engine_runtime_host_v1_t *host,
                                const engine_create_desc_t *desc, void **out) {
             if(!host || !desc || !out || host->struct_size < sizeof(*host) ||
@@ -443,11 +545,25 @@ namespace aetherkiri::xsystem35 {
             if(!p)
                 return ENGINE_RESULT_INVALID_ARGUMENT;
             auto &self = *static_cast<Runtime *>(p);
-            std::lock_guard<std::mutex> guard(self.mutex);
-            if(self.ended && self.error.empty())
-                self.error = "System 3.5/3.9 runtime requested termination";
-            return self.error.empty() ? ENGINE_RESULT_OK
-                                      : ENGINE_RESULT_IO_ERROR;
+#if defined(AETHER_XSYSTEM35_WINDOWS_HOST)
+            std::optional<std::string> form;
+#endif
+            {
+                std::lock_guard<std::mutex> guard(self.mutex);
+                if(self.ended && self.error.empty())
+                    self.error = "System 3.5/3.9 runtime requested termination";
+                if(!self.error.empty()) return ENGINE_RESULT_IO_ERROR;
+#if defined(AETHER_XSYSTEM35_WINDOWS_HOST)
+                form.swap(self.dialog_form);
+#endif
+            }
+#if defined(AETHER_XSYSTEM35_WINDOWS_HOST)
+            // Only emit on the host tick. The VM thread may be joined during
+            // close while the engine's dispatch lock is held.
+            if(form)
+                self.host.platform_request(self.host.user_data, dialog_operation, form->c_str());
+#endif
+            return ENGINE_RESULT_OK;
         }
         engine_result_t Pause(void *p) {
             if(!p)
@@ -782,10 +898,79 @@ extern "C" engine_result_t aetherkiri_xsystem35_register_runtime_provider() {
         provider.get_plugin_debug_info = Debug;
         provider.get_last_error = Error;
         provider.get_text_input_state = TextInput;
+#if defined(AETHER_XSYSTEM35_WINDOWS_HOST)
+        provider.submit_platform_response = SubmitDialog;
+#endif
         result = engine_register_runtime_provider(&provider);
     });
     return result;
 }
+
+#if defined(AETHER_XSYSTEM35_WINDOWS_HOST)
+extern "C" bool xsystem35_windows_message_box(const SDL_MessageBoxData *data, int *button) {
+    using namespace aetherkiri::xsystem35;
+    try {
+        std::string form;
+        AddDialogField(form, "title", data->title);
+        AddDialogField(form, "message", data->message);
+        std::string buttons;
+        *button = -1;
+        for(int i = 0; i < data->numbuttons; ++i) {
+            if(i) buttons.push_back('|');
+            buttons += std::to_string(i + 1);
+            buttons.push_back(':');
+            buttons += data->buttons[i].text;
+            if(data->buttons[i].flags & SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT)
+                *button = data->buttons[i].buttonid;
+        }
+        AddDialogField(form, "buttons", buttons);
+        const auto response = RequestDialog(form);
+        if(response && response->result > 0 && response->result <= data->numbuttons)
+            *button = data->buttons[response->result - 1].buttonid;
+        return true;
+    } catch(...) {
+        return false;
+    }
+}
+
+extern "C" int xsystem35_windows_prompt_text(const char *title, const char *initial,
+                                             int maximum, char *output, size_t capacity) {
+    using namespace aetherkiri::xsystem35;
+    try {
+        auto form = PromptForm(title, initial);
+        AddDialogField(form, "maximum_characters", std::to_string(maximum));
+        const auto response = RequestDialog(form);
+        if(!response) return -1;
+        if(response->result != 1 || response->text.size() >= capacity) return 0;
+        std::memcpy(output, response->text.c_str(), response->text.size() + 1);
+        return 1;
+    } catch(...) {
+        return 0;
+    }
+}
+
+extern "C" int xsystem35_windows_prompt_number(const char *title, int initial, int minimum,
+                                               int maximum, int *output) {
+    using namespace aetherkiri::xsystem35;
+    try {
+        auto form = PromptForm(title, std::to_string(initial).c_str());
+        AddDialogField(form, "minimum_integer", std::to_string(minimum));
+        AddDialogField(form, "maximum_integer", std::to_string(maximum));
+        const auto response = RequestDialog(form);
+        if(!response) return -1;
+        if(response->result != 1) return 0;
+        const auto end = response->text.data() + response->text.size();
+        int value;
+        const auto parsed = std::from_chars(response->text.data(), end, value);
+        if(parsed.ec != std::errc{} || parsed.ptr != end || value < minimum || value > maximum)
+            return 0;
+        *output = value;
+        return 1;
+    } catch(...) {
+        return 0;
+    }
+}
+#endif
 
 extern "C" const char *xsystem35_host_path(const char *path, int write) {
     using namespace aetherkiri::xsystem35;

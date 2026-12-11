@@ -50,6 +50,9 @@ for framework in "${frameworks[@]}"; do
         echo "error: Build the native iOS frameworks with apps/flutter_app/build_ios.sh." >&2
         exit 1
     fi
+    if [[ "$framework" == AetherFlutterNative.framework ]]; then
+        rm -rf "$destination/mages-data"
+    fi
     /usr/bin/ditto "$source_dir" "$destination"
     if [[ "${CODE_SIGNING_ALLOWED:-NO}" == YES ]]; then
         /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$destination"

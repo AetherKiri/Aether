@@ -9,6 +9,11 @@ namespace aether::native_host {
 
 CurrentAudioContext::CurrentAudioContext(ALCdevice *device, ALCcontext *context) {
     if (!device || !context) return;
+#if defined(__EMSCRIPTEN__)
+    // The Web shim proxies OpenAL to one browser thread.
+    previous_ = alcGetCurrentContext();
+    active_ = alcMakeContextCurrent(context) == ALC_TRUE;
+#else
     set_ = reinterpret_cast<PFNALCSETTHREADCONTEXTPROC>(alcGetProcAddress(device, "alcSetThreadContext"));
     const auto get = reinterpret_cast<PFNALCGETTHREADCONTEXTPROC>(
         alcGetProcAddress(device, "alcGetThreadContext"));
@@ -16,9 +21,17 @@ CurrentAudioContext::CurrentAudioContext(ALCdevice *device, ALCcontext *context)
         previous_ = get();
         active_ = set_(context) == ALC_TRUE;
     }
+#endif
 }
 
-CurrentAudioContext::~CurrentAudioContext() { if (active_) set_(previous_); }
+CurrentAudioContext::~CurrentAudioContext() {
+    if (!active_) return;
+#if defined(__EMSCRIPTEN__)
+    alcMakeContextCurrent(previous_);
+#else
+    set_(previous_);
+#endif
+}
 
 ClipAudioContext::~ClipAudioContext() {
     if (context_) alcDestroyContext(context_);
@@ -30,6 +43,14 @@ bool ClipAudioContext::Open() {
     if (!device_) device_ = alcOpenDevice(nullptr);
     if (!device_) return false;
     context_ = alcCreateContext(device_, nullptr);
+#if defined(__EMSCRIPTEN__)
+    if (const auto current = MakeCurrent(); current) {
+        // Emscripten starts with zero listener vectors. Give relative sources
+        // the OpenAL default basis so that their pan reaches Web Audio.
+        constexpr ALfloat orientation[] = {0, 0, -1, 0, 1, 0};
+        alListenerfv(AL_ORIENTATION, orientation);
+    }
+#endif
     return context_ != nullptr;
 }
 
@@ -103,12 +124,19 @@ void ClipPlayback::SetControls(float gain, float pan, float pitch) {
     pan_ = pan;
     alSourcef(source, AL_GAIN, gain);
     alSourcef(source, AL_PITCH, pitch);
+#if defined(__EMSCRIPTEN__)
+    // Keep centered clips in stereo. Use the Web Audio panner for a balance
+    // request, since the Web shim has no per-channel stereo angles.
+    alSourcei(source, AL_SOURCE_SPATIALIZE_SOFT, pan != 0 ? AL_TRUE : AL_FALSE);
+    if (pan != 0) alSource3f(source, AL_POSITION, pan, 0.0f, -std::sqrt(1.0f - pan * pan));
+#else
     if (alIsExtensionPresent("AL_EXT_STEREO_ANGLES") != AL_TRUE) return;
     constexpr float quarter_turn = 1.570796327f;
     const float center = -pan * quarter_turn;
     const float width = (1.0f - std::abs(pan)) * quarter_turn / 3.0f;
     const ALfloat angles[] = {center + width, center - width};
     alSourcefv(source, AL_STEREO_ANGLES, angles);
+#endif
 }
 
 bool ClipPlayback::Finished() const {

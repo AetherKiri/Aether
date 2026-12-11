@@ -85,6 +85,19 @@ Future<void> exerciseMinoriPlayback(WidgetTester tester) async {
 
   await open();
   await clickGame(1100, 48);
+  if (const bool.fromEnvironment('AETHER_EXPECT_MINORI_MOVIE')) {
+    final movieFrame = find.byWidgetPredicate(
+      (widget) =>
+          widget is Texture &&
+          (tester.getSize(texture).aspectRatio - 160 / 120).abs() < 0.01,
+      description: 'the 160×120 Minori movie',
+    );
+    await _waitFor(tester, movieFrame);
+    final skipClock = Stopwatch()..start();
+    await clickGame(640, 360);
+    await _waitFor(tester, movieFrame, present: false);
+    expect(skipClock.elapsed, lessThan(const Duration(seconds: 7)));
+  }
   await _waitFor(tester, overlayText('【語り手】'));
   await _waitFor(tester, overlayText('テストです'));
   await _waitFor(

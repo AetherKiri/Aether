@@ -49,6 +49,58 @@ std::string Read(const fs::path &path) {
     return {std::istreambuf_iterator<char>(stream), {}};
 }
 
+void ExerciseManagedMajiro() {
+    const Fixture fixture;
+    const auto old_library = fixture.root / "old" / "Games";
+    const auto moved_library = fixture.root / "moved" / "Games";
+    const auto relative = fs::u8path(u8"Novel/シナリオ");
+    const auto user = fixture.root / "user";
+    const auto old_game = old_library / relative;
+    const auto moved_game = moved_library / relative;
+    fs::create_directories(old_game);
+    fs::create_directories(moved_game);
+    SaveLocationRequest old_request{old_game, user, "majiro"};
+    const auto legacy = ResolveSaveLocations(old_request).for_restore.at("main").root;
+    Put(legacy / "slot.sav", "old progress");
+    old_request.managed_library = old_library;
+    const auto before = ResolveSaveLocations(old_request);
+    const auto stable = before.for_restore.at("main").root;
+    Check(stable != legacy && before.for_export.at("main").root == legacy,
+          "managed Majiro restores locally and exports an existing absolute-path save");
+    const auto old_archive = fixture.root / "old.zip";
+    Check(static_cast<bool>(ExportGameSaveArchive("Majiro", old_request, old_archive)),
+          "archive the pre-existing Majiro bank before launching");
+
+    Check(PrepareMajiroWritableRoot(old_game, user, old_library) == stable.parent_path() &&
+          Read(stable / "slot.sav") == "old progress" && Read(legacy / "slot.sav") == "old progress",
+          "launch migrates Majiro slots and retains the old bank");
+    Put(stable / "slot.sav", "newer progress");
+    SaveLocationRequest moved_request{moved_game, user, "majiro"};
+    moved_request.managed_library = moved_library;
+    const auto moved = ResolveSaveLocations(moved_request);
+    Check(moved.for_export.at("main").root == stable && moved.for_restore.at("main").root == stable &&
+          PrepareMajiroWritableRoot(moved_game, user, moved_library) == stable.parent_path() &&
+          Read(stable / "slot.sav") == "newer progress",
+          "relocated game root resolves the same Majiro bank for launch, export and restore");
+
+    const auto backup = fixture.root / "pre-restore.zip";
+    const auto restore = RestoreGameSaveArchive("Majiro", moved_request, old_archive, backup);
+    Check(restore && restore.backed_up && Read(stable / "slot.sav") == "old progress",
+          "an original-format archive can be restored after relocation");
+    const auto snapshot = fixture.root / "snapshot";
+    Check(static_cast<bool>(RestoreSaveArchive("Majiro", "majiro", {{"main", {snapshot}}}, backup,
+                                              fixture.root / "unused.zip")) &&
+          Read(snapshot / "slot.sav") == "newer progress", "retain a backup of the newer slot before restoring");
+
+    old_request.managed_library = moved_library;
+    Check(ResolveSaveLocations(old_request).for_restore.at("main").root == legacy,
+          "external games retain their path-derived save location");
+    fs::create_directory_symlink(old_game, moved_library / "linked");
+    const auto linked = PrepareMajiroWritableRoot(moved_library / "linked", user, moved_library);
+    Check(!linked.empty() && linked != stable.parent_path(),
+          "a link to an external game cannot select a managed Majiro bank");
+}
+
 void ExerciseMigration() {
     const Fixture fixture;
     const auto root = fixture.root / "game";
@@ -168,6 +220,7 @@ int main(int argc, char **argv) {
     if (argc == 1) {
         try {
             ExerciseMigration();
+            ExerciseManagedMajiro();
             std::cout << "native save location and migration contract passed\n";
             return 0;
         } catch (const std::exception &error) {

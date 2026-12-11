@@ -82,6 +82,11 @@ function(aetherkiri_prepare_rfvp root rfvp_dir output)
     rfvp_replace("${src}/subsystem/resources/input_manager.rs" "            current_event: PressItem::default(),\n" "")
     rfvp_replace("${output}/crates/rfvp/Cargo.toml"
         "crate-type = [\"rlib\", \"cdylib\"]" "crate-type = [\"rlib\", \"staticlib\"]")
+    if(WIN32 AND BUILD_FLUTTER_WINDOWS_HOST)
+        # The Flutter host links the WMV decoder through rfvp's Rust archive.
+        rfvp_replace("${output}/crates/na_wmv_player/Cargo.toml"
+            "crate-type = [\"rlib\", \"cdylib\", \"staticlib\"]" "crate-type = [\"rlib\"]")
+    endif()
     # The generated workspace defines the build profiles for its member crates.
     rfvp_replace("${output}/crates/rfvp/Cargo.toml"
         "[profile.test]\ninherits = \"release\"\n" "")

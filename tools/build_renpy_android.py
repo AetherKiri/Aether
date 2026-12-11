@@ -22,6 +22,7 @@ def main():
     parser.add_argument("--ndk", type=Path, required=True)
     parser.add_argument("--abi", choices=("arm64-v8a", "x86_64"), default="arm64-v8a")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--flutter", action="store_true")
     args = parser.parse_args()
     sdk, output = args.sdk.resolve(), args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -57,7 +58,8 @@ def main():
             if name.startswith(prefix) and name.endswith(".java"):
                 content = archive.read(name).decode().replace("org.libsdl.app", "org.aether.sdl")
                 if name.endswith("/SDLActivity.java"):
-                    content = content.replace("extends Activity", "extends org.godotengine.godot.GodotActivity")
+                    if not args.flutter:
+                        content = content.replace("extends Activity", "extends org.godotengine.godot.GodotActivity")
                     content = re.sub(r"protected void (onCreate|onPause|onResume|onStart|onStop|onDestroy)\(", r"public void \1(", content)
                     content = content.replace("mSDLThread.join();", "mSDLThread.join(1500);")
                     content = content.replace("        setWindowStyle(false);", "        // Aether owns the Activity's window style.")
@@ -90,6 +92,8 @@ def main():
     for file in (REPO / "bridge/renpy_runtime/android/src/main/java").rglob("*.java"):
         target = java_root / file.relative_to(REPO / "bridge/renpy_runtime/android/src/main/java")
         target.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(file, target)
+    if args.flutter:
+        shutil.copytree(REPO / "bridge/renpy_runtime/android/flutter", java_root, dirs_exist_ok=True)
     bootstrap = runtime / "renpy/bootstrap.py"
     content = bootstrap.read_text()
     old = "        if renpy.android:\n            from jnius import autoclass"
@@ -122,6 +126,11 @@ def main():
         "-Wl,-soname,libaether_renpy_android.so", *objects, "-L" + str(jni), "-lrenpython", "-llog", "-ldl", "-landroid",
         "-o", str(jni / "libaether_renpy_android.so")], check=True)
     assets = output / "assets"; assets.mkdir(exist_ok=True)
+    if args.flutter:
+        scripts = assets / "aether_renpy_host"
+        scripts.mkdir(exist_ok=True)
+        for name in ("embedded.py", "host.py", "overlay.rpy"):
+            shutil.copy2(REPO / "apps/godot_app/renpy_runtime" / name, scripts / name)
     with zipfile.ZipFile(assets / "aether_renpy_runtime.zip", "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for file in sorted(runtime.rglob("*")):
             if file.is_file():

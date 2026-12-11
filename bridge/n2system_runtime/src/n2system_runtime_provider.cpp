@@ -23,9 +23,43 @@
 #else
 #include <dlfcn.h>
 #endif
+#ifdef AETHER_N2SYSTEM_REQUIRE_ANDROID_VULKAN
+#include <vulkan/vulkan.h>
+#endif
 
 namespace aetherkiri::n2system {
 namespace {
+#ifdef AETHER_N2SYSTEM_REQUIRE_ANDROID_VULKAN
+bool SupportsAndroidVulkan() {
+    std::unique_ptr<void, decltype(&dlclose)> loader(
+        dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL), dlclose);
+    if (!loader) return false;
+    const auto instance_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+        dlsym(loader.get(), "vkGetInstanceProcAddr"));
+    if (!instance_proc) return false;
+    VkApplicationInfo application{};
+    application.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    application.apiVersion = VK_API_VERSION_1_0;
+    VkInstanceCreateInfo create{};
+    create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    create.pApplicationInfo = &application;
+    VkInstance instance = VK_NULL_HANDLE;
+    const auto create_instance = reinterpret_cast<PFN_vkCreateInstance>(
+        instance_proc(VK_NULL_HANDLE, "vkCreateInstance"));
+    if (!create_instance || create_instance(&create, nullptr, &instance) != VK_SUCCESS) return false;
+
+    // A Vulkan 1.0 instance can enumerate the devices Veldrid can use.
+    const auto enumerate_devices = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(
+        instance_proc(instance, "vkEnumeratePhysicalDevices"));
+    const auto destroy_instance = reinterpret_cast<PFN_vkDestroyInstance>(
+        instance_proc(instance, "vkDestroyInstance"));
+    uint32_t count = 0;
+    const bool supported = enumerate_devices(instance, &count, nullptr) == VK_SUCCESS && count != 0;
+    destroy_instance(instance, nullptr);
+    return supported;
+}
+#endif
+
 // The NativeAOT image lives in an isolated directory beside the extension.
 // Keeping its FFmpeg/OpenAL dependencies there avoids changing other engines.
 struct HostApi {
@@ -363,6 +397,11 @@ engine_runtime_provider_v1_t Provider() {
 void RegisterRuntimeProvider() {
     static const auto provider = Provider();
     static std::once_flag once;
-    std::call_once(once, [] { engine_register_runtime_provider(&provider); });
+    std::call_once(once, [] {
+#ifdef AETHER_N2SYSTEM_REQUIRE_ANDROID_VULKAN
+        if (!SupportsAndroidVulkan()) return;
+#endif
+        engine_register_runtime_provider(&provider);
+    });
 }
 }

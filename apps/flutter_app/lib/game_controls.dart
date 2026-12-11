@@ -69,18 +69,43 @@ class GameControlPad extends StatelessWidget {
     required this.onTextInput,
     required this.opacity,
     this.layout = GameControlLayout.standard,
+    this.siglusLabels = false,
   });
 
   final void Function(GamePadKey key, bool pressed) onKey;
   final VoidCallback onTextInput;
   final double opacity;
   final GameControlLayout layout;
+  final bool siglusLabels;
 
-  Widget _button(BuildContext context, GamePadKey key) => _PadButton(
-    label: tr(context, key.label, key.chinese),
-    icon: key.icon,
-    onKey: (pressed) => onKey(key, pressed),
-  );
+  String _label(BuildContext context, GamePadKey key) {
+    if (siglusLabels) {
+      final label = switch (key) {
+        GamePadKey.enter => 'A',
+        GamePadKey.escape => 'B',
+        GamePadKey.space => 'X',
+        GamePadKey.backspace => 'Y',
+        _ => null,
+      };
+      if (label != null) return label;
+    }
+    return tr(context, key.label, key.chinese);
+  }
+
+  Widget _button(BuildContext context, GamePadKey key) {
+    final label = _label(context, key);
+    final face = siglusLabels && key.index >= GamePadKey.space.index;
+    return _PadButton(
+      label: label,
+      glyph: face
+          ? Text(
+              label,
+              style: const TextStyle(color: Colors.white, fontSize: 17),
+            )
+          : Icon(key.icon, color: Colors.white, size: 20),
+      onKey: (pressed) => onKey(key, pressed),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => Center(
@@ -140,12 +165,12 @@ class GameControlPad extends StatelessWidget {
 class _PadButton extends StatelessWidget {
   const _PadButton({
     required this.label,
-    required this.icon,
+    required this.glyph,
     required this.onKey,
   });
 
   final String label;
-  final IconData icon;
+  final Widget glyph;
   final ValueChanged<bool> onKey;
 
   @override
@@ -169,10 +194,7 @@ class _PadButton extends StatelessWidget {
           onTap: () {},
           canRequestFocus: false,
           enableFeedback: false,
-          child: SizedBox.square(
-            dimension: 44,
-            child: Icon(icon, color: Colors.white, size: 20),
-          ),
+          child: SizedBox.square(dimension: 44, child: Center(child: glyph)),
         ),
       ),
     ),

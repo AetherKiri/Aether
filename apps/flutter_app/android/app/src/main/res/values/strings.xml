@@ -4,4 +4,8 @@
     <string name="import_busy">Wait for the current game import to finish.</string>
     <string name="folder_picker_unavailable">No Android file picker is available.</string>
     <string name="folder_import_failed">Could not copy the selected game folder.</string>
+    <string name="exhibit_profile_import_failed">Could not read the selected shortcut profile.</string>
+    <string name="exhibit_profile_export_failed">Could not write the selected shortcut profile.</string>
+    <string name="siglus_capture_failed">Could not transfer the selected Siglus capture.</string>
+    <string name="softpal_file_failed">Could not transfer the selected SoftPal document.</string>
 </resources>

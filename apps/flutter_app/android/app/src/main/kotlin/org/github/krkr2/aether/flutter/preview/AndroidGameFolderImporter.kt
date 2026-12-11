@@ -18,6 +18,7 @@ import java.util.concurrent.Executors
 internal class AndroidGameFolderImporter(
     private val activity: Activity,
     private val library: File,
+    private val requestFolder: Int = 30572,
 ) {
     private var pending: MethodChannel.Result? = null
 
@@ -32,7 +33,7 @@ internal class AndroidGameFolderImporter(
             activity.startActivityForResult(
                 Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION),
-                REQUEST_FOLDER,
+                requestFolder,
             )
         } catch (_: ActivityNotFoundException) {
             pending = null
@@ -41,7 +42,7 @@ internal class AndroidGameFolderImporter(
     }
 
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
-        if (requestCode != REQUEST_FOLDER) return false
+        if (requestCode != requestFolder) return false
         val result = pending ?: return true
         val tree = data?.data
         if (resultCode != Activity.RESULT_OK || tree == null) {
@@ -78,9 +79,7 @@ internal class AndroidGameFolderImporter(
         val title = resolver.query(rootUri, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: throw IOException("Could not read the game folder name")
-        val identity = MessageDigest.getInstance("SHA-256")
-            .digest("${tree.authority}\u0000$rootId".toByteArray())
-            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val identity = documentIdentity("${tree.authority}\u0000$rootId")
         val game = File(library, identity)
         if (!game.isDirectory) {
             val staging = File(cache, "game-import-${UUID.randomUUID()}")
@@ -114,7 +113,7 @@ internal class AndroidGameFolderImporter(
                 while (cursor.moveToNext()) {
                     val childId = cursor.getString(idColumn) ?: throw IOException("A game entry has no document ID")
                     val name = cursor.getString(nameColumn) ?: throw IOException("A game entry has no name")
-                    if (name.isEmpty() || name == "." || name == ".." || name.any { it == '/' || it == '\\' || it == '\u0000' }) {
+                    if (!validDocumentName(name)) {
                         throw IOException("A game entry has an invalid name")
                     }
                     val target = File(directory, name)
@@ -133,7 +132,12 @@ internal class AndroidGameFolderImporter(
     }
 
     private companion object {
-        const val REQUEST_FOLDER = 30572
         val worker = Executors.newSingleThreadExecutor { Thread(it, "AetherGameImport") }
     }
 }
+
+internal fun documentIdentity(value: String): String = MessageDigest.getInstance("SHA-256")
+    .digest(value.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+internal fun validDocumentName(name: String): Boolean = name.isNotEmpty() && name != "." && name != ".." &&
+    name.none { it == '/' || it == '\\' || it == '\u0000' }

@@ -231,6 +231,18 @@ set(OPTIONS_CROSS "--enable-cross-compile")
 
 set(OPTIONS "${OPTIONS} --disable-ffmpeg --enable-small --disable-ffplay --disable-ffprobe --disable-programs")
 
+if("kirikiri-web" IN_LIST FEATURES)
+    string(APPEND OPTIONS " --disable-network")
+elseif("wa2-web" IN_LIST FEATURES OR "minori-web" IN_LIST FEATURES)
+    string(APPEND OPTIONS " --disable-everything --disable-network --enable-protocol=file")
+endif()
+if("wa2-web" IN_LIST FEATURES)
+    string(APPEND OPTIONS " --enable-demuxer=asf --enable-decoder=vc1,vc1image,wmv1,wmv2,wmv3,wmv3image,wmav1,wmav2,wmapro,wmalossless,wmavoice")
+endif()
+if("minori-web" IN_LIST FEATURES)
+    string(APPEND OPTIONS " --enable-demuxer=avi --enable-decoder=mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,mp3,pcm_s16le")
+endif()
+
 # ffmpeg needs --cross-prefix option to use appropriate tools for cross-compiling.
 if(VCPKG_DETECTED_CMAKE_C_COMPILER MATCHES "([^\/]*-)gcc$")
     string(APPEND OPTIONS_CROSS " --cross-prefix=${CMAKE_MATCH_1}")

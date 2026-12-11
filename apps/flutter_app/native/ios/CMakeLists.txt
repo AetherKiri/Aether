@@ -26,6 +26,7 @@ foreach(symbol IN ITEMS aether_runtime_playback_provider_count aether_runtime_pl
         aether_runtime_playback_open aether_runtime_playback_open_with_library
         aether_runtime_playback_tick aether_runtime_playback_set_paused
         aether_runtime_playback_input aether_runtime_playback_read_frame aether_runtime_playback_error
+        aether_runtime_playback_copy_metal_frame
         aether_runtime_playback_poll_platform_request aether_runtime_playback_submit_platform_response
         aether_runtime_playback_launch_info
         aether_runtime_cache_measure aether_runtime_cache_clear
@@ -36,7 +37,7 @@ if(BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
     foreach(symbol IN ITEMS aether_archive_job_create aether_archive_job_destroy
             aether_archive_job_progress aether_archive_job_cancel aether_archive_job_inspect
             aether_archive_job_extract aether_archive_free_result
-            aether_save_exchange aether_save_exchange_free
+            aether_save_exchange aether_save_exchange_with_library aether_save_exchange_free
             aether_tyrano_prepare_launch aether_tyrano_prepare_launch_with_job aether_tyrano_launch_job_create
             aether_tyrano_launch_job_destroy aether_tyrano_launch_job_cancel aether_tyrano_launch_job_progress
             aether_tyrano_open_in_view aether_tyrano_close

@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'desktop_playback_test_support.dart' show waitFor;
+
 Future<void> exerciseSystemNnnPlayback(
   WidgetTester tester, {
   Future<void> Function()? verifyPausedMovie,
@@ -90,11 +92,15 @@ Future<void> exerciseSystemNnnPlayback(
     );
   }
 
-  await _waitFor(
-    tester,
-    'Import button',
-    () async => import.hitTestable().evaluate().isNotEmpty,
-  );
+  if (Platform.isLinux) {
+    await waitFor(tester, import.hitTestable());
+  } else {
+    await _waitFor(
+      tester,
+      'Import button',
+      () async => import.hitTestable().evaluate().isNotEmpty,
+    );
+  }
   await tester.tap(import);
   await open();
 

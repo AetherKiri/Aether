@@ -41,7 +41,23 @@ features=""
 runtime_options=()
 AETHERKIRI_ENABLE_XSYSTEM4="${AETHERKIRI_ENABLE_XSYSTEM4:-OFF}"
 AETHERKIRI_ENABLE_SYSTEMNNN="${AETHERKIRI_ENABLE_SYSTEMNNN:-OFF}"
-for runtime in onscripter:ONSCRIPTER system3:SYSTEM3 xsystem35:XSYSTEM35 xsystem4:XSYSTEM4 systemnnn:SYSTEMNNN; do
+AETHERKIRI_ENABLE_KRKR2="${AETHERKIRI_ENABLE_KRKR2:-OFF}"
+AETHERKIRI_ENABLE_WA2="${AETHERKIRI_ENABLE_WA2:-OFF}"
+AETHERKIRI_ENABLE_MINORI="${AETHERKIRI_ENABLE_MINORI:-OFF}"
+AETHERKIRI_ENABLE_N2SYSTEM="${AETHERKIRI_ENABLE_N2SYSTEM:-OFF}"
+AETHERKIRI_ENABLE_ENTISGLS="${AETHERKIRI_ENABLE_ENTISGLS:-OFF}"
+AETHERKIRI_ENABLE_EXHIBIT="${AETHERKIRI_ENABLE_EXHIBIT:-OFF}"
+AETHERKIRI_ENABLE_MAJIRO="${AETHERKIRI_ENABLE_MAJIRO:-OFF}"
+AETHERKIRI_ENABLE_SIGLUS="${AETHERKIRI_ENABLE_SIGLUS:-OFF}"
+AETHERKIRI_ENABLE_SOFTPAL_RUNTIME="${AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:-OFF}"
+AETHERKIRI_ENABLE_CMVS="${AETHERKIRI_ENABLE_CMVS:-OFF}"
+AETHERKIRI_ENABLE_MAGES="${AETHERKIRI_ENABLE_MAGES:-OFF}"
+flash="${AETHERKIRI_ENABLE_FLASH:-OFF}"
+case "$flash" in
+    ON|OFF) ;;
+    *) printf 'AETHERKIRI_ENABLE_FLASH must be ON or OFF.\n' >&2; exit 2 ;;
+esac
+for runtime in onscripter:ONSCRIPTER system3:SYSTEM3 xsystem35:XSYSTEM35 xsystem4:XSYSTEM4 systemnnn:SYSTEMNNN kirikiri:KRKR2 wa2:WA2 minori:MINORI n2system:N2SYSTEM entisgls:ENTISGLS exhibit:EXHIBIT majiro:MAJIRO siglus:SIGLUS softpal:SOFTPAL_RUNTIME mages:MAGES; do
     feature="${runtime%%:*}"
     option="AETHERKIRI_ENABLE_${runtime#*:}"
     enabled="${!option:-ON}"
@@ -52,6 +68,71 @@ for runtime in onscripter:ONSCRIPTER system3:SYSTEM3 xsystem35:XSYSTEM35 xsystem
     esac
     runtime_options+=("-D$option=$enabled")
 done
+apk_checks=("$abi" "$ndk" "build/app/outputs/flutter-apk/app-$mode.apk")
+if [[ "$AETHERKIRI_ENABLE_ENTISGLS" == ON ]]; then
+    apk_checks+=(--entisgls)
+fi
+if [[ "$AETHERKIRI_ENABLE_N2SYSTEM" == ON ]]; then
+    if [[ "$abi" != arm64-v8a ]]; then
+        printf 'N2System on Android requires arm64-v8a.\n' >&2
+        exit 2
+    fi
+    apk_checks+=(--n2system)
+fi
+movies="$AETHERKIRI_ENABLE_SYSTEMNNN"
+provider_media=OFF
+archive_import="$AETHERKIRI_ENABLE_WA2"
+if [[ "$AETHERKIRI_ENABLE_WA2" == ON || "$AETHERKIRI_ENABLE_MINORI" == ON ]]; then
+    movies=ON
+    provider_media=ON
+fi
+if [[ "$AETHERKIRI_ENABLE_EXHIBIT" == ON ]]; then
+    movies=ON
+    apk_checks+=(--exhibit)
+    runtime_options+=("-DAETHERKIRI_EXHIBIT_DIR=${AETHERKIRI_EXHIBIT_DIR:-$root/packages/AetherExHIBIT}")
+fi
+if [[ "$AETHERKIRI_ENABLE_MAJIRO" == ON ]]; then
+    movies=ON
+    archive_import=ON
+    apk_checks+=(--majiro)
+    runtime_options+=("-DAETHERKIRI_MAJIRO_DIR=${AETHERKIRI_MAJIRO_DIR:-$root/packages/ReMajiro}")
+    if [[ -n "${AETHERKIRI_MAJIRO_ANDROID_CARGO_TARGET_DIR:-}" ]]; then
+        runtime_options+=("-DAETHERKIRI_MAJIRO_ANDROID_CARGO_TARGET_DIR=$AETHERKIRI_MAJIRO_ANDROID_CARGO_TARGET_DIR")
+    fi
+fi
+if [[ "$AETHERKIRI_ENABLE_MAGES" == ON ]]; then
+    archive_import=ON
+    apk_checks+=(--mages)
+    runtime_options+=(
+        "-DAETHERKIRI_MAGES_DIR=${AETHERKIRI_MAGES_DIR:-$root/packages/AetherMAGES}"
+        "-DAETHERKIRI_KRKR_DIR=${AETHERKIRI_KRKR_DIR:-$root/packages/AetherKrkr}"
+    )
+fi
+if [[ "$AETHERKIRI_ENABLE_SIGLUS" == ON ]]; then
+    apk_checks+=(--siglus)
+    runtime_options+=(
+        "-DAETHERKIRI_SIGLUS_DIR=${AETHERKIRI_SIGLUS_DIR:-$root/packages/AetherSiglus}"
+        "-DAETHERKIRI_KRKR_DIR=${AETHERKIRI_KRKR_DIR:-$root/packages/AetherKrkr}"
+        "-DAETHERKIRI_SIGLUS_ANDROID_CARGO_TARGET_DIR=${AETHERKIRI_SIGLUS_ANDROID_CARGO_TARGET_DIR:-}"
+    )
+fi
+if [[ "$AETHERKIRI_ENABLE_SOFTPAL_RUNTIME" == ON ]]; then
+    movies=ON
+    apk_checks+=(--softpal)
+    runtime_options+=("-DAETHERKIRI_SOFTPAL_DIR=${AETHERKIRI_SOFTPAL_DIR:-$root/packages/AetherSoftPal}")
+fi
+case "$AETHERKIRI_ENABLE_CMVS" in
+    ON)
+        apk_checks+=(--cmvs)
+        runtime_options+=("-DAETHERKIRI_CMVS_DIR=${AETHERKIRI_CMVS_DIR:-$root/packages/AetherCMVS}")
+        if [[ -n "${AETHERKIRI_CMVS_CARGO_TARGET_DIR:-}" ]]; then
+            runtime_options+=("-DAETHERKIRI_CMVS_CARGO_TARGET_DIR=$AETHERKIRI_CMVS_CARGO_TARGET_DIR")
+        fi
+        ;;
+    OFF) ;;
+    *) printf 'AETHERKIRI_ENABLE_CMVS must be ON or OFF.\n' >&2; exit 2 ;;
+esac
+runtime_options+=("-DAETHERKIRI_ENABLE_CMVS=$AETHERKIRI_ENABLE_CMVS")
 
 cmake -S "$root" -B "$build_dir" -G Ninja \
     "-DCMAKE_BUILD_TYPE=$configuration" -DVCPKG_TARGET_ANDROID=ON \
@@ -60,9 +141,12 @@ cmake -S "$root" -B "$build_dir" -G Ninja \
     "-DVCPKG_OVERLAY_PORTS=$root/vcpkg/ports" "-DVCPKG_OVERLAY_TRIPLETS=$root/vcpkg/triplets" \
     -DAETHERKIRI_RUNTIMES_DEFAULT=OFF "${runtime_options[@]}" \
     "-DAETHERKIRI_ONSCRIPTERYURI_DIR=${AETHERKIRI_ONSCRIPTERYURI_DIR:-$root/packages/AetherONScripterYuri}" \
-    -DAETHERKIRI_ENABLE_INTERNAL=OFF -DBUILD_GODOT_EXTENSION=OFF \
+    -DAETHERKIRI_ENABLE_INTERNAL=OFF -DBUILD_GODOT_EXTENSION=OFF -DBUILD_GPU_BRIDGE=OFF \
     -DBUILD_NATIVE_HOST=ON -DBUILD_NATIVE_HOST_SHARED=ON -DBUILD_FLUTTER_ANDROID_HOST=ON \
-    "-DBUILD_NATIVE_HOST_MOVIES=$AETHERKIRI_ENABLE_SYSTEMNNN" \
+    "-DBUILD_NATIVE_HOST_FLASH=$flash" \
+    "-DBUILD_NATIVE_HOST_MOVIES=$movies" \
+    "-DBUILD_NATIVE_HOST_PROVIDER_MEDIA=$provider_media" \
+    "-DBUILD_NATIVE_HOST_ARCHIVE_IMPORT=$archive_import" \
     -DENABLE_TESTS=OFF -DBUILD_TOOLS=OFF
 cmake --build "$build_dir" --target aether_flutter_android --parallel "${JOBS:-4}"
 
@@ -74,10 +158,56 @@ mkdir -p "$stage_dir/jni"
 rm -rf "$stage_dir/jni/$abi"
 mv "$jni_stage/$abi" "$stage_dir/jni/"
 cp "$root/apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf" "$stage_dir/assets/"
+mkdir -p "$stage_dir/assets/licenses"
+cp "$root/apps/godot_app/assets/fonts/OFL.txt" "$stage_dir/assets/licenses/NotoSansCJK.txt"
+cp "$root/apps/godot_app/assets/fonts/Figtree-OFL.txt" "$stage_dir/assets/licenses/Figtree.txt"
 cp "$root/bridge/tyrano_runtime/host.js" "$stage_dir/assets/aether_tyrano_host.js"
+rm -rf "$stage_dir/assets/licenses/entisgls"
+if [[ "$AETHERKIRI_ENABLE_ENTISGLS" == ON ]]; then
+    mv "$jni_stage/assets/licenses/entisgls" "$stage_dir/assets/licenses/"
+fi
+rm -rf "$stage_dir/assets/licenses/exhibit"
+if [[ "$AETHERKIRI_ENABLE_EXHIBIT" == ON ]]; then
+    mv "$jni_stage/assets/licenses/exhibit" "$stage_dir/assets/licenses/"
+fi
+rm -rf "$stage_dir/assets/licenses/majiro"
+if [[ "$AETHERKIRI_ENABLE_MAJIRO" == ON ]]; then
+    mv "$jni_stage/assets/licenses/majiro" "$stage_dir/assets/licenses/"
+fi
+rm -rf "$stage_dir/assets/licenses/siglus"
+if [[ "$AETHERKIRI_ENABLE_SIGLUS" == ON ]]; then
+    mv "$jni_stage/assets/licenses/siglus" "$stage_dir/assets/licenses/"
+fi
+rm -rf "$stage_dir/assets/licenses/softpal"
+if [[ "$AETHERKIRI_ENABLE_SOFTPAL_RUNTIME" == ON ]]; then
+    mv "$jni_stage/assets/licenses/softpal" "$stage_dir/assets/licenses/"
+fi
+rm -rf "$stage_dir/assets/licenses/cmvs"
+if [[ "$AETHERKIRI_ENABLE_CMVS" == ON ]]; then
+    mv "$jni_stage/assets/licenses/cmvs" "$stage_dir/assets/licenses/"
+fi
+rm -rf "$stage_dir/assets/licenses/mages"
+rm -f "$stage_dir/assets/aether-mages-data.zip" "$stage_dir/assets/aether-mages-data.sha256"
+if [[ "$AETHERKIRI_ENABLE_MAGES" == ON ]]; then
+    mv "$jni_stage/assets/licenses/mages" "$stage_dir/assets/licenses/"
+    mv "$jni_stage/assets/aether-mages-data.zip" "$jni_stage/assets/aether-mages-data.sha256" "$stage_dir/assets/"
+fi
+rm -rf "$stage_dir/assets/licenses/n2system"
+if [[ "$AETHERKIRI_ENABLE_N2SYSTEM" == ON ]]; then
+    cp "$jni_stage/assets/aether-n2system-veldrid-license.txt" "$stage_dir/assets/"
+    mv "$jni_stage/assets/licenses/n2system" "$stage_dir/assets/licenses/"
+else
+    rm -f "$stage_dir/assets/aether-n2system-veldrid-license.txt"
+fi
+if [[ -n "${AETHER_RENPY_RUNTIME_DIR:-}" ]]; then
+    python3 "$app_dir/native/android/stage_renpy.py" "$stage_dir/renpy" "$abi" --runtime "$AETHER_RENPY_RUNTIME_DIR"
+    apk_checks+=(--renpy)
+else
+    python3 "$app_dir/native/android/stage_renpy.py" "$stage_dir/renpy" "$abi"
+fi
 
 if ! $native_only; then
     cd "$app_dir"
     "$flutter_bin" build apk "--$mode" --target-platform "$platform" "$@"
-    python3 native/android/verify_apk.py "$abi" "$ndk" "build/app/outputs/flutter-apk/app-$mode.apk"
+    python3 native/android/verify_apk.py "${apk_checks[@]}"
 fi

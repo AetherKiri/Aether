@@ -11,6 +11,11 @@ extern "C" {
 __attribute__((visibility("default"))) char *aether_save_exchange(
     const char *game_path, const char *user_root, const char *title, const char *runtime,
     const char *launch_file, const char *archive_path, const char *backup_path);
+
+// Hosts with a relocatable managed library pass its current absolute path.
+__attribute__((visibility("default"))) char *aether_save_exchange_with_library(
+    const char *game_path, const char *user_root, const char *title, const char *runtime,
+    const char *launch_file, const char *archive_path, const char *backup_path, const char *managed_library);
 __attribute__((visibility("default"))) void aether_save_exchange_free(char *result);
 
 #ifdef __cplusplus

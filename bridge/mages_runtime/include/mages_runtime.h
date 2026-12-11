@@ -12,9 +12,10 @@ void RegisterRuntimeProvider();
 void RegisterGpuBridge(const impacto_host_gpu_callbacks_t* callbacks);
 void SetDataDirectory(const std::string& directory);
 
-// Standalone macOS registration and its engine-data readiness check.
+// Standalone registration and engine-data readiness check.
 bool HasDataDirectory();
-void RegisterStandaloneMacRuntime();
+void RegisterStandaloneAppleRuntime();
+bool RegisterStandaloneAndroidRuntime();
 
 }  // namespace aetherkiri::mages
 

@@ -1,9 +1,9 @@
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'runtime_platform.dart';
 import 'shell_model.dart';
 
 typedef DiagnosticEvent = ({
@@ -74,8 +74,8 @@ class RuntimeDiagnostics extends ChangeNotifier {
       'version': 1,
       'exportedAt': DateTime.now().toUtc().toIso8601String(),
       'appVersion': ?appVersion,
-      'platform': Platform.operatingSystem,
-      'osVersion': Platform.operatingSystemVersion,
+      'platform': runtimeOperatingSystem,
+      'osVersion': runtimeOperatingSystemVersion,
       'runtimes': runtimes.where(_identifier.hasMatch).toList(),
       'discardedEvents': _discarded,
       'events': [

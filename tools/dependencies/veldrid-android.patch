@@ -1,0 +1,98 @@
+--- a/src/Veldrid/Vk/VkGraphicsDevice.cs
++++ b/src/Veldrid/Vk/VkGraphicsDevice.cs
+@@ -452,10 +452,22 @@
+             HashSet<string> availableInstanceLayers = new(EnumerateInstanceLayers());
+             HashSet<string> availableInstanceExtensions = new(EnumerateInstanceExtensions());
+ 
++            // vkEnumerateInstanceVersion is a global command and requires a null instance.
++            uint apiVersion = new VkVersion(1, 0, 0);
++            IntPtr enumerateVersion = VulkanUtil.GetInstanceProcAddr(VkInstance.NULL, "vkEnumerateInstanceVersion");
++            if (enumerateVersion != IntPtr.Zero)
++            {
++                var queryVersion = Marshal.GetDelegateForFunctionPointer<vkEnumerateInstanceVersion_t>(enumerateVersion);
++                if (queryVersion(&apiVersion) != VkResult.VK_SUCCESS)
++                {
++                    apiVersion = new VkVersion(1, 0, 0);
++                }
++            }
++
+             VkApplicationInfo applicationInfo = new()
+             {
+                 sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+-                apiVersion = new VkVersion(1, 0, 0),
++                apiVersion = apiVersion,
+                 applicationVersion = new VkVersion(1, 0, 0),
+                 engineVersion = new VkVersion(1, 0, 0),
+                 pApplicationName = s_name,
+@@ -547,27 +559,6 @@
+                     VkResult result = vkCreateInstance(&instanceCI, null, &instance);
+                     CheckResult(result);
+                     _instance = instance;
+-
+-                    vkEnumerateInstanceVersion_t? instanceVersion =
+-                        GetInstanceProcAddr<vkEnumerateInstanceVersion_t>("vkEnumerateInstanceVersion");
+-
+-                    if (instanceVersion != null)
+-                    {
+-                        VkVersion version;
+-                        instanceVersion(&version.value);
+-
+-                        VkVersion currentVersion = new(instanceCI.pApplicationInfo->apiVersion);
+-                        if (version.Minor > currentVersion.Minor)
+-                        {
+-                            vkDestroyInstance(_instance, null);
+-
+-                            instanceCI.pApplicationInfo->apiVersion = version;
+-
+-                            result = vkCreateInstance(&instanceCI, null, &instance);
+-                            CheckResult(result);
+-                            _instance = instance;
+-                        }
+-                    }
+                 }
+ 
+                 if (debugReportExtensionAvailable)
+@@ -955,14 +946,14 @@
+             }
+         }
+ 
+-        private T GetDeviceProcAddr<T>(string name)
++        private T? GetDeviceProcAddr<T>(string name)
+         {
+             IntPtr funcPtr = GetDeviceProcAddr(name);
+             if (funcPtr != IntPtr.Zero)
+             {
+                 return Marshal.GetDelegateForFunctionPointer<T>(funcPtr);
+             }
+-            throw new EntryPointNotFoundException(name);
++            return default;
+         }
+ 
+         private void GetQueueFamilyIndices(VkSurfaceKHR surface)
+--- a/src/Veldrid/Veldrid.csproj
++++ b/src/Veldrid/Veldrid.csproj
+@@ -16,9 +16,9 @@
+     <PackageReference Include="Vortice.D3DCompiler" Version="$(VorticeWindowsVersion)" Condition="'$(ExcludeD3D11)' != 'true'" />
+     <PackageReference Include="Vortice.Direct3D11" Version="$(VorticeWindowsVersion)" Condition="'$(ExcludeD3D11)' != 'true'" />
+ 
+-    <ProjectReference Include="..\Veldrid.MetalBindings\Veldrid.MetalBindings.csproj" Condition="'$(ExcludeMetal)' != 'true'" />
++    <PackageReference Include="Veldrid.MetalBindings" Version="1.0.0" Condition="'$(ExcludeMetal)' != 'true'" />
+ 
+-    <ProjectReference Include="..\Veldrid.OpenGLBindings\Veldrid.OpenGLBindings.csproj" Condition="'$(ExcludeOpenGL)' != 'true'" />
++    <PackageReference Include="Veldrid.OpenGLBindings" Version="1.0.0" Condition="'$(ExcludeOpenGL)' != 'true'" />
+   </ItemGroup>
+ 
+   <ItemGroup>
+@@ -42,4 +42,12 @@
+     <PackageTags>3D Graphics Direct3D DirectX Vulkan OpenGL Metal Core Standard Game</PackageTags>
+   </PropertyGroup>
+ 
++  <PropertyGroup>
++    <PackageLicenseUrl></PackageLicenseUrl>
++    <PackageLicenseFile>LICENSE</PackageLicenseFile>
++  </PropertyGroup>
++  <ItemGroup>
++    <None Include="../../LICENSE" Pack="true" PackagePath="" />
++  </ItemGroup>
++
+ </Project>

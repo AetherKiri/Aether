@@ -95,10 +95,19 @@ target_compile_definitions(aether_onscripter_runtime PRIVATE
     $<$<PLATFORM_ID:iOS>:AETHERKIRI_IOS>
     $<$<PLATFORM_ID:Android>:ANDROID>
     $<$<PLATFORM_ID:Android>:UTF8_FILESYSTEM>
-    $<$<PLATFORM_ID:Emscripten>:WEB>
     $<$<PLATFORM_ID:Emscripten>:LINUX>
     $<$<PLATFORM_ID:Linux>:LINUX>
 )
+
+if(BUILD_FLUTTER_WINDOWS_HOST OR BUILD_FLUTTER_WEB_HOST)
+    # The standalone Win32 and browser filesystems receive UTF-8 paths.
+    target_compile_definitions(aether_onscripter_runtime PRIVATE UTF8_FILESYSTEM)
+endif()
+# The upstream Web launcher uses DOM calls on the runtime thread. Flutter
+# owns browser presentation and save synchronization in the standalone host.
+if(NOT BUILD_FLUTTER_WEB_HOST)
+    target_compile_definitions(aether_onscripter_runtime PRIVATE $<$<PLATFORM_ID:Emscripten>:WEB>)
+endif()
 
 target_include_directories(aether_onscripter_runtime
     PUBLIC

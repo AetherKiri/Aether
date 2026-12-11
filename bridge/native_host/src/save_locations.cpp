@@ -191,6 +191,10 @@ std::string PortableProjectHash(const Paths &paths) {
     return SaveDigest(paths.game.generic_u8string());
 }
 
+fs::path RenpyBank(const Paths &paths) {
+    return paths.Legacy("renpy_saves/" + PortableProjectHash(paths));
+}
+
 bool ValidFont(std::string_view name) {
     if (name.empty()) return true;
     if (name.front() == '/' || name.find_first_of(":\\") != name.npos || name.find('\0') != name.npos) return false;
@@ -292,6 +296,17 @@ fs::path SystemCLegacyWritableRoot(const fs::path &game_root, const fs::path &us
         SaveDigest(Normalize(game_root).generic_u8string()).substr(0, 24);
 }
 
+#if defined(__linux__) && !defined(__ANDROID__)
+fs::path RenpyLegacySaveRoot(const fs::path &game_root, const fs::path &user_root) {
+    const auto game = Normalize(game_root);
+    const auto user = Normalize(user_root);
+    if (!game.is_absolute() || !user.is_absolute()) return {};
+    const Paths paths{game, user, game / "savedata"};
+    const auto bank = RenpyBank(paths);
+    return SafeBankBelow(user, bank) ? bank : fs::path{};
+}
+#endif
+
 SaveLocations ResolveSaveLocations(const SaveLocationRequest &request) {
     const auto game = Normalize(request.game_root);
     const auto user = Normalize(request.user_root);
@@ -315,15 +330,19 @@ SaveLocations ResolveSaveLocations(const SaveLocationRequest &request) {
         }
         AddBank(result, "main", game / folder);
     } else if (runtime == "renpy") {
-        AddBank(result, "main", paths.saved, paths.Legacy("renpy_saves/" + PortableProjectHash(paths)), LegacyBank::ReadWrite);
+        AddBank(result, "main", paths.saved, RenpyBank(paths), LegacyBank::ReadWrite);
     } else if (runtime == "tyranoscript") {
         AddBank(result, "main", paths.saved / runtime, paths.Legacy("tyrano_saves/" + PortableProjectHash(paths)),
                 LegacyBank::MoveForward, {"local_storage.json"});
     } else if (runtime == "yuris") {
         AddBank(result, "main", paths.saved, paths.Legacy("yuris/" + SaveDigest(game.generic_u8string())), LegacyBank::ReadWrite);
     } else if (runtime == "majiro") {
-        const auto writable = MajiroSaveRoot(game, user);
-        AddBank(result, "main", writable.empty() ? writable : writable / "savedata");
+        const auto writable = MajiroSaveRoot(game, user, request.managed_library);
+        if (!writable.empty()) {
+            const auto legacy = MajiroSaveRoot(game, user);
+            AddBank(result, "main", writable / "savedata",
+                    writable == legacy ? fs::path{} : legacy / "savedata", LegacyBank::MoveForward);
+        }
     } else if (runtime == "kaguya") {
         AddBank(result, "main", paths.Legacy("kaguya/" + SaveDigest(game.generic_u8string())));
     } else if (runtime == "systemc") {

@@ -1,4 +1,7 @@
 #include "mages_runtime.h"
+#if defined(AETHER_MAGES_STANDALONE_GLES)
+#include "gles_gpu.h"
+#endif
 
 #include "engine_runtime_provider.h"
 #include "mages_audio_output.h"
@@ -557,6 +560,8 @@ namespace aetherkiri::mages {
             }
 #if defined(AETHER_MAGES_STANDALONE_METAL)
             return CopyString("runtime=mages provider=engine_runtime_provider_v1 render=metal", output, output_size);
+#elif defined(AETHER_MAGES_STANDALONE_GLES)
+            return CopyString("runtime=mages provider=engine_runtime_provider_v1 render=gles", output, output_size);
 #else
             std::string info =
                 "runtime=mages provider=engine_runtime_provider_v1 "
@@ -630,7 +635,7 @@ namespace aetherkiri::mages {
             provider.set_surface_size = SetSurfaceSize;
             provider.get_frame_desc = GetFrameDesc;
             provider.read_frame_rgba = ReadFrame;
-#if !defined(AETHER_MAGES_STANDALONE_METAL)
+#if !defined(AETHER_MAGES_STANDALONE_METAL) && !defined(AETHER_MAGES_STANDALONE_GLES)
             provider.get_godot_native_frame_texture =
                 [](void* runtime, uint64_t* texture, uint32_t* width, uint32_t* height, uint64_t* serial) {
                     auto* instance = Cast(runtime);
@@ -708,7 +713,7 @@ namespace aetherkiri::mages {
         g_data_directory = directory;
     }
 
-#if defined(AETHER_MAGES_STANDALONE_METAL)
+#if defined(AETHER_MAGES_STANDALONE_METAL) || defined(AETHER_MAGES_STANDALONE_GLES)
     bool HasDataDirectory() {
         std::string error;
         const auto data = ResolveDataDir(error);
@@ -726,5 +731,15 @@ namespace aetherkiri::mages {
                 callbacks->api_version == IMPACTO_HOST_GPU_API_VERSION
             ? *callbacks : impacto_host_gpu_callbacks_t{};
     }
+
+#if defined(AETHER_MAGES_STANDALONE_GLES)
+    bool RegisterStandaloneAndroidRuntime() {
+        if (!HasDataDirectory()) return false;
+        const auto *gpu = GlesGpuCallbacks();
+        if (!gpu) return false;
+        RegisterGpuBridge(gpu);
+        return RegisterOnce() == ENGINE_RESULT_OK;
+    }
+#endif
 
 }  // namespace aetherkiri::mages

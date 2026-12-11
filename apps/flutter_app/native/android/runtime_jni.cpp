@@ -2,9 +2,24 @@
 #include "aether/native_host/runtime_cache.h"
 #include "aether/native_host/runtime_playback.h"
 #include "aether/native_host/runtime_session.h"
+#include "aether/native_host/save_locations.h"
+#include "aether/native_host/video_catalog.h"
+#include "surface_frame.h"
 #include "tyrano_asar.h"
 
-#include <android/native_window_jni.h>
+#if defined(AETHER_FLUTTER_ANDROID_MAJIRO)
+#include "android_majiro.h"
+#endif
+#if defined(AETHER_FLUTTER_ANDROID_CMVS)
+#include "android_cmvs.h"
+#endif
+#if defined(AETHER_FLUTTER_ANDROID_MAGES)
+#include "android_mages.h"
+#endif
+#if defined(AETHER_FLUTTER_ANDROID_SIGLUS)
+#include "android_siglus.h"
+#endif
+
 #include <jni.h>
 #include <nlohmann/json.hpp>
 
@@ -87,6 +102,15 @@ aether_tyrano_launch_job *TyranoJob(jlong handle) {
 
 extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(initialize)(JNIEnv *env, jobject self, jobject context) {
     Java_org_github_krkr2_aetherkiri_EngineBridge_nativeSetApplicationContext(env, self, context);
+#if defined(AETHER_FLUTTER_ANDROID_SIGLUS)
+    routing::InitializeAndroidSiglus(env, context);
+#endif
+#if defined(AETHER_FLUTTER_ANDROID_MAJIRO)
+    routing::InitializeAndroidMajiro(env, context);
+#endif
+#if defined(AETHER_FLUTTER_ANDROID_CMVS)
+    routing::InitializeAndroidCmvs(env, context);
+#endif
 }
 
 extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(providers)(JNIEnv *env, jobject) {
@@ -97,12 +121,54 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(providers)(JNIEnv *env, jobject
     return WriteJson(env, providers);
 }
 
+extern "C" JNIEXPORT jboolean JNICALL RUNTIME_JNI(magesDataLinked)(JNIEnv *, jobject) {
+#if defined(AETHER_FLUTTER_ANDROID_MAGES)
+    return true;
+#else
+    return false;
+#endif
+}
+
+extern "C" JNIEXPORT jboolean JNICALL RUNTIME_JNI(registerMagesWithData)(
+    JNIEnv *env, jobject, jbyteArray path) {
+#if defined(AETHER_FLUTTER_ANDROID_MAGES)
+    return routing::RegisterAndroidMages(ReadUtf8(env, path));
+#else
+    (void)env;
+    (void)path;
+    return false;
+#endif
+}
+
+extern "C" JNIEXPORT jboolean JNICALL RUNTIME_JNI(flashPlaybackLinked)(JNIEnv *, jobject) {
+#if defined(AETHER_FLUTTER_ANDROID_FLASH)
+    return true;
+#else
+    return false;
+#endif
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(flashCatalog)(
+    JNIEnv *env, jobject, jbyteArray path, jbyteArray relative, jint query) {
+    try {
+        const auto root = ReadUtf8(env, path);
+        const auto entry = ReadUtf8(env, relative);
+        std::unique_ptr<char, decltype(&aether_video_catalog_free)> result(
+            aether_flash_catalog(root.c_str(), entry.c_str(), static_cast<aether_video_query>(query)),
+            aether_video_catalog_free);
+        return result ? WriteJson(env, Json::parse(result.get())) : nullptr;
+    } catch (const std::exception &) {
+        return nullptr;
+    }
+}
+
 extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(inspect)(
-    JNIEnv *env, jobject, jbyteArray path, jboolean tyrano_available) {
+    JNIEnv *env, jobject, jbyteArray path, jboolean tyrano_available, jboolean renpy_available) {
     try {
         const auto &sessions = routing::RegisterProviders();
         routing::LaunchCapabilities capabilities{routing::RegisteredLaunchProviders(), sessions, {}, true};
         if (tyrano_available) capabilities.dedicated_players.emplace_back("tyranoscript");
+        if (renpy_available) capabilities.dedicated_players.emplace_back("renpy");
         const routing::LaunchEnvironment environment{
             aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
         const auto info = routing::InspectGameImport(environment, ReadUtf8(env, path));
@@ -119,6 +185,41 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(inspect)(
         return WriteJson(env, result);
     } catch (const std::exception &) {
         return nullptr;
+    }
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(prepareRenpy)(
+    JNIEnv *env, jobject, jbyteArray path, jbyteArray storage, jbyteArray library) {
+    const auto failure = [&](const char *reason) { return WriteJson(env, {{"error", reason}}); };
+    try {
+        const routing::LaunchCapabilities capabilities{{}, {}, {"renpy"}, false};
+        const routing::LaunchEnvironment environment{aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
+        const auto source = ReadUtf8(env, path);
+        const auto writable = ReadUtf8(env, storage);
+        const auto managed = ReadUtf8(env, library);
+        const auto route = routing::ResolveLaunch(environment, {routing::LaunchSource::Library, source});
+        if (route.player != "renpy") return failure("invalid_project");
+        if (route.host != routing::LaunchHost::Dedicated) return failure(routing::LaunchReasonName(route.reason));
+        const auto root = fs::canonical(fs::u8path(route.root));
+        const auto imported = root.lexically_relative(fs::canonical(fs::u8path(managed)));
+        const auto game = fs::canonical(root / fs::u8path(route.entry));
+        const auto entry = game.lexically_relative(root);
+        if (imported.empty() || imported == "." || *imported.begin() == ".." ||
+            entry.empty() || *entry.begin() == ".." || !fs::is_directory(game))
+            return failure("invalid_project");
+
+        const auto saves = routing::ResolveSaveLocations({root, fs::u8path(writable), "renpy"});
+        if (!saves.restore_error.empty() || !saves.for_restore.count("main"))
+            return failure("storage_unavailable");
+        const auto cache = routing::PrepareRuntimeGameCache(writable.c_str(), source.c_str(), managed.c_str());
+        if (cache.empty()) return failure("session_unavailable");
+        const auto parent = fs::u8path(cache) / "renpy";
+        const auto session = parent / "session";
+        if (!EnsureDirectory(parent) || !EnsureDirectory(session)) return failure("session_unavailable");
+        return WriteJson(env, {{"root", root.u8string()}, {"game", game.u8string()},
+            {"saves", saves.for_restore.at("main").root.u8string()}, {"session", session.u8string()}});
+    } catch (const std::exception &) {
+        return failure("session_unavailable");
     }
 }
 
@@ -235,7 +336,7 @@ extern "C" JNIEXPORT jboolean JNICALL RUNTIME_JNI(setPaused)(
 
 extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(input)(
     JNIEnv *, jobject, jlong handle, jint type, jint key, jint unicode, jdouble x,
-    jdouble y, jdouble scroll, jint button, jint pointer, jboolean cancelled) {
+    jdouble y, jdouble scroll, jint button, jint pointer, jint modifiers, jboolean cancelled) {
     engine_input_event_t event{};
     event.struct_size = sizeof(event);
     event.type = type;
@@ -246,7 +347,8 @@ extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(input)(
     event.delta_y = scroll;
     event.button = button;
     event.pointer_id = pointer;
-    if (cancelled) event.modifiers = ENGINE_INPUT_MODIFIER_POINTER_CANCEL;
+    event.modifiers = modifiers;
+    if (cancelled) event.modifiers |= ENGINE_INPUT_MODIFIER_POINTER_CANCEL;
     aether_runtime_playback_input(FromHandle(handle).player.get(), &event);
 }
 
@@ -260,6 +362,32 @@ extern "C" JNIEXPORT jboolean JNICALL RUNTIME_JNI(submitResponse)(
     JNIEnv *env, jobject, jlong handle, jbyteArray operation, jbyteArray argument) {
     return aether_runtime_playback_submit_platform_response(FromHandle(handle).player.get(),
         ReadUtf8(env, operation).c_str(), ReadUtf8(env, argument).c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(siglusKey)(
+    JNIEnv *, jobject, jlong handle, jint key, jboolean pressed) {
+    engine_input_event_t event{};
+    event.struct_size = sizeof(event);
+    event.type = pressed ? ENGINE_INPUT_EVENT_KEY_DOWN : ENGINE_INPUT_EVENT_KEY_UP;
+    event.key_code = key;
+    aether_runtime_playback_input(FromHandle(handle).player.get(), &event);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL RUNTIME_JNI(copyFrame)(JNIEnv *env, jobject, jlong handle) {
+    const auto &playback = FromHandle(handle);
+    const auto &frame = playback.frame;
+    if (frame.width == 0 || frame.height == 0 || frame.width > frame.stride_bytes / 4 ||
+        frame.height > playback.pixels.size() / frame.stride_bytes) return nullptr;
+    const size_t row_size = static_cast<size_t>(frame.width) * 4;
+    constexpr size_t max_bytes = 32 * 1024 * 1024;
+    if (frame.height > max_bytes / row_size) return nullptr;
+    auto pixels = env->NewByteArray(static_cast<jsize>(row_size * frame.height));
+    if (!pixels) return nullptr;
+    for (uint32_t y = 0; y < frame.height; ++y) {
+        env->SetByteArrayRegion(pixels, static_cast<jsize>(row_size * y), static_cast<jsize>(row_size),
+            reinterpret_cast<const jbyte *>(playback.pixels.data() + static_cast<size_t>(frame.stride_bytes) * y));
+    }
+    return pixels;
 }
 
 extern "C" JNIEXPORT jlong JNICALL RUNTIME_JNI(readFrame)(JNIEnv *, jobject, jlong handle) {
@@ -293,29 +421,8 @@ extern "C" JNIEXPORT jboolean JNICALL RUNTIME_JNI(drawFrame)(
     auto &playback = FromHandle(handle);
     if (!playback.pending_frame) return false;
     const auto &frame = playback.frame;
-    const auto width = static_cast<int32_t>(frame.width);
-    const auto height = static_cast<int32_t>(frame.height);
-    const std::unique_ptr<ANativeWindow, decltype(&ANativeWindow_release)> window(
-        ANativeWindow_fromSurface(env, surface), ANativeWindow_release);
-    if (!window) return false;
-    if (ANativeWindow_getWidth(window.get()) != width || ANativeWindow_getHeight(window.get()) != height ||
-        ANativeWindow_getFormat(window.get()) != WINDOW_FORMAT_RGBA_8888) {
-        if (ANativeWindow_setBuffersGeometry(window.get(), width, height, WINDOW_FORMAT_RGBA_8888) != 0) return false;
-    }
-
-    ANativeWindow_Buffer buffer{};
-    if (ANativeWindow_lock(window.get(), &buffer, nullptr) != 0) return false;
-    const bool compatible = buffer.bits && buffer.width == width && buffer.height == height &&
-        buffer.stride >= width && buffer.format == WINDOW_FORMAT_RGBA_8888;
-    if (compatible) {
-        auto *target = static_cast<uint8_t *>(buffer.bits);
-        const size_t stride = static_cast<size_t>(buffer.stride) * 4;
-        for (int32_t row = 0; row < height; ++row) {
-            std::memcpy(target + row * stride, playback.pixels.data() + row * static_cast<size_t>(frame.stride_bytes),
-                        static_cast<size_t>(width) * 4);
-        }
-    }
-    const bool posted = ANativeWindow_unlockAndPost(window.get()) == 0;
-    if (compatible && posted) playback.pending_frame = false;
-    return compatible && posted;
+    const bool posted = DrawSurfaceFrame(env, surface, frame.width, frame.height, frame.stride_bytes,
+                                         playback.pixels.data());
+    if (posted) playback.pending_frame = false;
+    return posted;
 }

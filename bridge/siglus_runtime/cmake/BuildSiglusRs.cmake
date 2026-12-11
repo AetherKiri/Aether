@@ -168,6 +168,9 @@ function(aetherkiri_add_siglus_rs imported_target)
         "${SIGLUS_RS_WORKSPACE}/crates/game_launcher/Cargo.toml")
 
     set(SIGLUS_CARGO_TARGET_DIR "${CMAKE_BINARY_DIR}/siglus-rs-target")
+    if(BUILD_FLUTTER_ANDROID_HOST AND AETHERKIRI_SIGLUS_ANDROID_CARGO_TARGET_DIR)
+        set(SIGLUS_CARGO_TARGET_DIR "${AETHERKIRI_SIGLUS_ANDROID_CARGO_TARGET_DIR}")
+    endif()
     # Rust names the staticlib `lib<crate>.a` on Unix/macOS but `<crate>.lib`
     # (no `lib` prefix) under the MSVC toolchain. Pick the right name so the
     # imported target resolves and the Godot extension can link it.
@@ -203,10 +206,19 @@ function(aetherkiri_add_siglus_rs imported_target)
             set(siglus_ndk_bin
                 "${siglus_ndk_home}/toolchains/llvm/prebuilt/${siglus_ndk_host_tag}/bin")
             if(EXISTS "${siglus_ndk_bin}/clang")
-                # android-properties (via winit → android-activity) references
-                # __system_property_read_callback which exists since API 26;
-                # the app minSdk was raised to match (export_presets.cfg).
+                # Godot keeps the API 26 toolchain. The standalone Flutter
+                # link discards the unused Android Activity entry points.
                 set(siglus_ndk_api 26)
+                if(BUILD_FLUTTER_ANDROID_HOST)
+                    if(NOT "${ANDROID_PLATFORM}" MATCHES "^(android-)?([0-9]+)$")
+                        message(FATAL_ERROR "Expected an Android API level, got ${ANDROID_PLATFORM}")
+                    endif()
+                    set(siglus_ndk_api "${CMAKE_MATCH_2}")
+                    list(APPEND SIGLUS_PATH_PREFIX
+                        "CARGO_INCREMENTAL=0"
+                        "CARGO_PROFILE_DEV_DEBUG=0"
+                        "CARGO_PROFILE_RELEASE_LTO=off")
+                endif()
                 # Map the Rust triple to the NDK wrapper naming scheme.
                 set(siglus_cc_name "")
                 set(siglus_cxx_name "")
@@ -294,30 +306,45 @@ function(aetherkiri_add_siglus_rs imported_target)
         list(APPEND SIGLUS_PATH_PREFIX "CARGO_PROFILE_RELEASE_LTO=off")
     endif()
 
+    set(siglus_workspace_options "")
+    if(BUILD_FLUTTER_ANDROID_HOST)
+        list(APPEND siglus_workspace_options
+            "-DSIGLUS_FALLBACK_FONT=${CMAKE_SOURCE_DIR}/apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf")
+    endif()
     add_custom_target(siglus_rs_prepare_workspace
         COMMAND ${CMAKE_COMMAND}
             -DSIGLUS_RS_SRC=${SIGLUS_RS_ROOT}
             -DSIGLUS_RS_WORKSPACE=${SIGLUS_RS_WORKSPACE}
             -DSIGLUS_OVERLAY_DIR=${CMAKE_CURRENT_SOURCE_DIR}/overlay
+            ${siglus_workspace_options}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrepareSiglusRsWorkspace.cmake
         VERBATIM)
 
     set(siglus_audio_check "")
     if(ANDROID)
         list(APPEND siglus_audio_check
-            COMMAND "${CMAKE_COMMAND}"
+            COMMAND "${CMAKE_COMMAND}" -E env "RUSTC=${RUSTC_EXECUTABLE}" "${CMAKE_COMMAND}"
                 "-DCARGO_EXECUTABLE=${CARGO_EXECUTABLE}"
                 "-DSIGLUS_RS_MANIFEST=${SIGLUS_RS_MANIFEST}"
                 "-DSIGLUS_RUST_TARGET=${rust_triple}"
                 -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/CheckSiglusAndroidAudio.cmake")
     endif()
 
+    set(siglus_cargo_command "${CARGO_EXECUTABLE}" rustc)
+    if(BUILD_FLUTTER_ANDROID_HOST)
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        set(siglus_notices "${CMAKE_CURRENT_BINARY_DIR}/android-rust-notices")
+        set(siglus_cargo_command
+            "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../build_android.py"
+            "${RUSTC_EXECUTABLE}" "${rust_triple}" "${SIGLUS_RS_ROOT}" "${siglus_notices}"
+            "${CARGO_EXECUTABLE}" rustc --locked --message-format=json-render-diagnostics)
+    endif()
     add_custom_target(siglus_rs_cargo_build ALL
         COMMAND ${CMAKE_COMMAND} -E env
             ${SIGLUS_PATH_PREFIX}
             "CARGO_TARGET_DIR=${SIGLUS_CARGO_TARGET_DIR}"
             "RUSTFLAGS=${SIGLUS_RUSTFLAGS}"
-            "${CARGO_EXECUTABLE}" rustc
+            ${siglus_cargo_command}
                 --manifest-path "${SIGLUS_RS_MANIFEST}"
                 --target "${rust_triple}"
                 --no-default-features --features aether
@@ -333,6 +360,9 @@ function(aetherkiri_add_siglus_rs imported_target)
     add_library(${imported_target} STATIC IMPORTED GLOBAL)
     set_target_properties(${imported_target} PROPERTIES
         IMPORTED_LOCATION "${SIGLUS_STATIC_LIB}")
+    if(BUILD_FLUTTER_ANDROID_HOST)
+        set_property(TARGET ${imported_target} PROPERTY AETHER_SIGLUS_RUST_NOTICES "${siglus_notices}")
+    endif()
     add_dependencies(${imported_target} siglus_rs_cargo_build)
 
     # wgpu/winit/kira pull system frameworks on Apple platforms. Linking them

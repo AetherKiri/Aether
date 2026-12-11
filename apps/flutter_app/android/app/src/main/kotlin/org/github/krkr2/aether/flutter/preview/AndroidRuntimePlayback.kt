@@ -1,16 +1,27 @@
 package org.github.krkr2.aether.flutter.preview
 
 import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
-import android.util.AtomicFile
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.widget.Toast
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 internal class AndroidRuntimePlayback(
     context: Context,
@@ -18,16 +29,46 @@ internal class AndroidRuntimePlayback(
     private val textures: TextureRegistry,
     private val library: File,
     initialForeground: Boolean,
+    private val chooseRuntimeDocument: (Intent, (Uri?) -> Unit) -> Unit,
+    private val shareSiglus: (String, File?) -> Unit,
+    private val setSiglusFullscreen: (Boolean) -> Unit,
+    private val softPalWindowGeometry: () -> String,
     private val openRuntimeUrl: (String) -> Unit,
 ) {
+    private companion object {
+        // Native engine state can outlive an Activity. Recreated Activities
+        // must close and reopen their sessions on the same native thread.
+        val owner by lazy { Handler(HandlerThread("AetherRuntime").apply { start() }.looper) }
+        val documents by lazy { Executors.newCachedThreadPool() }
+        const val EXHIBIT_PROFILE_MAX_BYTES = 1024 * 1024
+        const val SIGLUS_CAPTURE_MAX_BYTES = 128L * 1024 * 1024
+        const val KEY_DOWN = 5
+        const val KEY_UP = 6
+    }
+
+    private class SiglusSharePreview(val id: String, val png: ByteArray)
+
     private class Session(val texture: TextureRegistry.SurfaceProducer) {
         // Texture registry and callbacks belong to the Flutter platform thread.
         var surfaceAvailable = true
         var closing = false
+        var siglusFullscreen = false
+        var siglusSharePreview: SiglusSharePreview? = null
 
         // Native playback and frames belong to the owner thread.
         var handle = 0L
-        var paused = false
+        @Volatile var paused = false
+        var platformReady = true
+        var isMajiro = false
+        var isExhibit = false
+        @Volatile var isSiglus = false
+        var softPalFiles: AndroidSoftPalDocuments? = null
+        var softPalHttp: Future<*>? = null
+        @Volatile var siglusModal = false
+        @Volatile var siglusExporting = false
+        val siglusGamepad = SiglusGamepad { code, pressed ->
+            NativeRuntime.siglusKey(handle, code, pressed)
+        }
         var frameInFlight = false
         var lastSize = 0L
         var renderFailures = 0
@@ -35,41 +76,30 @@ internal class AndroidRuntimePlayback(
 
     private val application = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
-    private val thread = HandlerThread("AetherRuntime").apply { start() }
-    private val owner = Handler(thread.looper)
     private var currentTexture: Session? = null
     val hasActiveSession: Boolean get() = currentTexture != null
     private var disposed = false
     private var session: Session? = null
-    private var foreground = initialForeground
+    @Volatile private var foreground = initialForeground
 
-    private val fontPath by lazy {
-        val fontName = "aetherkiri-runtime-cjk.otf"
-        val dest = File(application.filesDir, "runtime-fonts/$fontName")
-        if (!dest.isFile) {
-            val file = AtomicFile(dest)
-            val output = file.startWrite()
-            try {
-                application.assets.open(fontName).use { input -> input.copyTo(output) }
-                file.finishWrite(output)
-            } catch (error: IOException) {
-                file.failWrite(output)
-                throw error
-            }
-        }
-        dest.absolutePath.toByteArray()
+    private val fontPath by lazy { runtimeFont(application) }
+    private val siglusBindings by lazy {
+        application.getSharedPreferences("siglus_gamepad", Context.MODE_PRIVATE)
     }
 
     fun providers(result: MethodChannel.Result) {
         owner.post {
+            NativeRuntime.prepareMagesData(application)
             val providerIds = JSONArray(NativeRuntime.providers()).values()
             main.post { result.success(providerIds) }
         }
     }
 
-    fun inspect(path: String, tyranoAvailable: Boolean, result: MethodChannel.Result) {
+    fun inspect(path: String, tyranoAvailable: Boolean, renpyAvailable: Boolean, result: MethodChannel.Result) {
         owner.post {
-            val inspected = NativeRuntime.inspect(path.toByteArray(), tyranoAvailable)?.let { JSONObject(it).values() }
+            NativeRuntime.prepareMagesData(application)
+            val inspected = NativeRuntime.inspect(path.toByteArray(), tyranoAvailable, renpyAvailable)
+                ?.let { JSONObject(it).values() }
             main.post { result.success(inspected) }
         }
     }
@@ -94,6 +124,7 @@ internal class AndroidRuntimePlayback(
             }
         })
         owner.post {
+            NativeRuntime.prepareMagesData(application)
             session = next
             next.handle = NativeRuntime.create()
             if (next.handle == 0L) {
@@ -119,17 +150,56 @@ internal class AndroidRuntimePlayback(
                 openFailed(next, result, error(next), route)
                 return@post
             }
+            val runtime = route?.get("runtime")
+            next.isMajiro = runtime == "majiro"
+            next.isExhibit = runtime == "exhibit"
+            next.isSiglus = runtime == "siglus"
+            if (runtime == "softpal") {
+                val selectedPath = File(path)
+                val root = if (selectedPath.isDirectory) selectedPath else selectedPath.parentFile
+                if (root != null) next.softPalFiles = AndroidSoftPalDocuments(application.contentResolver, root) {
+                    showRuntimeFileError(next, R.string.softpal_file_failed)
+                }
+            }
+            if (next.isSiglus) next.siglusGamepad.bindings = SiglusGamepad.defaults.mapIndexed { button, default ->
+                siglusBindings.getInt(button.toString(), default).takeIf { it in 0..255 } ?: default
+            }
+            val requiresPlatformReady = runtime == "minori" || runtime == "softpal" || next.isMajiro || next.isExhibit || next.isSiglus
+            next.platformReady = !requiresPlatformReady
             main.post {
-                result.success(mapOf("textureId" to next.texture.id(), "session" to next.texture.id(), "route" to route))
+                result.success(mapOf(
+                    "textureId" to next.texture.id(), "session" to next.texture.id(), "route" to route,
+                    "requiresPlatformReady" to requiresPlatformReady,
+                ))
             }
             owner.post { tick(next) }
         }
     }
 
+    fun platformReady(sessionId: Number?) {
+        val playing = currentTexture ?: return
+        if (sessionId?.toLong() != playing.texture.id() || playing.closing) return
+        owner.post {
+            if (session === playing) playing.platformReady = true
+        }
+    }
+
+    fun softPalNameChanged(sessionId: Number?, argument: String?) {
+        val playing = currentTexture ?: return
+        if (playing.closing || sessionId?.toLong() != playing.texture.id() || argument == null) return
+        owner.post {
+            if (session === playing && playing.platformReady && playing.softPalFiles != null) {
+                submitResponse(playing, "softpal_name_editor", argument)
+            }
+        }
+    }
+
     fun setForeground(active: Boolean) {
+        if (active && currentTexture?.siglusFullscreen == true) setSiglusFullscreen(true)
         owner.post {
             foreground = active
             val playing = session ?: return@post
+            if (playing.isSiglus && !active) playing.siglusGamepad.releaseAll()
             if (!NativeRuntime.setPaused(playing.handle, playing.paused || !active)) {
                 finish(playing, error(playing))
             } else if (active) {
@@ -141,6 +211,7 @@ internal class AndroidRuntimePlayback(
     fun setPaused(paused: Boolean, result: MethodChannel.Result) {
         owner.post {
             val playing = session
+            if (playing?.isSiglus == true && paused) playing.siglusGamepad.releaseAll()
             val changed = playing != null && NativeRuntime.setPaused(playing.handle, paused || !foreground)
             if (changed) playing.paused = paused
             val message = if (!changed && playing != null) error(playing) else "The game session is unavailable."
@@ -154,14 +225,86 @@ internal class AndroidRuntimePlayback(
         owner.post {
             val playing = session ?: return@post
             fun number(key: String) = values[key] as? Number ?: 0
+            val type = number("type").toInt()
+            val key = number("key").toInt()
+            if (playing.isSiglus && key in 1..255 && (type == KEY_DOWN || type == KEY_UP)) {
+                if (type == KEY_UP || acceptsSiglusInput(playing)) playing.siglusGamepad.keyboard(key, type == KEY_DOWN)
+                return@post
+            }
             NativeRuntime.input(
-                playing.handle, number("type").toInt(), number("key").toInt(),
+                playing.handle, type, key,
                 number("unicode").toInt(), number("x").toDouble(), number("y").toDouble(),
                 number("scroll").toDouble(), number("button").toInt(), number("pointer").toInt(),
-                values["cancelled"] == true,
+                number("modifiers").toInt(), values["cancelled"] == true,
             )
         }
     }
+
+    fun gamepadKey(event: KeyEvent): Boolean {
+        val playing = activeSiglusControllerSession() ?: return false
+        val button = siglusGamepadButton(event) ?: return false
+        val device = event.deviceId
+        val code = event.keyCode
+        val down = event.action == KeyEvent.ACTION_DOWN
+        owner.post {
+            if (acceptsSiglusInput(playing)) playing.siglusGamepad.button(device, code, button, down)
+        }
+        return true
+    }
+
+    fun gamepadMotion(event: MotionEvent): Boolean {
+        val playing = activeSiglusControllerSession() ?: return false
+        if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK) || event.actionMasked != MotionEvent.ACTION_MOVE) {
+            return false
+        }
+        val device = event.deviceId
+        val x = event.getAxisValue(MotionEvent.AXIS_X)
+        val y = event.getAxisValue(MotionEvent.AXIS_Y)
+        val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
+        val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+        owner.post {
+            if (acceptsSiglusInput(playing)) {
+                playing.siglusGamepad.axis(device, MotionEvent.AXIS_X, x, 13, 14)
+                playing.siglusGamepad.axis(device, MotionEvent.AXIS_Y, y, 11, 12)
+                playing.siglusGamepad.axis(device, MotionEvent.AXIS_HAT_X, hatX, 13, 14)
+                playing.siglusGamepad.axis(device, MotionEvent.AXIS_HAT_Y, hatY, 11, 12)
+            }
+        }
+        return true
+    }
+
+    fun virtualSiglusButton(sessionId: Number?, button: Int?, down: Boolean) {
+        val playing = currentTexture?.takeIf { it.isSiglus && !it.closing } ?: return
+        if (sessionId?.toLong() != playing.texture.id()) return
+        owner.post {
+            if (session !== playing) return@post
+            if (button == null) {
+                playing.siglusGamepad.releaseDevice(SiglusGamepad.VIRTUAL_DEVICE)
+            } else if (acceptsSiglusInput(playing)) {
+                playing.siglusGamepad.button(SiglusGamepad.VIRTUAL_DEVICE, button, button, down)
+            }
+        }
+    }
+
+    fun releaseGamepad(device: Int? = null) {
+        val playing = currentTexture?.takeIf { it.isSiglus && !it.closing } ?: return
+        owner.post {
+            if (session !== playing) return@post
+            if (device == null) playing.siglusGamepad.releaseAll() else playing.siglusGamepad.releaseDevice(device)
+        }
+    }
+
+    // Leave controller navigation with Flutter while its player controls or
+    // a platform dialog own focus. The owner rechecks after queuing gameplay input.
+    private fun activeSiglusControllerSession() = currentTexture?.takeIf {
+        it.isSiglus && !it.closing && siglusGameplayInputEnabled(it)
+    }
+
+    private fun acceptsSiglusInput(playing: Session) =
+        session === playing && siglusGameplayInputEnabled(playing)
+
+    private fun siglusGameplayInputEnabled(playing: Session) =
+        foreground && !playing.paused && !playing.siglusModal && !playing.siglusExporting
 
     fun close(result: MethodChannel.Result) {
         val next = currentTexture
@@ -180,12 +323,15 @@ internal class AndroidRuntimePlayback(
         currentTexture?.let(::releaseTexture)
         owner.post {
             session?.let(::closeNative)
-            thread.quitSafely()
         }
     }
 
     private fun tick(playing: Session) {
         if (session !== playing) return
+        if (playing.siglusExporting) {
+            owner.postDelayed({ tick(playing) }, 16)
+            return
+        }
         when (NativeRuntime.tick(playing.handle)) {
             NativeRuntime.FAILED -> finish(playing, error(playing))
             NativeRuntime.FINISHED -> finish(playing, null)
@@ -197,7 +343,7 @@ internal class AndroidRuntimePlayback(
                         else -> present(playing, size)
                     }
                 }
-                pollRequests(playing)
+                if (playing.platformReady) pollRequests(playing)
             }
         }
         if (session === playing) owner.postDelayed({ tick(playing) }, if (foreground) 16 else 100)
@@ -243,8 +389,45 @@ internal class AndroidRuntimePlayback(
             val request = NativeRuntime.pollRequest(playing.handle)?.let(::JSONObject) ?: return
             val operation = request.getString("operation")
             val argument = request.getString("argument")
+            if (playing.isMajiro && handleMajiroRequest(playing, operation, argument)) return@repeat
+            if (playing.isExhibit && handleExhibitRequest(playing, operation, argument)) return@repeat
+            if (playing.isSiglus && handleSiglusRequest(playing, operation, argument)) return@repeat
+            if (playing.softPalFiles != null && handleSoftPalRequest(playing, operation, argument)) return@repeat
             when (operation) {
-                "dialog" -> requestDialog(playing, argument)
+                "dialog" -> requestPrompt(playing, operation, "runtimeDialog", mapOf("argument" to argument)) { reply ->
+                    if (reply == true) "result=1&text=" else "result=0&text="
+                }
+                "text_input" -> {
+                    val fields = argument.split('\t', limit = 3)
+                    if (fields.size != 3) {
+                        submitResponse(playing, operation, "result=cancel")
+                    } else {
+                        val prompt = mapOf("title" to fields[0], "prompt" to fields[1], "initial" to fields[2])
+                        requestPrompt(playing, operation, "textInput", prompt) { reply ->
+                            (reply as? String)?.let { "result=ok\t$it" } ?: "result=cancel"
+                        }
+                    }
+                }
+                "minori_select" -> {
+                    val choices = runCatching { JSONObject(argument).values() }.getOrNull()
+                    if (choices == null) {
+                        submitResponse(playing, operation, "index=-1")
+                    } else {
+                        requestPrompt(playing, operation, "choices", choices) { reply ->
+                            "index=${(reply as? Number)?.toInt() ?: -1}"
+                        }
+                    }
+                }
+                "runtime_overlay" -> {
+                    val overlay = runCatching { JSONObject(argument).values() }.getOrNull()
+                    if (overlay != null) {
+                        main.post {
+                            if (currentTexture === playing && !playing.closing) {
+                                channel.invokeMethod("runtimeOverlay", overlay + ("session" to playing.texture.id()))
+                            }
+                        }
+                    }
+                }
                 "runtime_end" -> {
                     finish(playing, null)
                     return
@@ -262,26 +445,485 @@ internal class AndroidRuntimePlayback(
         }
     }
 
-    private fun requestDialog(playing: Session, argument: String) {
+    private fun handleSoftPalRequest(playing: Session, operation: String, argument: String): Boolean {
+        val form = Uri.parse("?$argument")
+        val fields = form.queryParameterNames.associateWith { form.getQueryParameter(it).orEmpty() }
+        when (operation) {
+            "dialog" -> requestPrompt(playing, operation, "runtimePlatformDialog", mapOf("argument" to argument)) {
+                it as? String ?: "result=0&text="
+            }
+            "softpal_name_editor" -> sendPlatformEvent(playing, "softPalNameEditor", mapOf("fields" to fields))
+            "softpal_stand_dialog" -> requestPrompt(playing, operation, "softPalStandDialog", mapOf("fields" to fields)) {
+                it as? String ?: "accepted=0"
+            }
+            "softpal_aspect_mode" -> argument.toIntOrNull()?.let { mode ->
+                val modes = listOf("stretch", "contain", "native", "cover")
+                sendPlatformEvent(playing, "runtimeAspectMode", mapOf("mode" to modes[mode.coerceIn(0, 3)]))
+            }
+            "softpal_cursor_visible" -> showCursor(playing, fields["visible"] != "0")
+            "softpal_window_geometry" -> main.post {
+                if (currentTexture === playing && !playing.closing) {
+                    val reply = softPalWindowGeometry()
+                    owner.post { submitResponse(playing, operation, reply) }
+                }
+            }
+            "softpal_file_dialog" -> requestSoftPalFile(playing, fields)
+            "softpal_http_get" -> {
+                playing.softPalHttp?.cancel(true)
+                playing.softPalHttp = documents.submit {
+                    val reply = fetchSoftPalResponse(fields["url"])
+                    owner.post { submitResponse(playing, operation, reply) }
+                }
+            }
+            "softpal_open_target" -> main.post {
+                if (currentTexture === playing && !playing.closing) fields["target"]?.let(openRuntimeUrl)
+            }
+            // SoftPal keeps its game window and pointer position inside the embedded frame.
+            "softpal_window_size", "softpal_window_title", "softpal_cursor_warp" -> Unit
+            else -> return false
+        }
+        return true
+    }
+
+    private fun requestSoftPalFile(playing: Session, fields: Map<String, String>) {
+        val documents = playing.softPalFiles ?: return
+        val save = fields["save"] == "1"
+        val complete: (File?) -> Unit = { file ->
+            val response = file?.let { "accepted=1&path=" + Uri.encode(it.absolutePath) } ?: "accepted=0&path="
+            owner.post { submitResponse(playing, "softpal_file_dialog", response) }
+        }
         main.post {
             if (currentTexture !== playing || playing.closing) return@post
-            val payload = mapOf("session" to playing.texture.id(), "argument" to argument)
-            channel.invokeMethod("runtimeDialog", payload, object : MethodChannel.Result {
-                override fun success(result: Any?) = respond(result == true)
-                override fun error(code: String, message: String?, details: Any?) = respond(false)
-                override fun notImplemented() = respond(false)
+            chooseRuntimeDocument(AndroidSoftPalDocuments.intent(fields, save)) selection@{ uri ->
+                if (currentTexture !== playing || playing.closing) return@selection
+                if (uri?.scheme == "content") documents.stage(uri, save, fields, complete) else complete(null)
+            }
+        }
+    }
 
-                private fun respond(confirmed: Boolean) {
-                    owner.post {
-                        if (session === playing) {
-                            val response = if (confirmed) "result=1&text=" else "result=0&text="
-                            NativeRuntime.submitResponse(playing.handle, "dialog".toByteArray(), response.toByteArray())
+    private fun sendPlatformEvent(playing: Session, method: String, arguments: Map<String, Any>) {
+        main.post {
+            if (currentTexture === playing && !playing.closing) {
+                channel.invokeMethod(method, arguments + ("session" to playing.texture.id()))
+            }
+        }
+    }
+
+    private fun handleExhibitRequest(playing: Session, operation: String, argument: String): Boolean {
+        when (operation) {
+            "runtime_form" -> requestRuntimeForm(playing, argument)
+            "runtime_display_settings", "runtime_screenshot_game" -> Unit
+            "exhibit_shortcut_file" -> when (argument) {
+                "import", "export" -> chooseExhibitProfile(playing, operation, argument == "export")
+                else -> submitResponse(playing, operation, "")
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    private fun handleSiglusRequest(playing: Session, operation: String, argument: String): Boolean {
+        val fields = Uri.parse("?$argument")
+        when (operation) {
+            "siglus_window_state" -> {
+                val fullscreen = fields.getQueryParameter("mode")?.toIntOrNull() == 1
+                val width = fields.getQueryParameter("width")?.toIntOrNull()
+                val height = fields.getQueryParameter("height")?.toIntOrNull()
+                main.post {
+                    if (currentTexture === playing && !playing.closing) {
+                        playing.siglusFullscreen = fullscreen
+                        setSiglusFullscreen(fullscreen)
+                        channel.invokeMethod("siglusWindow", mapOf(
+                            "session" to playing.texture.id(), "fullscreen" to fullscreen,
+                            "width" to width, "height" to height,
+                        ))
+                    }
+                }
+            }
+            "siglus_cursor_visible" -> showCursor(
+                playing, fields.getQueryParameter("visible") != "0",
+            )
+            "siglus_capture_file", "siglus_tweet", "siglus_joypad_config" -> {
+                val id = fields.getQueryParameter("id")?.toULongOrNull() ?: return true
+                playing.siglusGamepad.releaseAll()
+                playing.siglusModal = true
+                val complete = { path: String? ->
+                    playing.siglusModal = false
+                    submitResponse(playing, operation, "id=$id" +
+                        if (path == null) "" else "&path=${Uri.encode(path)}")
+                }
+                when (operation) {
+                    "siglus_capture_file" -> requestSiglusCapture(playing, fields, complete)
+                    "siglus_tweet" -> requestSiglusShare(playing, id.toString(), fields.getQueryParameter("text").orEmpty(), complete)
+                    "siglus_joypad_config" -> requestSiglusBindings(playing, complete)
+                }
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    private fun requestSiglusCapture(playing: Session, fields: Uri, complete: (String?) -> Boolean) {
+        val save = fields.getQueryParameter("save") == "1"
+        val extension = fields.getQueryParameter("extension").orEmpty()
+        if (extension != "bmp" && !(save && extension == "png")) {
+            complete(null)
+            return
+        }
+        val mime = if (extension == "bmp") "image/bmp" else "image/png"
+        val intent = Intent(if (save) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(if (save) mime else "*/*")
+        if (save) {
+            val suggestedName = fields.getQueryParameter("path").orEmpty().replace('\\', '/')
+                .substringAfterLast('/').ifBlank { "capture.$extension" }
+            intent.putExtra(Intent.EXTRA_TITLE, suggestedName)
+        } else {
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(mime, "image/x-ms-bmp", "application/octet-stream"))
+        }
+        main.post {
+            if (currentTexture !== playing || playing.closing) return@post
+            chooseRuntimeDocument(intent) selection@{ uri ->
+                if (currentTexture !== playing || playing.closing) return@selection
+                if (uri?.scheme != "content") owner.post { complete(null) }
+                else documents.execute { stageSiglusCapture(playing, uri, extension, save, complete) }
+            }
+        }
+    }
+
+    private fun stageSiglusCapture(
+        playing: Session,
+        uri: Uri,
+        extension: String,
+        save: Boolean,
+        complete: (String?) -> Boolean,
+    ) {
+        val resolver = application.contentResolver
+        val staged = runCatching { File.createTempFile("siglus-capture-", ".$extension", application.cacheDir) }.getOrNull()
+        if (staged == null) {
+            owner.post { complete(null) }
+            showRuntimeFileError(playing, R.string.siglus_capture_failed)
+            return
+        }
+        val ready = if (save) staged.delete() else runCatching {
+            resolver.openInputStream(uri)?.use { src ->
+                staged.outputStream().use { dest ->
+                    val buffer = ByteArray(64 * 1024)
+                    var length = 0L
+                    while (true) {
+                        val bytes = src.read(buffer)
+                        if (bytes < 0) break
+                        length += bytes
+                        if (length > SIGLUS_CAPTURE_MAX_BYTES) throw IOException("BMP is too large")
+                        dest.write(buffer, 0, bytes)
+                    }
+                }
+            } ?: throw IOException("Capture could not be opened")
+        }.isSuccess
+        owner.post {
+            if (session !== playing) {
+                staged.delete()
+                return@post
+            }
+            val accepted = complete(if (ready) staged.absolutePath else null)
+            if (!save || !accepted || !staged.isFile) {
+                staged.delete()
+                if (!ready || save) showRuntimeFileError(playing, R.string.siglus_capture_failed)
+                return@post
+            }
+            // The VM encoded the capture into the staging file. Publish it
+            // before the next tick can request a subsequent capture.
+            playing.siglusExporting = true
+            documents.execute {
+                try {
+                    if (!writeSiglusDocument(uri) { dest -> staged.inputStream().use { it.copyTo(dest) } }) {
+                        showRuntimeFileError(playing, R.string.siglus_capture_failed)
+                    }
+                } finally {
+                    staged.delete()
+                    owner.post { playing.siglusExporting = false }
+                }
+            }
+        }
+    }
+
+    private fun writeSiglusDocument(uri: Uri, write: (OutputStream) -> Unit): Boolean = try {
+        application.contentResolver.openOutputStream(uri, "wt")?.use(write) != null
+    } catch (_: IOException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+
+    fun saveSiglusSharePreview(sessionId: Number?, previewId: String?, result: MethodChannel.Result) {
+        val playing = currentTexture?.takeIf { !it.closing && it.texture.id() == sessionId?.toLong() }
+        val preview = playing?.siglusSharePreview?.takeIf { it.id == previewId }
+        if (playing == null || preview == null) {
+            result.success(false)
+            return
+        }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("image/png")
+            .putExtra(Intent.EXTRA_TITLE, "capture.png")
+        chooseRuntimeDocument(intent) { uri ->
+            if (uri == null || currentTexture !== playing || playing.closing || playing.siglusSharePreview !== preview) {
+                result.success(null)
+            } else if (uri.scheme != "content") {
+                result.success(false)
+            } else {
+                documents.execute {
+                    val saved = writeSiglusDocument(uri) { it.write(preview.png) }
+                    main.post { result.success(saved) }
+                }
+            }
+        }
+    }
+
+    private fun requestSiglusShare(playing: Session, id: String, text: String, complete: (String?) -> Boolean) {
+        val size = playing.lastSize
+        val frame = if (size == 0L) null else NativeRuntime.copyFrame(playing.handle)
+        documents.execute {
+            val preview = frame?.let { siglusPreview(size, it) }
+            main.post {
+                if (currentTexture === playing && !playing.closing) {
+                    playing.siglusSharePreview = preview?.let { SiglusSharePreview(id, it) }
+                }
+            }
+            val payload = mapOf("text" to text, "preview" to preview, "previewId" to id.takeIf { preview != null })
+            invokePrompt(playing, "siglusShare", payload) { reply ->
+                playing.siglusSharePreview = null
+                val result = reply as? Map<*, *>
+                val edited = result?.get("text") as? String
+                val attachment = preview?.takeIf { result?.get("image") == true }
+                if (edited == null || (edited.isBlank() && attachment == null)) {
+                    owner.post { complete(null) }
+                } else {
+                    documents.execute {
+                        val file = attachment?.let(::stageSiglusShare)
+                        main.post {
+                            if (currentTexture === playing && !playing.closing) {
+                                if (file != null || attachment == null) shareSiglus(edited, file)
+                                else showRuntimeFileError(playing, R.string.siglus_capture_failed)
+                                owner.post { complete(null) }
+                            } else file?.delete()
                         }
                     }
+                }
+            }
+        }
+    }
+
+    private fun siglusPreview(size: Long, rgba: ByteArray): ByteArray? = runCatching {
+        val width = (size ushr 32).toInt()
+        val height = size.toInt()
+        if (width.toLong() * height * 4 != rgba.size.toLong()) return null
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        try {
+            bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
+            ByteArrayOutputStream().use { out ->
+                if (bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) out.toByteArray() else null
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }.getOrNull()
+
+    private fun stageSiglusShare(png: ByteArray): File? {
+        val directory = File(application.cacheDir, "siglus-share")
+        directory.mkdirs()
+        val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+        directory.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.delete() }
+        val file = runCatching { File.createTempFile("capture-", ".png", directory) }.getOrNull() ?: return null
+        return if (runCatching { file.writeBytes(png) }.isSuccess) file else {
+            file.delete()
+            null
+        }
+    }
+
+    private fun requestSiglusBindings(playing: Session, complete: (String?) -> Boolean) {
+        val devices = InputDevice.getDeviceIds().asSequence().mapNotNull { id ->
+            InputDevice.getDevice(id)?.takeIf {
+                (it.sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+            }?.name
+        }.toList()
+        invokePrompt(playing, "siglusBindings", mapOf("bindings" to playing.siglusGamepad.bindings, "devices" to devices)) { reply ->
+            val values = (reply as? List<*>)?.map { it as? Int }
+            owner.post {
+                if (session !== playing) return@post
+                if (values?.size == SiglusGamepad.BUTTON_COUNT && values.all { it != null && it in 0..255 }) {
+                    val bindings = values.filterNotNull()
+                    playing.siglusGamepad.bindings = bindings
+                    val edit = siglusBindings.edit()
+                    bindings.forEachIndexed { button, vk -> edit.putInt(button.toString(), vk) }
+                    edit.apply()
+                }
+                complete(null)
+            }
+        }
+    }
+
+    private fun chooseExhibitProfile(playing: Session, operation: String, export: Boolean) {
+        main.post {
+            if (currentTexture !== playing || playing.closing) return@post
+            val intent = Intent(if (export) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(if (export) "application/octet-stream" else "*/*")
+            if (export) intent.putExtra(Intent.EXTRA_TITLE, "shortcut.rnf")
+            chooseRuntimeDocument(intent) selection@{ uri ->
+                if (currentTexture !== playing || playing.closing) return@selection
+                if (uri == null) {
+                    owner.post { submitResponse(playing, operation, "") }
+                } else {
+                    documents.execute { stageExhibitProfile(playing, operation, export, uri) }
+                }
+            }
+        }
+    }
+
+    private fun stageExhibitProfile(playing: Session, operation: String, export: Boolean, uri: Uri) {
+        val resolver = application.contentResolver
+        val failureMessage = if (export) R.string.exhibit_profile_export_failed
+            else R.string.exhibit_profile_import_failed
+        val profile = runCatching {
+            File.createTempFile("exhibit-", ".rnf", application.cacheDir)
+        }.getOrNull()
+        if (profile == null) {
+            owner.post { submitResponse(playing, operation, "") }
+            showRuntimeFileError(playing, failureMessage)
+            return
+        }
+        val ready = if (export) profile.delete() else runCatching {
+            resolver.openInputStream(uri)?.use { input ->
+                // The provider also rejects profiles larger than one MiB.
+                val buffer = ByteArray(EXHIBIT_PROFILE_MAX_BYTES + 1)
+                var length = 0
+                while (length < buffer.size) {
+                    val count = input.read(buffer, length, buffer.size - length)
+                    if (count < 0) break
+                    length += count
+                }
+                if (length > EXHIBIT_PROFILE_MAX_BYTES) throw IOException()
+                profile.outputStream().use { it.write(buffer, 0, length) }
+            } ?: throw IOException()
+        }.isSuccess
+        owner.post {
+            if (session !== playing) {
+                profile.delete()
+                return@post
+            }
+            val accepted = submitResponse(playing, operation, if (ready) profile.absolutePath else "")
+            if (!export || !accepted || !profile.isFile) {
+                profile.delete()
+                if (!ready) showRuntimeFileError(playing, failureMessage)
+                return@post
+            }
+            documents.execute {
+                try {
+                    resolver.openOutputStream(uri, "wt")?.use { output ->
+                        profile.inputStream().use { it.copyTo(output) }
+                    } ?: throw IOException()
+                } catch (_: IOException) {
+                    showRuntimeFileError(playing, failureMessage)
+                } catch (_: SecurityException) {
+                    showRuntimeFileError(playing, failureMessage)
+                } finally {
+                    profile.delete()
+                }
+            }
+        }
+    }
+
+    private fun showRuntimeFileError(playing: Session, message: Int) {
+        main.post {
+            if (currentTexture === playing && !playing.closing) {
+                Toast.makeText(application, message, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun handleMajiroRequest(playing: Session, operation: String, argument: String): Boolean {
+        when (operation) {
+            "majiro_message" -> {
+                val message = runCatching { JSONObject(argument) }.getOrNull()
+                if (message == null) {
+                    submitResponse(playing, operation, "0")
+                } else {
+                    val prompt = mapOf(
+                        "title" to message.optString("title"),
+                        "message" to message.optString("message"),
+                        "buttons" to (message.optInt("style") and 15),
+                    )
+                    requestPrompt(playing, operation, "runtimeMessage", prompt) { reply ->
+                        if (reply == true) "1" else "0"
+                    }
+                }
+            }
+            "runtime_form" -> requestRuntimeForm(playing, argument)
+            "runtime_cursor_visible" -> showCursor(playing, argument != "visible=0")
+            // These notifications do not wait for a reply.
+            "runtime_window_on_top", "runtime_cursor_warp", "majiro_window_menu",
+            "majiro_cursor_image", "majiro_open_manual", "majiro_capture_picture",
+            "majiro_save_preview" -> Unit
+            "majiro_export_text", "majiro_external_save", "majiro_external_load" ->
+                submitResponse(playing, operation, "")
+            else -> return false
+        }
+        return true
+    }
+
+    private fun showCursor(playing: Session, visible: Boolean) {
+        main.post {
+            if (currentTexture === playing && !playing.closing) {
+                channel.invokeMethod("cursorVisibility", mapOf(
+                    "session" to playing.texture.id(), "visible" to visible,
+                ))
+            }
+        }
+    }
+
+    private fun requestRuntimeForm(playing: Session, argument: String) {
+        requestPrompt(playing, "runtime_form", "runtimeForm", mapOf("argument" to argument)) { reply ->
+            reply as? String ?: """{"result":"2","values":{}}"""
+        }
+    }
+
+    private fun requestPrompt(
+        playing: Session,
+        operation: String,
+        method: String,
+        arguments: Map<String, Any?>,
+        response: (Any?) -> String,
+    ) {
+        invokePrompt(playing, method, arguments) { reply ->
+            owner.post { submitResponse(playing, operation, response(reply)) }
+        }
+    }
+
+    private fun invokePrompt(
+        playing: Session,
+        method: String,
+        arguments: Map<String, Any?>,
+        reply: (Any?) -> Unit,
+    ) {
+        main.post {
+            if (currentTexture !== playing || playing.closing) return@post
+            val payload = arguments + ("session" to playing.texture.id())
+            channel.invokeMethod(method, payload, object : MethodChannel.Result {
+                override fun success(result: Any?) = respond(result)
+                override fun error(code: String, message: String?, details: Any?) = respond(null)
+                override fun notImplemented() = respond(null)
+
+                private fun respond(value: Any?) {
+                    if (currentTexture === playing && !playing.closing) reply(value)
                 }
             })
         }
     }
+
+    private fun submitResponse(playing: Session, operation: String, response: String): Boolean =
+        session === playing &&
+            NativeRuntime.submitResponse(playing.handle, operation.toByteArray(), response.toByteArray())
 
     private fun openFailed(next: Session, result: MethodChannel.Result, message: String, route: Any? = null) {
         closeNative(next)
@@ -302,13 +944,17 @@ internal class AndroidRuntimePlayback(
 
     private fun closeNative(playing: Session) {
         if (session !== playing) return
+        if (playing.isSiglus && playing.handle != 0L) playing.siglusGamepad.releaseAll()
         session = null
+        playing.softPalHttp?.cancel(true)
         if (playing.handle != 0L) NativeRuntime.destroy(playing.handle)
+        playing.softPalFiles?.close()
         playing.handle = 0L
     }
 
     private fun releaseTexture(playing: Session) {
         if (currentTexture !== playing) return
+        if (playing.siglusFullscreen) setSiglusFullscreen(false)
         currentTexture = null
         playing.texture.setCallback(null)
         playing.texture.release()

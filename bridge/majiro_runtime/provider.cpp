@@ -41,6 +41,9 @@ namespace {
     struct Instance {
         engine_runtime_host_v1_t host{};
         std::string bank, font, encoding;
+#if defined(AETHER_MAJIRO_ANDROID)
+        std::string fallback_font;
+#endif
         std::array<char, 1024> error{};
         MajiroGame *game = nullptr;
         uint64_t last_frame = UINT64_MAX;
@@ -154,6 +157,10 @@ namespace {
             try {
                 if(!std::strcmp(opt->key_utf8, "majiro.font"))
                     static_cast<Instance *>(o)->font = opt->value_utf8;
+#if defined(AETHER_MAJIRO_ANDROID)
+                if(!std::strcmp(opt->key_utf8, "default_font"))
+                    static_cast<Instance *>(o)->fallback_font = opt->value_utf8;
+#endif
                 if(!std::strcmp(opt->key_utf8, "majiro.encoding"))
                     static_cast<Instance *>(o)->encoding = opt->value_utf8;
                 return ENGINE_RESULT_OK;
@@ -178,6 +185,15 @@ namespace {
             i.game =
                 mj_open(root, start, i.bank.c_str(), i.font.c_str(),
                         i.encoding.c_str(), read_fonts, i.error.data(), i.error.size());
+#if defined(AETHER_MAJIRO_ANDROID)
+            // ReMajiro prefers an edition font when the explicit font is empty.
+            // Its system font paths do not include Android's fonts.
+            if(!i.game && i.font.empty() && !i.fallback_font.empty() &&
+               !std::strcmp(i.error.data(), "no usable CJK system font found; pass --font <TTF/TTC>")) {
+                i.game = mj_open(root, start, i.bank.c_str(), i.fallback_font.c_str(),
+                                 i.encoding.c_str(), read_fonts, i.error.data(), i.error.size());
+            }
+#endif
             i.last_frame = UINT64_MAX;
             i.rendered = false;
             if(i.game) {

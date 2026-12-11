@@ -6,6 +6,7 @@
 #import "../../../../bridge/native_host/include/aether/native_host/video_session.h"
 #import "../../../../bridge/native_host/include/aether/native_host/flash_session.h"
 #import "../../../../bridge/native_host/include/aether/native_host/runtime_playback.h"
+#import "../../../../bridge/native_host/include/aether/native_host/runtime_playback_apple.h"
 #import "../../../../bridge/native_host/include/aether/native_host/runtime_cache.h"
 #import "../../../../bridge/native_host/include/aether/native_host/tyrano_launch.h"
 #import "../../../../bridge/tyrano_runtime/apple/tyrano_webview.h"

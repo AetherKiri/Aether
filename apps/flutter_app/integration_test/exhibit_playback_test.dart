@@ -12,6 +12,10 @@ void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.benchmarkLive;
   const scene = String.fromEnvironment('AETHER_EXHIBIT_SMOKE_RLD');
+  const enabled = bool.fromEnvironment(
+    'AETHER_EXPECT_EXHIBIT',
+    defaultValue: true,
+  );
 
   testWidgets('ExHIBIT imports and renders a loose RLD game', (tester) async {
     final game = await Directory.systemTemp.createTemp('aether-exhibit-');
@@ -48,11 +52,31 @@ void main() {
     final play = find.byKey(ValueKey('play-${game.path}')).hitTestable();
     await _waitFor(tester, play);
     expect((await ShellData.load()).games.single.runtime, 'exhibit');
+    final providers = await runtimeChannel.invokeListMethod<String>(
+      'nativeSessions',
+    );
+    final route = await runtimeChannel.invokeMapMethod<String, Object?>(
+      'inspect',
+      {'path': game.path},
+    );
+    expect(providers?.contains('exhibit'), enabled);
+    expect(route, containsPair('runtime', 'exhibit'));
+    expect(route, containsPair('canPlay', enabled));
+    if (!enabled) {
+      expect(route, containsPair('routeReason', 'provider_missing'));
+      expect(find.byType(Texture), findsNothing);
+      return;
+    }
 
     final texture = find.byType(Texture);
     Future<void> start() async {
       await tester.tap(play);
-      await _waitFor(tester, texture);
+      await _waitFor(
+        tester,
+        texture,
+        ready: () =>
+            (tester.getSize(texture).aspectRatio - 320 / 240).abs() < 0.001,
+      );
       expect(tester.getSize(texture).aspectRatio, closeTo(320 / 240, 0.001));
     }
 
@@ -67,11 +91,15 @@ void main() {
   }, skip: scene.isEmpty);
 }
 
-Future<void> _waitFor(WidgetTester tester, Finder finder) async {
+Future<void> _waitFor(
+  WidgetTester tester,
+  Finder finder, {
+  bool Function()? ready,
+}) async {
   final watch = Stopwatch()..start();
   while (watch.elapsed < const Duration(seconds: 35)) {
     await tester.pump(const Duration(milliseconds: 50));
-    if (finder.evaluate().isNotEmpty) return;
+    if (finder.evaluate().isNotEmpty && (ready == null || ready())) return;
     await Future<void>.delayed(const Duration(milliseconds: 25));
   }
   expect(finder, findsOneWidget);

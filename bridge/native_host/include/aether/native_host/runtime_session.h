@@ -18,6 +18,8 @@ bool RuntimeRequestedExit(std::string_view message);
 engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_view runtime,
                                           const char *config_root);
 std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_storage);
+std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_storage,
+                                const char *managed_library);
 
 // Owns an engine ABI handle. One native host session may be active in the
 // process at a time. The caller serializes operations on this session, and
@@ -31,6 +33,7 @@ public:
     RuntimeSession &operator=(const RuntimeSession &) = delete;
 
     engine_result_t Create(const engine_create_desc_t &description);
+    engine_result_t Create(const engine_create_desc_t &description, std::string_view runtime);
     engine_result_t Close();
     engine_handle_t handle() const { return handle_; }
 

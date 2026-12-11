@@ -52,7 +52,7 @@ if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(rfvp_profile release)
     set(rfvp_profile_args --release)
 endif()
-if(WIN32)
+if(AETHERKIRI_RFVP_RUST_TARGET MATCHES "-msvc$")
     set(rfvp_library "${rfvp_prepared}/target/${AETHERKIRI_RFVP_RUST_TARGET}/${rfvp_profile}/rfvp.lib")
 else()
     set(rfvp_library "${rfvp_prepared}/target/${AETHERKIRI_RFVP_RUST_TARGET}/${rfvp_profile}/librfvp.a")
@@ -68,14 +68,46 @@ list(APPEND rfvp_inputs "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.lock"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/east-asian-encodings.patch"
     "${AETHERKIRI_RFVP_PROJECT_ROOT}/apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${rfvp_inputs})
-add_custom_command(OUTPUT "${rfvp_library}"
-    COMMAND "${CMAKE_COMMAND}" -E env ${rfvp_env}
-        "${RFVP_CARGO}" build --locked --manifest-path "${rfvp_prepared}/Cargo.toml"
-        -p rfvp --lib --no-default-features --features "${rfvp_features}"
-        --target "${AETHERKIRI_RFVP_RUST_TARGET}" ${rfvp_profile_args}
+set(rfvp_build_command "${CMAKE_COMMAND}" -E env ${rfvp_env}
+    "${RFVP_CARGO}" build --locked --manifest-path "${rfvp_prepared}/Cargo.toml"
+    -p rfvp --lib --no-default-features --features "${rfvp_features}"
+    --target "${AETHERKIRI_RFVP_RUST_TARGET}" ${rfvp_profile_args})
+set(rfvp_outputs "${rfvp_library}")
+set(rfvp_notice_platform "")
+if(WIN32 AND BUILD_FLUTTER_WINDOWS_HOST)
+    set(rfvp_notice_platform windows)
+elseif(LINUX AND AETHERKIRI_LINUX_SYSTEM_DEPENDENCIES AND BUILD_NATIVE_HOST AND
+       BUILD_NATIVE_HOST_SHARED AND NOT BUILD_GODOT_EXTENSION)
+    set(rfvp_notice_platform linux)
+endif()
+if(rfvp_notice_platform)
+    set(rfvp_notices "${CMAKE_BINARY_DIR}/flutter-${rfvp_notice_platform}-provider-licenses/rfvp")
+    set(rfvp_supplements "${CMAKE_CURRENT_SOURCE_DIR}/licenses")
+    set(rfvp_notice_script "${CMAKE_CURRENT_SOURCE_DIR}/cmake/StageRustNotices.cmake")
+    file(GLOB_RECURSE rfvp_supplement_files CONFIGURE_DEPENDS "${rfvp_supplements}/*")
+    configure_file("${AETHERKIRI_RFVP_DIR}/LICENSE" "${rfvp_notices}/rfvp-MPL-2.0.txt" COPYONLY)
+    configure_file("${rfvp_supplements}/README.md" "${rfvp_notices}/NOTICE-SOURCES.md" COPYONLY)
+    list(APPEND rfvp_outputs "${rfvp_notices}/cargo-packages.txt")
+    list(APPEND rfvp_inputs "${rfvp_notice_script}" ${rfvp_supplement_files}
+        "${AETHERKIRI_RFVP_DIR}/LICENSE" "${RFVP_RUSTC}" "${RFVP_CARGO}")
+    # Pass the Cargo command list as one argument to the capture script.
+    string(REPLACE ";" "\\;" rfvp_capture_command "${rfvp_build_command}")
+    set(rfvp_build_command "${CMAKE_COMMAND}"
+        "-DRFVP_CARGO_BUILD=${rfvp_capture_command}"
+        "-DRFVP_ARTIFACTS=${CMAKE_CURRENT_BINARY_DIR}/cargo-artifacts.jsonl"
+        "-DRFVP_WORKSPACE=${rfvp_prepared}"
+        "-DRFVP_LIBRARY=${rfvp_library}"
+        "-DRFVP_TARGET=${AETHERKIRI_RFVP_RUST_TARGET}"
+        "-DRFVP_RUSTC=${RFVP_RUSTC}"
+        "-DRFVP_NOTICES=${rfvp_notices}"
+        "-DRFVP_SUPPLEMENTS=${rfvp_supplements}"
+        -P "${rfvp_notice_script}")
+endif()
+add_custom_command(OUTPUT ${rfvp_outputs}
+    COMMAND ${rfvp_build_command}
     DEPENDS ${rfvp_inputs}
     WORKING_DIRECTORY "${rfvp_prepared}" VERBATIM USES_TERMINAL)
-add_custom_target(aether_rfvp_rust_build DEPENDS "${rfvp_library}")
+add_custom_target(aether_rfvp_rust_build DEPENDS ${rfvp_outputs})
 add_library(aether_rfvp_rust STATIC IMPORTED GLOBAL)
 set_target_properties(aether_rfvp_rust PROPERTIES IMPORTED_LOCATION "${rfvp_library}")
 add_dependencies(aether_rfvp_rust aether_rfvp_rust_build)
@@ -93,7 +125,9 @@ if(APPLE)
         "-framework AudioToolbox" "-framework CoreAudio" "-framework CoreFoundation"
         "-framework Foundation" "-framework Security" "-framework SystemConfiguration")
 elseif(WIN32)
-    target_link_libraries(aether_rfvp_runtime PUBLIC ws2_32 userenv bcrypt ntdll ole32 avrt)
+    # Rust's platform libraries plus the pinned WASAPI backend's property and WinRT helpers.
+    target_link_libraries(aether_rfvp_runtime PUBLIC
+        ws2_32 userenv bcrypt ntdll advapi32 dbghelp ole32 avrt propsys runtimeobject)
 else()
     target_link_libraries(aether_rfvp_runtime PUBLIC pthread dl m asound)
 endif()

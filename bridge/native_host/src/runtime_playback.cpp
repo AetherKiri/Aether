@@ -411,6 +411,16 @@ static bool OpenLibraryGame(
         engine_option_t font{};
         font.key_utf8 = route.runtime == "wa2" ? "wa2.font_path" : "default_font";
         font.value_utf8 = default_font;
+#if defined(__linux__) && !defined(__ANDROID__) && defined(AETHER_NATIVE_HOST_WITH_KIRIKIRI)
+        if (route.runtime == "kirikiri") {
+            const auto directory = (std::filesystem::u8path(default_font).parent_path() /
+                                    "kirikiri-fonts").u8string();
+            const engine_option_t fonts{"font_dir", directory.c_str()};
+            if (disk.DirectoryExists(directory) && engine_set_option(engine, &fonts) != ENGINE_RESULT_OK) {
+                return player->fail_engine();
+            }
+        }
+#endif
         const engine_option_t flags{"wa2.system_flags_dir", wa2_flags.c_str()};
 #if defined(AETHER_NATIVE_HOST_WITH_QLIE) && defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
         const engine_option_t qlie_saves{"qlie.save_directory", writable->c_str()};

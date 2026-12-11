@@ -25,6 +25,7 @@ void main() {
   String? stored;
   var nativeSessions = defaultNativeSessions;
   String? pickedLaunchFile;
+  var selectedArchive = '/test/game.zip';
   var qlieLaunchOptions = false;
   String? gameRenderScaling;
   String? gameFileOutputResolution;
@@ -58,6 +59,7 @@ void main() {
     stored = null;
     nativeSessions = defaultNativeSessions;
     pickedLaunchFile = null;
+    selectedArchive = '/test/game.zip';
     qlieLaunchOptions = false;
     gameRenderScaling = null;
     gameFileOutputResolution = null;
@@ -123,7 +125,7 @@ void main() {
                 'volumeCount': count.toString(),
             };
           }
-          return {'path': '/test/game.zip', 'bookmark': 'archive-bookmark'};
+          return {'path': selectedArchive, 'bookmark': 'archive-bookmark'};
         case 'discardGameArchive':
           if (failArchiveDiscard) {
             throw PlatformException(code: 'archive_cleanup');
@@ -515,6 +517,55 @@ void main() {
       );
     }
   });
+
+  testWidgets(
+    'Linux imports XP3 directly when KiriKiri is available',
+    (tester) async {
+      nativeSessions = ['onscripter', 'kirikiri'];
+      selectedArchive = '/games/Demo.Xp3';
+      pendingInspect = Future.value({
+        'title': 'KiriKiri demo',
+        'runtime': 'kirikiri',
+      });
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(importButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('KiriKiri XP3 archive'));
+      await tester.pumpAndSettle();
+
+      expect(
+        calls.where((call) => call.method == 'chooseArchive'),
+        hasLength(1),
+      );
+      expect(calls.where((call) => call.method == 'inspectArchive'), isEmpty);
+      expect(find.text('KiriKiri demo'), findsOneWidget);
+      final imported = (await ShellData.load()).games.single;
+      expect(imported.path, selectedArchive);
+      expect(imported.runtime, 'kirikiri');
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.linux}),
+  );
+
+  testWidgets(
+    'Linux uses the folder picker when KiriKiri is absent',
+    (tester) async {
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(importButton));
+      await tester.pumpAndSettle();
+
+      expect(
+        calls.where((call) => call.method == 'chooseFolder'),
+        hasLength(1),
+      );
+      expect(calls.where((call) => call.method == 'chooseArchive'), isEmpty);
+      expect(find.text('ONS fixture'), findsOneWidget);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.linux}),
+  );
 
   testWidgets(
     'KiriKiri plugin load mode stays hidden on stock Linux and Windows',

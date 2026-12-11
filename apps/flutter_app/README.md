@@ -106,6 +106,32 @@ apps/flutter_app/build_linux.sh --debug --native-only
 (cd apps/flutter_app && flutter test -d linux integration_test/linux_playback_test.dart)
 ```
 
+KiriKiri's standalone CPU player is available as a Linux x86-64 opt-in.
+Install `patchelf`, use a bootstrapped vcpkg checkout, and initialize the
+public engine and PSD parser submodules.
+
+```sh
+git submodule update --init --recursive packages/AetherKrkr packages/psdfile
+VCPKG_ROOT=/path/to/vcpkg AETHERKIRI_ENABLE_KRKR2=ON apps/flutter_app/build_linux.sh
+```
+
+On a fresh Linux host, the vcpkg manifest also needs the normal Linux C/C++
+build tools including Git, pkg-config, Python 3, zip, unzip, and NASM.
+To reuse an existing Linux Godot vcpkg installation, set
+`AETHER_LINUX_KIRIKIRI_VCPKG_INSTALLED` to its `vcpkg_installed` directory.
+The Flutter bundle copies the required libraries and notices, so playback
+can run after that dependency directory is moved.
+
+Import the game folder or select a local XP3 archive. The pinned engine
+continues to read and write its original game-local `savedata` directory.
+Run the existing integration test against the optional debug player.
+
+```sh
+AETHERKIRI_ENABLE_KRKR2=ON apps/flutter_app/build_linux.sh --debug --native-only
+(cd apps/flutter_app && AETHERKIRI_ENABLE_KRKR2=ON flutter test -d linux \
+  --dart-define=AETHER_EXPECT_KIRIKIRI=true integration_test/kirikiri_playback_test.dart)
+```
+
 AliceSoft System 1–3 is available as an opt-in. Include its pinned YMFM
 dependency and enable the provider when building.
 

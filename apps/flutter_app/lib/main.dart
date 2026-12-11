@@ -427,8 +427,9 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         final path = await choose();
         folder = path == null ? null : {'path': path};
       } else {
-        final webArchives = kIsWeb && _nativeSessions.contains('kirikiri');
-        final archives = !_folderOnlyImport || webArchives;
+        final directArchives = (kIsWeb || defaultTargetPlatform == TargetPlatform.linux) &&
+            _nativeSessions.contains('kirikiri');
+        final archives = !_folderOnlyImport || directArchives;
         final kind = !archives && !_supportsGodotCardImport
             ? _GameImportKind.folder
             : await showDialog<_GameImportKind>(
@@ -450,7 +451,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              webArchives
+                              directArchives
                                   ? tr(
                                       context,
                                       'KiriKiri XP3 archive',
@@ -490,7 +491,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         folder = await runtimeChannel.invokeMapMethod<String, String>(
           archive ? 'chooseArchive' : 'chooseFolder',
         );
-        if (archive && !webArchives && folder != null) {
+        if (archive && !directArchives && folder != null) {
           final selection = folder;
           try {
             if (!context.mounted) return;

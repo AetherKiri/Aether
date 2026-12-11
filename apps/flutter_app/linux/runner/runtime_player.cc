@@ -22,6 +22,8 @@ namespace {
 
 namespace routing = aether::native_host;
 
+enum class GameChooser { Folder, LaunchFile, KiriKiriArchive };
+
 struct RuntimePixels {
   std::mutex mutex;
   std::vector<uint8_t> pending;
@@ -186,8 +188,12 @@ class RuntimePlayer {
     const char* path = string_value(field(args, "path"));
     if (method == "loadShell" || method == "saveShell") {
       shell_storage(call, method == "saveShell", args);
-    } else if (method == "chooseFolder" || method == "chooseLaunchFile") {
-      choose_location(call, method == "chooseFolder", path);
+    } else if (method == "chooseFolder") {
+      choose_location(call, GameChooser::Folder, path);
+    } else if (method == "chooseLaunchFile") {
+      choose_location(call, GameChooser::LaunchFile, path);
+    } else if (method == "chooseArchive") {
+      choose_location(call, GameChooser::KiriKiriArchive, path);
     } else if (method == "inspect" || method == "launchFileOptions" ||
                method == "validateLaunchFile") {
       inspect(call, method, args, path);
@@ -260,20 +266,32 @@ class RuntimePlayer {
     succeed(call);
   }
 
-  void choose_location(FlMethodCall* call, bool folder, const char* path) {
+  void choose_location(FlMethodCall* call, GameChooser kind, const char* path) {
     if (chooser_) {
       fail(call, "picker_busy", "A file chooser is already open.");
       return;
     }
+    const bool folder = kind == GameChooser::Folder;
+    const bool archive = kind == GameChooser::KiriKiriArchive;
+    const char* title = folder ? "Choose a game folder" : "Choose a launch file";
+    if (archive) title = "Choose a KiriKiri XP3 archive";
     chooser_ = gtk_file_chooser_native_new(
-        folder ? "Choose a game folder" : "Choose a launch file", window_,
+        title, window_,
         folder ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER : GTK_FILE_CHOOSER_ACTION_OPEN,
         nullptr, nullptr);
     auto* chooser = GTK_FILE_CHOOSER(chooser_);
     gtk_file_chooser_set_local_only(chooser, TRUE);
     if (*path) gtk_file_chooser_set_current_folder(chooser, path);
+    if (archive) {
+      auto* filter = gtk_file_filter_new();
+      gtk_file_filter_set_name(filter, "KiriKiri XP3 archives");
+      for (const auto* pattern : {"*.xp3", "*.xP3", "*.Xp3", "*.XP3"}) {
+        gtk_file_filter_add_pattern(filter, pattern);
+      }
+      gtk_file_chooser_add_filter(chooser, filter);
+    }
     chooser_call_ = FL_METHOD_CALL(g_object_ref(call));
-    choosing_folder_ = folder;
+    chooser_kind_ = kind;
     g_signal_connect(chooser_, "response", G_CALLBACK(+[](GtkNativeDialog*, gint response,
                                                           gpointer data) {
       static_cast<RuntimePlayer*>(data)->finish_chooser(response);
@@ -290,13 +308,19 @@ class RuntimePlayer {
       const bool valid_path = path && g_utf8_validate(path, -1, nullptr);
       if (!valid_path) {
         fail(chooser_call_, "invalid_path", "The selected path is not available in UTF-8.");
-      } else if (choosing_folder_) {
-        result = fl_value_new_map();
-        set_string(result, "path", path);
+      } else if (chooser_kind_ == GameChooser::KiriKiriArchive &&
+                 (g_ascii_strcasecmp(std::filesystem::path(path).extension().c_str(), ".xp3") != 0 ||
+                  !g_file_test(path, G_FILE_TEST_IS_REGULAR))) {
+        fail(chooser_call_, "invalid_archive", "Choose a local KiriKiri XP3 archive.");
       } else {
-        result = fl_value_new_string(path);
+        if (chooser_kind_ == GameChooser::LaunchFile) {
+          result = fl_value_new_string(path);
+        } else {
+          result = fl_value_new_map();
+          set_string(result, "path", path);
+        }
+        succeed(chooser_call_, result);
       }
-      if (valid_path) succeed(chooser_call_, result);
     } else {
       succeed(chooser_call_);
     }
@@ -619,7 +643,7 @@ class RuntimePlayer {
   FlMethodChannel* channel_ = nullptr;
   GtkFileChooserNative* chooser_ = nullptr;
   FlMethodCall* chooser_call_ = nullptr;
-  bool choosing_folder_ = false;
+  GameChooser chooser_kind_ = GameChooser::Folder;
   aether_runtime_playback* player_ = nullptr;
   bool uses_platform_ui_ = false;
   bool platform_ready_ = false;

@@ -12,6 +12,7 @@ import 'library_page.dart';
 import 'runtime_player.dart';
 import 'settings_page.dart';
 import 'shell_model.dart';
+import 'media_library_page.dart';
 
 void main() => runApp(const AetherPlayerApp());
 
@@ -474,6 +475,14 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                         setState(() => _settingsDetailsOpen = open);
                       }
                     },
+                  )
+                : _page == ShellPage.videos || _page == ShellPage.flash
+                ? MediaLibraryPage(
+                    key: ValueKey(_page),
+                    kind: _page == ShellPage.flash
+                        ? MediaLibraryKind.flash
+                        : MediaLibraryKind.video,
+                    bottomInset: bottomInset,
                   )
                 : LibraryPage(
                     page: _page,

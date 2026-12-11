@@ -12,6 +12,10 @@
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
 		3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */ = {isa = PBXBuildFile; fileRef = 3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */; };
 		A37E12010000000000000045 /* AppleSaveTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000044 /* AppleSaveTransfer.swift */; };
+		A37E12010000000000000047 /* MediaLibraryPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000046 /* MediaLibraryPlugin.swift */; };
+		A37E12010000000000000049 /* VideoPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E12010000000000000048 /* VideoPlayback.swift */; };
+		A37E1201000000000000004B /* FlashPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37E1201000000000000004A /* FlashPlayback.swift */; };
+		A37E1201000000000000004D /* aetherkiri-runtime-cjk.otf in Resources */ = {isa = PBXBuildFile; fileRef = A37E1201000000000000004C /* aetherkiri-runtime-cjk.otf */; };
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
@@ -55,6 +59,10 @@
 		3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = AppFrameworkInfo.plist; path = Flutter/AppFrameworkInfo.plist; sourceTree = "<group>"; };
 		74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Runner-Bridging-Header.h"; sourceTree = "<group>"; };
 		A37E12010000000000000044 /* AppleSaveTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../../bridge/native_host/apple/AppleSaveTransfer.swift; sourceTree = SOURCE_ROOT; };
+		A37E12010000000000000046 /* MediaLibraryPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/MediaLibraryPlugin.swift; sourceTree = SOURCE_ROOT; };
+		A37E12010000000000000048 /* VideoPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/VideoPlayback.swift; sourceTree = SOURCE_ROOT; };
+		A37E1201000000000000004A /* FlashPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../native/apple/FlashPlayback.swift; sourceTree = SOURCE_ROOT; };
+		A37E1201000000000000004C /* aetherkiri-runtime-cjk.otf */ = {isa = PBXFileReference; lastKnownFileType = file; path = ../../godot_app/assets/fonts/aetherkiri-runtime-cjk.otf; sourceTree = SOURCE_ROOT; };
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
@@ -151,6 +159,10 @@
 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				A37E12010000000000000044 /* AppleSaveTransfer.swift */,
+				A37E12010000000000000046 /* MediaLibraryPlugin.swift */,
+				A37E12010000000000000048 /* VideoPlayback.swift */,
+				A37E1201000000000000004A /* FlashPlayback.swift */,
+				A37E1201000000000000004C /* aetherkiri-runtime-cjk.otf */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -271,6 +283,7 @@
 				3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */,
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
+				A37E1201000000000000004D /* aetherkiri-runtime-cjk.otf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -402,6 +415,9 @@
 			files = (
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				A37E12010000000000000045 /* AppleSaveTransfer.swift in Sources */,
+				A37E12010000000000000047 /* MediaLibraryPlugin.swift in Sources */,
+				A37E12010000000000000049 /* VideoPlayback.swift in Sources */,
+				A37E1201000000000000004B /* FlashPlayback.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);

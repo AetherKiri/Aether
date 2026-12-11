@@ -15,6 +15,9 @@ set(_flash_env "RUSTC=${RUSTC_EXECUTABLE}"
     --modify "PATH=path_list_prepend:${_flash_java_bin}"
     --modify "PATH=path_list_prepend:${_flash_rust_bin}"
     "CARGO_TARGET_DIR=${CMAKE_CURRENT_BINARY_DIR}/cargo")
+if(IOS AND CMAKE_OSX_DEPLOYMENT_TARGET)
+    list(APPEND _flash_env "IPHONEOS_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+endif()
 if(ANDROID)
     string(REPLACE "-" "_" _flash_triple "${FLASH_RUST_TARGET}")
     string(TOUPPER "${_flash_triple}" _flash_target_env)
@@ -46,6 +49,7 @@ add_custom_target(aether_flash_build
     BYPRODUCTS "${_flash_archive}" VERBATIM)
 add_library(aether_flash_native STATIC IMPORTED GLOBAL)
 set_target_properties(aether_flash_native PROPERTIES IMPORTED_LOCATION "${_flash_archive}")
+target_include_directories(aether_flash_native INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 add_dependencies(aether_flash_native aether_flash_build)
 if(APPLE)
     set_property(TARGET aether_flash_native PROPERTY INTERFACE_LINK_LIBRARIES

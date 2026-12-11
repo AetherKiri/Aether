@@ -17,9 +17,15 @@ import UniformTypeIdentifiers
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let registrar = engineBridge.applicationRegistrar
+    for kind in MediaLibraryPlugin.Kind.allCases {
+      let library = MediaLibraryPlugin(kind: kind, registry: registrar.textures())
+      library.presenter = { [weak self] in self?.filePresenter() }
+      library.register(registrar.messenger())
+    }
     let channel = FlutterMethodChannel(
       name: "aether/runtime_player",
-      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+      binaryMessenger: registrar.messenger()
     )
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else {

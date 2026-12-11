@@ -11,52 +11,40 @@ tab bar through the local iOS plugin. The plugin requires an iOS runner built
 with Xcode 26 so UIKit supplies the new material. The Flutter navigation bar
 also serves as the fallback for earlier iOS versions and the other platforms.
 
-### iOS interface preview
+### iOS preview
 
-The Flutter preview requires iOS 15.0 or later, the minimum deployment target
-supported by the Xcode toolchain used in CI.
-
-On a Mac with Xcode 26 or newer, Flutter 3.41.6 and CocoaPods:
+On a Mac with Xcode 26 or newer, Flutter 3.41.6, CocoaPods, CMake, Ninja,
+current stable Rust and Java 17 or newer, run from the repository root:
 
 ```sh
-cd apps/flutter_app
-flutter pub get --enforce-lockfile
-flutter build ios --release --no-codesign --no-pub
-```
-
-The device build is at `build/ios/iphoneos/Runner.app`. Sign it before
-installing it on a device. For local simulator development:
-
-```sh
-cd apps/flutter_app
-flutter pub get --enforce-lockfile
-flutter build ios --simulator --debug --no-pub
-xcrun simctl install booted build/ios/iphonesimulator/Runner.app
+(cd apps/flutter_app && flutter pub get --enforce-lockfile)
+python3 .github/scripts/bootstrap-ci-vcpkg.py .devtools/vcpkg
+git submodule update --init --recursive packages/AetherUnzip
+git submodule update --init packages/ruffle
+rustup target add aarch64-apple-ios-sim x86_64-apple-ios
+apps/flutter_app/build_ios.sh --simulator --debug --no-pub
+xcrun simctl install booted apps/flutter_app/build/ios/iphonesimulator/Runner.app
 xcrun simctl launch booted org.github.krkr2.aetherFlutterIOSPreview
 ```
 
-### Android interface preview
-
-Install Flutter 3.41.6, JDK 17 and Android SDK 36 with NDK 28.2.13676358.
-
-```sh
-cd apps/flutter_app
-flutter pub get --enforce-lockfile
-flutter build apk --debug --no-pub
-```
-
-The debug APK is at `build/app/outputs/flutter-apk/app-debug.apk`. The iOS
-and Android previews include the shell and settings. Game import and
-playback on those platforms are being added separately.
+**Import** opens Files for a game folder or compressed archive. The preview
+keeps an access bookmark and the shared native detector supplies the runtime
+and launch hint. Games can be managed in the library while their iOS players
+are being migrated. Flutter Host CI tests native import, video playback and
+interactive Flash playback in the simulator package. Device builds use the
+`aarch64-apple-ios` Rust target.
 
 ### macOS playback preview
 
-Install Flutter 3.41.6, Xcode, CocoaPods, CMake, Ninja and vcpkg. Run from the repository
-root:
+Install Flutter 3.41.6, Xcode, CocoaPods, CMake, Ninja, vcpkg, current stable
+Rust and Java 17 or newer. Run from the repository root:
 
 ```sh
 git submodule update --init packages/AetherONScripterYuri
 git submodule update --init --recursive packages/AetherSystem3
+git submodule update --init --recursive packages/AetherSystem35
+git submodule update --init --recursive packages/AetherUnzip
+git submodule update --init packages/ruffle
 apps/flutter_app/build_macos.sh
 open 'apps/flutter_app/build/macos/Build/Products/Debug/Aether Flutter Preview.app'
 ```
@@ -104,6 +92,24 @@ available through **Export previous saves**. The **iCloud Drive** menu
 remembers an authorized backup folder and can upload or download the same
 `<game-name>-<hash>/saves.zip` used by Godot.
 
-Video and Flash playback, the remaining Godot settings, additional platform
-adapters and GPU shared frames are tracked in
+**Videos** on macOS and iOS opens the system picker for a video file or
+folder. The preview remembers imported locations and supports folder
+browsing and recursive search. On iOS it also scans the app's `Video`
+folder in Files. Removing a catalog entry leaves the original file in place.
+Both Apple hosts use the standalone native FFmpeg session for video, audio,
+seeking and automatic resume. The playback menu supports embedded text tracks
+and matching SRT, WebVTT, ASS and SSA sidecars in an accessible video folder.
+Sidecars take precedence over the default embedded track.
+
+**Flash** on macOS and iOS has a separate catalog for imported SWF files and
+folders. The iOS host also discovers SWF files in the app's `Flash` folder in
+Files. Removing a Flash catalog entry keeps the SWF on disk.
+Both hosts play SWF files with sound, pause and restart. The player accepts
+hardware keyboard and pointer input, and treats the primary touch as a left
+click on iOS. Folder imports use the writable `savedata/flash` bank beside
+the SWF. File-only imports can use the app's save bank when the movie folder
+is unwritable.
+
+Playback on additional platforms, the remaining Godot
+settings and GPU shared frames are tracked in
 [the migration plan](https://github.com/AetherKiri/Aether/issues/596).

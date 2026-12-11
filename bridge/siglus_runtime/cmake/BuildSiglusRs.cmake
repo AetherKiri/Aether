@@ -34,9 +34,10 @@ function(aetherkiri_deduce_rust_target out_triple)
         return()
     endif()
     if(IOS)
-        # CMAKE_OSX_ARCHITECTURES drives the device/simulator distinction;
-        # simulator builds may be arm64 or x86_64 depending on the host.
-        if(CMAKE_OSX_SYSROOT MATCHES "iphonesimulator")
+        # CMake may resolve the SDK name to an absolute path such as
+        # iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator.sdk.
+        string(TOLOWER "${CMAKE_OSX_SYSROOT}" apple_sdk)
+        if(apple_sdk MATCHES "iphonesimulator")
             if(CMAKE_OSX_ARCHITECTURES MATCHES "x86_64")
                 set(${out_triple} "x86_64-apple-ios" PARENT_SCOPE)
             else()

@@ -39,7 +39,8 @@ for arch in "${architectures[@]}"; do
         --x-install-root="$dependencies" \
         --overlay-ports="$root/vcpkg/ports" --overlay-triplets="$triplets" \
         --overlay-triplets="$root/vcpkg/triplets" \
-        nlohmann-json spdlog 'libarchive[aether-unzip]' brotli bzip2 liblzma lz4 zstd zlib
+        nlohmann-json spdlog 'libarchive[aether-unzip]' brotli bzip2 liblzma lz4 zstd zlib \
+        'ffmpeg[core,avcodec,avformat,swresample,swscale]' openal-soft
     cmake -S "$root" -B "$build_dir" -G Ninja \
         -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_BUILD_TYPE="$configuration" \
         -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_OSX_ARCHITECTURES="$arch" \
@@ -49,7 +50,7 @@ for arch in "${architectures[@]}"; do
         -DVCPKG_MANIFEST_INSTALL=OFF \
         -DAETHERKIRI_RUNTIMES_DEFAULT=OFF -DAETHERKIRI_ENABLE_INTERNAL=OFF \
         -DBUILD_GODOT_EXTENSION=OFF -DBUILD_NATIVE_HOST=ON -DBUILD_FLUTTER_IOS_HOST=ON \
-        -DBUILD_NATIVE_HOST_ARCHIVE_IMPORT=ON \
+        -DBUILD_NATIVE_HOST_ARCHIVE_IMPORT=ON -DBUILD_NATIVE_HOST_MOVIES=ON -DBUILD_NATIVE_HOST_FLASH=ON \
         -DBUILD_TOOLS=OFF -DENABLE_TESTS=OFF
     cmake --build "$build_dir" --target AetherFlutterNative --parallel "${JOBS:-4}"
     frameworks+=("$build_dir/apps/flutter_app/native/ios/AetherFlutterNative.framework")

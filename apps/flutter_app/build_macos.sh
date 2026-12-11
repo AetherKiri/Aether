@@ -21,11 +21,13 @@ cmake -S "$root" -B "$build_dir" -G Ninja \
     "-DAETHERKIRI_ONSCRIPTERYURI_DIR=${AETHERKIRI_ONSCRIPTERYURI_DIR:-$root/packages/AetherONScripterYuri}" \
     -DAETHERKIRI_ENABLE_INTERNAL=OFF -DBUILD_GODOT_EXTENSION=OFF \
     -DBUILD_NATIVE_HOST=ON -DBUILD_NATIVE_HOST_SHARED=ON -DBUILD_NATIVE_HOST_ARCHIVE_IMPORT=ON \
+    -DBUILD_NATIVE_HOST_MOVIES=ON -DBUILD_NATIVE_HOST_FLASH=ON \
     ${cmake_args[@]+"${cmake_args[@]}"}
-cmake --build "$build_dir" --target aether_native_host --parallel "${JOBS:-4}"
+cmake --build "$build_dir" --target aether_native_host aether_flash_session --parallel "${JOBS:-4}"
 
 mkdir -p "$stage_dir"
 cp "$build_dir/bridge/native_host/libaether_native_host.dylib" "$stage_dir/"
+cp "$build_dir/bridge/native_host/libaether_flash_session.dylib" "$stage_dir/"
 cp "$build_dir/abi/libengine_api.dylib" "$stage_dir/"
 
 cd "$app_dir"

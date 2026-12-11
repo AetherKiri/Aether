@@ -14,12 +14,22 @@ on:
       - 'bridge/game_detection/**'
       - 'bridge/game_hooks/**'
       - 'bridge/native_host/**'
+      - 'bridge/flash_runtime/**'
+      - 'bridge/siglus_runtime/cmake/BuildSiglusRs.cmake'
+      - 'apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf'
       - 'bridge/onscripter_runtime/**'
       - 'bridge/system3_runtime/**'
       - 'packages/AetherONScripterYuri'
       - 'packages/AetherSystem3'
+      - 'packages/AetherSystem35'
+      - 'packages/AetherUnzip'
+      - 'packages/ruffle'
       - 'tests/fixtures/onscripter_smoke/**'
+      - 'tests/fixtures/video_playback/**'
       - 'tests/native_save_archive/**'
+      - 'tests/native_video_catalog/**'
+      - 'tests/native_video_session/**'
+      - 'tests/native_flash_session/**'
       - 'cmake/**'
       - 'CMakeLists.txt'
       - '.gitmodules'
@@ -40,12 +50,22 @@ on:
       - 'bridge/game_detection/**'
       - 'bridge/game_hooks/**'
       - 'bridge/native_host/**'
+      - 'bridge/flash_runtime/**'
+      - 'bridge/siglus_runtime/cmake/BuildSiglusRs.cmake'
+      - 'apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf'
       - 'bridge/onscripter_runtime/**'
       - 'bridge/system3_runtime/**'
       - 'packages/AetherONScripterYuri'
       - 'packages/AetherSystem3'
+      - 'packages/AetherSystem35'
+      - 'packages/AetherUnzip'
+      - 'packages/ruffle'
       - 'tests/fixtures/onscripter_smoke/**'
+      - 'tests/fixtures/video_playback/**'
       - 'tests/native_save_archive/**'
+      - 'tests/native_video_catalog/**'
+      - 'tests/native_video_session/**'
+      - 'tests/native_flash_session/**'
       - 'cmake/**'
       - 'CMakeLists.txt'
       - '.gitmodules'
@@ -87,6 +107,15 @@ jobs:
           path: .devtools/flutter-sdk
           persist-credentials: false
 
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Java for Ruffle
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - name: Prepare Flutter and native dependencies
         run: |
           test "$(uname -m)" = arm64
@@ -97,14 +126,16 @@ jobs:
           done
           git submodule update --init --depth 1 packages/AetherONScripterYuri
           git submodule update --init --recursive --depth 1 packages/AetherSystem3
+          git submodule update --init --recursive --depth 1 packages/AetherSystem35
           git submodule update --init --recursive --depth 1 packages/AetherUnzip
+          git submodule update --init --depth 1 packages/ruffle
           "$FLUTTER_BIN" --version
           "$FLUTTER_BIN" precache --macos
           python3 .github/scripts/bootstrap-ci-vcpkg.py "$VCPKG_ROOT"
           "$VCPKG_ROOT/vcpkg" install --classic --triplet arm64-osx \
             --x-install-root="$VCPKG_INSTALLED_DIR" \
             --overlay-ports="$PWD/vcpkg/ports" --overlay-triplets="$PWD/vcpkg/triplets" \
-            boost-locale brotli bzip2 'libarchive[aether-unzip]' liblzma lz4 libjpeg-turbo lua nlohmann-json openssl spdlog zlib zstd sdl2 \
+            boost-locale brotli bzip2 ffmpeg freetype 'libarchive[aether-unzip]' libjpeg-turbo liblzma libwebp lz4 lua nlohmann-json openal-soft openssl spdlog uchardet zlib zstd sdl2 \
             'sdl2-image[libjpeg-turbo,libwebp]' 'sdl2-mixer[mpg123]' 'sdl2-ttf[harfbuzz]'
 
       - name: Analyze Flutter and run widget tests
@@ -118,12 +149,50 @@ jobs:
         run: |
           JOBS=3 apps/flutter_app/build_macos.sh --no-pub
           test -x 'apps/flutter_app/build/macos/Build/Products/Debug/Aether Flutter Preview.app/Contents/MacOS/Aether Flutter Preview'
+          test -f 'apps/flutter_app/build/macos/Build/Products/Debug/Aether Flutter Preview.app/Contents/Frameworks/libaether_flash_session.dylib'
 
-      - name: Verify native save archives
+      - name: Verify native save archives and video
         run: |
-          cmake --build out/flutter-native/macos/debug --target aether-native-save-archive-contract aether-native-save-location-contract --parallel 3
+          cmake --build out/flutter-native/macos/debug --target aether-native-save-archive-contract aether-native-save-location-contract aether-video-catalog-contract aether-video-session-contract --parallel 3
           out/flutter-native/macos/debug/bridge/native_host/aether-native-save-archive-contract
           out/flutter-native/macos/debug/bridge/native_host/aether-native-save-location-contract
+          out/flutter-native/macos/debug/bridge/native_host/aether-video-catalog-contract
+          ALSOFT_DRIVERS=null out/flutter-native/macos/debug/bridge/native_host/aether-video-session-contract \
+            tests/fixtures/video_playback/ios_resume.mp4
+
+      - name: Verify macOS video texture and resume
+        run: |
+          sdk="$(cd "$(dirname "$FLUTTER_BIN")/.." && pwd)"
+          flutter_framework="$sdk/bin/cache/artifacts/engine/darwin-x64/FlutterMacOS.xcframework/macos-arm64_x86_64"
+          native="$PWD/apps/flutter_app/build/aether_native"
+          fixture="$RUNNER_TEMP/aether-native-video.avi"
+          out/flutter-native/macos/debug/bridge/native_host/aether-video-session-contract --fixture "$fixture"
+          xcrun swiftc -F "$flutter_framework" -L "$native" -laether_native_host \
+            -Xlinker -rpath -Xlinker "$native" -Xlinker -rpath -Xlinker "$flutter_framework" \
+            -import-objc-header bridge/native_host/include/aether/native_host/video_session.h \
+            apps/flutter_app/native/apple/VideoPlayback.swift tests/native_video_session/ApplePlaybackContract.swift \
+            -o "$RUNNER_TEMP/aether-video-texture-contract"
+          "$RUNNER_TEMP/aether-video-texture-contract" "$fixture"
+
+      - name: Verify macOS Flash session and texture
+        run: |
+          cmake --build out/flutter-native/macos/debug --target aether-flash-session-contract --parallel 3
+          sdk="$(cd "$(dirname "$FLUTTER_BIN")/.." && pwd)"
+          flutter_framework="$sdk/bin/cache/artifacts/engine/darwin-x64/FlutterMacOS.xcframework/macos-arm64_x86_64"
+          native="$PWD/apps/flutter_app/build/aether_native"
+          fixtures="$PWD/packages/ruffle/tests/tests/swfs"
+          scratch="$(mktemp -d "$RUNNER_TEMP/aether-flash.XXXXXXXX")"
+          xcrun swiftc -F "$flutter_framework" -L "$native" -laether_flash_session -laether_native_host \
+            -Xlinker -rpath -Xlinker "$native" -Xlinker -rpath -Xlinker "$flutter_framework" \
+            -import-objc-header apps/flutter_app/macos/Runner/AetherNativePlayer.h \
+            apps/flutter_app/native/apple/FlashPlayback.swift apps/flutter_app/native/apple/VideoPlayback.swift \
+            tests/native_flash_session/ApplePlaybackContract.swift -o "$scratch/flash-contract"
+          if "$scratch/flash-contract" "$fixtures" "$scratch"; then
+            out/flutter-native/macos/debug/bridge/native_host/aether-flash-session-contract "$fixtures"
+          else
+            status=$?
+            if [[ "$status" != 77 ]]; then exit "$status"; fi
+          fi
 
       - name: Test Apple save backup file coordination
         run: |
@@ -172,6 +241,17 @@ jobs:
           path: .devtools/flutter-sdk
           persist-credentials: false
 
+      - name: Set up Rust for iPhoneOS
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Set up Java for Ruffle
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - name: Build and package the unsigned iOS preview
         run: |
           xcrun --sdk iphoneos --show-sdk-version
@@ -180,7 +260,10 @@ jobs:
               brew install "$formula"
             fi
           done
-          git submodule update --init --recursive --depth 1 packages/AetherUnzip
+          git submodule update --init --recursive --depth 1 \
+            packages/AetherUnzip
+          git submodule update --init --depth 1 \
+            packages/ruffle
           "$FLUTTER_BIN" precache --ios
           (cd apps/flutter_app && "$FLUTTER_BIN" pub get --enforce-lockfile)
           python3 .github/scripts/bootstrap-ci-vcpkg.py "$VCPKG_ROOT"

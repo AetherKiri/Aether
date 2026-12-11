@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-from unity_legacy_sdk import IOS_RELEASES, arm64_uuid, ios_framework_name, sha256
+from unity_legacy_sdk import IOS_RELEASES, arm64_uuid, checksum_id, ios_framework_name, sha256
 from stage_ios_game_import import app_target, read_project
 
 HOST = Path(__file__).resolve().parents[1] / "bridge/unity_runtime/legacy_ios_host.mm"
@@ -408,7 +408,7 @@ def stage_players(sdks, cache, frameworks, resources):
     catalog = {}
     for version, sdk in sdks.items():
         name = ios_framework_name(version)
-        sdk_checksum = IOS_RELEASES[version][1]
+        sdk_checksum = checksum_id(IOS_RELEASES[version][1])
         fingerprint = hashlib.sha256(recipe + sdk_checksum.encode() + interpreter_id.encode()).hexdigest()[:16]
         directory = cache / "ios-players" / fingerprint / version
         directory.mkdir(parents=True, exist_ok=True)

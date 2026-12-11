@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from stage_aether_unity import compiler_source, digest
-from unity_legacy_sdk import download, extract_pkg
+from unity_legacy_sdk import checksum_id, download, extract_pkg
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "packages/AetherUnity/runtime"
@@ -23,9 +23,18 @@ PLAYERS = {
     # supports arm64 and retains the on-disk player class layouts used by 4.8.
     "2017.4.8f1": ("2017.4.16f1", "7f7bdd1ef02b", "93c7220bb0978fb564ef81a6d0c88f0f1b8d9c8ffec9b3eacd6c6eba18f7f764", "exe"),
     "2018.2.19f1": ("2018.2.19f1", "06990f28ba00", "8f776778c8aef511ce24308d88cd1cb427ed4d8e6028b83e739c53112eb9e0f1", "exe"),
-    "2020.3.20f1": ("2020.3.20f1", "41c4e627c95f", "2594a6dcd302fe76dc13635a7401011e5ac66cb1e58a9f8d91c053f9175b3669", "pkg"),
-    "2021.3.15f1": ("2021.3.15f1", "e8e88683f834", "cddcf04085831c436f0d7c74f1b7398c557af505400dc4eb4ca4a10bab3a4c85", "pkg"),
-    "2021.3.45f1": ("2021.3.45f1", "0da89fac8e79", "e564e5367ba44fb3fd46cfb185d7ee3a4603a68a11d18d640ea10cf5a553dcf5", "pkg"),
+    "2020.3.20f1": ("2020.3.20f1", "41c4e627c95f", (
+        "md5-S2iEDIbEXPvmO9eZPo/Fgw==",
+        "2594a6dcd302fe76dc13635a7401011e5ac66cb1e58a9f8d91c053f9175b3669",
+    ), "pkg"),
+    "2021.3.15f1": ("2021.3.15f1", "e8e88683f834", (
+        "md5-gbGYIf1o0gNaWzBNeCU1ng==",
+        "cddcf04085831c436f0d7c74f1b7398c557af505400dc4eb4ca4a10bab3a4c85",
+    ), "pkg"),
+    "2021.3.45f1": ("2021.3.45f1", "0da89fac8e79", (
+        "md5-C4EvUprQm4pwOtjWcqXVWA==",
+        "e564e5367ba44fb3fd46cfb185d7ee3a4603a68a11d18d640ea10cf5a553dcf5",
+    ), "pkg"),
 }
 
 
@@ -99,7 +108,7 @@ def sdk_pack(cache, assets, libs, sdk, name, recipe):
         with zipfile.ZipFile(output / "data.zip", "w", zipfile.ZIP_DEFLATED) as z:
             z.write(kit / "Data/unity default resources", "unity default resources")
             for file in managed: z.write(file, "Managed/" + file.name)
-        stamp = hashlib.sha256((checksum + recipe + digest(output / "player.jar")).encode()).hexdigest()
+        stamp = hashlib.sha256((checksum_id(checksum) + recipe + digest(output / "player.jar")).encode()).hexdigest()
         (output / "pack-id").write_text(stamp + "\n")
 
 

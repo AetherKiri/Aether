@@ -1,4 +1,5 @@
 """Install and verify pinned Unity players for Apple platforms."""
+import base64
 import fnmatch
 import hashlib
 import json
@@ -25,12 +26,23 @@ RELEASES = {
 }
 
 # Official iOS Build Support SDKs linked against AetherUnityManaged.framework.
+# 2020.3+ entries carry Unity's official release-API SRI integrity (global CDN)
+# alongside the regional mirror SHA-256 so builds verify in both regions.
 IOS_RELEASES = {
     "2017.4.8f1": ("5ab7f4878ef1", "d75f13736bf15db19d1f64ea4d4ddef552be6ef17c1cbf048fc6e975baece0d2"),
     "2018.2.19f1": ("06990f28ba00", "a6b244bb6ef0a67f208323838a78f172294f346b32f5cc915198532e8d1ffd9e"),
-    "2020.3.20f1": ("41c4e627c95f", "cc3f9da8301ef602f86ead4916c4806da28757708626542fb38a4a54ee06ba9c"),
-    "2021.3.15f1": ("e8e88683f834", "9a0c818b97b3502a764092f02c28de38c77bcde1b03943cb5662c89ac5a7b4fa"),
-    "2021.3.45f1": ("0da89fac8e79", "6e622388f2daeb59192ea30b93f2f1d623afa21123913ca29847b54776ad823e"),
+    "2020.3.20f1": ("41c4e627c95f", (
+        "md5-vT/RpzxxH5+3QYbz98Xb6Q==",
+        "cc3f9da8301ef602f86ead4916c4806da28757708626542fb38a4a54ee06ba9c",
+    )),
+    "2021.3.15f1": ("e8e88683f834", (
+        "md5-DlmKfzY7NgFuP6nJ9acPlw==",
+        "9a0c818b97b3502a764092f02c28de38c77bcde1b03943cb5662c89ac5a7b4fa",
+    )),
+    "2021.3.45f1": ("0da89fac8e79", (
+        "md5-xfReds8k+ck6+P8/kWYtKg==",
+        "6e622388f2daeb59192ea30b93f2f1d623afa21123913ca29847b54776ad823e",
+    )),
 }
 
 
@@ -58,6 +70,36 @@ def sha256(path):
     return result.hexdigest()
 
 
+def md5_sri(path):
+    result = hashlib.md5()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(2 << 20), b""):
+            result.update(block)
+    return "md5-" + base64.b64encode(result.digest()).decode("ascii")
+
+
+def checksum_id(checksum):
+    return checksum[0] if isinstance(checksum, (tuple, list)) else checksum
+
+
+def matches_checksum(path, checksum):
+    expected = (checksum,) if isinstance(checksum, str) else tuple(checksum)
+    sha = None
+    md5 = None
+    for item in expected:
+        if item.startswith("md5-"):
+            if md5 is None:
+                md5 = md5_sri(path)
+            if md5 == item:
+                return True
+        else:
+            if sha is None:
+                sha = sha256(path)
+            if sha == item:
+                return True
+    return False
+
+
 def verify_target_modules(directory, expected):
     manifest = "".join(path.name + ":" + sha256(path) for path in sorted(directory.iterdir()))
     if hashlib.sha256(manifest.encode()).hexdigest() != expected:
@@ -68,14 +110,17 @@ def cached_download(cache, url, checksum):
     directory = cache / "downloads"
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / url.rsplit("/", 1)[-1]
-    if path.is_file() and sha256(path) == checksum:
+    if path.is_file() and matches_checksum(path, checksum):
         return path
     with tempfile.TemporaryDirectory(dir=directory) as work:
         tmp = Path(work) / path.name
         subprocess.run(["curl", "-fsSL", "--retry", "3", "--proto", "=https",
                         "--proto-redir", "=https", "-o", tmp, url], check=True)
-        if sha256(tmp) != checksum:
-            raise ValueError(f"Runtime download checksum mismatch: {path.name}")
+        if not matches_checksum(tmp, checksum):
+            raise ValueError(
+                f"Runtime download checksum mismatch: {path.name} "
+                f"(size={tmp.stat().st_size}, md5={md5_sri(tmp)}, sha256={sha256(tmp)})"
+            )
         os.replace(tmp, path)
     return path
 
@@ -539,13 +584,14 @@ def ios_sdks(cache):
     result = {}
     for version, (revision, checksum) in IOS_RELEASES.items():
         modern = not version.startswith(("2017.", "2018."))
+        stamp_id = checksum_id(checksum)
         dest = cache / "ios-sdk" / version
         libraries = dest / "Trampoline/Libraries"
         stamp = dest / ".source-sha256"
         archives = ("libiPhone-lib-il2cpp.a", "baselib.a") if modern else ("libiPhone-lib-il2cpp.a", "libil2cpp.a")
         managed_core = (dest / "Variations/il2cpp/Managed/UnityEngine.CoreModule.dll"
                         if modern else dest / "Managed/UnityEngine.CoreModule.dll")
-        if (stamp.is_file() and stamp.read_text().strip() == checksum and
+        if (stamp.is_file() and stamp.read_text().strip() == stamp_id and
                 all((libraries / name).is_file() for name in archives) and
                 (dest / "Trampoline/Data/unity default resources").is_file() and
                 managed_core.is_file() and
@@ -559,27 +605,18 @@ def ios_sdks(cache):
             work = Path(work)
             if modern:
                 patterns = [
-                    "./iOSSupport/il2cpp/libil2cpp/include*",
-                    "./iOSSupport/Trampoline/Classes*",
-                    "./iOSSupport/Trampoline/UnityFramework*",
-                    "./iOSSupport/Trampoline/Data/unity default resources",
-                    "./iOSSupport/Trampoline/Libraries/*.cpp",
-                    "./iOSSupport/Trampoline/Libraries/*.h",
-                    "./iOSSupport/Trampoline/Unity-iPhone.xcodeproj*",
-                    "./iOSSupport/Variations/il2cpp/Managed/UnityEngine*.dll",
+                    "*il2cpp/libil2cpp/include*",
+                    "*Trampoline/Classes*",
+                    "*Trampoline/UnityFramework*",
+                    "*Trampoline/Data/unity default resources",
+                    "*Trampoline/Libraries/*.cpp",
+                    "*Trampoline/Libraries/*.h",
+                    "*Trampoline/Unity-iPhone.xcodeproj*",
+                    "*Variations/il2cpp/Managed/UnityEngine*.dll",
                 ]
-                patterns.extend("./iOSSupport/Trampoline/Libraries/" + name for name in archives)
-                cmd = ["bsdtar", "-xf", "-", "-C", str(work)]
-                for pat in patterns:
-                    cmd += ["--include", pat]
-                with subprocess.Popen(["bsdtar", "-xOf", package, "TargetSupport.pkg.tmp/Payload"], stdout=subprocess.PIPE) as reader:
-                    with subprocess.Popen(cmd, stdin=subprocess.PIPE) as writer:
-                        _stream_pkg_payload(reader.stdout, writer.stdin)
-                        writer.stdin.close()
-                        if writer.wait():
-                            raise RuntimeError(f"Could not extract iOS SDK {version}")
-                    if reader.wait():
-                        raise RuntimeError(f"Could not read iOS SDK package {version}")
+                patterns.extend("*Trampoline/Libraries/" + name for name in archives)
+                extract_pkg(package, work, patterns)
+                sdk, = [p.parent for p in work.rglob("Trampoline") if p.is_dir() and (p / "Classes/UnityAppController.mm").is_file()]
             else:
                 subprocess.run(["xar", "-xf", package, "TargetSupport.pkg.tmp/Payload"], cwd=work, check=True)
                 members = ["./iOSSupport/il2cpp/libil2cpp/include", "./iOSSupport/Trampoline/Classes",
@@ -589,17 +626,22 @@ def ios_sdks(cache):
                            "./iOSSupport/Trampoline/Unity-iPhone.xcodeproj"]
                 members.extend("./iOSSupport/Trampoline/Libraries/" + name for name in archives)
                 subprocess.run(["tar", "-xf", "TargetSupport.pkg.tmp/Payload", *members], cwd=work, check=True)
-            sdk = work / "iOSSupport"
+                sdk = work / "iOSSupport"
             for name in archives:
                 lib = sdk / "Trampoline/Libraries" / name
                 archs = subprocess.check_output(["lipo", "-archs", lib], text=True).split()
                 if len(archs) > 1 and "arm64" in archs:
                     subprocess.run(["lipo", lib, "-thin", "arm64", "-output", work / name], check=True)
                     (work / name).replace(lib)
-            (sdk / stamp.name).write_text(checksum + "\n")
+            (sdk / stamp.name).write_text(stamp_id + "\n")
             if dest.exists():
                 shutil.rmtree(dest)
-            sdk.rename(dest)
+            if sdk == work:
+                dest.mkdir(parents=True)
+                for child in list(work.iterdir()):
+                    child.rename(dest / child.name)
+            else:
+                sdk.rename(dest)
         result[version] = dest
     return result
 
@@ -712,7 +754,7 @@ def verify_package(app=None, ipa=None):
             if int.from_bytes(defaults[target:target + 4], "little") != 9:
                 raise ValueError(f"Unity {version} built-in resources do not target iOS")
             expected_record = {"framework": name, "architecture": "arm64", "backend": "mono-interpreter",
-                               "sdk": checksum, "interpreter": interpreter, "defaults": hashlib.sha256(defaults).hexdigest()}
+                               "sdk": checksum_id(checksum), "interpreter": interpreter, "defaults": hashlib.sha256(defaults).hexdigest()}
             if modern:
                 expected_record["managed"] = version
             if catalog[version] != expected_record:

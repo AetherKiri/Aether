@@ -15,6 +15,7 @@ from stage_ios_game_import import app_target, read_project
 
 HOST = Path(__file__).resolve().parents[1] / "bridge/unity_runtime/legacy_ios_host.mm"
 WEBVIEW = HOST.with_name("legacy_ios_webview.mm")
+BCDEC = Path(__file__).resolve().parents[1] / "packages/AetherUnity/_poc/native/emuimport/bcdec.h"
 
 
 def command(args):
@@ -91,6 +92,54 @@ def adapt_texture_upload(source):
     if count != 1:
         raise ValueError("Unexpected Unity Metal texture upload return")
     return source[:function.start()] + body + source[function.end():] + "\ndeclare i64 @AetherUnityMetalUploadFormat(i64, i1 zeroext, ptr)\n"
+
+
+def adapt_texture_decompression(source):
+    # Unity's iOS SDK omits DXT1/DXT5/BC4/BC5/BC6H/BC7 decoders from
+    # DecompressNativeTextureFormat, causing desktop compressed textures to
+    # upload as zeroed black pixels. Fall back to our BC decoder when Unity
+    # returns false for an unsupported compressed format.
+    value = r"(%[-\w.$]+)"
+    function = re.search(
+        r"^define [^\n]*?\bi1 @_Z29DecompressNativeTextureFormat13TextureFormatS_iiPKjiiPj\("
+        r"i32 [^,\n]*?" + value + r", i32 [^,\n]*?" + value +
+        r", i32 [^,\n]*?" + value + r", i32 [^,\n]*?" + value +
+        r", ptr [^,\n]*?" + value + r", i32 [^,\n]*?" + value +
+        r", i32 [^,\n]*?" + value + r", ptr [^,\n]*?" + value +
+        r"\)[^\n]*\{\n.*?^}", source, re.MULTILINE | re.DOTALL)
+    if not function:
+        raise ValueError("Missing Unity native texture decompression entry point")
+    p0, p1, p2, p3, p4, p5, p6, p7 = function.groups()
+
+    def fallback(match):
+        return (
+            f"  br i1 {match[1]}, label %aetherDecompDone, label %aetherDecompBC\n"
+            f"aetherDecompBC:\n"
+            f"  %aetherDecompRes = tail call zeroext i1 @AetherUnityDecompressBCTexture("
+            f"i32 {p0}, i32 {p1}, i32 {p2}, i32 {p3}, ptr {p4}, i32 {p5}, i32 {p6}, ptr {p7})\n"
+            f"  ret i1 %aetherDecompRes\n"
+            f"aetherDecompDone:\n"
+            f"  ret i1 true"
+        )
+
+    body, count = re.subn(r"^  ret i1 " + value + r"(?:, !dbg !\d+)?$", fallback, function.group(), flags=re.MULTILINE)
+    if count != 1:
+        raise ValueError(f"Unexpected Unity texture decompression return count ({count})")
+    return (source[:function.start()] + body + source[function.end():] +
+            "\ndeclare zeroext i1 @AetherUnityDecompressBCTexture(i32, i32, i32, i32, ptr, i32, i32, ptr)\n")
+
+
+def find_sdk_member(archive, symbol):
+    output = subprocess.check_output(["xcrun", "nm", "-g", archive], stderr=subprocess.DEVNULL, text=True)
+    current = None
+    for line in output.splitlines():
+        if line.endswith(":"):
+            current = line[:-1]
+            if "(" in current and current.endswith(")"):
+                current = current[current.rfind("(") + 1:-1]
+        elif f" T _{symbol}" in line and current:
+            return current
+    raise ValueError(f"Missing SDK archive member defining {symbol}")
 
 
 def adapt_scene_references(source):
@@ -204,8 +253,11 @@ def compile_player(version, sdk, build, managed):
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, os.cpu_count() or 1)) as pool:
         object_files = list(pool.map(compile_one, units))
+    decomp_member = find_sdk_member(libraries / "libiPhone-lib-il2cpp.a",
+                                    "_Z29DecompressNativeTextureFormat13TextureFormatS_iiPKjiiPj")
     for member, adapt in [("RenderSurfaceMetal.o", adapt_render_surface),
                           ("TextureFormatMetal.o", adapt_texture_upload),
+                          (decomp_member, adapt_texture_decompression),
                           ("runtime_mono_serializationbackend_directmemoryaccess_0.o", adapt_scene_references)]:
         object_files.append(compile_sdk_member(libraries / "libiPhone-lib-il2cpp.a", member, build, clang, target, adapt))
     response = build / "objects.rsp"
@@ -226,6 +278,22 @@ def compile_player(version, sdk, build, managed):
              "CFBundleShortVersionString":"1.0", "CFBundleVersion":"1", "CFBundlePackageType":"FMWK",
              "NSPrincipalClass":name, "CFBundleSupportedPlatforms":["iPhoneOS"], "MinimumOSVersion":"16.0"}
     (framework / "Info.plist").write_bytes(plistlib.dumps(props))
+    privacy_manifest = {
+        "NSPrivacyTracking": False,
+        "NSPrivacyTrackingDomains": [],
+        "NSPrivacyCollectedDataTypes": [],
+        "NSPrivacyAccessedAPITypes": [
+            {"NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategorySystemBootTime",
+             "NSPrivacyAccessedAPITypeReasons": ["35F9.1"]},
+            {"NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryDiskSpace",
+             "NSPrivacyAccessedAPITypeReasons": ["E174.1"]},
+            {"NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+             "NSPrivacyAccessedAPITypeReasons": ["CA92.1"]},
+            {"NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+             "NSPrivacyAccessedAPITypeReasons": ["0A2A.1", "C617.1"]},
+        ],
+    }
+    (framework / "PrivacyInfo.xcprivacy").write_bytes(plistlib.dumps(privacy_manifest))
     return framework
 
 def stage_players(sdks, cache, frameworks, resources):
@@ -237,7 +305,7 @@ def stage_players(sdks, cache, frameworks, resources):
                     "--frameworks", frameworks], check=True)
     managed = frameworks / "AetherUnityManaged.framework/AetherUnityManaged"
     interpreter_id = arm64_uuid(managed)
-    recipe = HOST.read_bytes() + WEBVIEW.read_bytes() + Path(__file__).read_bytes() + subprocess.check_output(["xcodebuild", "-version"])
+    recipe = HOST.read_bytes() + WEBVIEW.read_bytes() + BCDEC.read_bytes() + Path(__file__).read_bytes() + subprocess.check_output(["xcodebuild", "-version"])
     recipe += subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-version"])
     catalog = {}
     for version, sdk in sdks.items():

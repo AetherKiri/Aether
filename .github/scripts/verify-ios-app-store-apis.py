@@ -16,12 +16,31 @@ REQUIRED_PURPOSES = {
     b"_OBJC_CLASS_$_AVCaptureVideoDataOutput": "NSCameraUsageDescription",
     b"_OBJC_CLASS_$_CLLocationManager": "NSLocationWhenInUseUsageDescription",
 }
+REQUIRED_PRIVACY_MANIFEST_FRAMEWORKS = (
+    "UnityFramework.framework",
+    "AetherUnity2017.framework",
+    "AetherUnity2018.framework",
+    "AetherUnityManaged.framework",
+)
 
 
 def verify(ipa):
     failures = []
     with zipfile.ZipFile(ipa) as archive, tempfile.TemporaryDirectory() as scratch:
+        names = set(archive.namelist())
         info = plistlib.loads(archive.read(APP + "Info.plist"))
+        for framework in REQUIRED_PRIVACY_MANIFEST_FRAMEWORKS:
+            prefix = APP + "Frameworks/" + framework + "/"
+            if not any(name.startswith(prefix) for name in names):
+                continue
+            manifest_path = prefix + "PrivacyInfo.xcprivacy"
+            if manifest_path not in names:
+                failures.append(f"{prefix} is missing PrivacyInfo.xcprivacy")
+                continue
+            manifest = plistlib.loads(archive.read(manifest_path))
+            api_types = manifest.get("NSPrivacyAccessedAPITypes")
+            if not isinstance(manifest, dict) or not isinstance(api_types, list) or not api_types:
+                failures.append(f"{manifest_path} must declare NSPrivacyAccessedAPITypes")
         binary = Path(scratch) / "executable"
         for item in archive.infolist():
             if not item.filename.startswith(APP) or item.file_size < 4:

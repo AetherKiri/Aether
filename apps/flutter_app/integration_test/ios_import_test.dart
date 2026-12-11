@@ -8,9 +8,18 @@ import 'package:integration_test/integration_test.dart';
 import 'archive_fixture.dart';
 import 'cover_fixture.dart';
 import 'launch_file_fixture.dart';
+import 'save_transfer_fixture.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets(
+    'iOS exports and restores game-scoped portable saves',
+    (_) async {
+      await exercisePortableSaves();
+    },
+    timeout: const Timeout(Duration(seconds: 45)),
+  );
 
   testWidgets('iOS discovers and edits a portable local cover', (_) async {
     await exerciseGameCover();

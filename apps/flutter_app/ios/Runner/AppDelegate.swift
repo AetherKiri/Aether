@@ -7,8 +7,10 @@ import UniformTypeIdentifiers
     UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
   private let inspections = DispatchQueue(label: "org.github.krkr2.flutter.import")
   private let covers = DispatchQueue(label: "org.github.krkr2.flutter.cover")
+  private let saves = DispatchQueue(label: "org.github.krkr2.flutter.saves")
   private var pendingSelection: FlutterResult?
   private var pendingPathOnly = false
+  private var pendingSaveExport = false
   private var pickerDirectoryScope: URL?
   // Main owns the pointer. The inspection queue borrows it until completion.
   private var archiveJob: OpaquePointer?
@@ -47,6 +49,39 @@ import UniformTypeIdentifiers
         self.chooseLocation([.folder], result: result)
       case "chooseArchive":
         self.chooseLocation([.data], result: result)
+      case "chooseSaveArchive":
+        self.chooseLocation([.zip], result: result)
+      case "createSaveArchive", "restoreSaveArchive":
+        guard let arguments = call.arguments as? [String: String] else {
+          result(Self.saveError("save_location_unavailable"))
+          return
+        }
+        let restore = call.method == "restoreSaveArchive"
+        self.saves.async {
+          let reply = Self.exchangeSaves(arguments, restore: restore)
+          DispatchQueue.main.async { result(reply) }
+        }
+      case "presentSaveArchive":
+        guard let arguments = call.arguments as? [String: Any],
+              let identifier = arguments["archiveId"] as? String else {
+          result(Self.saveError("save_file_access"))
+          return
+        }
+        self.presentSaveArchive(identifier, previous: arguments["previous"] as? Bool == true,
+                                result: result)
+      case "discardSaveExport":
+        if let identifier = call.arguments as? String,
+           let url = Self.saveArchiveURL(identifier, previous: false) {
+          try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+        }
+        result(nil)
+      case "uploadSaveArchiveToICloud", "downloadSaveArchiveFromICloud":
+        guard let arguments = call.arguments as? [String: String], let title = arguments["title"] else {
+          result(Self.saveError("cloud_transfer_failed"))
+          return
+        }
+        self.cloudSaveArchive(upload: call.method == "uploadSaveArchiveToICloud",
+                              title: title, identifier: arguments["archiveId"], result: result)
       case "chooseLaunchFile":
         guard let arguments = call.arguments as? [String: String],
               let directory = try? Self.location(arguments) else {
@@ -127,18 +162,20 @@ import UniformTypeIdentifiers
     }
   }
 
-  private func chooseLocation(_ types: [UTType], directory: URL? = nil,
-                              pathOnly: Bool = false, result: @escaping FlutterResult) {
+  private func filePresenter() -> UIViewController? {
     let window = UIApplication.shared.connectedScenes
       .compactMap { $0 as? UIWindowScene }
       .first { $0.activationState == .foregroundActive }?.keyWindow
-    guard pendingSelection == nil, let root = window?.rootViewController else {
+    var presenter = window?.rootViewController
+    while let modal = presenter?.presentedViewController { presenter = modal }
+    return presenter
+  }
+
+  private func chooseLocation(_ types: [UTType], directory: URL? = nil,
+                              pathOnly: Bool = false, result: @escaping FlutterResult) {
+    guard pendingSelection == nil, let presenter = filePresenter() else {
       result(Self.importError(nil))
       return
-    }
-    var presenter = root
-    while let modal = presenter.presentedViewController {
-      presenter = modal
     }
     pendingSelection = result
     pendingPathOnly = pathOnly
@@ -155,6 +192,10 @@ import UniformTypeIdentifiers
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
     guard let url = urls.first else {
       finishSelection(nil)
+      return
+    }
+    if pendingSaveExport {
+      finishSelection(true)
       return
     }
     if pendingPathOnly {
@@ -183,9 +224,129 @@ import UniformTypeIdentifiers
     let result = pendingSelection
     pendingSelection = nil
     pendingPathOnly = false
+    pendingSaveExport = false
     pickerDirectoryScope?.stopAccessingSecurityScopedResource()
     pickerDirectoryScope = nil
     result?(value)
+  }
+
+  private func presentSaveArchive(_ identifier: String, previous: Bool,
+                                  result: @escaping FlutterResult) {
+    guard pendingSelection == nil, let presenter = filePresenter(),
+          let archive = Self.saveArchiveURL(identifier, previous: previous),
+          FileManager.default.fileExists(atPath: archive.path) else {
+      result(Self.saveError("save_file_access"))
+      return
+    }
+    pendingSelection = result
+    pendingSaveExport = true
+    let picker = UIDocumentPickerViewController(forExporting: [archive], asCopy: true)
+    picker.delegate = self
+    picker.presentationController?.delegate = self
+    presenter.present(picker, animated: true)
+  }
+
+  private func cloudSaveArchive(upload: Bool, title: String, identifier: String?,
+                                result: @escaping FlutterResult) {
+    let id = upload ? identifier : UUID().uuidString
+    let files = FileManager.default
+    guard pendingSelection == nil, let id, let archive = Self.saveArchiveURL(id, previous: false),
+          !upload || files.fileExists(atPath: archive.path) else {
+      result(Self.saveError("save_file_access"))
+      return
+    }
+
+    if !upload {
+      do {
+        try files.createDirectory(at: archive.deletingLastPathComponent(), withIntermediateDirectories: true)
+      } catch {
+        result(Self.saveError("write_failed", error))
+        return
+      }
+    }
+    let pickerTitle = Self.localized("Choose an iCloud Drive saves folder", "选择 iCloud Drive 存档文件夹")
+    let started = beginCloudSaveTransfer(upload: upload, path: archive.path,
+                                        gameTitle: title, pickerTitle: pickerTitle) { status, detail in
+      switch status {
+      case "uploaded": result(true)
+      case "downloaded": result(["archiveId": id, "archivePath": archive.path])
+      default:
+        if !upload { try? files.removeItem(at: archive.deletingLastPathComponent()) }
+        if status == "cancelled" { result(nil); return }
+        let code = status == "error" ? "cloud_transfer_failed" : status
+        result(FlutterError(code: code, message: detail.isEmpty ? nil : detail, details: nil))
+      }
+    }
+    if !started {
+      if !upload { try? files.removeItem(at: archive.deletingLastPathComponent()) }
+      result(Self.saveError("save_busy"))
+    }
+  }
+
+  nonisolated private static func saveArchiveURL(_ identifier: String, previous: Bool) -> URL? {
+    guard let id = UUID(uuidString: identifier) else { return nil }
+    let files = FileManager.default
+    let parent = previous
+      ? files.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Save Backups")
+      : files.temporaryDirectory.appendingPathComponent("Aether Save Exports")
+    return parent.appendingPathComponent(id.uuidString).appendingPathComponent("Aether Saves.zip")
+  }
+
+  nonisolated private static func exchangeSaves(_ arguments: [String: String], restore: Bool) -> Any {
+    guard let title = arguments["title"], let runtime = arguments["runtime"],
+          let game = try? location(arguments) else {
+      return saveError("save_location_unavailable")
+    }
+    let identifier = UUID().uuidString
+    guard let output = saveArchiveURL(identifier, previous: restore) else { return saveError("write_failed") }
+    let user = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("Aether ONS Preview", isDirectory: true)
+    let gameAccess = game.startAccessingSecurityScopedResource()
+    defer { if gameAccess { game.stopAccessingSecurityScopedResource() } }
+    let coordinator = NSFileCoordinator()
+    var accessError: NSError?
+    var report: [String: Any]?
+    func exchange(_ root: URL, _ archive: URL) {
+      let result = aether_save_exchange(root.path, user.path, title, runtime, arguments["launchFile"] ?? "",
+                                        archive.path, restore ? output.path : nil)
+      if let result {
+        defer { aether_save_exchange_free(result) }
+        let data = Data(bytes: result, count: strlen(result))
+        report = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+      }
+    }
+    if restore {
+      var selected = ["path": arguments["archivePath"] ?? ""]
+      selected["bookmark"] = arguments["archiveBookmark"]
+      guard let archive = try? location(selected) else { return saveError("save_file_access") }
+      let archiveAccess = archive.startAccessingSecurityScopedResource()
+      defer { if archiveAccess { archive.stopAccessingSecurityScopedResource() } }
+      coordinator.coordinate(readingItemAt: archive, options: [], writingItemAt: game,
+                             options: [], error: &accessError) { source, target in
+        exchange(target, source)
+      }
+    } else {
+      coordinator.coordinate(readingItemAt: game, options: [], error: &accessError) { source in
+        exchange(source, output)
+      }
+    }
+    let previous = restore && report?["backedUp"] as? Bool == true
+    guard var result = report, let error = result["error"] as? String, error.isEmpty else {
+      if !previous { try? FileManager.default.removeItem(at: output.deletingLastPathComponent()) }
+      return saveError((report?["error"] as? String) ?? "save_file_access", accessError,
+                       previous: previous ? identifier : nil)
+    }
+    if !restore || previous {
+      result["archiveId"] = identifier
+      result["archivePath"] = output.path
+    }
+    return result
+  }
+
+  nonisolated private static func saveError(_ code: String, _ error: Error? = nil,
+                                             previous: String? = nil) -> FlutterError {
+    FlutterError(code: code, message: error?.localizedDescription,
+                 details: previous.map { ["archiveId": $0] })
   }
 
   nonisolated private static func inspect(_ arguments: [String: String]) -> Any {

@@ -1,0 +1,161 @@
+#include "aether/native_host/save_locations.h"
+
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <stdexcept>
+
+namespace {
+using nlohmann::json;
+
+json Banks(const aether::native_host::SaveBanks &banks) {
+    auto value = json::object();
+    for (const auto &[id, bank] : banks) {
+        value[id] = {{"path", bank.root.generic_u8string()}, {"files", bank.files}, {"exclude", bank.exclude}};
+    }
+    return value;
+}
+
+namespace fs = std::filesystem;
+using namespace aether::native_host;
+
+struct Fixture {
+    const fs::path root = fs::temp_directory_path() /
+        ("aether-native-save-location-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    Fixture() { fs::create_directory(root); }
+    ~Fixture() {
+        std::error_code error;
+        fs::remove_all(root, error);
+    }
+};
+
+void Check(bool value, std::string_view message) {
+    if (!value) throw std::runtime_error(std::string(message));
+}
+
+void Put(const fs::path &file, std::string_view value) {
+    fs::create_directories(file.parent_path());
+    std::ofstream stream(file, std::ios::binary);
+    stream << value;
+    stream.close();
+    Check(static_cast<bool>(stream), "write fixture");
+}
+
+std::string Read(const fs::path &path) {
+    std::ifstream stream(path);
+    return {std::istreambuf_iterator<char>(stream), {}};
+}
+
+void ExerciseMigration() {
+    const Fixture fixture;
+    const auto root = fixture.root / "game";
+    const auto user = fixture.root / "user";
+    Put(root / "ADISK.DAT", "archive");
+    const SaveLocationRequest request{root, user, "system3"};
+    const auto layout = ResolveSaveLocations(request);
+    Check(layout.restore_error.empty(), "identify game-local AliceSoft path");
+    const auto local = layout.for_restore.at("main").root;
+    const auto legacy = layout.migration_sources.at("main");
+    Put(legacy / "other.sav", "existing game progress");
+    Put(legacy / "cache/image", "excluded cache");
+    Put(legacy / "font-faces/font", "excluded font");
+    Put(user / "busy-game" / "private", "another game");
+    const auto source = fixture.root / "incoming";
+    Put(source / "slot1.sav", "restored progress");
+    const auto archive = fixture.root / "incoming.zip";
+    const auto backup = fixture.root / "previous.zip";
+    Check(static_cast<bool>(ExportSaveArchive("Game", "system3", {{"main", {source}}}, archive)),
+          "build incoming archive");
+    const auto rejected = RestoreGameSaveArchive("Other", request, archive, backup);
+    Check(rejected.error == "different_game" && !fs::exists(local) && !fs::exists(backup),
+          "invalid input has no save migration side effects");
+
+    const auto accepted = RestoreGameSaveArchive("Game", request, archive, backup);
+    Check(accepted && accepted.backed_up, "restore brings forward the old game bank and backs it up");
+    Check(Read(local / "other.sav") == "existing game progress" && Read(local / "slot1.sav") == "restored progress",
+          "both existing and restored slots are accessible from the game");
+    Check(!fs::exists(local / "cache") && !fs::exists(local / "font-faces") &&
+          !fs::exists(local / "private") && Read(legacy / "other.sav") == "existing game progress",
+          "copy only scoped game saves and leave originals");
+    const auto snapshot = fixture.root / "snapshot";
+    Check(static_cast<bool>(RestoreSaveArchive("Game", "system3", {{"main", {snapshot}}}, backup, fixture.root / "unused.zip")) &&
+          Read(snapshot / "other.sav") == "existing game progress" && !fs::exists(snapshot / "slot1.sav"),
+          "portable backup records the pre-restore state, including legacy progress");
+
+    fs::remove(local / "other.sav");
+    fs::remove(local / "slot1.sav");
+    Check(static_cast<bool>(RestoreGameSaveArchive("Game", request, archive, fixture.root / "again.zip")) &&
+          !fs::exists(local / "other.sav"), "retain the authoritative local bank after deleting slots");
+
+    const auto other_root = fixture.root / "another";
+    Put(other_root / "ADISK.DAT", "archive");
+    fs::create_directory_symlink(fixture.root, other_root / "savedata");
+    const SaveLocationRequest linked{other_root, user, "system3"};
+    Check(ResolveSaveLocations(linked).restore_error == "unsafe_path" &&
+          RestoreGameSaveArchive("Game", linked, archive, fixture.root / "link.zip").error == "unsafe_path",
+          "reject a linked save directory instead of writing outside the authorized game");
+
+    const auto wa2 = fixture.root / "wa2";
+    const SaveLocationRequest wa2_request{wa2, user, "wa2"};
+    Put(wa2 / "save_05.sav", "existing");
+    Put(user / "wa2/sysflags.bin", "flags");
+    Put(user / "wa2/asset.bin", "do not copy");
+    const auto wa2_content = fixture.root / "wa2-incoming";
+    Put(wa2_content / "save_00.sav", "new");
+    const auto wa2_archive = fixture.root / "wa2.zip";
+    Check(static_cast<bool>(ExportSaveArchive("WA2", "wa2", {{"main", {wa2_content}}}, wa2_archive)),
+          "build portable WA2 archive without flags");
+    Check(static_cast<bool>(RestoreGameSaveArchive("WA2", wa2_request, wa2_archive, fixture.root / "wa2-backup.zip")) &&
+          Read(wa2 / "save_05.sav") == "existing" && Read(wa2 / "save_00.sav") == "new" &&
+          Read(wa2 / "savedata/wa2/sysflags.bin") == "flags" && !fs::exists(wa2 / "savedata/wa2/asset.bin"),
+          "WA2 migration copies only flags and retains unmentioned local slots");
+
+    const auto tyrano = fixture.root / "tyrano";
+    fs::create_directory(tyrano);
+    const SaveLocationRequest tyrano_request{tyrano, user, "tyranoscript"};
+    const auto tyrano_old = ResolveSaveLocations(tyrano_request).migration_sources.at("main");
+    Put(tyrano_old / "local_storage.json", "unfinished revision");
+    Put(tyrano_old / "local_storage.json.bak", "last committed revision");
+    Put(tyrano_old / "local_storage.json.new", "in-progress write");
+    const auto tyrano_content = fixture.root / "tyrano-incoming";
+    Put(tyrano_content / "local_storage.json", "imported");
+    const auto tyrano_archive = fixture.root / "tyrano.zip";
+    const auto tyrano_backup = fixture.root / "tyrano-backup.zip";
+    Check(static_cast<bool>(ExportSaveArchive("Tyrano", "tyranoscript", {{"main", {tyrano_content}}}, tyrano_archive)),
+          "build portable Tyrano archive");
+    Check(static_cast<bool>(RestoreGameSaveArchive("Tyrano", tyrano_request, tyrano_archive, tyrano_backup)),
+          "restore Tyrano into game-local WebView data");
+    const auto tyrano_snapshot = fixture.root / "tyrano-snapshot";
+    Check(static_cast<bool>(RestoreSaveArchive("Tyrano", "tyranoscript", {{"main", {tyrano_snapshot}}}, tyrano_backup,
+                                              fixture.root / "unused-tyrano.zip")) &&
+          Read(tyrano_snapshot / "local_storage.json") == "last committed revision" &&
+          !fs::exists(tyrano_snapshot / "local_storage.json.new"),
+          "archive the AtomicFile committed value as the pre-restore backup");
+}
+} // namespace
+
+
+int main(int argc, char **argv) {
+    using namespace aether::native_host;
+    if (argc == 1) {
+        try {
+            ExerciseMigration();
+            std::cout << "native save location and migration contract passed\n";
+            return 0;
+        } catch (const std::exception &error) {
+            std::cerr << error.what() << '\n';
+            return 1;
+        }
+    }
+    if (argc != 5 && argc != 6) return 2;
+    const std::string_view command = argv[1];
+    const SaveLocationRequest request{std::filesystem::u8path(argv[2]), std::filesystem::u8path(argv[3]),
+                                      argv[4], argc == 6 ? argv[5] : ""};
+    if (command != "locations") return 2;
+    const auto result = ResolveSaveLocations(request);
+    std::cout << json{{"export", Banks(result.for_export)}, {"restore", Banks(result.for_restore)},
+                      {"export_error", result.export_error}, {"restore_error", result.restore_error}}.dump() << '\n';
+}

@@ -22,6 +22,7 @@ class GameEntry {
     required this.runtime,
     this.bookmark,
     this.launchFile,
+    this.lastSaveBackup,
     this.metadataSignals = const [],
     this.lastPlayed = 0,
   });
@@ -31,6 +32,7 @@ class GameEntry {
   final String runtime;
   final String? bookmark;
   final String? launchFile;
+  final String? lastSaveBackup;
   final List<String> metadataSignals;
   final int lastPlayed;
 
@@ -46,6 +48,7 @@ class GameEntry {
     ...launchArguments,
     'title': title,
     'runtime': runtime,
+    'lastSaveBackup': ?lastSaveBackup,
     if (metadataSignals.isNotEmpty) 'metadataSignals': metadataSignals,
     'lastPlayed': lastPlayed,
   };
@@ -53,16 +56,21 @@ class GameEntry {
   GameEntry played() =>
       copyWith(lastPlayed: DateTime.now().millisecondsSinceEpoch);
 
-  GameEntry copyWith({String? title, int? lastPlayed, String? launchFile}) =>
-      GameEntry(
-        path: path,
-        title: title ?? this.title,
-        runtime: runtime,
-        bookmark: bookmark,
-        launchFile: launchFile ?? this.launchFile,
-        metadataSignals: metadataSignals,
-        lastPlayed: lastPlayed ?? this.lastPlayed,
-      );
+  GameEntry copyWith({
+    String? title,
+    int? lastPlayed,
+    String? launchFile,
+    String? lastSaveBackup,
+  }) => GameEntry(
+    path: path,
+    title: title ?? this.title,
+    runtime: runtime,
+    bookmark: bookmark,
+    launchFile: launchFile ?? this.launchFile,
+    lastSaveBackup: lastSaveBackup ?? this.lastSaveBackup,
+    metadataSignals: metadataSignals,
+    lastPlayed: lastPlayed ?? this.lastPlayed,
+  );
 
   static GameEntry? fromJson(Object? value) {
     if (value case {
@@ -80,6 +88,10 @@ class GameEntry {
         },
         launchFile: switch (value['launchFile']) {
           final String path => path,
+          _ => null,
+        },
+        lastSaveBackup: switch (value['lastSaveBackup']) {
+          final String id => id,
           _ => null,
         },
         metadataSignals: switch (value['metadataSignals']) {

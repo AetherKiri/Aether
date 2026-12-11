@@ -5,9 +5,11 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include "aether/native_host/apple_game_cover.h"
+#include "aether/native_host/apple_save_transfer.h"
 #include "aether/native_host/archive_import.h"
 #include "aether/native_host/launch_router.h"
 #include "aether/native_host/runtime_session.h"
+#include "aether/native_host/save_exchange.h"
 
 #include <algorithm>
 #include <chrono>
@@ -121,6 +123,97 @@ NSDictionary *InspectGame(NSURL *location) {
     return details;
 }
 
+NSURL *AppStorage() {
+    NSURL *root = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
+                                                       inDomains:NSUserDomainMask].firstObject;
+    return [root URLByAppendingPathComponent:@"Aether ONS Preview" isDirectory:YES];
+}
+
+NSURL *SaveArchiveURL(NSString *identifier, BOOL previous) {
+    if (![identifier isKindOfClass:NSString.class]) return nil;
+    NSUUID *uuid = [[NSUUID alloc] initWithUUIDString:identifier];
+    if (!uuid) return nil;
+    NSURL *base = previous
+        ? [AppStorage() URLByAppendingPathComponent:@"Save Backups" isDirectory:YES]
+        : [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
+            URLByAppendingPathComponent:@"Aether Save Exports" isDirectory:YES];
+    NSURL *folder = [base URLByAppendingPathComponent:uuid.UUIDString isDirectory:YES];
+    return [folder URLByAppendingPathComponent:@"Aether Saves.zip"];
+}
+
+void DiscardSaveArchive(NSURL *archive) {
+    if (NSURL *directory = archive.URLByDeletingLastPathComponent) {
+        [NSFileManager.defaultManager removeItemAtURL:directory error:nil];
+    }
+}
+
+using CloudCompletion = void (^)(NSString *status, NSString *error);
+
+void CloudSaveCompleted(void *userdata, const char *status, const char *error) {
+    CloudCompletion completion = (__bridge_transfer CloudCompletion)userdata;
+    completion(status ? [NSString stringWithUTF8String:status] : @"error",
+               error ? [NSString stringWithUTF8String:error] : @"");
+}
+
+id SaveExchange(NSDictionary *arguments, BOOL restore) {
+    NSString *title = arguments[@"title"];
+    NSString *runtime = arguments[@"runtime"];
+    NSString *launch = arguments[@"launchFile"];
+    if (![title isKindOfClass:NSString.class] || ![runtime isKindOfClass:NSString.class]) {
+        return [FlutterError errorWithCode:@"save_location_unavailable" message:nil details:nil];
+    }
+    if (![launch isKindOfClass:NSString.class]) launch = nil;
+
+    GameLocation game(arguments);
+    GameLocation source(@{
+        @"path": arguments[@"archivePath"] ?: @"",
+        @"bookmark": arguments[@"archiveBookmark"] ?: [NSNull null],
+    });
+    NSURL *gameURL = game.location();
+    NSURL *sourceURL = source.location();
+    if (!gameURL || (restore && !sourceURL)) {
+        return [FlutterError errorWithCode:@"save_location_unavailable" message:nil details:nil];
+    }
+
+    NSString *identifier = NSUUID.UUID.UUIDString;
+    NSURL *output = SaveArchiveURL(identifier, restore);
+    NSError *coordinationError = nil;
+    __block NSDictionary *report = nil;
+    void (^exchange)(NSURL *, NSURL *) = ^(NSURL *gameLocation, NSURL *archive) {
+        auto *json = aether_save_exchange(gameLocation.fileSystemRepresentation, AppStorage().fileSystemRepresentation,
+                                          title.UTF8String, runtime.UTF8String, launch.UTF8String,
+                                          archive.fileSystemRepresentation,
+                                          restore ? output.fileSystemRepresentation : nullptr);
+        if (!json) return;
+        report = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:json length:strlen(json)] options:0 error:nil];
+        aether_save_exchange_free(json);
+    };
+    NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+    if (restore) {
+        [coordinator coordinateReadingItemAtURL:sourceURL options:0 writingItemAtURL:gameURL options:0
+                error:&coordinationError byAccessor:^(NSURL *readable, NSURL *writable) { exchange(writable, readable); }];
+    } else {
+        [coordinator coordinateReadingItemAtURL:gameURL options:0 error:&coordinationError
+                byAccessor:^(NSURL *readable) { exchange(readable, output); }];
+    }
+
+    NSString *error = report[@"error"];
+    if (!report || error.length) {
+        if (!restore || ![report[@"backedUp"] boolValue]) {
+            DiscardSaveArchive(output);
+        }
+        NSDictionary *details = restore && [report[@"backedUp"] boolValue] ? @{@"archiveId": identifier} : nil;
+        return [FlutterError errorWithCode:error.length ? error : @"save_file_access"
+                                   message:coordinationError.localizedDescription details:details];
+    }
+    NSMutableDictionary *result = [report mutableCopy];
+    if (!restore || [report[@"backedUp"] boolValue]) {
+        result[@"archiveId"] = identifier;
+        result[@"archivePath"] = output.path;
+    }
+    return result;
+}
+
 FlutterError *RouteError(const routing::LaunchRoute &route) {
     return PlayerError([NSString stringWithFormat:@"The Flutter preview cannot play this game (%s: %s).",
         route.runtime.c_str(), routing::LaunchReasonName(route.reason)]);
@@ -219,19 +312,49 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
             }
             Complete(result, sessions);
         });
+    } else if (([call.method isEqualToString:@"createSaveArchive"] ||
+                [call.method isEqualToString:@"restoreSaveArchive"]) &&
+               [call.arguments isKindOfClass:NSDictionary.class]) {
+        const BOOL restore = [call.method isEqualToString:@"restoreSaveArchive"];
+        NSDictionary *arguments = call.arguments;
+        dispatch_async(_queue, ^{
+            if (self->_session.handle()) {
+                Complete(result, [FlutterError errorWithCode:@"save_busy" message:nil details:nil]);
+                return;
+            }
+            Complete(result, SaveExchange(arguments, restore));
+        });
+    } else if ([call.method isEqualToString:@"presentSaveArchive"] &&
+               [call.arguments isKindOfClass:NSDictionary.class]) {
+        [self presentSaveArchive:call.arguments result:result];
+    } else if (([call.method isEqualToString:@"uploadSaveArchiveToICloud"] ||
+                [call.method isEqualToString:@"downloadSaveArchiveFromICloud"]) &&
+               [call.arguments isKindOfClass:NSDictionary.class]) {
+        [self cloudSaveArchive:call.arguments upload:[call.method isEqualToString:@"uploadSaveArchiveToICloud"]
+                        result:result];
+    } else if ([call.method isEqualToString:@"discardSaveExport"]) {
+        NSURL *archive = SaveArchiveURL(call.arguments, NO);
+        DiscardSaveArchive(archive);
+        result(nil);
     } else if ([call.method isEqualToString:@"chooseFolder"] ||
                [call.method isEqualToString:@"chooseArchive"] ||
                [call.method isEqualToString:@"chooseLaunchFile"] ||
-               [call.method isEqualToString:@"chooseCover"]) {
+               [call.method isEqualToString:@"chooseCover"] ||
+               [call.method isEqualToString:@"chooseSaveArchive"]) {
         const BOOL archive = [call.method isEqualToString:@"chooseArchive"];
         const BOOL launchFile = [call.method isEqualToString:@"chooseLaunchFile"];
         const BOOL cover = [call.method isEqualToString:@"chooseCover"];
+        const BOOL save = [call.method isEqualToString:@"chooseSaveArchive"];
         NSDictionary *arguments = [call.arguments isKindOfClass:NSDictionary.class] ? call.arguments : @{};
         auto folder = std::make_shared<GameLocation>(arguments);
         NSOpenPanel *panel = [NSOpenPanel openPanel];
         panel.title = launchFile ? NSLocalizedString(@"Choose Launch File", nil) : NSLocalizedString(@"Import", nil);
         if (cover) panel.title = NSLocalizedString(@"Choose Cover", nil);
-        panel.canChooseDirectories = !archive && !launchFile && !cover;
+        if (save) {
+            panel.title = NSLocalizedString(@"Choose Save Backup", nil);
+            panel.allowedContentTypes = @[UTTypeZIP];
+        }
+        panel.canChooseDirectories = !archive && !launchFile && !cover && !save;
         panel.canChooseFiles = !panel.canChooseDirectories;
         if (launchFile) {
             panel.directoryURL = folder->location();
@@ -414,6 +537,85 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
     }
 }
 
+- (void)cloudSaveArchive:(NSDictionary *)arguments upload:(BOOL)upload result:(FlutterResult)result {
+    NSString *title = arguments[@"title"];
+    NSString *identifier = upload ? arguments[@"archiveId"] : NSUUID.UUID.UUIDString;
+    NSURL *archive = SaveArchiveURL(identifier, NO);
+    NSString *path = archive.path;
+    NSFileManager *files = NSFileManager.defaultManager;
+    if (![title isKindOfClass:NSString.class] || !path || (upload && ![files fileExistsAtPath:path])) {
+        result([FlutterError errorWithCode:@"save_file_access" message:nil details:nil]);
+        return;
+    }
+    if (!upload) {
+        NSError *error = nil;
+        NSURL *parent = archive.URLByDeletingLastPathComponent;
+        if (!parent || ![files createDirectoryAtURL:parent withIntermediateDirectories:YES attributes:nil error:&error]) {
+            result([FlutterError errorWithCode:@"write_failed" message:error.localizedDescription details:nil]);
+            return;
+        }
+    }
+    CloudCompletion completion = ^(NSString *status, NSString *error) {
+        if ([status isEqualToString:@"uploaded"]) {
+            result(@YES);
+        } else if ([status isEqualToString:@"downloaded"]) {
+            result(@{@"archiveId": identifier, @"archivePath": path});
+        } else {
+            if (!upload) DiscardSaveArchive(archive);
+            if ([status isEqualToString:@"cancelled"]) {
+                result(nil);
+            } else {
+                NSString *code = !status || [status isEqualToString:@"error"] ? @"cloud_transfer_failed" : status;
+                result([FlutterError errorWithCode:code message:error.length ? error : nil details:nil]);
+            }
+        }
+    };
+    auto *context = (__bridge_retained void *)completion;
+    NSString *picker = NSLocalizedString(@"Choose an iCloud Drive saves folder", nil);
+    if (!aether_save_cloud_begin(upload, path.UTF8String, title.UTF8String, picker.UTF8String,
+                                context, CloudSaveCompleted)) {
+        CFBridgingRelease(context);
+        if (!upload) DiscardSaveArchive(archive);
+        result([FlutterError errorWithCode:@"save_busy" message:nil details:nil]);
+    }
+}
+
+- (void)presentSaveArchive:(NSDictionary *)arguments result:(FlutterResult)result {
+    NSURL *source = SaveArchiveURL(arguments[@"archiveId"], [arguments[@"previous"] isEqual:@YES]);
+    NSString *path = source.path;
+    if (!path || ![NSFileManager.defaultManager fileExistsAtPath:path]) {
+        result([FlutterError errorWithCode:@"save_file_access" message:nil details:nil]);
+        return;
+    }
+    NSSavePanel *panel = [NSSavePanel savePanel];
+    panel.allowedContentTypes = @[UTTypeZIP];
+    panel.nameFieldStringValue = path.lastPathComponent;
+    panel.title = NSLocalizedString(@"Export Save Backup", nil);
+    void (^finish)(NSModalResponse) = ^(NSModalResponse response) {
+        NSURL *target = response == NSModalResponseOK ? panel.URL : nil;
+        if (!target) {
+            result(@NO);
+            return;
+        }
+        dispatch_async(self->_queue, ^{
+            NSError *coordinationError = nil;
+            __block NSError *transferError = nil;
+            NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+            [coordinator coordinateWritingItemAtURL:target options:NSFileCoordinatorWritingForReplacing
+                    error:&coordinationError byAccessor:^(NSURL *destination) {
+                NSData *bytes = [NSData dataWithContentsOfURL:source options:NSDataReadingMappedIfSafe error:&transferError];
+                if (bytes) [bytes writeToURL:destination options:NSDataWritingAtomic error:&transferError];
+            }];
+            [target stopAccessingSecurityScopedResource];
+            NSError *error = transferError ?: coordinationError;
+            Complete(result, error ? [FlutterError errorWithCode:@"write_failed"
+                                                 message:error.localizedDescription details:nil] : @YES);
+        });
+    };
+    if (NSWindow *window = NSApp.keyWindow) [panel beginSheetModalForWindow:window completionHandler:finish];
+    else [panel beginWithCompletionHandler:finish];
+}
+
 - (void)processArchive:(NSDictionary *)arguments extract:(BOOL)extract result:(FlutterResult)result {
     if (_archiveJob) {
         result(PlayerError(@"An archive import is already running."));
@@ -472,9 +674,7 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
     }
 
     NSFileManager *files = NSFileManager.defaultManager;
-    NSURL *root = [files URLsForDirectory:NSApplicationSupportDirectory
-                                inDomains:NSUserDomainMask].firstObject;
-    NSURL *appStorage = [root URLByAppendingPathComponent:@"Aether ONS Preview" isDirectory:YES];
+    NSURL *appStorage = AppStorage();
     NSURL *cache = [appStorage URLByAppendingPathComponent:@"cache" isDirectory:YES];
     NSURL *storage = appStorage;
     if (const auto local = routing::LocalGameWritablePath(route); !local.empty()) {

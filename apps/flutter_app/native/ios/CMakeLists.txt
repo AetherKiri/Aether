@@ -16,7 +16,8 @@ target_link_options(AetherFlutterNative PRIVATE
 if(BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
     foreach(symbol IN ITEMS aether_archive_job_create aether_archive_job_destroy
             aether_archive_job_progress aether_archive_job_cancel aether_archive_job_inspect
-            aether_archive_job_extract aether_archive_free_result)
+            aether_archive_job_extract aether_archive_free_result
+            aether_save_exchange aether_save_exchange_free)
         target_link_options(AetherFlutterNative PRIVATE "LINKER:-u,_${symbol}" "LINKER:-exported_symbol,_${symbol}")
     endforeach()
 endif()

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import UniformTypeIdentifiers
 #if os(iOS)
@@ -14,6 +15,7 @@ private final class AetherSaveTransfer: NSObject, @unchecked Sendable {
     private let lock = NSLock()
     private var busy = false
     private var result: String?
+    private var completion: ((String, String) -> Void)?
     private var request: (action: String, path: String, folder: String, title: String)?
 #if os(iOS)
     private var picker: UIDocumentPickerViewController?
@@ -22,7 +24,8 @@ private final class AetherSaveTransfer: NSObject, @unchecked Sendable {
     private var sharing: NSSharingServicePicker?
 #endif
 
-    func begin(action: String, path: String, folder: String, title: String) -> Bool {
+    func begin(action: String, path: String, folder: String, title: String,
+               completion: ((String, String) -> Void)? = nil) -> Bool {
         guard ["share", "upload", "download"].contains(action), path.hasPrefix("/"),
               !folder.isEmpty, !folder.contains("/"), !folder.contains("\\"),
               folder != ".", folder != ".." else { return false }
@@ -30,6 +33,7 @@ private final class AetherSaveTransfer: NSObject, @unchecked Sendable {
         guard !busy else { lock.unlock(); return false }
         busy = true
         result = nil
+        self.completion = completion
         lock.unlock()
         DispatchQueue.main.async {
             self.request = (action, path, folder, title)
@@ -53,11 +57,16 @@ private final class AetherSaveTransfer: NSObject, @unchecked Sendable {
     }
 
     private func finish(_ status: String, error: String = "") {
-        let data = try? JSONSerialization.data(withJSONObject: ["status": status, "error": error])
         lock.lock()
-        result = data.flatMap { String(data: $0, encoding: .utf8) } ?? "{\"status\":\"error\"}"
+        let callback = completion
+        completion = nil
+        if callback == nil {
+            let data = try? JSONSerialization.data(withJSONObject: ["status": status, "error": error])
+            result = data.flatMap { String(data: $0, encoding: .utf8) } ?? "{\"status\":\"error\"}"
+        }
         busy = false
         lock.unlock()
+        if let callback { DispatchQueue.main.async { callback(status, error) } }
     }
 
     private func restoreDirectory() -> URL? {
@@ -84,7 +93,6 @@ private final class AetherSaveTransfer: NSObject, @unchecked Sendable {
         DispatchQueue.global(qos: .userInitiated).async {
             let scoped = directory.startAccessingSecurityScopedResource()
             defer { if scoped { directory.stopAccessingSecurityScopedResource() } }
-            let manager = FileManager.default
             do {
                 let properties = try directory.resourceValues(forKeys: [.isDirectoryKey, .isUbiquitousItemKey])
                 guard properties.isDirectory == true, properties.isUbiquitousItem == true else {
@@ -100,57 +108,16 @@ private final class AetherSaveTransfer: NSObject, @unchecked Sendable {
                 let bookmark = try directory.bookmarkData(options: options,
                     includingResourceValuesForKeys: nil, relativeTo: nil)
                 UserDefaults.standard.set(bookmark, forKey: self.bookmarkKey)
-                // Each game owns exactly one named subdirectory; never enumerate
-                // or download another game's saves.
                 let game = directory.appendingPathComponent(request.folder, isDirectory: true)
-                let remote = game.appendingPathComponent("saves.zip")
                 let local = URL(fileURLWithPath: request.path)
-                let coordinator = NSFileCoordinator()
-                let timeout = DispatchWorkItem { coordinator.cancel() }
-                DispatchQueue.global().asyncAfter(deadline: .now() + 90, execute: timeout)
-                defer { timeout.cancel() }
-                var coordinationError: NSError?
-                var operationError: Error?
-                if request.action == "upload" {
-                    coordinator.coordinate(writingItemAt: game, options: .forMerging,
-                        error: &coordinationError) { target in
-                        do {
-                            try manager.createDirectory(at: target, withIntermediateDirectories: true)
-                            let destination = target.appendingPathComponent("saves.zip")
-                            if (try? destination.resourceValues(forKeys: [.ubiquitousItemHasUnresolvedConflictsKey]))?
-                                .ubiquitousItemHasUnresolvedConflicts == true {
-                                throw NSError(domain: "AetherSaves", code: 2,
-                                    userInfo: [NSLocalizedDescriptionKey: "iCloud has conflicting versions of this save archive"])
-                            }
-                            let bytes = try Data(contentsOf: local, options: .mappedIfSafe)
-                            try bytes.write(to: destination, options: .atomic)
-                        } catch { operationError = error }
-                    }
-                } else {
-                    // Coordination materializes iCloud placeholders before copying.
-                    coordinator.coordinate(readingItemAt: remote, options: [],
-                        error: &coordinationError) { source in
-                        do {
-                            let properties = try source.resourceValues(forKeys: [.fileSizeKey, .ubiquitousItemHasUnresolvedConflictsKey])
-                            guard properties.ubiquitousItemHasUnresolvedConflicts != true else {
-                                throw NSError(domain: "AetherSaves", code: 2,
-                                    userInfo: [NSLocalizedDescriptionKey: "iCloud has conflicting versions of this save archive"])
-                            }
-                            guard let size = properties.fileSize, size <= 1024 * 1024 * 1024 else {
-                                throw NSError(domain: "AetherSaves", code: 3,
-                                    userInfo: [NSLocalizedDescriptionKey: "The save archive is too large"])
-                            }
-                            try manager.copyItem(at: source, to: local)
-                        } catch { operationError = error }
-                    }
-                }
-                if let failure = operationError ?? coordinationError {
-                    let code = (failure as NSError).code
-                    self.finish(code == NSFileNoSuchFileError || code == NSFileReadNoSuchFileError
-                        ? "not_found" : "error", error: failure.localizedDescription)
-                } else {
-                    // Upload means handed to iCloud Drive; the OS owns network sync.
+                do {
+                    try copyCloudSaveArchive(upload: request.action == "upload", local: local, game: game)
+                    // iCloud Drive handles synchronization after a successful copy.
                     self.finish(request.action == "upload" ? "uploaded" : "downloaded")
+                } catch {
+                    let code = (error as NSError).code
+                    self.finish(code == NSFileNoSuchFileError || code == NSFileReadNoSuchFileError
+                        ? "not_found" : "error", error: error.localizedDescription)
                 }
             } catch {
                 UserDefaults.standard.removeObject(forKey: self.bookmarkKey)
@@ -172,6 +139,7 @@ private final class AetherSaveTransfer: NSObject, @unchecked Sendable {
         guard let presenter = presenter() else { finish("error"); return }
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
         picker.delegate = self
+        picker.presentationController?.delegate = self
         picker.title = title
         picker.allowsMultipleSelection = false
         self.picker = picker
@@ -222,12 +190,20 @@ private final class AetherSaveTransfer: NSObject, @unchecked Sendable {
 }
 
 #if os(iOS)
-extension AetherSaveTransfer: UIDocumentPickerDelegate {
+extension AetherSaveTransfer: UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard picker === controller else { return }
         picker = nil
         if let url = urls.first { transfer(url) } else { finish("cancelled") }
     }
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        guard picker === controller else { return }
+        picker = nil
+        finish("cancelled")
+    }
+
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        guard picker === presentationController.presentedViewController else { return }
         picker = nil
         finish("cancelled")
     }
@@ -235,6 +211,8 @@ extension AetherSaveTransfer: UIDocumentPickerDelegate {
 #else
 extension AetherSaveTransfer: NSSharingServicePickerDelegate {
     func sharingServicePicker(_ sharingServicePicker: NSSharingServicePicker, didChoose service: NSSharingService?) {
+        guard sharing === sharingServicePicker else { return }
+        sharing = nil
         // A chosen service owns the next sheet. Keep the exported file available.
         finish(service == nil ? "cancelled" : "presented")
     }
@@ -252,4 +230,88 @@ public func aetherSaveTransferBegin(_ action: UnsafePointer<CChar>?, _ path: Uns
 @_cdecl("aether_save_transfer_take_result")
 public func aetherSaveTransferTakeResult() -> UnsafeMutablePointer<CChar>? {
     return AetherSaveTransfer.shared.takeResult()
+}
+
+// The picker grants a specific iCloud root. All copying is scoped to that
+// game's directory so the manifest and paths remain portable between hosts.
+func copyCloudSaveArchive(upload: Bool, local: URL, game: URL) throws {
+    let manager = FileManager.default
+    let remote = game.appendingPathComponent("saves.zip")
+    let coordinator = NSFileCoordinator()
+    let timeout = DispatchWorkItem { coordinator.cancel() }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 90, execute: timeout)
+    defer { timeout.cancel() }
+    var coordinationError: NSError?
+    var operationError: Error?
+    if upload {
+        coordinator.coordinate(writingItemAt: game, options: .forMerging,
+                               error: &coordinationError) { target in
+            do {
+                try manager.createDirectory(at: target, withIntermediateDirectories: true)
+                let destination = target.appendingPathComponent("saves.zip")
+                if (try? destination.resourceValues(forKeys: [.ubiquitousItemHasUnresolvedConflictsKey]))?
+                    .ubiquitousItemHasUnresolvedConflicts == true {
+                    throw NSError(domain: "AetherSaves", code: 2,
+                        userInfo: [NSLocalizedDescriptionKey: "iCloud has conflicting versions of this save archive"])
+                }
+                let bytes = try Data(contentsOf: local, options: .mappedIfSafe)
+                try bytes.write(to: destination, options: .atomic)
+            } catch { operationError = error }
+        }
+    } else {
+        // Coordination materializes iCloud placeholders before copying.
+        coordinator.coordinate(readingItemAt: remote, options: [],
+                               error: &coordinationError) { source in
+            do {
+                let properties = try source.resourceValues(forKeys: [.fileSizeKey, .ubiquitousItemHasUnresolvedConflictsKey])
+                guard properties.ubiquitousItemHasUnresolvedConflicts != true else {
+                    throw NSError(domain: "AetherSaves", code: 2,
+                        userInfo: [NSLocalizedDescriptionKey: "iCloud has conflicting versions of this save archive"])
+                }
+                guard let size = properties.fileSize, size <= 1024 * 1024 * 1024 else {
+                    throw NSError(domain: "AetherSaves", code: 3,
+                        userInfo: [NSLocalizedDescriptionKey: "The save archive is too large"])
+                }
+                try manager.copyItem(at: source, to: local)
+            } catch { operationError = error }
+        }
+    }
+    if let error = operationError ?? coordinationError { throw error }
+}
+
+// Match GameSaveArchive.folder_name, including title normalization, Unicode
+// scalar count and the leading 16 hexadecimal digits of SHA-256.
+func cloudSaveFolderName(_ gameTitle: String) -> String {
+    let whitespace = CharacterSet(charactersIn: String(String.UnicodeScalarView((0...32).compactMap(UnicodeScalar.init))))
+    let title = gameTitle.trimmingCharacters(in: whitespace)
+    let reserved = CharacterSet(charactersIn: "/\\:*?\"<>|\n\r\t")
+    let safe = title.unicodeScalars.map { $0.value < 32 || reserved.contains($0) ? "_" : String($0) }
+        .joined().trimmingCharacters(in: whitespace)
+    var scalars = safe.unicodeScalars[...]
+    if scalars.last == "." { scalars = scalars.dropLast() }
+    let stem = String(String.UnicodeScalarView(scalars.prefix(60)))
+    let hash = SHA256.hash(data: Data(title.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+    return (stem.isEmpty ? "Game" : stem) + "-" + hash
+}
+
+func beginCloudSaveTransfer(upload: Bool, path: String, gameTitle: String, pickerTitle: String,
+                            completion: @escaping (String, String) -> Void) -> Bool {
+    AetherSaveTransfer.shared.begin(action: upload ? "upload" : "download", path: path,
+        folder: cloudSaveFolderName(gameTitle), title: pickerTitle, completion: completion)
+}
+
+@_cdecl("aether_save_cloud_begin")
+public func aetherSaveCloudBegin(_ upload: Int32, _ path: UnsafePointer<CChar>?,
+                                 _ gameTitle: UnsafePointer<CChar>?, _ pickerTitle: UnsafePointer<CChar>?,
+                                 _ userdata: UnsafeMutableRawPointer?,
+                                 _ completion: (@convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?,
+                                                                UnsafePointer<CChar>?) -> Void)?) -> Int32 {
+    guard let path, let gameTitle, let pickerTitle, let completion else { return 0 }
+    let started = beginCloudSaveTransfer(upload: upload != 0, path: String(cString: path),
+        gameTitle: String(cString: gameTitle), pickerTitle: String(cString: pickerTitle)) { status, error in
+        status.withCString { statusValue in
+            error.withCString { errorValue in completion(userdata, statusValue, errorValue) }
+        }
+    }
+    return started ? 1 : 0
 }

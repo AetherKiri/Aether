@@ -95,6 +95,20 @@ void main() {
         case 'clearCover':
           cover = null;
           return null;
+        case 'chooseSaveArchive':
+          return {'path': '/test/backup.zip', 'bookmark': 'selected-backup'};
+        case 'createSaveArchive':
+          return {'archiveId': 'temporary-backup', 'count': 2};
+        case 'restoreSaveArchive':
+          return {'archiveId': 'previous-backup', 'count': 2, 'backedUp': true};
+        case 'presentSaveArchive':
+        case 'uploadSaveArchiveToICloud':
+          return true;
+        case 'downloadSaveArchiveFromICloud':
+          return {
+            'archiveId': 'cloud-download',
+            'archivePath': '/test/cloud.zip',
+          };
         case 'open':
           return {'textureId': 7};
       }
@@ -412,6 +426,147 @@ void main() {
     await tester.pumpAndSettle();
     expect(image, findsNothing);
   });
+
+  testWidgets(
+    'exports and restores saves and remembers the previous backup',
+    (tester) async {
+      await const ShellData(
+        games: [
+          GameEntry(
+            path: path,
+            title: 'ONS fixture',
+            runtime: 'onscripter',
+            bookmark: 'game-bookmark',
+            launchFile: '01.EXE',
+          ),
+        ],
+      ).save();
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+
+      Future<void> details() async {
+        await tester.tap(find.byTooltip('Manage game'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Game details'));
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> tapAction(String label) async {
+        final button = find.text(label);
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pump();
+      }
+
+      await details();
+      await tapAction('Export saves');
+      await tester.pumpAndSettle();
+      expect(
+        calls
+            .lastWhere((call) => call.method == 'presentSaveArchive')
+            .arguments,
+        {'archiveId': 'temporary-backup', 'previous': false},
+      );
+      expect(
+        calls.lastWhere((call) => call.method == 'discardSaveExport').arguments,
+        'temporary-backup',
+      );
+
+      await tapAction('Restore from backup');
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Restore saves?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(
+        calls.where((call) => call.method == 'restoreSaveArchive'),
+        isEmpty,
+      );
+
+      await tapAction('Restore from backup');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.text('Restore'));
+      await tester.pumpAndSettle();
+      expect(
+        calls
+            .lastWhere((call) => call.method == 'restoreSaveArchive')
+            .arguments,
+        {
+          'path': path,
+          'bookmark': 'game-bookmark',
+          'title': 'ONS fixture',
+          'runtime': 'onscripter',
+          'launchFile': '01.EXE',
+          'archivePath': '/test/backup.zip',
+          'archiveBookmark': 'selected-backup',
+        },
+      );
+      expect(
+        (await ShellData.load()).games.single.lastSaveBackup,
+        'previous-backup',
+      );
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await details();
+      await tapAction('Export previous saves');
+      await tester.pumpAndSettle();
+      expect(
+        calls
+            .lastWhere((call) => call.method == 'presentSaveArchive')
+            .arguments,
+        {'archiveId': 'previous-backup', 'previous': true},
+      );
+
+      Future<void> cloudAction(String command) async {
+        await tapAction('iCloud Drive');
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(command));
+        await tester.pump();
+      }
+
+      await cloudAction('Back up to iCloud Drive');
+      await tester.pumpAndSettle();
+      expect(
+        calls
+            .lastWhere((call) => call.method == 'uploadSaveArchiveToICloud')
+            .arguments,
+        {'archiveId': 'temporary-backup', 'title': 'ONS fixture'},
+      );
+      expect(
+        calls.lastWhere((call) => call.method == 'discardSaveExport').arguments,
+        'temporary-backup',
+      );
+
+      await cloudAction('Restore from iCloud Drive');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.text('Restore'));
+      await tester.pumpAndSettle();
+      expect(
+        calls
+            .lastWhere((call) => call.method == 'downloadSaveArchiveFromICloud')
+            .arguments,
+        {'title': 'ONS fixture'},
+      );
+      expect(
+        calls
+            .lastWhere((call) => call.method == 'restoreSaveArchive')
+            .arguments,
+        {
+          'path': path,
+          'bookmark': 'game-bookmark',
+          'title': 'ONS fixture',
+          'runtime': 'onscripter',
+          'launchFile': '01.EXE',
+          'archivePath': '/test/cloud.zip',
+        },
+      );
+      expect(
+        calls.lastWhere((call) => call.method == 'discardSaveExport').arguments,
+        'cloud-download',
+      );
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.macOS}),
+  );
 
   testWidgets('imports a password-protected archive into the library', (
     tester,

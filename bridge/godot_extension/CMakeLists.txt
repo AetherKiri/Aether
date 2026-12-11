@@ -204,7 +204,7 @@ if(APPLE)
         add_library(aether_kiri_godot_swift STATIC
             src/apple_app_icon.swift
             src/apple_native_file_picker.swift
-            src/apple_save_transfer.swift
+            ../native_host/apple/AppleSaveTransfer.swift
             src/apple_save_sync_store.swift
             src/apple_save_sync.swift
             src/apple_storekit.swift
@@ -225,7 +225,7 @@ if(APPLE)
         add_library(aether_kiri_godot_swift STATIC
             src/apple_app_icon.swift
             src/apple_native_file_picker.swift
-            src/apple_save_transfer.swift
+            ../native_host/apple/AppleSaveTransfer.swift
             src/apple_save_sync_store.swift
             src/apple_save_sync.swift
             src/apple_storekit.swift)

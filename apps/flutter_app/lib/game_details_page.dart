@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'astryx.dart';
 import 'game_cover_image.dart';
+import 'game_save_actions.dart';
 import 'shell_model.dart';
 
 class GameDetailsPage extends StatefulWidget {
@@ -14,12 +16,14 @@ class GameDetailsPage extends StatefulWidget {
     required this.rename,
     required this.setLaunchFile,
     required this.coverChanged,
+    required this.recordSaveBackup,
   });
 
   final GameEntry game;
   final Future<bool> Function(String) rename;
   final Future<bool> Function(String) setLaunchFile;
   final VoidCallback coverChanged;
+  final Future<bool> Function(String) recordSaveBackup;
 
   @override
   State<GameDetailsPage> createState() => _GameDetailsPageState();
@@ -221,122 +225,143 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
   @override
   Widget build(BuildContext context) {
     final palette = AstryxPalette.of(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(tr(context, 'Game details', '游戏详情'))),
-      body: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 680),
-          child: ListView(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            children: [
-              Card(
-                color: palette.surface,
-                elevation: 0,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Column(
-                    children: [
-                      ListTile(
-                        title: Text(
-                          _title,
-                          style: Theme.of(context).textTheme.titleLarge,
+    return PopScope(
+      canPop: !_saving,
+      child: Scaffold(
+        appBar: AppBar(title: Text(tr(context, 'Game details', '游戏详情'))),
+        body: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              children: [
+                Card(
+                  color: palette.surface,
+                  elevation: 0,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Column(
+                      children: [
+                        ListTile(
+                          title: Text(
+                            _title,
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          subtitle: Text(widget.game.engineLabel),
+                          trailing: TextButton(
+                            onPressed: _saving ? null : _rename,
+                            child: Text(tr(context, 'Rename', '重命名')),
+                          ),
                         ),
-                        subtitle: Text(widget.game.engineLabel),
-                        trailing: TextButton(
-                          onPressed: _saving ? null : _rename,
-                          child: Text(tr(context, 'Rename', '重命名')),
+                        const Divider(indent: 16, endIndent: 16),
+                        ListTile(
+                          title: Text(tr(context, 'Location', '位置')),
+                          subtitle: SelectableText(widget.game.path),
                         ),
-                      ),
-                      const Divider(indent: 16, endIndent: 16),
-                      ListTile(
-                        title: Text(tr(context, 'Location', '位置')),
-                        subtitle: SelectableText(widget.game.path),
-                      ),
-                      ListTile(
-                        title: Text(tr(context, 'Launch file', '启动文件')),
-                        subtitle: Text(
-                          _launchFile.isEmpty
-                              ? tr(context, 'Detect automatically', '目录自动检测')
-                              : _launchFile,
+                        ListTile(
+                          title: Text(tr(context, 'Launch file', '启动文件')),
+                          subtitle: Text(
+                            _launchFile.isEmpty
+                                ? tr(context, 'Detect automatically', '目录自动检测')
+                                : _launchFile,
+                          ),
                         ),
-                      ),
-                      if (_canSelectLaunchFile)
-                        Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            child: Wrap(
-                              children: [
-                                TextButton(
-                                  onPressed: _saving
-                                      ? null
-                                      : () => _changeLaunchFile(reset: false),
-                                  child: Text(
-                                    tr(context, 'Change launch file', '切换启动文件'),
-                                  ),
-                                ),
-                                if (_launchFile.isNotEmpty)
+                        if (_canSelectLaunchFile)
+                          Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              child: Wrap(
+                                children: [
                                   TextButton(
                                     onPressed: _saving
                                         ? null
-                                        : () => _changeLaunchFile(reset: true),
+                                        : () => _changeLaunchFile(reset: false),
                                     child: Text(
                                       tr(
                                         context,
-                                        'Restore auto-detection',
-                                        '恢复自动检测',
+                                        'Change launch file',
+                                        '切换启动文件',
                                       ),
                                     ),
                                   ),
-                              ],
+                                  if (_launchFile.isNotEmpty)
+                                    TextButton(
+                                      onPressed: _saving
+                                          ? null
+                                          : () =>
+                                                _changeLaunchFile(reset: true),
+                                      child: Text(
+                                        tr(
+                                          context,
+                                          'Restore auto-detection',
+                                          '恢复自动检测',
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (defaultTargetPlatform == TargetPlatform.macOS ||
+                    defaultTargetPlatform == TargetPlatform.iOS)
+                  GameSaveActions(
+                    game: widget.game.copyWith(
+                      title: _title,
+                      launchFile: _launchFile,
+                    ),
+                    busy: _saving,
+                    onBusyChanged: (busy) => setState(() => _saving = busy),
+                    recordSaveBackup: widget.recordSaveBackup,
+                  ),
+                Card(
+                  color: palette.surface,
+                  elevation: 0,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          children: [
+                            TextButton(
+                              onPressed: _saving
+                                  ? null
+                                  : () => _changeCover(clear: false),
+                              child: Text(tr(context, 'Set cover', '设置封面')),
+                            ),
+                            TextButton(
+                              onPressed: _saving
+                                  ? null
+                                  : () => _changeCover(clear: true),
+                              child: Text(tr(context, 'Clear cover', '清除封面')),
+                            ),
+                          ],
+                        ),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 280),
+                          child: AspectRatio(
+                            aspectRatio: 5 / 4,
+                            child: GameCoverImage(
+                              game: widget.game,
+                              iconSize: 42,
+                              revision: _coverRevision,
                             ),
                           ),
                         ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              Card(
-                color: palette.surface,
-                elevation: 0,
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        children: [
-                          TextButton(
-                            onPressed: _saving
-                                ? null
-                                : () => _changeCover(clear: false),
-                            child: Text(tr(context, 'Set cover', '设置封面')),
-                          ),
-                          TextButton(
-                            onPressed: _saving
-                                ? null
-                                : () => _changeCover(clear: true),
-                            child: Text(tr(context, 'Clear cover', '清除封面')),
-                          ),
-                        ],
-                      ),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 280),
-                        child: AspectRatio(
-                          aspectRatio: 5 / 4,
-                          child: GameCoverImage(
-                            game: widget.game,
-                            iconSize: 42,
-                            revision: _coverRevision,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

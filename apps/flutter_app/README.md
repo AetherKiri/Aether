@@ -83,9 +83,27 @@ flutter -d macos test \
   integration_test/playback_test.dart
 ```
 
-The macOS and iOS library can import game directories and supported archives through
-the shared native detector. Imported titles and selected launch files are retained
-when the library is reopened.
+Both import paths use the shared native detector and retain its runtime, signals
+and launch-file hint. Archive imports use AetherUnzip with the existing smart
+layout and keep-both conflict policy. The import dialog supports archive
+passwords, progress and cancellation. It stores extracted games in the app's
+Games directory. The library can store recognized games whose players are
+unavailable.
+Use **Manage game → Game details** to rename a game, change an eligible launch
+file or manage its cover. The macOS and iOS previews discover local cover
+images and store an explicitly selected PNG, JPEG or WebP image as a portable
+cover in the game's `aether_config.json`. Clearing the cover suppresses
+automatic discovery for that game. Editing the cover requires write access to
+the game folder.
+
+**Game details → Saves** on macOS and iOS exports a portable ZIP and restores
+a ZIP made by either preview or Godot. The system file picker can use a local
+folder or a location such as iCloud Drive. Restore validates the selected
+game and archive, preserves unrelated slots, and keeps the pre-restore saves
+available through **Export previous saves**. The **iCloud Drive** menu
+remembers an authorized backup folder and can upload or download the same
+`<game-name>-<hash>/saves.zip` used by Godot.
+
 Video and Flash playback, the remaining Godot settings, additional platform
 adapters and GPU shared frames are tracked in
 [the migration plan](https://github.com/AetherKiri/Aether/issues/596).

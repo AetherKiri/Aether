@@ -1,0 +1,18 @@
+#pragma once
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// The host supplies already authorized filesystem paths. A null backup_path
+// exports into archive_path. A non-null backup_path restores archive_path and
+// retains previous saves at backup_path. Result is UTF-8 JSON; release it
+// using aether_save_exchange_free.
+__attribute__((visibility("default"))) char *aether_save_exchange(
+    const char *game_path, const char *user_root, const char *title, const char *runtime,
+    const char *launch_file, const char *archive_path, const char *backup_path);
+__attribute__((visibility("default"))) void aether_save_exchange_free(char *result);
+
+#ifdef __cplusplus
+}
+#endif

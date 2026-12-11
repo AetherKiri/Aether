@@ -211,6 +211,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         'lastPlayed': old?.lastPlayed ?? 0,
         'title': ?old?.title,
         'launchFile': ?old?.launchFile,
+        'lastSaveBackup': ?old?.lastSaveBackup,
       });
       if (game == null) {
         if (context.mounted) {
@@ -317,6 +318,10 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
           coverChanged: () => _coverChanged(game.path),
           rename: (title) =>
               _updateGame(game, (current) => current.copyWith(title: title)),
+          recordSaveBackup: (id) => _updateGame(
+            game,
+            (current) => current.copyWith(lastSaveBackup: id),
+          ),
           setLaunchFile: (file) => _updateGame(
             game,
             (current) => current.copyWith(launchFile: file),

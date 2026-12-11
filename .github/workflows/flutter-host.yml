@@ -19,6 +19,7 @@ on:
       - 'packages/AetherONScripterYuri'
       - 'packages/AetherSystem3'
       - 'tests/fixtures/onscripter_smoke/**'
+      - 'tests/native_save_archive/**'
       - 'cmake/**'
       - 'CMakeLists.txt'
       - '.gitmodules'
@@ -44,6 +45,7 @@ on:
       - 'packages/AetherONScripterYuri'
       - 'packages/AetherSystem3'
       - 'tests/fixtures/onscripter_smoke/**'
+      - 'tests/native_save_archive/**'
       - 'cmake/**'
       - 'CMakeLists.txt'
       - '.gitmodules'
@@ -117,6 +119,17 @@ jobs:
           JOBS=3 apps/flutter_app/build_macos.sh --no-pub
           test -x 'apps/flutter_app/build/macos/Build/Products/Debug/Aether Flutter Preview.app/Contents/MacOS/Aether Flutter Preview'
 
+      - name: Verify native save archives
+        run: |
+          cmake --build out/flutter-native/macos/debug --target aether-native-save-archive-contract aether-native-save-location-contract --parallel 3
+          out/flutter-native/macos/debug/bridge/native_host/aether-native-save-archive-contract
+          out/flutter-native/macos/debug/bridge/native_host/aether-native-save-location-contract
+
+      - name: Test Apple save backup file coordination
+        run: |
+          swiftc bridge/native_host/apple/AppleSaveTransfer.swift \
+            tests/native_save_archive/CloudArchiveContract.swift -o "$RUNNER_TEMP/cloud-save-contract"
+          "$RUNNER_TEMP/cloud-save-contract"
       - name: Archive the macOS preview
         working-directory: apps/flutter_app
         run: |

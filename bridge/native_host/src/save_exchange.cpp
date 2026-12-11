@@ -1,0 +1,39 @@
+#include "aether/native_host/save_exchange.h"
+
+#include "aether/native_host/save_locations.h"
+#include "aether/game_detection.h"
+
+#include <nlohmann/json.hpp>
+
+#include <cstdlib>
+#include <cstring>
+
+char *aether_save_exchange(const char *game_path, const char *user_root, const char *title, const char *runtime,
+                          const char *launch_file, const char *archive_path, const char *backup_path) {
+    namespace fs = std::filesystem;
+    using namespace aether::native_host;
+    if (!game_path || !user_root || !title || !runtime || !archive_path) return nullptr;
+    try {
+        auto root = fs::u8path(game_path);
+        std::string selected(launch_file ? launch_file : "");
+        if (aether::game_detection::DiskFiles().FileExists(game_path)) {
+            if (selected.empty()) selected = root.filename().u8string();
+            root = root.parent_path();
+        }
+        const char *encoding = std::getenv("AETHERKIRI_RFVP_ENCODING");
+        const SaveLocationRequest request{root, fs::u8path(user_root), runtime, selected, {}, {}, encoding ? encoding : ""};
+        const auto archive = fs::u8path(archive_path);
+        const auto report = backup_path ?
+            RestoreGameSaveArchive(title, request, archive, fs::u8path(backup_path)) :
+            ExportGameSaveArchive(title, request, archive);
+        return strdup(nlohmann::json{
+            {"error", report.error}, {"count", report.count}, {"bytes", report.bytes}, {"backedUp", report.backed_up},
+        }.dump().c_str());
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void aether_save_exchange_free(char *result) {
+    std::free(result);
+}

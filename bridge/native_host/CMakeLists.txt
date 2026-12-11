@@ -49,6 +49,33 @@ if(BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
     find_package(nlohmann_json CONFIG REQUIRED)
     target_sources(aether_native_host PRIVATE src/archive_import.cpp)
     target_link_libraries(aether_native_host PRIVATE aether_archive_import nlohmann_json::nlohmann_json)
+    if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR ANDROID)
+        target_sources(aether_native_host PRIVATE
+            src/save_archive.cpp src/save_locations.cpp src/save_migration.cpp src/save_exchange.cpp)
+        target_include_directories(aether_native_host PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/../game_detection/src"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../archive_import")
+        target_link_libraries(aether_native_host PRIVATE archive_static)
+        if(NOT APPLE)
+            find_package(OpenSSL REQUIRED)
+            target_link_libraries(aether_native_host PRIVATE OpenSSL::Crypto)
+        endif()
+        if(NOT (IOS OR ANDROID))
+            if(NOT ENABLE_TESTS)
+                set(_save_archive_exclude EXCLUDE_FROM_ALL)
+            endif()
+            add_executable(aether-native-save-archive-contract ${_save_archive_exclude}
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/native_save_archive/contract.cpp")
+            target_link_libraries(aether-native-save-archive-contract PRIVATE aether_native_host)
+            add_executable(aether-native-save-location-contract ${_save_archive_exclude}
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/native_save_archive/location_contract.cpp")
+            target_link_libraries(aether-native-save-location-contract PRIVATE aether_native_host nlohmann_json::nlohmann_json)
+            if(ENABLE_TESTS)
+                add_test(NAME native-save-archive-contract COMMAND aether-native-save-archive-contract)
+                add_test(NAME native-save-location-contract COMMAND aether-native-save-location-contract)
+            endif()
+        endif()
+    endif()
 endif()
 
 function(aether_native_host_use_provider target id)

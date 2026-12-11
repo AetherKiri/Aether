@@ -1,5 +1,8 @@
 #include "escude_audio.h"
 #include "clip_playback.h"
+#if defined(AETHER_NATIVE_HOST_WITH_ESCUDE_EFFECTS)
+#include "escude_clip_playback.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -11,11 +14,20 @@ namespace {
 
 using Fields = std::array<std::string_view, 9>;
 
-bool Split(std::string_view remaining, Fields &fields) {
+#if defined(AETHER_NATIVE_HOST_WITH_ESCUDE_EFFECTS)
+using EscudeClip = EscudeClipPlayback;
+#else
+using EscudeClip = ClipPlayback;
+#endif
+
+bool Split(std::string_view &remaining, Fields &fields) {
     for (auto &field : fields) {
         const auto end = remaining.find('\t');
         field = remaining.substr(0, end);
-        if (end == std::string_view::npos) return &field == &fields.back();
+        if (end == std::string_view::npos) {
+            remaining = {};
+            return &field == &fields.back();
+        }
         remaining.remove_prefix(end + 1);
     }
     return true;
@@ -39,8 +51,10 @@ struct EscudeAudio::State {
     }
 
     engine_handle_t engine;
+    std::array<EscudeClip, 256> channels;
+    // In case the context cannot be made current, stop its mixer before
+    // destroying the samples owned by callback-buffer clips.
     ClipAudioContext context;
-    std::array<ClipPlayback, 256> channels;
     bool paused = false;
 };
 
@@ -68,6 +82,9 @@ void EscudeAudio::Handle(std::string_view payload) {
         if (operation == "load") {
             channel.Release();
             if (!channel.Load(std::string(fields[2]).c_str())) return false;
+#if defined(AETHER_NATIVE_HOST_WITH_ESCUDE_EFFECTS)
+            channel.SetPaused(state_->paused);
+#endif
         }
         if (!channel.source) return false;
         channel.SetControls(std::clamp(Number(fields[3]) / 100.0f, 0.0f, 1.0f),
@@ -77,15 +94,24 @@ void EscudeAudio::Handle(std::string_view payload) {
         channel.SetLooping(Number(fields[6]) != 0);
         if (operation == "play") {
             channel.Play(Number(fields[8]));
+#if !defined(AETHER_NATIVE_HOST_WITH_ESCUDE_EFFECTS)
             channel.SetPaused(state_->paused);
+#endif
         } else if (operation == "stop") {
             channel.Stop();
         } else if (operation == "pause" || operation == "resume") {
             channel.paused = operation == "pause";
+#if defined(AETHER_NATIVE_HOST_WITH_ESCUDE_EFFECTS)
+            channel.SetStreamPaused(channel.paused);
+#else
             channel.SetPaused(state_->paused || channel.paused);
+#endif
         } else if (operation == "seek") {
             channel.Seek(Number(fields[8]));
         }
+#if defined(AETHER_NATIVE_HOST_WITH_ESCUDE_EFFECTS)
+        if (operation == "effects") channel.SetEffects(payload);
+#endif
         return alGetError() == AL_NO_ERROR;
     };
 
@@ -101,6 +127,9 @@ void EscudeAudio::Tick() {
     if (!current) return;
     for (size_t i = 0; i < state_->channels.size(); ++i) {
         auto &channel = state_->channels[i];
+#if defined(AETHER_NATIVE_HOST_WITH_ESCUDE_EFFECTS)
+        channel.TickBus();
+#endif
         if (!channel.started || channel.paused) continue;
         if (!channel.Finished()) continue;
         channel.started = false;
@@ -114,7 +143,13 @@ void EscudeAudio::SetPaused(bool paused) {
     if (!state_->context) return;
     auto current = state_->context.MakeCurrent();
     if (!current) return;
-    for (const auto &channel : state_->channels) channel.SetPaused(paused || channel.paused);
+    for (auto &channel : state_->channels) {
+#if defined(AETHER_NATIVE_HOST_WITH_ESCUDE_EFFECTS)
+        channel.SetPaused(paused);
+#else
+        channel.SetPaused(paused || channel.paused);
+#endif
+    }
 }
 
 } // namespace aether::native_host

@@ -163,7 +163,8 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(flashCatalog)(
 }
 
 extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(inspect)(
-    JNIEnv *env, jobject, jbyteArray path, jboolean tyrano_available, jboolean renpy_available) {
+    JNIEnv *env, jobject, jbyteArray path, jboolean tyrano_available, jboolean renpy_available,
+    jbyteArray previous_runtime) {
     try {
         const auto &sessions = routing::RegisterProviders();
         routing::LaunchCapabilities capabilities{routing::RegisteredLaunchProviders(), sessions, {}, true};
@@ -171,7 +172,8 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(inspect)(
         if (renpy_available) capabilities.dedicated_players.emplace_back("renpy");
         const routing::LaunchEnvironment environment{
             aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
-        const auto info = routing::InspectGameImport(environment, ReadUtf8(env, path));
+        const auto info = routing::InspectGameImport(environment, ReadUtf8(env, path),
+                                                    ReadUtf8(env, previous_runtime));
         if (!info) return nullptr;
         Json result{
             {"title", info->title.empty() ? "Game" : info->title},
@@ -307,11 +309,12 @@ extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(destroy)(JNIEnv *, jobject, jlong 
 
 extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(open)(
     JNIEnv *env, jobject, jlong handle, jbyteArray path, jbyteArray selected, jbyteArray app_storage,
-    jbyteArray font, jbyteArray library) {
+    jbyteArray font, jbyteArray library, jbyteArray previous_runtime) {
     auto *player = FromHandle(handle).player.get();
-    const bool started = aether_runtime_playback_open_with_library(
+    const bool started = aether_runtime_playback_open_library_game(
         player, ReadUtf8(env, path).c_str(), ReadUtf8(env, selected).c_str(),
-        ReadUtf8(env, app_storage).c_str(), ReadUtf8(env, font).c_str(), ReadUtf8(env, library).c_str());
+        ReadUtf8(env, app_storage).c_str(), ReadUtf8(env, font).c_str(), ReadUtf8(env, library).c_str(),
+        ReadUtf8(env, previous_runtime).c_str());
     Json reply{{"started", started}};
     aether_runtime_launch_info route{};
     if (aether_runtime_playback_launch_info(player, &route)) {

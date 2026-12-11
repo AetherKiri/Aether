@@ -27,6 +27,8 @@ mkdir -p "$stage"
 frameworks=()
 entisgls_frameworks=()
 mages="${AETHERKIRI_ENABLE_MAGES:-OFF}"
+catsystem2="${AETHERKIRI_ENABLE_CATSYSTEM2:-OFF}"
+kirikiri="${AETHERKIRI_ENABLE_KRKR2:-$catsystem2}"
 mages_data=""
 mages_dependencies=()
 mages_install_options=()
@@ -65,14 +67,30 @@ if [[ "${AETHERKIRI_ENABLE_XSYSTEM4:-OFF}" == ON ]]; then
     system4_dependencies=(cglm libffi libpng 'libsndfile[core,external-libs]')
 fi
 kirikiri_dependencies=()
-if [[ "${AETHERKIRI_ENABLE_KRKR2:-OFF}" == ON ]]; then
+if [[ "$kirikiri" == ON ]]; then
     kirikiri_dependencies=(7zip tinyxml2 unrar libxml2 minizip libsodium highway jxrlib
         'opencv4[core]' boost-locale oniguruma opusfile libgdiplus)
 fi
 wa2="${AETHERKIRI_ENABLE_WA2:-OFF}"
 minori="${AETHERKIRI_ENABLE_MINORI:-OFF}"
 bgi="${AETHERKIRI_ENABLE_BGI:-OFF}"
+escude="${AETHERKIRI_ENABLE_ESCUDE:-OFF}"
+kaguya="${AETHERKIRI_ENABLE_KAGUYA:-OFF}"
+systemc="${AETHERKIRI_ENABLE_SYSTEMC:-OFF}"
+yuris="${AETHERKIRI_ENABLE_YURIS:-OFF}"
 internal_dir="${AETHERKIRI_INTERNAL_DIR:-$root/packages/AetherInternal}"
+if [[ "$catsystem2" == ON ]]; then
+    if [[ "$kirikiri" != ON ]]; then
+        printf '%s\n' 'Flutter iOS CatSystem2 requires AETHERKIRI_ENABLE_KRKR2=ON.' >&2
+        exit 1
+    fi
+    catsystem2_sdk=arm64
+    if [[ "$sdk" == iphonesimulator ]]; then catsystem2_sdk=x86_64-simulator; fi
+    if [[ ! -f "$internal_dir/third_party/emote_sdk/lib/ios/$catsystem2_sdk/libemotedriver.a" ]]; then
+        printf '%s\n' 'Initialize the pinned AetherInternal package and run tools/install_emote_sdk.sh --platform apple from it for Flutter iOS CatSystem2.' >&2
+        exit 1
+    fi
+fi
 bgi_dependencies=()
 if [[ "$bgi" == ON ]]; then
     if [[ ! -f "$internal_dir/src/bgi_runtime/CMakeLists.txt" ]]; then
@@ -81,8 +99,40 @@ if [[ "$bgi" == ON ]]; then
     fi
     bgi_dependencies=(freetype boost-locale openssl)
 fi
+escude_dependencies=()
+if [[ "$escude" == ON ]]; then
+    if [[ ! -f "$internal_dir/src/escude_runtime/CMakeLists.txt" ]]; then
+        printf '%s\n' 'Initialize the pinned packages/AetherInternal submodule for Flutter iOS Escu:de.' >&2
+        exit 1
+    fi
+    escude_dependencies=(freetype oniguruma openssl)
+fi
+kaguya_dependencies=()
+if [[ "$kaguya" == ON ]]; then
+    if [[ ! -f "$internal_dir/src/kaguya_runtime/CMakeLists.txt" ]]; then
+        printf '%s\n' 'Initialize the pinned packages/AetherInternal submodule for Flutter iOS KaGuYa.' >&2
+        exit 1
+    fi
+    kaguya_dependencies=(freetype boost-locale)
+fi
+systemc_dependencies=()
+if [[ "$systemc" == ON ]]; then
+    if [[ ! -f "$internal_dir/src/systemc_runtime/CMakeLists.txt" ]]; then
+        printf '%s\n' 'Initialize the pinned packages/AetherInternal submodule for Flutter iOS SystemC.' >&2
+        exit 1
+    fi
+    systemc_dependencies=(boost-locale freetype)
+fi
+yuris_dependencies=()
+if [[ "$yuris" == ON ]]; then
+    if [[ ! -f "$internal_dir/src/yuris_runtime/CMakeLists.txt" ]]; then
+        printf '%s\n' 'Initialize the pinned packages/AetherInternal submodule for Flutter iOS YU-RIS.' >&2
+        exit 1
+    fi
+    yuris_dependencies=(boost-locale freetype openssl)
+fi
 provider_media=OFF
-if [[ "$wa2" == ON || "$minori" == ON || "$bgi" == ON ]]; then
+if [[ "$wa2" == ON || "$minori" == ON || "$bgi" == ON || "$escude" == ON || "$kaguya" == ON || "$systemc" == ON || "$yuris" == ON ]]; then
     provider_media=ON
 fi
 for arch in "${architectures[@]}"; do
@@ -92,6 +142,15 @@ for arch in "${architectures[@]}"; do
             arm64) triplet=arm64-ios-simulator-flutter ;;
             x86_64) triplet=x64-ios-simulator-flutter ;;
         esac
+    fi
+    catsystem2_slice="$catsystem2"
+    catsystem2_dependencies=()
+    if [[ "$sdk" == iphonesimulator && "$arch" == arm64 ]]; then
+        # The pinned SDK has a simulator archive for x86_64 only.
+        catsystem2_slice=OFF
+    fi
+    if [[ "$catsystem2_slice" == ON ]]; then
+        catsystem2_dependencies=(freetype libvorbis openssl)
     fi
     minori_arguments=()
     if [[ "$minori" == ON ]]; then
@@ -105,7 +164,7 @@ for arch in "${architectures[@]}"; do
     fi
     build_dir="$build_root/$triplet/$configuration"
     cmake_environment=()
-    if [[ "${AETHERKIRI_ENABLE_KRKR2:-OFF}" == ON || "$mages" == ON ]]; then
+    if [[ "$kirikiri" == ON || "$mages" == ON ]]; then
         # libgdiplus and Impacto use target pkg-config packages.
         pkgconfig="$dependencies/$triplet/lib/pkgconfig:$dependencies/$triplet/share/pkgconfig"
         if [[ "$configuration" == Debug ]]; then
@@ -125,9 +184,14 @@ for arch in "${architectures[@]}"; do
         ${system4_dependencies[@]+"${system4_dependencies[@]}"} \
         ${entisgls_dependencies[@]+"${entisgls_dependencies[@]}"} \
         ${kirikiri_dependencies[@]+"${kirikiri_dependencies[@]}"} \
+        ${catsystem2_dependencies[@]+"${catsystem2_dependencies[@]}"} \
         ${exhibit_dependencies[@]+"${exhibit_dependencies[@]}"} \
         ${softpal_dependencies[@]+"${softpal_dependencies[@]}"} \
         ${bgi_dependencies[@]+"${bgi_dependencies[@]}"} \
+        ${escude_dependencies[@]+"${escude_dependencies[@]}"} \
+        ${kaguya_dependencies[@]+"${kaguya_dependencies[@]}"} \
+        ${systemc_dependencies[@]+"${systemc_dependencies[@]}"} \
+        ${yuris_dependencies[@]+"${yuris_dependencies[@]}"} \
         ${mages_dependencies[@]+"${mages_dependencies[@]}"}
     "${cmake_environment[@]+"${cmake_environment[@]}"}" cmake -S "$root" -B "$build_dir" -G Ninja \
         -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_BUILD_TYPE="$configuration" \
@@ -148,8 +212,13 @@ for arch in "${architectures[@]}"; do
         "-DAETHERKIRI_ENABLE_CMVS=${AETHERKIRI_ENABLE_CMVS:-OFF}" \
         "-DAETHERKIRI_ENABLE_MAGES=$mages" \
         "-DAETHERKIRI_ENABLE_MAJIRO=${AETHERKIRI_ENABLE_MAJIRO:-OFF}" \
-        "-DAETHERKIRI_ENABLE_KRKR2=${AETHERKIRI_ENABLE_KRKR2:-OFF}" \
-        "-DAETHERKIRI_ENABLE_BGI=$bgi" "-DAETHERKIRI_INTERNAL_DIR=$internal_dir" \
+        "-DAETHERKIRI_ENABLE_KRKR2=$kirikiri" \
+        "-DAETHERKIRI_ENABLE_CATSYSTEM2=$catsystem2_slice" \
+        "-DAETHERKIRI_ENABLE_BGI=$bgi" "-DAETHERKIRI_ENABLE_KAGUYA=$kaguya" \
+        "-DAETHERKIRI_ENABLE_ESCUDE=$escude" \
+        "-DAETHERKIRI_ENABLE_SYSTEMC=$systemc" \
+        "-DAETHERKIRI_ENABLE_YURIS=$yuris" \
+        "-DAETHERKIRI_INTERNAL_DIR=$internal_dir" \
         "-DBUILD_NATIVE_HOST_KIRIKIRI_METAL=${BUILD_NATIVE_HOST_KIRIKIRI_METAL:-OFF}" \
         "-DAETHERKIRI_ENABLE_WA2=$wa2" "-DAETHERKIRI_ENABLE_MINORI=$minori" \
         "-DBUILD_NATIVE_HOST_PROVIDER_MEDIA=$provider_media" \

@@ -144,6 +144,13 @@ bool HasAutomaticProvider(const LaunchEnvironment &environment, const std::strin
     });
 }
 
+bool KeepPreviousRuntime(const LaunchEnvironment &environment, const detection::Result &metadata,
+                         const std::string &previous_runtime) {
+    return DirectoryRuntime(previous_runtime) && metadata.engine == "kirikiri" &&
+           Includes(metadata.signals, "kirikiri-xp3-or-default") &&
+           !Includes(environment.capabilities.native_sessions, previous_runtime);
+}
+
 std::string StartupScript(const LaunchEnvironment &environment, const LaunchRequest &request,
                           const LaunchRoute &route, const std::string &relative) {
     std::string script = Slashes(std::string{Trim(request.startup_script)});
@@ -263,12 +270,20 @@ LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequ
         return route;
     }
     route.root = Root(files, path);
-    route.detected_runtime = request.source == LaunchSource::Flash ? "flash" : Inspect(environment, route.root).engine;
-    if (request.source == LaunchSource::Library && path != route.root && files.Lower(Extension(path)) == "exe" &&
+    if (request.source == LaunchSource::Flash) {
+        route.runtime = route.detected_runtime = "flash";
+    } else if (request.source == LaunchSource::Library && path != route.root && files.Lower(Extension(path)) == "exe" &&
         !detection::UnityDirectory(files, route.root, path).empty()) {
-        route.detected_runtime = "unity";
+        route.runtime = route.detected_runtime = "unity";
+    } else {
+        const auto metadata = Inspect(environment, route.root);
+        route.detected_runtime = metadata.engine;
+        // Generic KiriKiri fallback is inconclusive when a library game's
+        // previously detected directory provider is disabled in this build.
+        route.runtime = request.source == LaunchSource::Library &&
+                        KeepPreviousRuntime(environment, metadata, request.previous_runtime)
+            ? request.previous_runtime : route.detected_runtime;
     }
-    route.runtime = route.detected_runtime;
     if (request.source == LaunchSource::Flash ||
         (request.source == LaunchSource::Library && (route.runtime == "unity" || route.runtime == "renpy" || route.runtime == "tyranoscript" || route.runtime == "godot"))) {
         return DedicatedRoute(environment, std::move(route), request, path);
@@ -339,6 +354,11 @@ LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequ
 
 std::optional<GameImportInfo> InspectGameImport(const LaunchEnvironment &environment,
                                                const std::string &input) {
+    return InspectGameImport(environment, input, {});
+}
+
+std::optional<GameImportInfo> InspectGameImport(const LaunchEnvironment &environment,
+                                               const std::string &input, const std::string &previous_runtime) {
     const auto &files = environment.files;
     const auto path = Slashes(input);
     if (Trim(path).empty()) return std::nullopt;
@@ -370,7 +390,14 @@ std::optional<GameImportInfo> InspectGameImport(const LaunchEnvironment &environ
     request.path = path;
     request.selected_file = info.launch_file;
     request.host = HostPreference::Native;
+    request.previous_runtime = previous_runtime;
     info.route = ResolveLaunch(routing, request);
+    if (!file_entry && KeepPreviousRuntime(environment, info.metadata, previous_runtime)) {
+        info.metadata.engine = previous_runtime;
+        info.metadata.launch_file.clear();
+        info.metadata.signals.emplace_back("previous-library-runtime");
+        info.launch_file.clear();
+    }
     return info;
 }
 

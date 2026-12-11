@@ -16,6 +16,11 @@ __attribute__((visibility("default"))) char *aether_save_exchange(
 __attribute__((visibility("default"))) char *aether_save_exchange_with_library(
     const char *game_path, const char *user_root, const char *title, const char *runtime,
     const char *launch_file, const char *archive_path, const char *backup_path, const char *managed_library);
+// iOS save exchange can recover the bank named by the original managed card path.
+__attribute__((visibility("default"))) char *aether_save_exchange_ios_game(
+    const char *game_path, const char *user_root, const char *title, const char *runtime,
+    const char *launch_file, const char *archive_path, const char *backup_path, const char *managed_library,
+    const char *prior_game_root);
 __attribute__((visibility("default"))) void aether_save_exchange_free(char *result);
 
 #ifdef __cplusplus

@@ -38,6 +38,60 @@ endif()
 
 install(TARGETS aether_flutter_android aether_native_host engine_api
     LIBRARY DESTINATION "${ANDROID_ABI}" COMPONENT FlutterAndroid)
+if(TARGET aether_bgi_runtime OR TARGET aether_escude_runtime OR TARGET aether_yuris_runtime OR
+   AETHERKIRI_STANDALONE_CATSYSTEM2)
+    set(_apultra "${AETHERKIRI_INTERNAL_DIR}/src/yuris_runtime/third_party/apultra")
+    file(READ "${_apultra}/expand.h" _apultra_header LIMIT 4096)
+    string(REGEX MATCH "^/[*][^*]*([*][^/][^*]*)*[*]/" _apultra_notice "${_apultra_header}")
+    if(NOT _apultra_notice MATCHES "Copyright [(]C[)] 2019 Emmanuel Marty")
+        message(FATAL_ERROR "Could not find the pinned aPultra decompressor license")
+    endif()
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/apultra-license.txt" "${_apultra_notice}\n")
+endif()
+foreach(_provider IN ITEMS bgi kaguya systemc escude yuris)
+    if(TARGET aether_${_provider}_runtime)
+        if(NOT BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
+            message(FATAL_ERROR "Flutter Android ${_provider} requires the common game-local save archive support")
+        endif()
+        set(_notices "assets/licenses/${_provider}")
+        if(_provider STREQUAL "bgi" OR _provider STREQUAL "escude" OR _provider STREQUAL "yuris")
+            install(FILES "${CMAKE_CURRENT_BINARY_DIR}/apultra-license.txt"
+                DESTINATION "${_notices}" RENAME aPultra.txt COMPONENT FlutterAndroid)
+        endif()
+        install(FILES "${CMAKE_SOURCE_DIR}/packages/AetherUnzip/LICENSE"
+            DESTINATION "${_notices}" RENAME AetherUnzip.txt COMPONENT FlutterAndroid)
+        set(_ports boost-locale brotli bzip2 ffmpeg fmt freetype libarchive libiconv liblzma
+                   libogg libpng libvorbis lua lz4 mpg123 openal-soft openssl sdl2 sdl2-mixer zlib zstd)
+        if(_provider STREQUAL "systemc")
+            list(APPEND _ports libjpeg-turbo libspng wavpack)
+        elseif(_provider STREQUAL "escude")
+            list(APPEND _ports oniguruma)
+        elseif(_provider STREQUAL "yuris")
+            list(APPEND _ports libjpeg-turbo)
+        endif()
+        foreach(_port IN LISTS _ports)
+            install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/${_port}/copyright"
+                DESTINATION "${_notices}/vcpkg" RENAME "${_port}.txt" COMPONENT FlutterAndroid)
+        endforeach()
+    endif()
+endforeach()
+if(AETHERKIRI_STANDALONE_CATSYSTEM2)
+    if(NOT BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
+        message(FATAL_ERROR "Flutter Android CatSystem2 requires the common game-local save archive support")
+    endif()
+    set(_catsystem2_notices assets/licenses/catsystem2)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/apultra-license.txt"
+        DESTINATION "${_catsystem2_notices}" RENAME aPultra.txt COMPONENT FlutterAndroid)
+    install(FILES "${CMAKE_SOURCE_DIR}/packages/AetherUnzip/LICENSE"
+        DESTINATION "${_catsystem2_notices}" RENAME AetherUnzip.txt COMPONENT FlutterAndroid)
+    install(FILES "${AETHERKIRI_KRKR_DIR}/LICENSE"
+        DESTINATION "${_catsystem2_notices}" RENAME AetherKrkr.txt COMPONENT FlutterAndroid)
+    foreach(_port IN ITEMS boost-locale brotli bzip2 ffmpeg fmt freetype libarchive libiconv libjpeg-turbo
+                           liblzma libogg libpng libvorbis lz4 nlohmann-json openal-soft openssl tinyxml2 zlib zstd)
+        install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/${_port}/copyright"
+            DESTINATION "${_catsystem2_notices}/vcpkg" RENAME "${_port}.txt" COMPONENT FlutterAndroid)
+    endforeach()
+endif()
 if(TARGET aether_mages_gles)
     if(NOT BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
         message(FATAL_ERROR "Flutter Android MAGES requires the common game-local save archive support")

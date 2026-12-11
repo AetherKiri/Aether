@@ -1,6 +1,6 @@
 #import "AetherNativePlayer.h"
 
-#include "YurisFlashPlayback.h"
+#include "aether/native_host/yuris_flash_playback.h"
 
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -519,6 +519,12 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
     return true;
 }
 
+struct YurisWindowChrome {
+    NSWindowLevel level;
+    bool resizable;
+    bool zoomButtonEnabled;
+};
+
 } // namespace
 
 @implementation AetherNativePlayer {
@@ -544,13 +550,15 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
     NSInteger _exhibitAspect;
     __weak NSWindow *_runtimeTitleWindow;
     NSString *_previousWindowTitle;
+    __weak NSWindow *_yurisChromeWindow;
+    std::optional<YurisWindowChrome> _originalYurisChrome;
     // Main owns the pointer. The serial worker borrows it until completion.
     aether_archive_job *_archiveJob;
     routing::RuntimeSession _session;
     std::unique_ptr<routing::RuntimeAudio> _audio;
     bool _yurisFullscreen;
     std::optional<bool> _runtimeOriginalFullscreen;
-    std::unique_ptr<YurisFlashPlayback> _yurisFlash;
+    std::unique_ptr<routing::YurisFlashPlayback> _yurisFlash;
     AetherHostedFlashAudio *_yurisFlashAudio;
     uint64_t _presentedYurisFlashRevision;
     std::unique_ptr<routing::RuntimeMovies> _movies;
@@ -1210,7 +1218,7 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
     if (_runtime == "yuris") {
         NSString *game = [NSString stringWithUTF8String:route.root.c_str()] ?: @"";
         NSString *legacy = [AetherHostedFlashAudio legacyBankForGamePath:game];
-        _yurisFlash = std::make_unique<YurisFlashPlayback>(std::filesystem::u8path(route.root),
+        _yurisFlash = std::make_unique<routing::YurisFlashPlayback>(std::filesystem::u8path(route.root),
             std::filesystem::u8path(cache) / "flash", legacy.UTF8String ?: "", font.fileSystemRepresentation);
     }
     _lastTick = Clock::now();
@@ -1283,6 +1291,7 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
         if (self->_previousWindowTitle) self->_runtimeTitleWindow.title = self->_previousWindowTitle;
         self->_previousWindowTitle = nil;
         self->_runtimeTitleWindow = nil;
+        [self restoreYurisWindowChrome];
     });
     [self publishFrame:nullptr];
     if (_pool) {
@@ -1562,14 +1571,14 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
         engine_submit_platform_response(_session.handle(), "escude.dialog", "2");
         return;
     }
-    NSString *buttons = @"1:OK";
-    NSInteger dismissed = 1;
+    NSString *buttons = @"1:OK|2:Cancel";
+    NSInteger dismissed = 2;
     switch (fields[0].integerValue & 15) {
-        case 1: buttons = @"1:OK|2:Cancel"; dismissed = 2; break;
-        case 2: buttons = @"3:Abort|4:Retry|5:Ignore"; dismissed = 3; break;
-        case 3: buttons = @"6:Yes|7:No|2:Cancel"; dismissed = 2; break;
+        case 0: buttons = @"1:OK"; dismissed = 1; break;
+        case 2: buttons = @"3:Abort|4:Retry|5:Ignore"; break;
+        case 3: buttons = @"6:Yes|7:No|2:Cancel"; break;
         case 4: buttons = @"6:Yes|7:No"; dismissed = 7; break;
-        case 5: buttons = @"4:Retry|2:Cancel"; dismissed = 2; break;
+        case 5: buttons = @"4:Retry|2:Cancel"; break;
     }
     [self requestButtonDialog:fields[1] message:fields[2] buttons:buttons
                        respond:^(engine_handle_t engine, NSInteger answer) {
@@ -1589,6 +1598,56 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
     engine_submit_platform_response(_session.handle(), "yuris.flash.ended", reason);
 }
 
+- (void)applyYurisWindowChrome:(YurisWindowChrome)chrome toWindow:(NSWindow *)window {
+    window.level = chrome.level;
+    const auto style = window.styleMask;
+    const auto next = chrome.resizable ? style | NSWindowStyleMaskResizable : style & ~NSWindowStyleMaskResizable;
+    if (next != style) window.styleMask = next;
+    [window standardWindowButton:NSWindowZoomButton].enabled = chrome.zoomButtonEnabled;
+}
+
+- (void)restoreYurisWindowChrome {
+    if (NSWindow *window = _yurisChromeWindow; window && _originalYurisChrome) {
+        [self applyYurisWindowChrome:*_originalYurisChrome toWindow:window];
+    }
+    _yurisChromeWindow = nil;
+    _originalYurisChrome.reset();
+}
+
+- (void)requestYurisWindow:(NSArray<NSString *> *)fields {
+    const BOOL alwaysOnTop = fields[6].integerValue == 1;
+    const BOOL zoomButtonEnabled = fields[9].integerValue != 0;
+    const BOOL hasResize = fields.count >= 19;
+    const BOOL resizable = hasResize && fields[18].integerValue != 0;
+    NSString *title = fields[12];
+    const auto session = _sessionGeneration.load();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSWindow *window = self->_flutterView.window;
+        if (!window || self->_sessionGeneration != session) return;
+        if (self->_yurisChromeWindow != window) {
+            [self restoreYurisWindowChrome];
+            self->_yurisChromeWindow = window;
+            self->_originalYurisChrome = YurisWindowChrome{
+                window.level, bool(window.styleMask & NSWindowStyleMaskResizable),
+                bool([window standardWindowButton:NSWindowZoomButton].enabled),
+            };
+        }
+        const YurisWindowChrome chrome{
+            alwaysOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel,
+            hasResize ? resizable != NO : bool(window.styleMask & NSWindowStyleMaskResizable),
+            zoomButtonEnabled != NO,
+        };
+        [self applyYurisWindowChrome:chrome toWindow:window];
+        if (title.length) {
+            if (!self->_runtimeTitleWindow) {
+                self->_runtimeTitleWindow = window;
+                self->_previousWindowTitle = window.title;
+            }
+            window.title = title;
+        }
+    });
+}
+
 - (void)handleYurisRequest:(const routing::PlatformRequest &)request {
     auto engine = _session.handle();
     if (request.operation == "yuris.toolbar") {
@@ -1596,8 +1655,8 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
     } else if (request.operation == "yuris.window") {
         NSString *value = [NSString stringWithUTF8String:request.argument.c_str()];
         NSArray<NSString *> *fields = [value componentsSeparatedByString:@"\t"];
-        if (fields.count < 17 || fields[0].integerValue != 0) return;
-        if (fields[12].length) [self requestRuntimeWindowTitle:fields[12]];
+        if (fields.count < 17 || ![fields[0] isEqualToString:@"0"]) return;
+        [self requestYurisWindow:fields];
         const bool fullscreen = fields[8].integerValue != 0;
         if (fullscreen != _yurisFullscreen) {
             _yurisFullscreen = fullscreen;
@@ -1610,13 +1669,19 @@ bool CopyRgbaToPixelBuffer(const uint8_t *rgba, const engine_frame_desc_t &frame
             engine_submit_platform_response(engine, "yuris.dialog", "result=cancel");
             return;
         }
-        NSString *mode = fields[3].lowercaseString;
-        const bool yesNo = [mode hasPrefix:@"yesno"];
+        NSString *mode = fields.lastObject.lowercaseString;
+        const bool yesNo = [mode isEqualToString:@"yesno"] || [mode isEqualToString:@"yesnocancel"];
+        const bool canCancel = [mode isEqualToString:@"okcancel"] || [mode isEqualToString:@"yesnocancel"];
         NSString *buttons = yesNo ? @"1:Yes|2:No" : @"1:OK";
-        if ([mode hasSuffix:@"cancel"]) buttons = [buttons stringByAppendingString:@"|3:Cancel"];
-        [self requestButtonDialog:fields[0] message:fields[1] buttons:buttons
+        if (canCancel) buttons = [buttons stringByAppendingString:@"|3:Cancel"];
+        // The final two fields are the default text and dialog mode.
+        NSString *message = [[fields subarrayWithRange:NSMakeRange(1, fields.count - 3)]
+            componentsJoinedByString:@"\t"];
+        [self requestButtonDialog:fields[0] message:message buttons:buttons
                            respond:^(engine_handle_t runtime, NSInteger answer) {
-            const char *result = answer == 1 ? "result=ok\tYES" : answer == 2 ? "result=ok\tNO" : "result=cancel";
+            const char *result = "result=cancel";
+            if (answer == 1) result = yesNo ? "result=ok\tYES" : "result=ok\tOK";
+            if (answer == 2 && yesNo) result = "result=ok\tNO";
             engine_submit_platform_response(runtime, "yuris.dialog", result);
         }];
     } else if (request.operation == "open_browser") {

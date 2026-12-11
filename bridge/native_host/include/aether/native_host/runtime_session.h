@@ -2,6 +2,7 @@
 
 #include "engine_api.h"
 
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -9,6 +10,7 @@
 namespace aether::native_host {
 
 struct LaunchRoute;
+class ProviderMovieSession;
 
 // Register linked Providers once and report the IDs available to this host.
 const std::vector<std::string> &RegisterProviders();
@@ -19,7 +21,7 @@ engine_result_t ConfigureStandaloneRuntime(engine_handle_t engine, std::string_v
                                           const char *config_root);
 std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_storage);
 std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_storage,
-                                const char *managed_library);
+                                const char *managed_library, const char *prior_game_root = nullptr);
 
 // Owns an engine ABI handle. One native host session may be active in the
 // process at a time. The caller serializes operations on this session, and
@@ -34,11 +36,17 @@ public:
 
     engine_result_t Create(const engine_create_desc_t &description);
     engine_result_t Create(const engine_create_desc_t &description, std::string_view runtime);
+    void SetProviderMoviesPaused(bool paused);
     engine_result_t Close();
     engine_handle_t handle() const { return handle_; }
 
 private:
+    struct ProviderMovieSessionDeleter {
+        void operator()(ProviderMovieSession *movies) const;
+    };
+
     engine_handle_t handle_ = nullptr;
+    std::unique_ptr<ProviderMovieSession, ProviderMovieSessionDeleter> softpal_movies_;
 };
 
 } // namespace aether::native_host

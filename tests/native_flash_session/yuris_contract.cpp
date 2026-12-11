@@ -1,4 +1,4 @@
-#include "YurisFlashPlayback.h"
+#include "aether/native_host/yuris_flash_playback.h"
 #include "aether/native_host/platform_requests.h"
 #include "aether/native_host/runtime_session.h"
 
@@ -35,7 +35,7 @@ int main(int argc, char **argv) try {
     const engine_option_t runtime{"runtime", "yuris"};
     OK(engine, engine_set_option(engine, &runtime));
     OK(engine, engine_open_game(engine, game.c_str(), nullptr));
-    YurisFlashPlayback overlay(game, storage / "flash", "", font.u8string());
+    host::YurisFlashPlayback overlay(game, storage / "flash", "", font.u8string());
     constexpr Color background{23, 54, 84, 255}, red{232, 43, 52, 255}, amber{231, 175, 24, 255}, white{255, 255, 255, 255};
     bool first = false, paused = false, resumed = false, stopped = false, naturally_ended = false;
     bool yellow = false, audio = false, failed = false, second = false, failure_handled = false;

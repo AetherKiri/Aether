@@ -8,8 +8,9 @@
 #if defined(AETHER_NATIVE_HOST_WITH_WEB_KIRIKIRI)
 #include "web_kirikiri_project.h"
 #endif
-#if defined(__ANDROID__) && defined(AETHER_NATIVE_HOST_WITH_SOFTPAL)
+#if defined(AETHER_NATIVE_HOST_WITH_SOFTPAL) && (defined(__ANDROID__) || defined(AETHER_NATIVE_HOST_FLUTTER_IOS))
 #include <SDL_mixer.h>
+#define AETHER_NATIVE_HOST_SOFTPAL_MIXER_PAUSE
 #endif
 #if defined(AETHER_NATIVE_HOST_FLUTTER_IOS)
 #include "aether/native_host/runtime_playback_apple.h"
@@ -23,6 +24,9 @@
 #if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MEDIA)
 #include "aether/native_host/runtime_audio.h"
 #include "aether/native_host/runtime_movies.h"
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_MOBILE_YURIS_FLASH)
+#include "mobile_yuris_flash.h"
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_MINORI_PLAYBACK)
 #include "aether/native_host/minori_presentation.h"
@@ -57,7 +61,7 @@ struct aether_runtime_playback {
     routing::PlatformRequest platform_request;
     std::set<int32_t> held_keys;
     std::set<std::pair<int32_t, int32_t>> held_buttons;
-#if defined(__ANDROID__) && defined(AETHER_NATIVE_HOST_WITH_SOFTPAL)
+#if defined(AETHER_NATIVE_HOST_SOFTPAL_MIXER_PAUSE)
     std::vector<int> softpal_paused_channels;
     bool softpal_paused_music = false;
 
@@ -93,15 +97,22 @@ struct aether_runtime_playback {
 #if defined(AETHER_NATIVE_HOST_WITH_MINORI_PLAYBACK)
     std::unique_ptr<routing::MinoriPresentation> presentation;
 #endif
+#if defined(AETHER_NATIVE_HOST_WITH_MOBILE_YURIS_FLASH)
+    std::unique_ptr<routing::MobileYurisFlash> yuris_flash;
+    uint64_t yuris_flash_revision = 0;
+    uint64_t yuris_source_serial = 0;
+    uint64_t yuris_presented_serial = 0;
+#endif
 
     bool set_engine_paused(bool pause) {
         const auto engine = session.handle();
         const auto result = pause ? engine_pause(engine) : engine_resume(engine);
-#if defined(__ANDROID__) && defined(AETHER_NATIVE_HOST_WITH_SOFTPAL)
-        // The pinned provider has no pause hooks. Stop host ticks and pause
-        // its mixer while Android presents another activity.
+#if defined(AETHER_NATIVE_HOST_SOFTPAL_MIXER_PAUSE)
+        // The pinned SoftPal provider has no pause hooks. The host stops VM
+        // ticks and pauses both the SDL mixer and any active native movies.
         if (result == ENGINE_RESULT_NOT_SUPPORTED && launch_runtime == "softpal") {
             pause_softpal_audio(pause);
+            session.SetProviderMoviesPaused(pause);
             return true;
         }
 #endif
@@ -109,6 +120,10 @@ struct aether_runtime_playback {
     }
 
     void close() {
+#if defined(AETHER_NATIVE_HOST_WITH_MOBILE_YURIS_FLASH)
+        yuris_flash.reset();
+        yuris_flash_revision = yuris_source_serial = yuris_presented_serial = 0;
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_MINORI_PLAYBACK)
         presentation.reset();
 #endif
@@ -119,7 +134,7 @@ struct aether_runtime_playback {
 #endif
         if (state == AETHER_RUNTIME_PLAYING && paused) engine_resume(session.handle());
         session.Close();
-#if defined(__ANDROID__) && defined(AETHER_NATIVE_HOST_WITH_SOFTPAL)
+#if defined(AETHER_NATIVE_HOST_SOFTPAL_MIXER_PAUSE)
         softpal_paused_channels.clear();
         softpal_paused_music = false;
 #endif
@@ -182,6 +197,14 @@ extern "C" bool aether_runtime_playback_open(aether_runtime_playback *player, co
 extern "C" bool aether_runtime_playback_open_with_library(
     aether_runtime_playback *player, const char *path, const char *selected_file,
     const char *app_storage, const char *default_font, const char *managed_library) {
+    return aether_runtime_playback_open_library_game(player, path, selected_file, app_storage,
+                                                      default_font, managed_library, nullptr);
+}
+
+static bool OpenLibraryGame(
+    aether_runtime_playback *player, const char *path, const char *selected_file,
+    const char *app_storage, const char *default_font, const char *managed_library,
+    const char *previous_runtime, const char *prior_game_root) {
     if (!player) return false;
     player->close();
     player->error.clear();
@@ -199,6 +222,7 @@ extern "C" bool aether_runtime_playback_open_with_library(
         request.source = disk.FileExists(path) ? routing::LaunchSource::Direct : routing::LaunchSource::Library;
         request.host = routing::HostPreference::Native;
         if (selected_file) request.selected_file = selected_file;
+        if (previous_runtime) request.previous_runtime = previous_runtime;
         const auto &sessions = routing::RegisterProviders();
         const routing::LaunchCapabilities capabilities{
             routing::RegisteredLaunchProviders(), sessions, {}, true};
@@ -220,7 +244,7 @@ extern "C" bool aether_runtime_playback_open_with_library(
 #endif
         const auto cache_path = routing::PrepareRuntimeGameCache(app_storage, path, managed_library);
         if (cache_path.empty()) return player->fail("The game cache is unavailable.");
-        const auto writable = routing::RuntimeWritablePath(route, app_storage, managed_library);
+        const auto writable = routing::RuntimeWritablePath(route, app_storage, managed_library, prior_game_root);
         if (writable.empty()) return player->fail("The game save directory is unavailable.");
         std::string wa2_flags;
 #if defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
@@ -270,6 +294,17 @@ extern "C" bool aether_runtime_playback_open_with_library(
                 route.startup_script.empty() ? nullptr : route.startup_script.c_str()) != ENGINE_RESULT_OK) {
             return player->fail_engine();
         }
+#if defined(AETHER_NATIVE_HOST_WITH_MOBILE_YURIS_FLASH)
+        if (route.runtime == "yuris") {
+            auto godot_user = std::filesystem::u8path(app_storage);
+#if defined(AETHER_NATIVE_HOST_FLUTTER_IOS)
+            godot_user = managed_library && *managed_library
+                ? std::filesystem::u8path(managed_library).parent_path() : std::filesystem::path{};
+#endif
+            player->yuris_flash = std::make_unique<routing::MobileYurisFlash>(engine, std::filesystem::u8path(route.root),
+                std::filesystem::u8path(cache_path), godot_user, default_font);
+        }
+#endif
         player->last_tick = Clock::now();
         player->startup_deadline = player->last_tick + std::chrono::seconds(30);
         player->state = AETHER_RUNTIME_OPENING;
@@ -278,6 +313,24 @@ extern "C" bool aether_runtime_playback_open_with_library(
         return player->fail(error.what());
     }
 }
+
+extern "C" bool aether_runtime_playback_open_library_game(
+    aether_runtime_playback *player, const char *path, const char *selected_file,
+    const char *app_storage, const char *default_font, const char *managed_library,
+    const char *previous_runtime) {
+    return OpenLibraryGame(player, path, selected_file, app_storage, default_font,
+                           managed_library, previous_runtime, nullptr);
+}
+
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
+extern "C" bool aether_runtime_playback_open_ios_game(
+    aether_runtime_playback *player, const char *path, const char *selected_file,
+    const char *app_storage, const char *default_font, const char *managed_library,
+    const char *previous_runtime, const char *prior_game_root) {
+    return OpenLibraryGame(player, path, selected_file, app_storage, default_font,
+                           managed_library, previous_runtime, prior_game_root);
+}
+#endif
 
 extern "C" aether_runtime_playback_state aether_runtime_playback_tick(aether_runtime_playback *player) {
     if (!player) return AETHER_RUNTIME_IDLE;
@@ -324,6 +377,9 @@ extern "C" aether_runtime_playback_state aether_runtime_playback_tick(aether_run
                 player->fail_engine();
             }
         } else {
+#if defined(AETHER_NATIVE_HOST_WITH_MOBILE_YURIS_FLASH)
+            if (player->yuris_flash) player->yuris_flash->Tick(delta);
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MEDIA)
             if (player->audio) player->audio->Tick(delta);
             if (player->movies) player->movies->Tick(delta);
@@ -341,6 +397,9 @@ extern "C" bool aether_runtime_playback_set_paused(aether_runtime_playback *play
     if (player->paused == paused) return true;
     if (player->state == AETHER_RUNTIME_PLAYING) {
         if (!player->set_engine_paused(paused)) return player->fail_engine();
+#if defined(AETHER_NATIVE_HOST_WITH_MOBILE_YURIS_FLASH)
+        if (player->yuris_flash) player->yuris_flash->SetGamePaused(paused);
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MEDIA)
         if (player->audio) player->audio->SetPaused(paused);
         if (player->movies) player->movies->SetPaused(paused);
@@ -433,6 +492,15 @@ extern "C" bool aether_runtime_playback_poll_platform_request(aether_runtime_pla
             if (count == 256 || !routing::PollPlatformRequest(engine, pending)) return false;
             if ((player->audio && player->audio->Handle(pending)) ||
                 (player->movies && player->movies->Handle(pending))) continue;
+#if defined(AETHER_NATIVE_HOST_WITH_MOBILE_YURIS_FLASH)
+            if (player->yuris_flash && player->yuris_flash->Handle(pending)) continue;
+#elif defined(AETHER_NATIVE_HOST_WITH_MOBILE_YURIS)
+            if (player->launch_runtime == "yuris" && pending.operation == "yuris.flash.play") {
+                engine_submit_platform_response(engine, "yuris.flash.ended",
+                                                "result=error&message=flash_playback_unavailable");
+                continue;
+            }
+#endif
             break;
         }
     } else
@@ -468,6 +536,14 @@ static bool NewPlaybackFrame(aether_runtime_playback *player, const uint64_t *pr
         }
         if (engine_get_frame_desc(engine, &next) != ENGINE_RESULT_OK) return false;
     }
+#if defined(AETHER_NATIVE_HOST_WITH_MOBILE_YURIS_FLASH)
+    if (player->yuris_flash) {
+        const auto revision = movie_frame ? 0 : player->yuris_flash->Revision();
+        if (previous_serial && *previous_serial == player->yuris_presented_serial && same_source &&
+            player->yuris_source_serial == next.frame_serial && player->yuris_flash_revision == revision) return false;
+        previous_serial = nullptr;
+    }
+#endif
     return next.pixel_format == ENGINE_PIXEL_FORMAT_RGBA8888 && next.width && next.height &&
         next.width <= next.stride_bytes / 4 &&
         next.height <= std::numeric_limits<size_t>::max() / next.stride_bytes &&
@@ -502,6 +578,14 @@ extern "C" const uint8_t *aether_runtime_playback_read_frame(aether_runtime_play
 #endif
         if (engine_read_frame_rgba(engine, player->pixels.data(), player->pixels.size()) != ENGINE_RESULT_OK) return nullptr;
     }
+#if defined(AETHER_NATIVE_HOST_WITH_MOBILE_YURIS_FLASH)
+    if (player->yuris_flash) {
+        if (!movie_frame) player->yuris_flash->Composite(player->pixels.data(), next);
+        player->yuris_flash_revision = movie_frame ? 0 : player->yuris_flash->Revision();
+        player->yuris_source_serial = next.frame_serial;
+        next.frame_serial = ++player->yuris_presented_serial;
+    }
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MEDIA)
     player->presented_movie = movie_frame != nullptr;
 #endif

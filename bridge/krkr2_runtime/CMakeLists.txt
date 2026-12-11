@@ -90,7 +90,14 @@ endif()
 
 if((AETHERKIRI_INTERNAL_ENABLED OR AETHERKIRI_STANDALONE_CATSYSTEM2) AND
    COMMAND aetherinternal_extend_catsystem2)
-    aetherinternal_extend_catsystem2(aether_krkr2_runtime)
+    block(SCOPE_FOR VARIABLES)
+        # The pinned extension recognizes the lowercase SDK name during selection.
+        if(AETHERKIRI_STANDALONE_CATSYSTEM2 AND
+           AETHERKIRI_STANDALONE_EMOTE_SLICE STREQUAL "ios/x86_64-simulator")
+            set(CMAKE_OSX_SYSROOT "iphonesimulator")
+        endif()
+        aetherinternal_extend_catsystem2(aether_krkr2_runtime)
+    endblock()
     target_compile_definitions(aether_krkr2_runtime PRIVATE
         AETHERKIRI_INTERNAL_CATSYSTEM2=1)
 endif()

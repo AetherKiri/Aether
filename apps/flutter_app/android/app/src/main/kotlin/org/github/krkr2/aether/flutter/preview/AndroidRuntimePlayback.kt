@@ -1,5 +1,7 @@
 package org.github.krkr2.aether.flutter.preview
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -7,6 +9,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.util.Log
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -31,8 +34,9 @@ internal class AndroidRuntimePlayback(
     initialForeground: Boolean,
     private val chooseRuntimeDocument: (Intent, (Uri?) -> Unit) -> Unit,
     private val shareSiglus: (String, File?) -> Unit,
-    private val setSiglusFullscreen: (Boolean) -> Unit,
+    private val setRuntimeFullscreen: (Boolean) -> Unit,
     private val softPalWindowGeometry: () -> String,
+    private val setRuntimeCaption: (String?) -> Unit,
     private val openRuntimeUrl: (String) -> Unit,
 ) {
     private companion object {
@@ -44,6 +48,7 @@ internal class AndroidRuntimePlayback(
         const val SIGLUS_CAPTURE_MAX_BYTES = 128L * 1024 * 1024
         const val KEY_DOWN = 5
         const val KEY_UP = 6
+        val yurisDialogFields = Regex("^([^\\t]*)\\t([\\s\\S]*)\\t([^\\t]*)\\t([^\\t]*)$")
     }
 
     private class SiglusSharePreview(val id: String, val png: ByteArray)
@@ -52,7 +57,8 @@ internal class AndroidRuntimePlayback(
         // Texture registry and callbacks belong to the Flutter platform thread.
         var surfaceAvailable = true
         var closing = false
-        var siglusFullscreen = false
+        var fullscreen = false
+        var hasRuntimeCaption = false
         var siglusSharePreview: SiglusSharePreview? = null
 
         // Native playback and frames belong to the owner thread.
@@ -61,6 +67,9 @@ internal class AndroidRuntimePlayback(
         var platformReady = true
         var isMajiro = false
         var isExhibit = false
+        var isEscude = false
+        var isYuris = false
+        var isCatSystem2 = false
         @Volatile var isSiglus = false
         var softPalFiles: AndroidSoftPalDocuments? = null
         var softPalHttp: Future<*>? = null
@@ -95,16 +104,18 @@ internal class AndroidRuntimePlayback(
         }
     }
 
-    fun inspect(path: String, tyranoAvailable: Boolean, renpyAvailable: Boolean, result: MethodChannel.Result) {
+    fun inspect(path: String, previousRuntime: String?, tyranoAvailable: Boolean, renpyAvailable: Boolean,
+                result: MethodChannel.Result) {
         owner.post {
             NativeRuntime.prepareMagesData(application)
-            val inspected = NativeRuntime.inspect(path.toByteArray(), tyranoAvailable, renpyAvailable)
+            val inspected = NativeRuntime.inspect(path.toByteArray(), tyranoAvailable, renpyAvailable,
+                previousRuntime?.toByteArray())
                 ?.let { JSONObject(it).values() }
             main.post { result.success(inspected) }
         }
     }
 
-    fun open(path: String, selected: String?, result: MethodChannel.Result) {
+    fun open(path: String, selected: String?, previousRuntime: String?, result: MethodChannel.Result) {
         if (currentTexture != null) {
             result.error("runtime_player", "A game is already open.", null)
             return
@@ -135,7 +146,7 @@ internal class AndroidRuntimePlayback(
                 JSONObject(NativeRuntime.open(
                     next.handle, path.toByteArray(), selected?.toByteArray(),
                     application.filesDir.absolutePath.toByteArray(), fontPath,
-                    library.absolutePath.toByteArray(),
+                    library.absolutePath.toByteArray(), previousRuntime?.toByteArray(),
                 ))
             } catch (error: IOException) {
                 openFailed(next, result, error.localizedMessage ?: "Could not read the runtime font.")
@@ -153,6 +164,9 @@ internal class AndroidRuntimePlayback(
             val runtime = route?.get("runtime")
             next.isMajiro = runtime == "majiro"
             next.isExhibit = runtime == "exhibit"
+            next.isEscude = runtime == "escude"
+            next.isYuris = runtime == "yuris"
+            next.isCatSystem2 = runtime == "catsystem2"
             next.isSiglus = runtime == "siglus"
             if (runtime == "softpal") {
                 val selectedPath = File(path)
@@ -164,7 +178,9 @@ internal class AndroidRuntimePlayback(
             if (next.isSiglus) next.siglusGamepad.bindings = SiglusGamepad.defaults.mapIndexed { button, default ->
                 siglusBindings.getInt(button.toString(), default).takeIf { it in 0..255 } ?: default
             }
-            val requiresPlatformReady = runtime == "minori" || runtime == "softpal" || next.isMajiro || next.isExhibit || next.isSiglus
+            val requiresPlatformReady = runtime == "minori" || runtime == "softpal" || runtime == "kaguya" ||
+                runtime == "systemc" || next.isMajiro || next.isExhibit || next.isEscude || next.isYuris ||
+                next.isCatSystem2 || next.isSiglus
             next.platformReady = !requiresPlatformReady
             main.post {
                 result.success(mapOf(
@@ -195,7 +211,7 @@ internal class AndroidRuntimePlayback(
     }
 
     fun setForeground(active: Boolean) {
-        if (active && currentTexture?.siglusFullscreen == true) setSiglusFullscreen(true)
+        if (active && currentTexture?.fullscreen == true) setRuntimeFullscreen(true)
         owner.post {
             foreground = active
             val playing = session ?: return@post
@@ -393,10 +409,54 @@ internal class AndroidRuntimePlayback(
             if (playing.isExhibit && handleExhibitRequest(playing, operation, argument)) return@repeat
             if (playing.isSiglus && handleSiglusRequest(playing, operation, argument)) return@repeat
             if (playing.softPalFiles != null && handleSoftPalRequest(playing, operation, argument)) return@repeat
-            when (operation) {
-                "dialog" -> requestPrompt(playing, operation, "runtimeDialog", mapOf("argument" to argument)) { reply ->
-                    if (reply == true) "result=1&text=" else "result=0&text="
+            if (playing.isYuris) {
+                if (operation == "yuris.end") {
+                    finish(playing, null)
+                    return
                 }
+                if (handleYurisRequest(playing, operation, argument)) return@repeat
+            }
+            if (playing.isEscude && operation.startsWith("escude.")) {
+                when (operation) {
+                    "escude.dialog" -> requestEscudeDialog(playing, operation, argument)
+                    "escude.caption" -> main.post {
+                        if (currentTexture === playing && !playing.closing) {
+                            playing.hasRuntimeCaption = true
+                            setRuntimeCaption(argument)
+                        }
+                    }
+                    "escude.shell" -> main.post {
+                        if (currentTexture === playing && !playing.closing) openRuntimeUrl(argument)
+                    }
+                    "escude.end" -> {
+                        finish(playing, null)
+                        return
+                    }
+                }
+                return@repeat
+            }
+            when (operation) {
+                "dialog" -> if (playing.isCatSystem2) {
+                    requestPrompt(playing, operation, "runtimePlatformDialog", mapOf("argument" to argument)) {
+                        it as? String ?: "result=0&text="
+                    }
+                } else {
+                    requestPrompt(playing, operation, "runtimeDialog", mapOf("argument" to argument)) { reply ->
+                        if (reply == true) "result=1&text=" else "result=0&text="
+                    }
+                }
+                "runtime_popup_menu" -> {
+                    val entries = runCatching { JSONArray(argument).values() }.getOrNull()
+                    if (entries.isNullOrEmpty()) {
+                        submitResponse(playing, operation, "")
+                    } else {
+                        requestPrompt(playing, operation, "runtimePopupMenu", mapOf("entries" to entries)) { reply ->
+                            reply as? String ?: ""
+                        }
+                    }
+                }
+                "runtime_aspect_mode" -> sendPlatformEvent(playing, "runtimeAspectMode", mapOf("mode" to argument))
+                "runtime_form" -> requestRuntimeForm(playing, argument)
                 "text_input" -> {
                     val fields = argument.split('\t', limit = 3)
                     if (fields.size != 3) {
@@ -441,6 +501,100 @@ internal class AndroidRuntimePlayback(
                     finish(playing, "This runtime requested an unavailable Android service ($operation).")
                     return
                 }
+            }
+        }
+    }
+
+    private fun requestEscudeDialog(playing: Session, operation: String, argument: String) {
+        val fields = argument.split('\t', limit = 3)
+        val flags = fields.firstOrNull()?.toUIntOrNull()
+        if (fields.size != 3 || flags == null) {
+            submitResponse(playing, operation, "2")
+            return
+        }
+        // Match the ACPX host's Win32 button IDs and dismissal behavior.
+        val (buttons, dismissed) = when ((flags and 15u).toInt()) {
+            0 -> "1:OK" to "1"
+            2 -> "3:Abort|4:Retry|5:Ignore" to "2"
+            3 -> "6:Yes|7:No|2:Cancel" to "2"
+            4 -> "6:Yes|7:No" to "7"
+            5 -> "4:Retry|2:Cancel" to "2"
+            else -> "1:OK|2:Cancel" to "2"
+        }
+        val query = Uri.Builder()
+            .appendQueryParameter("title", fields[1])
+            .appendQueryParameter("message", fields[2])
+            .appendQueryParameter("buttons", buttons)
+            .build().encodedQuery.orEmpty()
+        val ids = buttons.split('|').map { it.substringBefore(':') }
+        requestPrompt(playing, operation, "runtimePlatformDialog", mapOf("argument" to query)) { reply ->
+            val answer = (reply as? String)?.let { Uri.parse("?$it").getQueryParameter("result") }
+            if (answer != null && answer in ids) answer else dismissed
+        }
+    }
+
+    private fun handleYurisRequest(playing: Session, operation: String, argument: String): Boolean {
+        when (operation) {
+            "yuris.dialog" -> requestYurisDialog(playing, argument)
+            "yuris.toolbar", "yuris.flash.ended" -> submitResponse(playing, operation, argument)
+            "yuris.window" -> {
+                val fields = argument.split('\t')
+                if (fields.size >= 19 && fields[0] == "0") {
+                    val caption = fields.subList(12, fields.size - 6).joinToString("\t")
+                    main.post {
+                        if (currentTexture !== playing || playing.closing) return@post
+                        if (caption.isNotEmpty()) {
+                            playing.hasRuntimeCaption = true
+                            setRuntimeCaption(caption)
+                        }
+                        val fullscreen = fields[8] == "1"
+                        if (playing.fullscreen != fullscreen) {
+                            playing.fullscreen = fullscreen
+                            setRuntimeFullscreen(fullscreen)
+                        }
+                    }
+                } else if (fields.size >= 19) {
+                    Log.w("AetherRuntime", "YU-RIS secondary windows are unavailable in the Android player")
+                }
+            }
+            "open_browser" -> main.post {
+                if (currentTexture === playing && !playing.closing) openRuntimeUrl(argument)
+            }
+            "clipboard.set" -> main.post {
+                if (currentTexture === playing && !playing.closing) {
+                    application.getSystemService(ClipboardManager::class.java)
+                        ?.setPrimaryClip(ClipData.newPlainText("YU-RIS", argument))
+                }
+            }
+            // These operations notify the host after the provider has applied the change.
+            "yuris.save", "yuris.load", "yuris.save.data", "yuris.load.data", "yuris.menu.activate",
+            "yuris.flash.pause", "yuris.flash.stop", "yuris.flash.variable", "yuris.debug_list" -> Unit
+            else -> {
+                if (!operation.startsWith("yuris.")) return false
+                Log.w("AetherRuntime", "YU-RIS Android presentation is unavailable for $operation")
+            }
+        }
+        return true
+    }
+
+    private fun requestYurisDialog(playing: Session, argument: String) {
+        val (title, message, _, rawMode) = yurisDialogFields.matchEntire(argument)?.destructured ?: run {
+            submitResponse(playing, "yuris.dialog", "result=cancel")
+            return
+        }
+        val mode = rawMode.lowercase()
+        val yesNo = mode == "yesno" || mode == "yesnocancel"
+        val buttons = (if (yesNo) "1:Yes|2:No" else "1:OK") + (if (mode.endsWith("cancel")) "|3:Cancel" else "")
+        val query = Uri.Builder()
+            .appendQueryParameter("title", title)
+            .appendQueryParameter("message", message)
+            .appendQueryParameter("buttons", buttons)
+            .build().encodedQuery.orEmpty()
+        requestPrompt(playing, "yuris.dialog", "runtimePlatformDialog", mapOf("argument" to query)) { reply ->
+            when ((reply as? String)?.let { Uri.parse("?$it").getQueryParameter("result") }) {
+                "1" -> if (yesNo) "result=ok\tYES" else "result=ok\tOK"
+                "2" -> if (yesNo) "result=ok\tNO" else "result=cancel"
+                else -> "result=cancel"
             }
         }
     }
@@ -511,7 +665,6 @@ internal class AndroidRuntimePlayback(
 
     private fun handleExhibitRequest(playing: Session, operation: String, argument: String): Boolean {
         when (operation) {
-            "runtime_form" -> requestRuntimeForm(playing, argument)
             "runtime_display_settings", "runtime_screenshot_game" -> Unit
             "exhibit_shortcut_file" -> when (argument) {
                 "import", "export" -> chooseExhibitProfile(playing, operation, argument == "export")
@@ -531,8 +684,8 @@ internal class AndroidRuntimePlayback(
                 val height = fields.getQueryParameter("height")?.toIntOrNull()
                 main.post {
                     if (currentTexture === playing && !playing.closing) {
-                        playing.siglusFullscreen = fullscreen
-                        setSiglusFullscreen(fullscreen)
+                        playing.fullscreen = fullscreen
+                        setRuntimeFullscreen(fullscreen)
                         channel.invokeMethod("siglusWindow", mapOf(
                             "session" to playing.texture.id(), "fullscreen" to fullscreen,
                             "width" to width, "height" to height,
@@ -954,7 +1107,8 @@ internal class AndroidRuntimePlayback(
 
     private fun releaseTexture(playing: Session) {
         if (currentTexture !== playing) return
-        if (playing.siglusFullscreen) setSiglusFullscreen(false)
+        if (playing.fullscreen) setRuntimeFullscreen(false)
+        if (playing.hasRuntimeCaption) setRuntimeCaption(null)
         currentTexture = null
         playing.texture.setCallback(null)
         playing.texture.release()

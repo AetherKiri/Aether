@@ -5,6 +5,7 @@ target_compile_features(AetherFlutterNative PRIVATE cxx_std_17)
 target_link_libraries(AetherFlutterNative PRIVATE aether_native_host nlohmann_json::nlohmann_json)
 target_link_options(AetherFlutterNative PRIVATE
     "LINKER:-exported_symbol,_aether_ios_inspect_game"
+    "LINKER:-exported_symbol,_aether_ios_inspect_library_game"
     "LINKER:-exported_symbol,_aether_ios_launch_file_options"
     "LINKER:-exported_symbol,_aether_ios_validate_launch_file"
     "LINKER:-exported_symbol,_aether_ios_cover_preview"
@@ -24,6 +25,7 @@ target_link_options(AetherFlutterNative PRIVATE
 foreach(symbol IN ITEMS aether_runtime_playback_provider_count aether_runtime_playback_provider_at
         aether_runtime_playback_create aether_runtime_playback_destroy aether_runtime_playback_close
         aether_runtime_playback_open aether_runtime_playback_open_with_library
+        aether_runtime_playback_open_library_game
         aether_runtime_playback_tick aether_runtime_playback_set_paused
         aether_runtime_playback_input aether_runtime_playback_read_frame aether_runtime_playback_error
         aether_runtime_playback_copy_metal_frame
@@ -38,6 +40,7 @@ if(BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
             aether_archive_job_progress aether_archive_job_cancel aether_archive_job_inspect
             aether_archive_job_extract aether_archive_free_result
             aether_save_exchange aether_save_exchange_with_library aether_save_exchange_free
+            aether_save_exchange_ios_game aether_runtime_playback_open_ios_game
             aether_tyrano_prepare_launch aether_tyrano_prepare_launch_with_job aether_tyrano_launch_job_create
             aether_tyrano_launch_job_destroy aether_tyrano_launch_job_cancel aether_tyrano_launch_job_progress
             aether_tyrano_open_in_view aether_tyrano_close

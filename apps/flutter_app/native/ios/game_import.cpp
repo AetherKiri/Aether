@@ -12,6 +12,10 @@
 #include <cstring>
 
 char *aether_ios_inspect_game(const char *path) {
+    return aether_ios_inspect_library_game(path, nullptr);
+}
+
+char *aether_ios_inspect_library_game(const char *path, const char *previous_runtime) {
     if (!path) return nullptr;
     namespace routing = aether::native_host;
     try {
@@ -29,7 +33,7 @@ char *aether_ios_inspect_game(const char *path) {
 #endif
         const routing::LaunchEnvironment environment{
             aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
-        const auto info = routing::InspectGameImport(environment, path);
+        const auto info = routing::InspectGameImport(environment, path, previous_runtime ? previous_runtime : "");
         if (!info) return nullptr;
 
         nlohmann::json result{

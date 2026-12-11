@@ -25,7 +25,7 @@ def screen(file_id):
     return call(0x30020, 1280, 720, 0, 0, file_id, 0)
 
 
-def game(case, http_url=None):
+def game(case, http_url=None, movie=None):
     text = table(b"_TEXT_LIST__", 16)
     count = 0
 
@@ -50,6 +50,9 @@ def game(case, http_url=None):
         script += call(0x120010, label("SoftPal window fixture"))
         script += call(0xF0001, label("Continue playback?"))
         script += screen(1) + confirm("Choose a response") + quit_game
+    elif case == "media":
+        script += call(0xB0000, 0, 2)
+        script += call(0xF0001, label("Media complete")) + quit_game
     elif case == "file":
         extension = label("txt")
         picker_title = label("Export fixture")
@@ -123,16 +126,21 @@ def game(case, http_url=None):
         points = table(b"_POINT_LIST_", 16, 2) + words(finish, load)
         memory = table(b"_MEM_LIST___", 0x1000)
 
-    files = table(b"_FILE_LIST__", 80, 2)
+    file_count = 3 if case == "media" else 2
+    files = table(b"_FILE_LIST__", 16 + 32 * file_count, file_count)
     files[16:25] = b"#FF123456"
     files[48:57] = b"#FF34725B"
-    return {
+    contents = {
         "FILE.DAT": files,
         "MEM.DAT": memory,
         "POINT.DAT": points,
         "SCRIPT.SRC": script,
         "TEXT.DAT": text,
     }
+    if case == "media":
+        files[80:89] = b"movie.wmv"
+        contents["movie.wmv"] = movie
+    return contents
 
 
 def archive(entries):
@@ -151,10 +159,14 @@ def archive(entries):
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--case", choices=("dialog", "file", "document", "editor", "http", "save"), default="dialog")
+    parser.add_argument("--case", choices=("dialog", "file", "document", "editor", "http", "media", "save"), default="dialog")
     parser.add_argument("--http-url")
+    parser.add_argument("--movie", type=Path)
     args = parser.parse_args()
     if args.case == "http" and not args.http_url:
         parser.error("--http-url is required with --case http")
+    if args.case == "media" and not args.movie:
+        parser.error("--movie is required with --case media")
     args.output.mkdir(parents=True, exist_ok=True)
-    (args.output / "data.pac").write_bytes(archive(game(args.case, args.http_url)))
+    movie = args.movie.read_bytes() if args.case == "media" else None
+    (args.output / "data.pac").write_bytes(archive(game(args.case, args.http_url, movie)))

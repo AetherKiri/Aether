@@ -781,7 +781,9 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     try {
       final result = await _platform.invokeMapMethod<String, Object?>('open', {
         ...widget.game.launchArguments,
-        if (kIsWeb || defaultTargetPlatform == TargetPlatform.iOS)
+        if (kIsWeb ||
+            defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS)
           'runtime': widget.game.runtime,
       });
       if (!mounted || _cancellingLaunch) return;
@@ -1083,7 +1085,10 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     final key = _virtualKey(event.logicalKey);
-    if (key == null || _frameSize == null || _paused || _platformRoute != null) {
+    if (key == null ||
+        _frameSize == null ||
+        _paused ||
+        _platformRoute != null) {
       return KeyEventResult.ignored;
     }
     if (event is KeyUpEvent) {

@@ -12,6 +12,8 @@
 #include <string_view>
 #include <utility>
 
+namespace aether::native_host {
+
 // The runtime playback thread owns this Ruffle session and its pixels.
 class YurisFlashPlayback {
 public:
@@ -132,3 +134,5 @@ private:
     std::unique_ptr<aether_flash_session, decltype(&aether_flash_session_destroy)>
         session_{nullptr, aether_flash_session_destroy};
 };
+
+} // namespace aether::native_host

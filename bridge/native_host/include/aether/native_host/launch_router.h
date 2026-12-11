@@ -32,6 +32,7 @@ struct LaunchRequest {
     std::string startup_script;
     HostPreference host = HostPreference::Automatic;
     bool prerelease = false;
+    std::string previous_runtime;
 };
 
 struct LaunchCapabilities {
@@ -99,6 +100,8 @@ LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequ
 // of whether its player is available in the current build.
 std::optional<GameImportInfo> InspectGameImport(const LaunchEnvironment &environment,
                                                const std::string &path);
+std::optional<GameImportInfo> InspectGameImport(const LaunchEnvironment &environment,
+                                               const std::string &path, const std::string &previous_runtime);
 // The provider appends its game identity below this path. An empty result
 // leaves the writable directory to the platform's application storage.
 std::string LocalGameWritablePath(const LaunchRoute &route);

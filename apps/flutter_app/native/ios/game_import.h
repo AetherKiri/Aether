@@ -9,6 +9,7 @@ extern "C" {
 // Returns UTF-8 JSON for an authorized path, or NULL if it cannot be imported.
 // The caller releases the returned string with aether_ios_free_import.
 __attribute__((visibility("default"))) char *aether_ios_inspect_game(const char *path);
+__attribute__((visibility("default"))) char *aether_ios_inspect_library_game(const char *path, const char *previous_runtime);
 __attribute__((visibility("default"))) char *aether_ios_launch_file_options(const char *path);
 __attribute__((visibility("default"))) char *aether_ios_validate_launch_file(
     const char *root, const char *selected_path);

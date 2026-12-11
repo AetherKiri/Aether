@@ -29,6 +29,21 @@ title, settings, and story slot through the Flutter library. Validation uses
 generated software-rendered content. E-mote model playback on older macOS
 versions has not been verified.
 
+Flutter iOS can enable CatSystem2 with the official iPhone arm64 or Intel
+simulator SDK archive. The simulator build includes KiriKiri in both slices
+and registers CatSystem2 in the Intel slice. Its slots and settings stay in the
+game's `savedata` directory. The player handles its confirmation, text input
+and configuration forms.
+
+```sh
+packages/AetherInternal/tools/install_emote_sdk.sh --platform apple
+AETHERKIRI_ENABLE_CATSYSTEM2=ON apps/flutter_app/build_ios.sh --simulator --debug
+```
+
+On an arm64 simulator, run the same CatSystem2 fixture with
+`--dart-define=AETHER_EXPECT_CATSYSTEM2_FALLBACK=true` to check the unavailable
+game and its existing save, along with the packaged KiriKiri provider.
+
 ### Linux x86_64 preview
 
 The GTK desktop runner imports local ONScripterYuri folders. It displays the
@@ -607,6 +622,41 @@ The Flash library accepts individual SWFs and folders through Android's
 system picker. It reopens the private library copy after a restart.
 SharedObjects use the copied movie folder's `savedata/flash` bank.
 
+The Android CatSystem2 preview is opt-in on arm64-v8a. It uses the pinned
+KiriKiri build and the official Android E-mote SDK. Import a CatSystem2 game
+folder through Android Files. The imported copy uses the game's `savedata`
+directory for story slots, global state and configuration.
+
+```sh
+git submodule update --init --recursive packages/AetherKrkr packages/psdfile packages/AetherInternal packages/AetherUnzip
+bash packages/AetherInternal/tools/install_emote_sdk.sh --platform android
+AETHERKIRI_ENABLE_CATSYSTEM2=ON apps/flutter_app/build_android.sh --debug --no-pub
+```
+
+The Android YU-RIS preview is opt-in and uses the pinned AetherInternal
+provider. Import a YU-RIS project folder through Android Files. The shared
+host reads YPF assets, plays native audio and movies, and writes YU-RIS
+saves to `savedata` in the imported copy. The Android player keeps the game
+inside the app window and supports the main window caption and immersive mode.
+Secondary windows and desktop tray controls are unavailable.
+
+```sh
+git submodule update --init packages/AetherInternal packages/AetherUnzip
+AETHERKIRI_ENABLE_YURIS=ON apps/flutter_app/build_android.sh --debug --no-pub
+```
+
+Set `AETHERKIRI_ENABLE_FLASH=ON` alongside `AETHERKIRI_ENABLE_YURIS=ON` to
+render embedded Flash and play its audio. Enable the Rust target and Ruffle
+checkout as for the Flash library build above. The runtime receives an
+unavailable playback result when Flash is omitted from the package.
+
+To enable the optional E-mote model renderer in an arm64-v8a build, install
+the official Android SDK archive before building.
+
+```sh
+bash packages/AetherInternal/tools/install_emote_sdk.sh --platform android
+```
+
 ### macOS playback preview
 
 Install Flutter 3.41.6, Xcode, CocoaPods, CMake, Ninja, vcpkg, current stable
@@ -686,7 +736,7 @@ flutter test -d "${SIMULATOR_UDID:?Set the booted simulator UUID}" \
 Use `--dart-define=AETHER_EXPECT_SIGLUS_OFF=true` in a build with the provider
 disabled to check detection and the existing save directory.
 
-The optional macOS and iOS BGI/Ethornell players use the pinned AetherInternal
+The optional macOS, iOS and Android BGI/Ethornell players use the pinned AetherInternal
 provider and the shared audio and movie adapters. BGI keeps its game-local
 `savedata` directory, with a per-game fallback in app storage when the game
 directory cannot host a save bank. With access to AetherInternal, run:
@@ -697,23 +747,70 @@ AETHERKIRI_ENABLE_BGI=ON apps/flutter_app/build_macos.sh
 AETHERKIRI_ENABLE_BGI=ON apps/flutter_app/build_ios.sh
 ```
 
-The optional macOS KaGuYa player uses the pinned AetherInternal provider.
+On Android, initialize `packages/AetherUnzip` as well for save transfer, then
+use `AETHERKIRI_ENABLE_BGI=ON apps/flutter_app/build_android.sh`. The normal
+Android folder picker imports a private copy, including an existing
+`savedata/BGI.gdb`. The APK keeps its API 24 minimum and supports both
+`arm64-v8a` and `x86_64`.
+
+The optional macOS and iOS KaGuYa players use the pinned AetherInternal provider.
 It stores progress by game directory in app storage and can read existing
-native `Save` files from the game directory. Build it with the following commands if you have access to the package.
+native `Save` files from the game directory. For managed iOS games, the path
+relative to `Documents/Games` identifies the bank across container moves.
+The first launch carries forward the known per-path bank or a portable
+`Save` directory. After an iOS container move, the original library card
+path can locate its old bank. Save backup and restore use the same bank
+when the optional provider is off. With access to the package, build it as follows.
 
 ```sh
 git submodule update --init packages/AetherInternal
 AETHERKIRI_ENABLE_KAGUYA=ON apps/flutter_app/build_macos.sh
+AETHERKIRI_ENABLE_KAGUYA=ON apps/flutter_app/build_ios.sh --simulator
 ```
 
-The optional macOS Escu:de / ACPX player uses the pinned AetherInternal
-provider and keeps portable saves under the imported game's `savedata`
-directory. It supports WAV and Ogg playback, pitch, pan, and loop points.
-DirectSound effects remain available through the Godot player.
+The iOS smoke test uses an original story and a resource-only menu. It opens
+and cancels the menu, reopens it, saves, and loads the slot after restarting
+the session.
+
+```sh
+fixture="$(mktemp -d)"
+python3 tests/fixtures/kaguya_smoke/make_fixture.py "$fixture/game" "$fixture/defines.json"
+cd apps/flutter_app
+flutter test -d "${SIMULATOR_UDID:?Set the booted simulator UUID}" \
+  --dart-define=AETHER_EXPECT_KAGUYA=true --dart-define-from-file="$fixture/defines.json" \
+  integration_test/kaguya_ios_playback_test.dart
+```
+
+The same provider and native save format are available on Android. Initialize
+`packages/AetherInternal` and `packages/AetherUnzip`, then run
+`AETHERKIRI_ENABLE_KAGUYA=ON apps/flutter_app/build_android.sh`.
+
+The optional macOS, iOS, and Android Escu:de / ACPX players use the pinned
+AetherInternal provider and keep portable saves under the imported game's
+`savedata` directory. They support WAV and Ogg playback, pitch, pan, loop
+points, and the script's DirectSound effects, including chorus, compression,
+distortion, echo, flanger, gargle, parametric EQ, and reverb. The mobile players
+use the shared movie decoder and show script dialogs inside the player. On
+Android, select the game folder through Files.
 
 ```sh
 git submodule update --init packages/AetherInternal
 AETHERKIRI_ENABLE_ESCUDE=ON apps/flutter_app/build_macos.sh
+AETHERKIRI_ENABLE_ESCUDE=ON apps/flutter_app/build_ios.sh --simulator
+git submodule update --init packages/AetherUnzip
+AETHERKIRI_ENABLE_ESCUDE=ON apps/flutter_app/build_android.sh
+```
+
+The iOS integration test imports an original ACPX script, loads and updates
+an existing system save, dismisses and confirms a dialog, and plays a video.
+Run it from the repository root after staging an iOS simulator build.
+
+```sh
+movie="$(base64 -i tests/fixtures/video_playback/ios_resume.mp4 | tr -d '\r\n')"
+cd apps/flutter_app
+flutter test -d "${SIMULATOR_UDID:?Set the booted simulator UUID}" \
+  --dart-define=AETHER_EXPECT_ESCUDE=true --dart-define="AETHER_ESCUDE_MOVIE=$movie" \
+  integration_test/escude_ios_playback_test.dart
 ```
 
 The optional macOS ADVHD player uses the pinned AetherInternal provider,
@@ -731,12 +828,38 @@ The optional macOS YU-RIS player uses the pinned AetherInternal provider.
 It uses the portable `savedata` directory and can reopen an existing
 per-game save bank. Embedded Flash uses the game cache's Flash bank and
 can recover SharedObjects from Godot's hosted bank where the app has access.
-Multi-window presentation remains available through Godot. E-mote requires
-the optional SDK.
+The main window applies the game's always-on-top, resize and zoom-button
+settings during play. Independent child windows require Provider support for
+their frame and input. E-mote requires the optional SDK.
 
 ```sh
 git submodule update --init packages/AetherInternal
 AETHERKIRI_ENABLE_YURIS=ON apps/flutter_app/build_macos.sh
+```
+
+The same option enables YU-RIS in Flutter iOS builds. The player uses the
+native CPU frame and media hosts, the game's `savedata` bank and native dialogs.
+The native Flash host composites embedded SWFs into the game frame and uses the
+per-game cache for their SharedObjects.
+The optional E-mote SDK can be used in an arm64 iPhone build or an x86_64
+simulator build when its matching archive is installed. The iOS game runs
+inside the app's single playback view.
+
+```sh
+AETHERKIRI_ENABLE_YURIS=ON apps/flutter_app/build_ios.sh --simulator --debug
+```
+
+Use a dedicated simulator for the Flutter integration fixture. The generated
+SWF and the bundled movie exercise both media paths in the playback view.
+
+```sh
+python3 tests/native_flash_session/make_yuris_fixture.py out/yuris-ios-test
+swf="$(base64 < out/yuris-ios-test/observatory.swf | tr -d '\n')"
+movie="$(base64 < tests/fixtures/video_playback/ios_resume.mp4 | tr -d '\n')"
+cd apps/flutter_app
+flutter test -d "${SIMULATOR_UDID:?Set the booted simulator UUID}" \
+  --dart-define=AETHER_EXPECT_YURIS=true --dart-define="AETHER_YURIS_FLASH=$swf" \
+  --dart-define="AETHER_YURIS_MOVIE=$movie" integration_test/yuris_ios_playback_test.dart
 ```
 
 The optional macOS SystemC player uses the pinned AetherInternal provider.
@@ -747,6 +870,16 @@ the SystemC E-mote adapter when the KiriKiri glue includes the official SDK.
 ```sh
 git submodule update --init packages/AetherInternal
 AETHERKIRI_ENABLE_SYSTEMC=ON apps/flutter_app/build_macos.sh
+```
+
+The same option enables SystemC's CPU renderer in Flutter iOS and Android
+builds. Both use the native audio and movie host and the game's own
+`savedata`. Select the game folder through Android Files on Android.
+
+```sh
+AETHERKIRI_ENABLE_SYSTEMC=ON apps/flutter_app/build_ios.sh
+git submodule update --init packages/AetherUnzip
+AETHERKIRI_ENABLE_SYSTEMC=ON apps/flutter_app/build_android.sh
 ```
 
 With the Web toolchain active, `AETHERKIRI_ENABLE_SYSTEMC=ON apps/flutter_app/build_web.sh`
@@ -873,21 +1006,23 @@ playback thread and keeps the game-local `savedata` directory.
 operations and presents the resulting IOSurface to Flutter. The CPU frame
 path stays available when Metal presentation fails.
 
-For the optional macOS Artemis Debug preview, use the pinned `AetherInternal`
+For optional macOS Artemis playback, use the pinned `AetherInternal`
 checkout with its official macOS arm64 E-mote SDK. Set
 `AETHERKIRI_ENABLE_KRKR2=ON` and `AETHERKIRI_ENABLE_ARTEMIS_RUNTIME=ON` when
-running `build_macos.sh`. The standalone app exposes Artemis in Debug builds
-with the registered provider. Game folders keep automatic engine selection and
-the existing Artemis save path configured by the game.
+running `build_macos.sh`. Pass `--release` to build and
+package Release native libraries with Flutter's Release Runner. Debug is the
+default. Game folders keep automatic engine selection and the Artemis save
+path configured by the game.
 
 The optional SoftPal preview on macOS and iOS uses the pinned SoftPal provider. It
 keeps the game-local `savedata/softpal` bank and imports eligible older slots
 through the provider's existing migration. The preview handles game dialogs,
 native file selection, window geometry, game-directed aspect modes, in-game name
 and stand text editors, and short HTTP(S) requests. macOS also handles cursor
-positioning. On iOS the Files picker selects a file to open or a destination
-folder for the game's requested save filename. Network requests follow the
-app's existing iOS transport policy.
+positioning. On iOS the Files picker opens a file or selects a destination
+folder for an editable save filename. In-game movies use the shared FFmpeg
+and OpenAL player. Network requests follow the app's existing iOS transport
+policy.
 
 ```sh
 git submodule update --init packages/AetherSoftPal
@@ -910,6 +1045,10 @@ flutter test -d macos integration_test/softpal_dialog_test.dart \
   "--dart-define=AETHER_SOFTPAL_HTTP_FIXTURE=$http" \
   "--dart-define=AETHER_SOFTPAL_HTTP_PORT=$port"
 ```
+
+For the iOS movie test, generate a PAC with `--case media --movie fixture.wmv`
+and pass its base64 contents as `AETHER_SOFTPAL_MEDIA_FIXTURE` when running the
+same integration test on a simulator.
 
 For the optional Majiro preview on macOS or iOS, initialize
 `packages/ReMajiro` at its pinned revision and use a current stable Rust

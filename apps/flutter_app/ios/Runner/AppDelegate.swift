@@ -245,7 +245,7 @@ import UniformTypeIdentifiers
         }
         playback.open(resolveLocation: { try Self.gameLocation(arguments) },
                       selectedFile: arguments["launchFile"], runtime: arguments["runtime"],
-                      storage: Self.appStorage(), result: result)
+                      priorGamePath: arguments["path"], storage: Self.appStorage(), result: result)
       case "setPaused":
         playback.setPaused(call.arguments as? Bool == true, result: result)
       case "runtimePlatformReady":
@@ -563,8 +563,9 @@ import UniformTypeIdentifiers
     var accessError: NSError?
     var report: [String: Any]?
     func exchange(_ root: URL, _ archive: URL) {
-      let result = aether_save_exchange_with_library(root.path, user.path, title, runtime,
-        arguments["launchFile"] ?? "", archive.path, restore ? output.path : nil, managedLibrary.path)
+      let result = aether_save_exchange_ios_game(root.path, user.path, title, runtime,
+        arguments["launchFile"] ?? "", archive.path, restore ? output.path : nil,
+        managedLibrary.path, arguments["path"] ?? "")
       if let result {
         defer { aether_save_exchange_free(result) }
         let data = Data(bytes: result, count: strlen(result))
@@ -608,7 +609,7 @@ import UniformTypeIdentifiers
   nonisolated private static func inspect(_ arguments: [String: String]) -> Any {
     withLocation(arguments) { readable in
       readable.withUnsafeFileSystemRepresentation { location in
-        Self.decodeJSON(aether_ios_inspect_game(location))
+        Self.decodeJSON(aether_ios_inspect_library_game(location, arguments["previousRuntime"] ?? ""))
       }
     }
   }

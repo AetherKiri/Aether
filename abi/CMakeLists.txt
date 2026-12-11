@@ -44,8 +44,7 @@ elseif(IOS)
 else()
     target_compile_definitions(engine_api PRIVATE ENGINE_API_BUILD_SHARED)
 endif()
-if((_flutter_exhibit OR (BUILD_FLUTTER_ANDROID_HOST AND _standalone_softpal)) AND
-   NOT BUILD_GODOT_EXTENSION)
+if((_flutter_exhibit OR _softpal_movie_host) AND NOT BUILD_GODOT_EXTENSION)
     target_compile_definitions(engine_api PRIVATE ENGINE_API_FLUTTER_PROVIDER_MEDIA)
 endif()
 target_include_directories(engine_api

@@ -374,12 +374,21 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       if (folder == null || !mounted || folder['path'] == null) return;
       setState(() => _importing = true);
       _diagnostics.record('library', 'import_started');
-      final details = await runtimeChannel.invokeMapMethod<String, Object?>(
-        'inspect',
-        folder,
-      );
-      if (!mounted) return;
       final path = folder['path']!;
+      final previousRuntime = _data.games
+          .where((game) => game.path == path)
+          .firstOrNull
+          ?.runtime;
+      final details = await runtimeChannel
+          .invokeMapMethod<String, Object?>('inspect', {
+            ...folder,
+            if (previousRuntime != null &&
+                !kIsWeb &&
+                (defaultTargetPlatform == TargetPlatform.android ||
+                    defaultTargetPlatform == TargetPlatform.iOS))
+              'previousRuntime': previousRuntime,
+          });
+      if (!mounted) return;
       final old = _data.games.where((game) => game.path == path).firstOrNull;
       final game = GameEntry.fromJson({
         ...?details,

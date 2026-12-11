@@ -28,12 +28,14 @@ struct RouteFixture {
     FixtureFiles files;
     LaunchCapabilities capabilities{{}, {"onscripter"}, {"tyranoscript", "renpy", "flash"}, true};
     std::string detected = "kirikiri";
+    std::vector<std::string> signals;
     LaunchEnvironment environment{
         files, capabilities,
         [&](const std::string &root) {
             detection::Result result;
             result.root = root;
             result.engine = detected;
+            result.signals = signals;
             return result;
         },
         [](const std::string &, const std::string &runtime) {
@@ -45,6 +47,41 @@ struct RouteFixture {
     LaunchRoute Resolve() const { return ResolveLaunch(environment, request); }
 };
 } // namespace
+
+TEST_CASE("A library keeps a previously detected engine when its provider is unavailable") {
+    RouteFixture fixture;
+    fixture.capabilities.native_sessions = {"kirikiri"};
+    fixture.request.host = HostPreference::Native;
+    fixture.request.previous_runtime = "bgi";
+    fixture.signals = {"kirikiri-xp3-or-default"};
+
+    const auto disabled = fixture.Resolve();
+    CHECK(disabled.detected_runtime == "kirikiri");
+    CHECK(disabled.runtime == "bgi");
+    CHECK(disabled.host == LaunchHost::None);
+    CHECK(disabled.reason == LaunchReason::ProviderMissing);
+    const auto imported = InspectGameImport(fixture.environment, fixture.request.path, "bgi");
+    REQUIRE(imported);
+    CHECK(imported->metadata.engine == "bgi");
+    CHECK(imported->route.reason == LaunchReason::ProviderMissing);
+
+    const auto freshImport = InspectGameImport(fixture.environment, fixture.request.path);
+    REQUIRE(freshImport);
+    CHECK(freshImport->metadata.engine == "kirikiri");
+    CHECK(freshImport->route.host == LaunchHost::Native);
+    fixture.request.source = LaunchSource::Direct;
+    CHECK(fixture.Resolve().runtime == "kirikiri");
+
+    fixture.request.source = LaunchSource::Library;
+    fixture.signals.clear();
+    CHECK(fixture.Resolve().runtime == "kirikiri");
+    fixture.signals = {"kirikiri-xp3-or-default"};
+    fixture.capabilities.native_sessions.push_back("bgi");
+    CHECK(fixture.Resolve().runtime == "kirikiri");
+    fixture.detected = "bgi";
+    fixture.capabilities.providers.push_back("bgi");
+    CHECK(fixture.Resolve().host == LaunchHost::Native);
+}
 
 TEST_CASE("Shared launch routing preserves all runtime families and engine auto dispatch") {
     RouteFixture fixture;

@@ -41,6 +41,17 @@ bool aether_runtime_playback_open(aether_runtime_playback *player, const char *p
 bool aether_runtime_playback_open_with_library(aether_runtime_playback *player, const char *path,
                                               const char *selected_file, const char *app_storage,
                                               const char *default_font, const char *managed_library);
+// For a persisted library entry, previous_runtime preserves a known provider
+// when a reduced build can only detect the ambiguous KiriKiri fallback.
+bool aether_runtime_playback_open_library_game(aether_runtime_playback *player, const char *path,
+                                             const char *selected_file, const char *app_storage,
+                                             const char *default_font, const char *managed_library,
+                                             const char *previous_runtime);
+// iOS cards retain the original absolute path for managed save migration.
+bool aether_runtime_playback_open_ios_game(aether_runtime_playback *player, const char *path,
+                                           const char *selected_file, const char *app_storage,
+                                           const char *default_font, const char *managed_library,
+                                           const char *previous_runtime, const char *prior_game_root);
 aether_runtime_playback_state aether_runtime_playback_tick(aether_runtime_playback *player);
 bool aether_runtime_playback_set_paused(aether_runtime_playback *player, bool paused);
 void aether_runtime_playback_input(aether_runtime_playback *player, const engine_input_event_t *event);

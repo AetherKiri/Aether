@@ -127,6 +127,43 @@ SOFTPAL_NOTICES = {
         "libvorbis", "lua", "nlohmann-json", "openal-soft", "openssl", "sdl2", "sdl2-mixer", "spdlog", "zlib", "zstd",
     )),
 }
+BGI_NOTICE_ROOT = "assets/licenses/bgi/"
+KAGUYA_NOTICE_ROOT = "assets/licenses/kaguya/"
+SYSTEMC_NOTICE_ROOT = "assets/licenses/systemc/"
+ESCUDE_NOTICE_ROOT = "assets/licenses/escude/"
+YURIS_NOTICE_ROOT = "assets/licenses/yuris/"
+CATSYSTEM2_NOTICE_ROOT = "assets/licenses/catsystem2/"
+PROVIDER_SAVE_NOTICES = {
+    "AetherUnzip.txt",
+    *(f"vcpkg/{port}.txt" for port in (
+        "boost-locale", "brotli", "bzip2", "ffmpeg", "fmt", "freetype", "libarchive", "libiconv",
+        "liblzma", "libogg", "libpng", "libvorbis", "lua", "lz4", "mpg123", "openal-soft", "openssl",
+        "sdl2", "sdl2-mixer", "zlib", "zstd",
+    )),
+}
+BGI_NOTICES = {BGI_NOTICE_ROOT + name for name in PROVIDER_SAVE_NOTICES | {"aPultra.txt"}}
+KAGUYA_NOTICES = {KAGUYA_NOTICE_ROOT + name for name in PROVIDER_SAVE_NOTICES}
+SYSTEMC_NOTICES = {
+    SYSTEMC_NOTICE_ROOT + name for name in PROVIDER_SAVE_NOTICES | {
+        "vcpkg/libjpeg-turbo.txt", "vcpkg/libspng.txt", "vcpkg/wavpack.txt",
+    }
+}
+ESCUDE_NOTICES = {
+    ESCUDE_NOTICE_ROOT + name for name in PROVIDER_SAVE_NOTICES | {"aPultra.txt", "vcpkg/oniguruma.txt"}
+}
+YURIS_NOTICES = {
+    YURIS_NOTICE_ROOT + name for name in PROVIDER_SAVE_NOTICES | {"aPultra.txt", "vcpkg/libjpeg-turbo.txt"}
+}
+CATSYSTEM2_NOTICES = {
+    CATSYSTEM2_NOTICE_ROOT + name for name in (
+        "AetherKrkr.txt", "AetherUnzip.txt", "aPultra.txt",
+        *(f"vcpkg/{port}.txt" for port in (
+            "boost-locale", "brotli", "bzip2", "ffmpeg", "fmt", "freetype", "libarchive", "libiconv",
+            "libjpeg-turbo", "liblzma", "libogg", "libpng", "libvorbis", "lz4", "nlohmann-json",
+            "openal-soft", "openssl", "tinyxml2", "zlib", "zstd",
+        )),
+    )
+}
 RENPY_LIBRARIES = {"libaether_renpy_android.so", "librenpython.so"}
 RENPY_ASSETS = {
     "assets/aether_renpy_runtime.zip",
@@ -149,7 +186,11 @@ def verify_rust_notices(archive, asset_names, root, runtime):
 
 def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool = False,
            entisgls: bool = False, majiro: bool = False, exhibit: bool = False,
-           siglus: bool = False, softpal: bool = False, cmvs: bool = False, mages: bool = False) -> None:
+           siglus: bool = False, softpal: bool = False, cmvs: bool = False, mages: bool = False,
+           bgi: bool = False, kaguya: bool = False, systemc: bool = False, escude: bool = False,
+           yuris: bool = False, catsystem2: bool = False) -> None:
+    if catsystem2 and abi != "arm64-v8a":
+        raise ValueError("CatSystem2 requires the Android arm64-v8a SDK")
     triple, machine = ABI_DETAILS[abi]
     prebuilt, = (ndk / "toolchains/llvm/prebuilt").iterdir()
     readelf = prebuilt / "bin/llvm-readelf"
@@ -190,6 +231,18 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
             raise ValueError("SoftPal audio requires the SDL2 runtime library")
         if not softpal and any(entry.startswith(SOFTPAL_NOTICE_ROOT) for entry in asset_names):
             raise ValueError("Unexpected SoftPal notices in the opt-out APK")
+        if not bgi and any(entry.startswith(BGI_NOTICE_ROOT) for entry in asset_names):
+            raise ValueError("Unexpected BGI notices in the opt-out APK")
+        if not kaguya and any(entry.startswith(KAGUYA_NOTICE_ROOT) for entry in asset_names):
+            raise ValueError("Unexpected KaGuYa notices in the opt-out APK")
+        if not systemc and any(entry.startswith(SYSTEMC_NOTICE_ROOT) for entry in asset_names):
+            raise ValueError("Unexpected SystemC notices in the opt-out APK")
+        if not escude and any(entry.startswith(ESCUDE_NOTICE_ROOT) for entry in asset_names):
+            raise ValueError("Unexpected Escu:de notices in the opt-out APK")
+        if not yuris and any(entry.startswith(YURIS_NOTICE_ROOT) for entry in asset_names):
+            raise ValueError("Unexpected YU-RIS notices in the opt-out APK")
+        if not catsystem2 and any(entry.startswith(CATSYSTEM2_NOTICE_ROOT) for entry in asset_names):
+            raise ValueError("Unexpected CatSystem2 notices in the opt-out APK")
         n2system = n2system or bool(N2SYSTEM_LIBRARIES & libraries)
         if n2system and (missing := N2SYSTEM_LIBRARIES - libraries):
             raise ValueError(f"Missing N2System runtime library: {sorted(missing)}")
@@ -241,6 +294,18 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
             required_assets.update(SIGLUS_NOTICES)
         if softpal:
             required_assets.update(SOFTPAL_NOTICES)
+        if bgi:
+            required_assets.update(BGI_NOTICES)
+        if kaguya:
+            required_assets.update(KAGUYA_NOTICES)
+        if systemc:
+            required_assets.update(SYSTEMC_NOTICES)
+        if escude:
+            required_assets.update(ESCUDE_NOTICES)
+        if yuris:
+            required_assets.update(YURIS_NOTICES)
+        if catsystem2:
+            required_assets.update(CATSYSTEM2_NOTICES)
         if missing := required_assets - asset_names:
             raise ValueError(f"Missing assets: {sorted(missing)}")
         if majiro:
@@ -286,6 +351,13 @@ if __name__ == "__main__":
     parser.add_argument("--mages", action="store_true", help="require MAGES engine assets and notices")
     parser.add_argument("--siglus", action="store_true", help="require Siglus third-party notices")
     parser.add_argument("--softpal", action="store_true", help="require SoftPal audio and notices")
+    parser.add_argument("--bgi", action="store_true", help="require BGI third-party notices")
+    parser.add_argument("--kaguya", action="store_true", help="require KaGuYa third-party notices")
+    parser.add_argument("--systemc", action="store_true", help="require SystemC third-party notices")
+    parser.add_argument("--escude", action="store_true", help="require Escu:de third-party notices")
+    parser.add_argument("--yuris", action="store_true", help="require YU-RIS third-party notices")
+    parser.add_argument("--catsystem2", action="store_true", help="require CatSystem2 third-party notices")
     args = parser.parse_args()
     verify(args.abi, args.ndk, args.apk, args.renpy, args.n2system, args.entisgls,
-           args.majiro, args.exhibit, args.siglus, args.softpal, args.cmvs, args.mages)
+           args.majiro, args.exhibit, args.siglus, args.softpal, args.cmvs, args.mages, args.bgi,
+           args.kaguya, args.systemc, args.escude, args.yuris, args.catsystem2)

@@ -15,6 +15,45 @@ void main() {
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.benchmarkLive;
 
   const enabled = bool.fromEnvironment('AETHER_EXPECT_CATSYSTEM2');
+  const fallback = bool.fromEnvironment('AETHER_EXPECT_CATSYSTEM2_FALLBACK');
+  final canPlay = (Platform.isMacOS || Platform.isIOS) && enabled && !fallback;
+
+  testWidgets(
+    'Unavailable iOS CatSystem2 leaves its detected game and saves intact',
+    (tester) async {
+      final root = await Directory.systemTemp.createTemp('aether-catsystem2-');
+      addTearDown(() => root.delete(recursive: true));
+      await _writeFixture(root, story: true);
+      final savedata = await Directory('${root.path}/savedata').create();
+      final slot = await File(
+        '${savedata.path}/slot0.aecs2',
+      ).writeAsString('previous save');
+      final sessions = await runtimeChannel.invokeListMethod<String>(
+        'nativeSessions',
+      );
+      expect(sessions, isNot(contains('catsystem2')));
+      if (fallback) expect(sessions, contains('kirikiri'));
+      final location = {'path': root.path};
+      final inspected = await runtimeChannel.invokeMapMethod<String, Object?>(
+        'inspect',
+        location,
+      );
+      expect(inspected, containsPair('runtime', 'catsystem2'));
+      expect(inspected, containsPair('canPlay', false));
+      await expectLater(
+        runtimeChannel.invokeMethod<void>('open', location),
+        throwsA(
+          isA<PlatformException>().having(
+            (error) => error.details,
+            'launch route',
+            containsPair('reason', 'provider_missing'),
+          ),
+        ),
+      );
+      expect(await slot.readAsString(), 'previous save');
+    },
+    skip: !Platform.isIOS || canPlay,
+  );
 
   testWidgets(
     'CatSystem2 plays its FES title and restores its native settings',
@@ -65,7 +104,7 @@ void main() {
       await _exit(tester, play);
       expect(await profile.readAsString(), contains('vol_bgm=$updated'));
     },
-    skip: !Platform.isMacOS || !enabled,
+    skip: !canPlay,
   );
 
   testWidgets(
@@ -91,7 +130,7 @@ void main() {
       await _waitForSlot(slot, 'Aether second scene', writtenAfter: savedAt);
       await _exit(tester, play);
     },
-    skip: !Platform.isMacOS || !enabled,
+    skip: !canPlay,
   );
 }
 

@@ -6,8 +6,21 @@ root="$(cd "$app_dir/../.." && pwd)"
 flutter_bin="${FLUTTER_BIN:-flutter}"
 catsystem2="${AETHERKIRI_ENABLE_CATSYSTEM2:-OFF}"
 artemis="${AETHERKIRI_ENABLE_ARTEMIS_RUNTIME:-OFF}"
-build_dir="$root/out/flutter-native/macos/debug"
+build_mode=debug
+flutter_args=()
+for argument in "$@"; do
+    case "$argument" in
+        --debug|--release) build_mode="${argument#--}" ;;
+        *) flutter_args+=("$argument") ;;
+    esac
+done
+native_configuration=Debug
 stage_dir="$app_dir/build/aether_native"
+if [[ "$build_mode" == release ]]; then
+    native_configuration=Release
+    stage_dir="$stage_dir/Release"
+fi
+build_dir="$root/out/flutter-native/macos/$build_mode"
 
 export VCPKG_ROOT="${VCPKG_ROOT:-$root/.devtools/vcpkg}"
 cmake_args=()
@@ -16,7 +29,7 @@ if [[ -n "${VCPKG_INSTALLED_DIR:-}" ]]; then
 fi
 
 cmake -S "$root" -B "$build_dir" -G Ninja \
-    -DCMAKE_BUILD_TYPE=Debug -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+    "-DCMAKE_BUILD_TYPE=$native_configuration" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
     -DVCPKG_TARGET_TRIPLET=arm64-osx -DENABLE_TESTS=OFF -DBUILD_TOOLS=OFF \
     -DAETHERKIRI_RUNTIMES_DEFAULT=OFF -DAETHERKIRI_ENABLE_ONSCRIPTER=ON -DAETHERKIRI_ENABLE_SYSTEM3=ON \
     -DAETHERKIRI_ENABLE_XSYSTEM35=ON -DAETHERKIRI_ENABLE_N2SYSTEM=ON -DAETHERKIRI_ENABLE_SYSTEMNNN=ON \
@@ -83,4 +96,4 @@ else
 fi
 
 cd "$app_dir"
-"$flutter_bin" build macos --debug "$@"
+"$flutter_bin" build macos "--$build_mode" ${flutter_args[@]+"${flutter_args[@]}"}

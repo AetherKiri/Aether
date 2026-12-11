@@ -49,9 +49,11 @@ class MainActivity : FlutterActivity() {
         runtimeChannel = channel
         val nativeAvailable = NativeRuntime.install(applicationContext)
         val player = if (nativeAvailable) {
+            val libraryTitle = title
             AndroidRuntimePlayback(
                 this, channel, flutterEngine.renderer, gameLibrary, foreground, ::chooseRuntimeDocument,
-                ::shareSiglus, ::setSiglusFullscreen, ::softPalWindowGeometry,
+                ::shareSiglus, ::setRuntimeFullscreen, ::softPalWindowGeometry,
+                setRuntimeCaption = { caption -> title = caption ?: libraryTitle },
             ) { url ->
                 openExternalUrl(url, allowHttp = true)
             }
@@ -112,7 +114,7 @@ class MainActivity : FlutterActivity() {
                     val path = call.argument<String>("path")
                     if (player == null) unavailable(result)
                     else if (path.isNullOrEmpty()) result.success(null)
-                    else player.inspect(path, tyrano.available, renpy.available, result)
+                    else player.inspect(path, call.argument<String>("previousRuntime"), tyrano.available, renpy.available, result)
                 }
                 "open" -> {
                     val path = call.argument<String>("path")
@@ -121,7 +123,7 @@ class MainActivity : FlutterActivity() {
                     else if (renpy.active) result.error("runtime_player", "A Ren'Py session is already open.", null)
                     else if (tyrano.cacheBusy) result.error("cache_busy", null, null)
                     else if (path.isNullOrEmpty()) result.error("runtime_player", "The game location is unavailable.", null)
-                    else player.open(path, call.argument<String>("launchFile"), result)
+                    else player.open(path, call.argument<String>("launchFile"), call.argument<String>("runtime"), result)
                 }
                 "setPaused" -> if (player == null) unavailable(result) else player.setPaused(call.arguments == true, result)
                 "runtimePlatformReady" -> {
@@ -248,7 +250,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun setSiglusFullscreen(fullscreen: Boolean) {
+    private fun setRuntimeFullscreen(fullscreen: Boolean) {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         if (fullscreen) {
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE

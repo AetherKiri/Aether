@@ -108,6 +108,7 @@ extern "C" engine_result_t aetherkiri_minori_register_runtime_provider();
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <new>
 #include <utility>
 
 namespace aether::native_host {
@@ -311,7 +312,8 @@ std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_s
 }
 
 std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_storage,
-                                [[maybe_unused]] const char *managed_library) {
+                                [[maybe_unused]] const char *managed_library,
+                                [[maybe_unused]] const char *prior_game_root) {
 #if defined(__linux__) && !defined(__ANDROID__) && \
     (defined(AETHER_NATIVE_HOST_WITH_CMVS) || defined(AETHER_NATIVE_HOST_WITH_BGI))
     bool uses_legacy_root = false;
@@ -342,6 +344,12 @@ std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_s
                                         std::filesystem::u8path(app_storage)).u8string();
     }
 #endif
+#if defined(AETHER_NATIVE_HOST_WITH_CATSYSTEM2) && defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
+    if (route.runtime == "catsystem2") {
+        return CatSystem2WritableRoot(std::filesystem::u8path(route.root),
+                                      std::filesystem::u8path(app_storage)).u8string();
+    }
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_YURIS) && defined(__EMSCRIPTEN__)
     // Browser RangeFS exposes savedata as a redirect into the persistent
     // bank. The desktop save-location validator rejects symlink paths.
@@ -349,8 +357,24 @@ std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_s
         return (std::filesystem::u8path(route.root) / "savedata").u8string();
     }
 #endif
-#if defined(AETHER_NATIVE_HOST_WITH_KAGUYA) || (defined(AETHER_NATIVE_HOST_WITH_YURIS) && !defined(__EMSCRIPTEN__))
-    if (route.runtime == "kaguya" || route.runtime == "yuris") {
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
+    if (route.runtime == "kaguya" && managed_library && *managed_library) {
+        return PrepareKaGuYaWritableRoot({std::filesystem::u8path(route.root),
+            std::filesystem::u8path(app_storage), route.runtime, {}, {}, {}, {},
+            std::filesystem::u8path(managed_library),
+            prior_game_root ? std::filesystem::u8path(prior_game_root) : std::filesystem::path{}}).u8string();
+    }
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_YURIS) && defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
+    if (route.runtime == "yuris") {
+        return PrepareYurisWritableRoot({std::filesystem::u8path(route.root),
+            std::filesystem::u8path(app_storage), route.runtime, {}, {}, {}, {},
+            managed_library ? std::filesystem::u8path(managed_library) : std::filesystem::path{},
+            prior_game_root ? std::filesystem::u8path(prior_game_root) : std::filesystem::path{}}).u8string();
+    }
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_KAGUYA)
+    if (route.runtime == "kaguya") {
         const auto locations = ResolveSaveLocations({std::filesystem::u8path(route.root),
             std::filesystem::u8path(app_storage), route.runtime});
         const auto bank = locations.for_restore.find("main");
@@ -396,6 +420,14 @@ RuntimeSession::~RuntimeSession() {
     Close();
 }
 
+void RuntimeSession::ProviderMovieSessionDeleter::operator()(ProviderMovieSession *movies) const {
+#if defined(AETHER_NATIVE_HOST_WITH_SOFTPAL_MOVIES)
+    delete movies;
+#else
+    (void)movies;
+#endif
+}
+
 engine_result_t RuntimeSession::Create(const engine_create_desc_t &description) {
     if (session_active.exchange(true)) {
         return ENGINE_RESULT_INVALID_STATE;
@@ -417,13 +449,20 @@ engine_result_t RuntimeSession::Create(const engine_create_desc_t &description) 
 
 engine_result_t RuntimeSession::Create(const engine_create_desc_t &description, std::string_view runtime) {
 #if defined(AETHER_NATIVE_HOST_WITH_PROVIDER_MEDIA_TABLE)
-    bool use_movies = runtime == "exhibit";
-#if defined(__ANDROID__) && defined(AETHER_NATIVE_HOST_WITH_SOFTPAL)
-    use_movies = use_movies || runtime == "softpal";
+    auto with_media = description;
+    with_media.reserved_u64[0] = aetherkiri::runtime::kFlutterProviderMediaCookie;
+#if defined(AETHER_NATIVE_HOST_WITH_SOFTPAL_MOVIES)
+    if (runtime == "softpal") {
+        decltype(softpal_movies_) movies(new (std::nothrow) ProviderMovieSession());
+        if (!movies) return ENGINE_RESULT_INTERNAL_ERROR;
+        auto callbacks = movies->Host();
+        with_media.reserved_ptr[0] = &callbacks;
+        const auto result = Create(with_media);
+        if (result == ENGINE_RESULT_OK) softpal_movies_ = std::move(movies);
+        return result;
+    }
 #endif
-    if (use_movies) {
-        auto with_media = description;
-        with_media.reserved_u64[0] = aetherkiri::runtime::kFlutterProviderMediaCookie;
+    if (runtime == "exhibit") {
         with_media.reserved_ptr[0] = StandaloneProviderMovieHost();
         return Create(with_media);
     }
@@ -433,11 +472,20 @@ engine_result_t RuntimeSession::Create(const engine_create_desc_t &description, 
     return Create(description);
 }
 
+void RuntimeSession::SetProviderMoviesPaused(bool paused) {
+#if defined(AETHER_NATIVE_HOST_WITH_SOFTPAL_MOVIES)
+    if (softpal_movies_) softpal_movies_->SetPaused(paused);
+#else
+    (void)paused;
+#endif
+}
+
 engine_result_t RuntimeSession::Close() {
     if (handle_ == nullptr) {
         return ENGINE_RESULT_OK;
     }
     const auto result = engine_destroy(std::exchange(handle_, nullptr));
+    softpal_movies_.reset();
     session_active.store(false);
     return result;
 }

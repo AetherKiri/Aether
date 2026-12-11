@@ -4,6 +4,97 @@
   "builtin-baseline": "9eec002df1cd109f8f104cd966a763daf9751489",
   "dependencies": ["nlohmann-json", "openssl", "spdlog"],
   "features": {
+    "bgi": {
+      "description": "Dependencies for BGI/Ethornell, provider media and save archives",
+      "dependencies": [
+        {"name": "boost-locale", "default-features": false},
+        "brotli",
+        {"name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "swresample", "swscale"]},
+        "freetype",
+        {"name": "libarchive", "features": ["aether-unzip"]},
+        "libiconv",
+        "lua",
+        {"name": "openal-soft", "default-features": false},
+        {"name": "sdl2", "default-features": false},
+        {"name": "sdl2-mixer", "features": ["mpg123"]},
+        "zlib",
+        "zstd"
+      ]
+    },
+    "kaguya": {
+      "description": "Dependencies for KaGuYa, provider media and save archives",
+      "dependencies": [
+        {"name": "boost-locale", "default-features": false},
+        "brotli",
+        {"name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "swresample", "swscale"]},
+        "freetype",
+        {"name": "libarchive", "features": ["aether-unzip"]},
+        "libiconv",
+        "lua",
+        {"name": "openal-soft", "default-features": false},
+        {"name": "sdl2", "default-features": false},
+        {"name": "sdl2-mixer", "features": ["mpg123"]},
+        "zlib",
+        "zstd"
+      ]
+    },
+    "escude": {
+      "description": "Dependencies for Escu:de/ACPX, provider media and save archives",
+      "dependencies": [
+        {"name": "boost-locale", "default-features": false},
+        "brotli",
+        {"name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "swresample", "swscale"]},
+        "freetype",
+        {"name": "libarchive", "features": ["aether-unzip"]},
+        "libiconv",
+        "libpng",
+        "lua",
+        "oniguruma",
+        {"name": "openal-soft", "default-features": false},
+        {"name": "sdl2", "default-features": false},
+        {"name": "sdl2-mixer", "features": ["mpg123"]},
+        "zlib",
+        "zstd"
+      ]
+    },
+    "systemc": {
+      "description": "Dependencies for SystemC, provider media and save archives",
+      "dependencies": [
+        {"name": "boost-locale", "default-features": false},
+        "brotli",
+        {"name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "swresample", "swscale"]},
+        "freetype",
+        {"name": "libarchive", "features": ["aether-unzip"]},
+        "libiconv",
+        "libjpeg-turbo",
+        "libpng",
+        "lua",
+        {"name": "openal-soft", "default-features": false},
+        {"name": "sdl2", "default-features": false},
+        {"name": "sdl2-mixer", "features": ["mpg123"]},
+        "zlib",
+        "zstd"
+      ]
+    },
+    "yuris": {
+      "description": "Dependencies for YU-RIS, provider media and save archives",
+      "dependencies": [
+        {"name": "boost-locale", "default-features": false},
+        "brotli",
+        {"name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "swresample", "swscale"]},
+        "freetype",
+        {"name": "libarchive", "features": ["aether-unzip"]},
+        "libiconv",
+        "libjpeg-turbo",
+        "libpng",
+        "lua",
+        {"name": "openal-soft", "default-features": false},
+        {"name": "sdl2", "default-features": false},
+        {"name": "sdl2-mixer", "features": ["mpg123"]},
+        "zlib",
+        "zstd"
+      ]
+    },
     "entisgls": {
       "description": "Dependencies for embedded EntisGLS and its Lua game hooks",
       "dependencies": [
@@ -28,6 +119,14 @@
         {"name": "sdl2", "default-features": false},
         "zlib",
         "zstd"
+      ]
+    },
+    "catsystem2": {
+      "description": "Save archive dependencies for the embedded CatSystem2 provider",
+      "dependencies": [
+        "brotli",
+        {"name": "libarchive", "features": ["aether-unzip"]},
+        "lz4"
       ]
     },
     "kirikiri": {

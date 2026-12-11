@@ -2,6 +2,8 @@
 
 #include "aether/native_host/save_archive.h"
 
+#include <optional>
+
 namespace aether::native_host {
 
 struct SaveLocationRequest {
@@ -14,6 +16,7 @@ struct SaveLocationRequest {
     std::string rfvp_encoding;
     std::string rfvp_encoding_override;
     std::filesystem::path managed_library = {};
+    std::filesystem::path prior_game_root = {}; // Original managed iOS card path.
 };
 
 struct SaveLocations {
@@ -32,6 +35,10 @@ SaveLocations ResolveSaveLocations(const SaveLocationRequest &request);
 // Returns the existing per-game host root used by SystemC's legacy migration.
 std::filesystem::path SystemCLegacyWritableRoot(const std::filesystem::path &game_root,
                                                const std::filesystem::path &user_root);
+
+// CatSystem2 uses this base to select a per-game fallback when savedata cannot be created.
+std::filesystem::path CatSystem2WritableRoot(const std::filesystem::path &game_root,
+                                             const std::filesystem::path &user_root);
 
 // Prepares the game-local WA2 flags bank using the same migration rules as
 // archive restore. An empty path means the flags directory is unavailable.
@@ -56,6 +63,15 @@ std::filesystem::path PrepareMagesWritableRoot(const std::filesystem::path &game
 std::filesystem::path PrepareMajiroWritableRoot(const std::filesystem::path &game_root,
                                                 const std::filesystem::path &user_root,
                                                 const std::filesystem::path &managed_library);
+
+// Use the portable YU-RIS bank and seed it once from the authorized legacy bank.
+std::filesystem::path PrepareYurisWritableRoot(const SaveLocationRequest &request);
+std::filesystem::path YurisLegacySaveRoot(const SaveLocationRequest &request);
+std::optional<bool> YurisBankHasSaveFiles(const std::filesystem::path &bank);
+
+#if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
+std::filesystem::path PrepareKaGuYaWritableRoot(const SaveLocationRequest &request);
+#endif
 
 SaveArchiveResult ExportGameSaveArchive(std::string_view title, const SaveLocationRequest &request,
                                        const std::filesystem::path &output);

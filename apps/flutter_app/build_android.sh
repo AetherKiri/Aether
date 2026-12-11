@@ -41,7 +41,8 @@ features=""
 runtime_options=()
 AETHERKIRI_ENABLE_XSYSTEM4="${AETHERKIRI_ENABLE_XSYSTEM4:-OFF}"
 AETHERKIRI_ENABLE_SYSTEMNNN="${AETHERKIRI_ENABLE_SYSTEMNNN:-OFF}"
-AETHERKIRI_ENABLE_KRKR2="${AETHERKIRI_ENABLE_KRKR2:-OFF}"
+AETHERKIRI_ENABLE_CATSYSTEM2="${AETHERKIRI_ENABLE_CATSYSTEM2:-OFF}"
+AETHERKIRI_ENABLE_KRKR2="${AETHERKIRI_ENABLE_KRKR2:-$AETHERKIRI_ENABLE_CATSYSTEM2}"
 AETHERKIRI_ENABLE_WA2="${AETHERKIRI_ENABLE_WA2:-OFF}"
 AETHERKIRI_ENABLE_MINORI="${AETHERKIRI_ENABLE_MINORI:-OFF}"
 AETHERKIRI_ENABLE_N2SYSTEM="${AETHERKIRI_ENABLE_N2SYSTEM:-OFF}"
@@ -52,12 +53,18 @@ AETHERKIRI_ENABLE_SIGLUS="${AETHERKIRI_ENABLE_SIGLUS:-OFF}"
 AETHERKIRI_ENABLE_SOFTPAL_RUNTIME="${AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:-OFF}"
 AETHERKIRI_ENABLE_CMVS="${AETHERKIRI_ENABLE_CMVS:-OFF}"
 AETHERKIRI_ENABLE_MAGES="${AETHERKIRI_ENABLE_MAGES:-OFF}"
+AETHERKIRI_ENABLE_BGI="${AETHERKIRI_ENABLE_BGI:-OFF}"
+AETHERKIRI_ENABLE_KAGUYA="${AETHERKIRI_ENABLE_KAGUYA:-OFF}"
+AETHERKIRI_ENABLE_SYSTEMC="${AETHERKIRI_ENABLE_SYSTEMC:-OFF}"
+AETHERKIRI_ENABLE_ESCUDE="${AETHERKIRI_ENABLE_ESCUDE:-OFF}"
+AETHERKIRI_ENABLE_YURIS="${AETHERKIRI_ENABLE_YURIS:-OFF}"
+internal_runtimes=(bgi:BGI kaguya:KAGUYA systemc:SYSTEMC escude:ESCUDE yuris:YURIS)
 flash="${AETHERKIRI_ENABLE_FLASH:-OFF}"
 case "$flash" in
     ON|OFF) ;;
     *) printf 'AETHERKIRI_ENABLE_FLASH must be ON or OFF.\n' >&2; exit 2 ;;
 esac
-for runtime in onscripter:ONSCRIPTER system3:SYSTEM3 xsystem35:XSYSTEM35 xsystem4:XSYSTEM4 systemnnn:SYSTEMNNN kirikiri:KRKR2 wa2:WA2 minori:MINORI n2system:N2SYSTEM entisgls:ENTISGLS exhibit:EXHIBIT majiro:MAJIRO siglus:SIGLUS softpal:SOFTPAL_RUNTIME mages:MAGES; do
+for runtime in onscripter:ONSCRIPTER system3:SYSTEM3 xsystem35:XSYSTEM35 xsystem4:XSYSTEM4 systemnnn:SYSTEMNNN catsystem2:CATSYSTEM2 kirikiri:KRKR2 wa2:WA2 minori:MINORI n2system:N2SYSTEM entisgls:ENTISGLS exhibit:EXHIBIT majiro:MAJIRO siglus:SIGLUS softpal:SOFTPAL_RUNTIME mages:MAGES "${internal_runtimes[@]}"; do
     feature="${runtime%%:*}"
     option="AETHERKIRI_ENABLE_${runtime#*:}"
     enabled="${!option:-ON}"
@@ -85,6 +92,43 @@ archive_import="$AETHERKIRI_ENABLE_WA2"
 if [[ "$AETHERKIRI_ENABLE_WA2" == ON || "$AETHERKIRI_ENABLE_MINORI" == ON ]]; then
     movies=ON
     provider_media=ON
+fi
+internal_dir=
+if [[ "$AETHERKIRI_ENABLE_CATSYSTEM2" == ON ]]; then
+    if [[ "$abi" != arm64-v8a ]]; then
+        printf 'CatSystem2 on Android requires arm64-v8a and its official E-mote SDK.\n' >&2
+        exit 2
+    fi
+    if [[ "$AETHERKIRI_ENABLE_KRKR2" != ON ]]; then
+        printf 'CatSystem2 on Android requires AETHERKIRI_ENABLE_KRKR2=ON.\n' >&2
+        exit 2
+    fi
+    internal_dir="${AETHERKIRI_INTERNAL_DIR:-$root/packages/AetherInternal}"
+    if [[ ! -f "$internal_dir/cmake/AetherInternalConfig.cmake" ]]; then
+        printf 'Initialize the pinned packages/AetherInternal submodule for Flutter Android CatSystem2.\n' >&2
+        exit 1
+    fi
+    "$internal_dir/tools/install_emote_sdk.sh" --platform android --check
+    archive_import=ON
+    apk_checks+=(--catsystem2)
+fi
+for runtime in "${internal_runtimes[@]}"; do
+    internal_runtime="${runtime%%:*}"
+    option="AETHERKIRI_ENABLE_${runtime#*:}"
+    if [[ "${!option}" == ON ]]; then
+        movies=ON
+        provider_media=ON
+        archive_import=ON
+        internal_dir="${AETHERKIRI_INTERNAL_DIR:-$root/packages/AetherInternal}"
+        if [[ ! -f "$internal_dir/src/${internal_runtime}_runtime/CMakeLists.txt" ]]; then
+            printf 'Initialize the pinned packages/AetherInternal submodule for Flutter Android %s.\n' "$internal_runtime" >&2
+            exit 1
+        fi
+        apk_checks+=("--$internal_runtime")
+    fi
+done
+if [[ -n "$internal_dir" ]]; then
+    runtime_options+=("-DAETHERKIRI_INTERNAL_DIR=$internal_dir")
 fi
 if [[ "$AETHERKIRI_ENABLE_EXHIBIT" == ON ]]; then
     movies=ON
@@ -191,6 +235,18 @@ rm -f "$stage_dir/assets/aether-mages-data.zip" "$stage_dir/assets/aether-mages-
 if [[ "$AETHERKIRI_ENABLE_MAGES" == ON ]]; then
     mv "$jni_stage/assets/licenses/mages" "$stage_dir/assets/licenses/"
     mv "$jni_stage/assets/aether-mages-data.zip" "$jni_stage/assets/aether-mages-data.sha256" "$stage_dir/assets/"
+fi
+for runtime in "${internal_runtimes[@]}"; do
+    internal_runtime="${runtime%%:*}"
+    option="AETHERKIRI_ENABLE_${runtime#*:}"
+    rm -rf "$stage_dir/assets/licenses/$internal_runtime"
+    if [[ "${!option}" == ON ]]; then
+        mv "$jni_stage/assets/licenses/$internal_runtime" "$stage_dir/assets/licenses/"
+    fi
+done
+rm -rf "$stage_dir/assets/licenses/catsystem2"
+if [[ "$AETHERKIRI_ENABLE_CATSYSTEM2" == ON ]]; then
+    mv "$jni_stage/assets/licenses/catsystem2" "$stage_dir/assets/licenses/"
 fi
 rm -rf "$stage_dir/assets/licenses/n2system"
 if [[ "$AETHERKIRI_ENABLE_N2SYSTEM" == ON ]]; then

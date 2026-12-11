@@ -229,18 +229,34 @@ if(BUILD_FLUTTER_WINDOWS_HOST AND
     message(FATAL_ERROR "BUILD_FLUTTER_WINDOWS_HOST requires a standalone shared Windows native host")
 endif()
 
+set(AETHERKIRI_STANDALONE_EMOTE_SLICE "")
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    set(AETHERKIRI_STANDALONE_EMOTE_SLICE "macos/arm64")
+elseif(IOS)
+    string(TOLOWER "${CMAKE_OSX_SYSROOT}" _aetherkiri_ios_sdk)
+    if(_aetherkiri_ios_sdk MATCHES "iphonesimulator" AND CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64")
+        set(AETHERKIRI_STANDALONE_EMOTE_SLICE "ios/x86_64-simulator")
+    elseif(_aetherkiri_ios_sdk MATCHES "iphoneos" AND CMAKE_OSX_ARCHITECTURES STREQUAL "arm64")
+        set(AETHERKIRI_STANDALONE_EMOTE_SLICE "ios/arm64")
+    endif()
+elseif(ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a")
+    set(AETHERKIRI_STANDALONE_EMOTE_SLICE "android/arm64-v8a")
+endif()
+
 set(AETHERKIRI_STANDALONE_CATSYSTEM2 OFF)
-if(BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION AND
-   CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND AETHERKIRI_ENABLE_CATSYSTEM2)
+if(BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION AND AETHERKIRI_ENABLE_CATSYSTEM2 AND
+   (CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR BUILD_FLUTTER_IOS_HOST OR BUILD_FLUTTER_ANDROID_HOST))
+    if(NOT AETHERKIRI_STANDALONE_EMOTE_SLICE)
+        message(FATAL_ERROR "CatSystem2 requires an official E-mote SDK slice for the selected architecture")
+    endif()
     set(AETHERKIRI_STANDALONE_CATSYSTEM2 ON)
 endif()
 
 set(AETHERKIRI_STANDALONE_ARTEMIS OFF)
 if(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
     if(BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-        # The preview uses single-config Ninja. Keep SDK objects out of
-        # configurations that can also produce a standalone Release binary.
-        if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT CMAKE_CONFIGURATION_TYPES)
+        if(BUILD_FLUTTER_MACOS_HOST OR
+           (CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT CMAKE_CONFIGURATION_TYPES))
             set(AETHERKIRI_STANDALONE_ARTEMIS ON)
             add_compile_definitions(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
         endif()
@@ -316,6 +332,17 @@ if(LINUX AND AETHERKIRI_LINUX_SYSTEM_DEPENDENCIES AND BUILD_NATIVE_HOST AND
    NOT BUILD_GODOT_EXTENSION AND AETHERKIRI_ENABLE_BGI)
     set(_flutter_linux_bgi ON)
 endif()
+set(_flutter_android_internal_providers OFF)
+if(ANDROID AND BUILD_FLUTTER_ANDROID_HOST AND
+   (AETHERKIRI_ENABLE_BGI OR AETHERKIRI_ENABLE_KAGUYA OR AETHERKIRI_ENABLE_ESCUDE OR
+    AETHERKIRI_ENABLE_SYSTEMC OR AETHERKIRI_ENABLE_YURIS))
+    set(_flutter_android_internal_providers ON)
+endif()
+set(_flutter_ios_kaguya OFF)
+if(IOS AND BUILD_FLUTTER_IOS_HOST AND BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION AND
+   AETHERKIRI_ENABLE_KAGUYA)
+    set(_flutter_ios_kaguya ON)
+endif()
 
 set(AETHERKIRI_INTERNAL_ENABLED OFF)
 if(BUILD_FLUTTER_WEB_HOST AND
@@ -329,8 +356,11 @@ if(AETHERKIRI_ENABLE_INTERNAL OR AETHERKIRI_STANDALONE_CATSYSTEM2 OR AETHERKIRI_
     ((CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND
       (AETHERKIRI_ENABLE_BGI OR AETHERKIRI_ENABLE_KAGUYA OR AETHERKIRI_ENABLE_ESCUDE OR
        AETHERKIRI_ENABLE_YURIS OR AETHERKIRI_ENABLE_SYSTEMC OR BUILD_NATIVE_HOST_ADVHD)) OR
-     (IOS AND BUILD_FLUTTER_IOS_HOST AND AETHERKIRI_ENABLE_BGI) OR
-     _flutter_linux_bgi OR _flutter_web_internal_providers)))
+     (IOS AND BUILD_FLUTTER_IOS_HOST AND
+      (AETHERKIRI_ENABLE_BGI OR AETHERKIRI_ENABLE_ESCUDE OR AETHERKIRI_ENABLE_SYSTEMC OR
+       AETHERKIRI_ENABLE_YURIS)) OR
+     _flutter_android_internal_providers OR _flutter_linux_bgi OR _flutter_ios_kaguya OR
+     _flutter_web_internal_providers)))
     # The package config loads once. Discover it before either the legacy
     # engine or the standalone host needs its directory-scoped metadata.
     set(AetherInternal_DIR "${AETHERKIRI_INTERNAL_DIR}/cmake")
@@ -477,7 +507,12 @@ if(BUILD_NATIVE_HOST AND NOT BUILD_GODOT_EXTENSION AND AETHERKIRI_ENABLE_SOFTPAL
    ((APPLE AND (NOT IOS OR BUILD_FLUTTER_IOS_HOST)) OR BUILD_FLUTTER_ANDROID_HOST))
     set(_standalone_softpal ON)
 endif()
-if(_flutter_exhibit OR (IOS AND AETHERKIRI_ENABLE_ENTISGLS) OR _standalone_softpal OR
+set(_softpal_movie_host OFF)
+if(_standalone_softpal AND BUILD_NATIVE_HOST_MOVIES AND
+   (BUILD_FLUTTER_IOS_HOST OR BUILD_FLUTTER_ANDROID_HOST))
+    set(_softpal_movie_host ON)
+endif()
+if(_flutter_exhibit OR (IOS AND AETHERKIRI_ENABLE_ENTISGLS) OR _standalone_softpal OR _flutter_ios_kaguya OR
    _flutter_web_internal_providers)
     # FreeType, PNG and archive import share the directory-scoped ZLIB target.
     find_package(ZLIB REQUIRED)
@@ -500,7 +535,9 @@ if((BUILD_FLUTTER_IOS_HOST OR BUILD_FLUTTER_ANDROID_HOST OR BUILD_FLUTTER_WINDOW
    NOT _flutter_exhibit AND
    NOT _standalone_softpal AND
    NOT (BUILD_FLUTTER_IOS_HOST AND AETHERKIRI_ENABLE_BGI) AND
+   NOT _flutter_android_internal_providers AND
    NOT _flutter_linux_bgi AND
+   NOT _flutter_ios_kaguya AND
    NOT _flutter_web_internal_providers AND
    NOT ((BUILD_FLUTTER_IOS_HOST OR BUILD_FLUTTER_ANDROID_HOST) AND AETHERKIRI_ENABLE_ENTISGLS))
     # The standalone Flutter hosts can reuse text settings without the

@@ -17,6 +17,7 @@ void main() {
   const save = String.fromEnvironment('AETHER_SOFTPAL_SAVE_FIXTURE');
   const editor = String.fromEnvironment('AETHER_SOFTPAL_EDITOR_FIXTURE');
   const http = String.fromEnvironment('AETHER_SOFTPAL_HTTP_FIXTURE');
+  const media = String.fromEnvironment('AETHER_SOFTPAL_MEDIA_FIXTURE');
   const httpPort = int.fromEnvironment('AETHER_SOFTPAL_HTTP_PORT');
   const disabled = String.fromEnvironment('AETHER_SOFTPAL_TEST_OFF_FIXTURE');
   final supported = Platform.isMacOS || Platform.isIOS || Platform.isAndroid;
@@ -74,6 +75,39 @@ void main() {
       expect(find.byType(Texture), findsNothing);
     },
     skip: !supported || dialog.isEmpty,
+  );
+
+  testWidgets(
+    'SoftPal pauses a WMV movie and resumes the scenario',
+    (tester) async {
+      final (game, play) = await _import(tester, media);
+      final archive = File('${game.path}/data.pac');
+      await tester.tap(play);
+      await _waitFor(tester, find.byType(Texture, skipOffstage: false));
+      final pause = find.byTooltip('Pause').hitTestable();
+      final resume = find.byTooltip('Resume').hitTestable();
+      await _waitFor(tester, pause);
+      await tester.tap(pause);
+      await _waitFor(tester, resume);
+      // The supplied WMV is five seconds long. A paused session keeps both
+      // its texture and the script's movie wait past the clip's duration.
+      await tester.pump(const Duration(seconds: 6));
+      expect(find.byType(Texture), findsOneWidget);
+      expect(find.text('Media complete'), findsNothing);
+      expect(resume, findsOneWidget);
+      await tester.tap(resume);
+      final ok = find
+          .descendant(
+            of: find.widgetWithText(AlertDialog, 'Media complete'),
+            matching: find.widgetWithText(TextButton, 'OK'),
+          )
+          .hitTestable();
+      await _waitFor(tester, ok);
+      await tester.tap(ok);
+      await _waitFor(tester, play);
+      expect(await archive.readAsBytes(), base64Decode(media));
+    },
+    skip: !Platform.isIOS || media.isEmpty,
   );
 
   testWidgets(

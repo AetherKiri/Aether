@@ -102,7 +102,8 @@ final class RuntimePlayback {
     if providers.contains("softpal") {
       runtimeOwner = RuntimeOwnerThread(stackSize: 8 * 1024 * 1024)
     } else {
-      runtimeOwner = providers.contains("kirikiri") ? RuntimeOwnerThread(stackSize: 2 * 1024 * 1024) : nil
+      runtimeOwner = providers.contains("kirikiri") || providers.contains("yuris")
+        ? RuntimeOwnerThread(stackSize: 2 * 1024 * 1024) : nil
     }
     foreground = UIApplication.shared.applicationState == .active
     let notifications = NotificationCenter.default
@@ -136,7 +137,7 @@ final class RuntimePlayback {
   }
 
   func open(resolveLocation: @escaping () throws -> URL?, selectedFile: String?, runtime: String?,
-            storage: URL, result: @escaping FlutterResult) {
+            priorGamePath: String?, storage: URL, result: @escaping FlutterResult) {
     queue.async {
       guard self.canStartStorageWork else {
         self.complete(result, self.syncError("save_sync_busy"))
@@ -148,10 +149,12 @@ final class RuntimePlayback {
           return
         }
         if let game = self.syncGame(location, runtime: runtime), try game.enabled() {
-          self.prepareSync(game, location: location, selectedFile: selectedFile, storage: storage, result: result)
+          self.prepareSync(game, location: location, selectedFile: selectedFile, runtime: runtime,
+                           priorGamePath: priorGamePath, storage: storage, result: result)
           return
         }
-        self.complete(result, self.openSession(location, selectedFile: selectedFile, storage: storage))
+        self.complete(result, self.openSession(location, selectedFile: selectedFile, previousRuntime: runtime,
+                                              priorGamePath: priorGamePath, storage: storage))
       } catch CocoaError.fileReadNoSuchFile {
         self.complete(result, self.error("Game folder not found. Import the game again to restore access."))
       } catch {
@@ -221,8 +224,8 @@ final class RuntimePlayback {
     return AppleSaveSyncGame(location, inside: AppDelegate.managedLibrary)
   }
 
-  private func prepareSync(_ game: AppleSaveSyncGame, location: URL, selectedFile: String?, storage: URL,
-                           result: @escaping FlutterResult) {
+  private func prepareSync(_ game: AppleSaveSyncGame, location: URL, selectedFile: String?, runtime: String?,
+                           priorGamePath: String?, storage: URL, result: @escaping FlutterResult) {
     let request = AppleSaveSyncCancellation()
     preparingSync = request
     let started = AetherCloudSaveSync.shared.begin(.start, path: game.saves.path, game: game.name,
@@ -245,7 +248,8 @@ final class RuntimePlayback {
           return
         }
         self.trackingSync = request
-        self.complete(result, self.openSession(location, selectedFile: selectedFile, storage: storage))
+        self.complete(result, self.openSession(location, selectedFile: selectedFile, previousRuntime: runtime,
+                                              priorGamePath: priorGamePath, storage: storage))
       }
     }
     if started {
@@ -316,9 +320,14 @@ final class RuntimePlayback {
     }
   }
 
+  private var needsPlatformReady: Bool {
+    runtime == "softpal" || runtime == "kaguya" || runtime == "systemc" || runtime == "escude" ||
+      runtime == "yuris" || runtime == "catsystem2"
+  }
+
   func platformReady(_ session: UInt64?) {
     queue.async {
-      if self.runtime == "softpal", session == self.generation { self.platformIsReady = true }
+      if self.needsPlatformReady, session == self.generation { self.platformIsReady = true }
     }
   }
 
@@ -353,7 +362,8 @@ final class RuntimePlayback {
     return onRuntimeThread { aether_runtime_playback_set_paused(self.player, self.userPaused || !self.foreground) }
   }
 
-  private func openSession(_ location: URL, selectedFile: String?, storage: URL) -> Any {
+  private func openSession(_ location: URL, selectedFile: String?, previousRuntime: String?,
+                           priorGamePath: String?, storage: URL) -> Any {
     guard let registry, let player else {
       closeSession()
       return error("Could not create the game session.")
@@ -365,8 +375,8 @@ final class RuntimePlayback {
     var coordinationError: NSError?
     NSFileCoordinator().coordinate(readingItemAt: location, options: [], error: &coordinationError) { readable in
       started = onRuntimeThread {
-        aether_runtime_playback_open_with_library(player, readable.path, selectedFile ?? "",
-          storage.path, font ?? "", AppDelegate.managedLibrary.path)
+        aether_runtime_playback_open_ios_game(player, readable.path, selectedFile ?? "",
+          storage.path, font ?? "", AppDelegate.managedLibrary.path, previousRuntime ?? "", priorGamePath ?? "")
       }
       var info = aether_runtime_launch_info()
       if aether_runtime_playback_launch_info(player, &info),
@@ -383,7 +393,7 @@ final class RuntimePlayback {
       closeSession()
       return failure
     }
-    runtime = route?["runtime"]
+    self.runtime = route?["runtime"]
     guard onRuntimeThread({ aether_runtime_playback_set_paused(player, !self.foreground) }) else {
       let failure = error(route: route)
       closeSession()
@@ -399,7 +409,7 @@ final class RuntimePlayback {
     self.timer = timer
     timer.activate()
     var reply: [String: Any] = ["textureId": id, "session": generation]
-    if runtime == "softpal" { reply["requiresPlatformReady"] = true }
+    if needsPlatformReady { reply["requiresPlatformReady"] = true }
     if let route { reply["route"] = route }
     return reply
   }
@@ -457,8 +467,8 @@ final class RuntimePlayback {
       endSession(state == AETHER_RUNTIME_FAILED ? error().message : nil)
     case AETHER_RUNTIME_PLAYING:
       switch runtime {
-      case "xsystem4", "entisgls", "minori", "exhibit", "majiro", "siglus", "softpal":
-        if runtime == "softpal", !platformIsReady { break }
+      case "xsystem4", "entisgls", "minori", "exhibit", "majiro", "siglus", "softpal", "kaguya", "systemc", "escude", "yuris", "catsystem2":
+        if needsPlatformReady, !platformIsReady { break }
         if pollRuntimeRequests() {
           endSession(nil)
           return
@@ -478,8 +488,10 @@ final class RuntimePlayback {
       guard onRuntimeThread({ aether_runtime_playback_poll_platform_request(self.player, &request) }) else { break }
       guard let operation = request.operation else { continue }
       let name = String(cString: operation)
+      if name == "escude.end", runtime == "escude" { return true }
+      if name == "yuris.end", runtime == "yuris" { return true }
       if name == "runtime_end",
-         runtime == "entisgls" || runtime == "exhibit" || runtime == "majiro" || runtime == "softpal" {
+         ["entisgls", "exhibit", "majiro", "softpal", "kaguya", "systemc"].contains(runtime ?? "") {
         return true
       }
       guard let argument = request.argument else { continue }
@@ -493,11 +505,34 @@ final class RuntimePlayback {
         continue
       }
       switch name {
+      case "runtime_popup_menu" where runtime == "kaguya":
+        guard let entries = (try? JSONSerialization.jsonObject(with: Data(form.utf8))) as? [[String: Any]],
+              !entries.isEmpty else {
+          submitRuntimeResponse(name, "")
+          continue
+        }
+        requestRuntimePrompt("runtimePopupMenu", operation: name, arguments: ["entries": entries]) {
+          ($0 as? String) ?? ""
+        }
+      case "runtime_aspect_mode" where runtime == "systemc":
+        sendRuntimeEvent("runtimeAspectMode", arguments: ["mode": form])
+      case "escude.dialog" where runtime == "escude":
+        requestEscudeDialog(form, operation: name)
+      case "yuris.dialog" where runtime == "yuris":
+        requestYurisDialog(form, operation: name)
+      case "yuris.toolbar" where runtime == "yuris":
+        submitRuntimeResponse(name, form)
+      case "clipboard.set" where runtime == "yuris":
+        DispatchQueue.main.async { UIPasteboard.general.string = form }
+      case "dialog" where runtime == "catsystem2":
+        requestRuntimePrompt("runtimePlatformDialog", operation: name, arguments: ["argument": form]) {
+          ($0 as? String) ?? "result=0&text="
+        }
       case "dialog":
         requestRuntimePrompt("runtimeDialog", operation: name, arguments: ["argument": form]) {
           ($0 as? Bool) == true ? "result=1&text=" : "result=0&text="
         }
-      case "runtime_form" where runtime == "exhibit":
+      case "runtime_form" where runtime == "exhibit" || runtime == "catsystem2":
         requestRuntimePrompt("runtimeForm", operation: name, arguments: ["argument": form]) {
           ($0 as? String) ?? #"{"result":"2","values":{}}"#
         }
@@ -511,7 +546,8 @@ final class RuntimePlayback {
           "initial": "shortcuts.rnf",
           "extension": "rnf",
         ], operation: name) { $0 ?? "" }
-      case "runtime_open_url" where runtime == "exhibit":
+      case "runtime_open_url" where runtime == "exhibit", "escude.shell" where runtime == "escude",
+           "open_browser" where runtime == "yuris":
         if let url = URL(string: form),
            let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
            let host = url.host, !host.isEmpty {
@@ -529,7 +565,7 @@ final class RuntimePlayback {
         ]) { reply in
           (reply as? Bool) == true ? "1" : "0"
         }
-      case "text_input" where runtime == "minori":
+      case "text_input" where runtime == "minori" || runtime == "yuris":
         let fields = form.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
         guard fields.count == 3 else {
           submitRuntimeResponse(name, "result=cancel")
@@ -559,6 +595,73 @@ final class RuntimePlayback {
       }
     }
     return false
+  }
+
+  private func requestEscudeDialog(_ argument: String, operation: String) {
+    let fields = argument.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+    guard fields.count == 3, let flags = UInt32(fields[0]) else {
+      submitRuntimeResponse(operation, "2")
+      return
+    }
+    let buttons: String
+    let dismissed: String
+    switch flags & 15 {
+    case 0: (buttons, dismissed) = ("1:OK", "1")
+    case 2: (buttons, dismissed) = ("3:Abort|4:Retry|5:Ignore", "2")
+    case 3: (buttons, dismissed) = ("6:Yes|7:No|2:Cancel", "2")
+    case 4: (buttons, dismissed) = ("6:Yes|7:No", "7")
+    case 5: (buttons, dismissed) = ("4:Retry|2:Cancel", "2")
+    default: (buttons, dismissed) = ("1:OK|2:Cancel", "2")
+    }
+    requestPlatformDialog(operation, title: String(fields[1]), message: String(fields[2]), buttons: buttons) { answer in
+      let ids = buttons.split(separator: "|").map { $0.prefix(while: { $0 != ":" }) }
+      if let answer, ids.contains(Substring(answer)) { return answer }
+      return dismissed
+    }
+  }
+
+  private func requestYurisDialog(_ argument: String, operation: String) {
+    // The message can contain tabs. Its boundaries are the title at the front
+    // and the default text and mode at the end of the provider payload.
+    guard let titleEnd = argument.firstIndex(of: "\t"),
+          let modeStart = argument.lastIndex(of: "\t"), titleEnd < modeStart,
+          let defaultStart = argument[..<modeStart].lastIndex(of: "\t"), titleEnd < defaultStart else {
+      submitRuntimeResponse(operation, "0")
+      return
+    }
+    let mode = argument[argument.index(after: modeStart)...].lowercased()
+    let buttons: String
+    switch mode {
+    case "ok": buttons = "1:OK"
+    case "okcancel": buttons = "1:OK|3:Cancel"
+    case "yesno": buttons = "1:Yes|2:No"
+    case "yesnocancel": buttons = "1:Yes|2:No|3:Cancel"
+    default:
+      submitRuntimeResponse(operation, "0")
+      return
+    }
+    let title = String(argument[..<titleEnd])
+    let message = String(argument[argument.index(after: titleEnd)..<defaultStart])
+    requestPlatformDialog(operation, title: title, message: message, buttons: buttons) { answer in
+      if answer == "1" { return "1" }
+      if answer == "2", mode == "yesno" || mode == "yesnocancel" { return "2" }
+      return "0"
+    }
+  }
+
+  private func requestPlatformDialog(_ operation: String, title: String, message: String, buttons: String,
+                                     response: @escaping (String?) -> String) {
+    var form = URLComponents()
+    form.queryItems = [
+      URLQueryItem(name: "title", value: title),
+      URLQueryItem(name: "message", value: message),
+      URLQueryItem(name: "buttons", value: buttons),
+    ]
+    let query = form.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B") ?? ""
+    requestRuntimePrompt("runtimePlatformDialog", operation: operation, arguments: ["argument": query]) { reply in
+      let items = (reply as? String).flatMap { URLComponents(string: "?" + $0)?.queryItems }
+      return response(items?.first { $0.name == "result" }?.value)
+    }
   }
 
   private func handleSiglusRequest(_ operation: String, form: String) {

@@ -158,6 +158,43 @@ void main() {
     });
   });
 
+  testWidgets(
+    'mobile opens and reimports a library entry with its known runtime',
+    (tester) async {
+      stored = jsonEncode({
+        'games': [
+          {'path': path, 'title': 'Originally detected game', 'runtime': 'bgi'},
+        ],
+      });
+      pendingInspect = Future.value({'title': 'Game', 'runtime': 'bgi'});
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(importButton));
+      await tester.pumpAndSettle();
+      final chooseFolder = find.text('Game folder');
+      if (chooseFolder.evaluate().isNotEmpty) {
+        await tester.tap(chooseFolder);
+        await tester.pumpAndSettle();
+      }
+      expect(
+        calls.singleWhere((call) => call.method == 'inspect').arguments,
+        containsPair('previousRuntime', 'bgi'),
+      );
+      expect((await ShellData.load()).games.single.runtime, 'bgi');
+
+      await tester.tap(find.byKey(playButton));
+      await tester.pump();
+      expect(
+        calls.singleWhere((call) => call.method == 'open').arguments,
+        containsPair('runtime', 'bgi'),
+      );
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
   testWidgets('preserves modifier keys for native keyboard shortcuts', (
     tester,
   ) async {
@@ -310,8 +347,8 @@ void main() {
           .where((call) => call.method == 'open')
           .map((call) => call.arguments),
       [
-        {'path': path, 'bookmark': 'opaque-bookmark'},
-        {'path': path, 'bookmark': 'opaque-bookmark'},
+        {'path': path, 'bookmark': 'opaque-bookmark', 'runtime': 'onscripter'},
+        {'path': path, 'bookmark': 'opaque-bookmark', 'runtime': 'onscripter'},
       ],
     );
     expect(calls.where((call) => call.method == 'close').length, 2);
@@ -1053,6 +1090,7 @@ void main() {
       'path': path,
       'bookmark': 'opaque-bookmark',
       'launchFile': 'Script.HCB',
+      'runtime': 'rfvp',
     });
 
     await tester.pumpWidget(const SizedBox.shrink());

@@ -45,7 +45,8 @@ internal object NativeRuntime {
     external fun providers(): String
     external fun flashPlaybackLinked(): Boolean
     external fun flashCatalog(root: ByteArray, relative: ByteArray, query: Int): String?
-    external fun inspect(path: ByteArray, tyranoAvailable: Boolean, renpyAvailable: Boolean): String?
+    external fun inspect(path: ByteArray, tyranoAvailable: Boolean, renpyAvailable: Boolean,
+                         previousRuntime: ByteArray?): String?
     external fun prepareRenpy(path: ByteArray, storage: ByteArray, library: ByteArray): String
     external fun createTyranoJob(): Long
     external fun cancelTyranoJob(handle: Long)
@@ -62,6 +63,7 @@ internal object NativeRuntime {
         storage: ByteArray,
         font: ByteArray,
         library: ByteArray,
+        previousRuntime: ByteArray?,
     ): String
 
     external fun tick(handle: Long): Int

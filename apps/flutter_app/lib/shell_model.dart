@@ -183,6 +183,7 @@ String runtimeDisplayName(String runtime) => switch (runtime) {
   'nexas' => 'NeXAS',
   'escude' => 'Escu:de / ACPX',
   'onscripter' => 'ONScripterYuri',
+  'qlie' => 'QLIE',
   'system3' => 'AliceSoft System 1–3',
   'systemc' => 'SystemC',
   'yuris' => 'YU-RIS',
@@ -195,6 +196,20 @@ String runtimeDisplayName(String runtime) => switch (runtime) {
   _ => runtime,
 };
 
+/// An empty path selects startup.s. A null result is an invalid archive path.
+String? normalizeQlieStartupScript(String value) {
+  final path = value.trim().replaceAll('\\', '/');
+  if (path.isEmpty) return '';
+  if (path.contains(':') ||
+      path.contains('\u0000') ||
+      path
+          .split('/')
+          .any((part) => part.isEmpty || part == '.' || part == '..')) {
+    return null;
+  }
+  return path;
+}
+
 class GameEntry {
   const GameEntry({
     required this.path,
@@ -202,6 +217,7 @@ class GameEntry {
     required this.runtime,
     this.bookmark,
     this.launchFile,
+    this.startupScript = '',
     this.directFile,
     this.lastSaveBackup,
     this.metadataSignals = const [],
@@ -215,6 +231,7 @@ class GameEntry {
   final String runtime;
   final String? bookmark;
   final String? launchFile;
+  final String startupScript;
   // A direct card stores the file path with the containing folder's grant.
   final String? directFile;
   final String? lastSaveBackup;
@@ -232,7 +249,10 @@ class GameEntry {
   };
   Map<String, String> get launchArguments => {
     ...folder,
-    if (directFile == null) 'launchFile': ?launchFile,
+    if (directFile == null) ...{
+      if (runtime != 'qlie') 'launchFile': ?launchFile,
+      if (startupScript.isNotEmpty) 'startupScript': startupScript,
+    },
   };
 
   Map<String, Object> toJson() => {
@@ -251,19 +271,22 @@ class GameEntry {
 
   GameEntry copyWith({
     String? title,
+    String? runtime,
     String? bookmark,
     int? lastPlayed,
     int? playDurationSeconds,
     String? launchFile,
+    String? startupScript,
     String? directFile,
     String? lastSaveBackup,
     GamePlaybackOverrides? playback,
   }) => GameEntry(
     path: path,
     title: title ?? this.title,
-    runtime: runtime,
+    runtime: runtime ?? this.runtime,
     bookmark: bookmark ?? this.bookmark,
     launchFile: launchFile ?? this.launchFile,
+    startupScript: startupScript ?? this.startupScript,
     directFile: directFile ?? this.directFile,
     lastSaveBackup: lastSaveBackup ?? this.lastSaveBackup,
     metadataSignals: metadataSignals,
@@ -289,6 +312,10 @@ class GameEntry {
         launchFile: switch (value['launchFile']) {
           final String path => path,
           _ => null,
+        },
+        startupScript: switch (value['startupScript']) {
+          final String script => normalizeQlieStartupScript(script) ?? '',
+          _ => '',
         },
         directFile: switch (value['directFile']) {
           final String file when file.isNotEmpty => file,

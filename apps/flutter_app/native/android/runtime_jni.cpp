@@ -498,9 +498,8 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(flashCatalog)(
     }
 }
 
-extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(inspect)(
-    JNIEnv *env, jobject, jbyteArray path, jboolean tyrano_available, jboolean renpy_available,
-    jbyteArray previous_runtime) {
+static jstring InspectGame(JNIEnv *env, jbyteArray path, jboolean tyrano_available,
+                           jboolean renpy_available, jbyteArray previous_runtime, jbyteArray startup_script) {
     try {
         const auto &sessions = routing::RegisterProviders();
         routing::LaunchCapabilities capabilities{routing::RegisteredLaunchProviders(), sessions, {}, true};
@@ -509,7 +508,7 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(inspect)(
         const routing::LaunchEnvironment environment{
             aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
         const auto info = routing::InspectGameImport(environment, ReadUtf8(env, path),
-                                                    ReadUtf8(env, previous_runtime));
+            ReadUtf8(env, previous_runtime), ReadUtf8(env, startup_script));
         if (!info) return nullptr;
         Json result{
             {"title", info->title.empty() ? "Game" : info->title},
@@ -526,6 +525,18 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(inspect)(
     }
 }
 
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(inspect)(
+    JNIEnv *env, jobject, jbyteArray path, jboolean tyrano_available, jboolean renpy_available,
+    jbyteArray previous_runtime) {
+    return InspectGame(env, path, tyrano_available, renpy_available, previous_runtime, nullptr);
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(inspectWithStartupScript)(
+    JNIEnv *env, jobject, jbyteArray path, jboolean tyrano_available, jboolean renpy_available,
+    jbyteArray previous_runtime, jbyteArray startup_script) {
+    return InspectGame(env, path, tyrano_available, renpy_available, previous_runtime, startup_script);
+}
+
 extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(launchFileOptions)(
     JNIEnv *env, jobject, jbyteArray path, jbyteArray library) {
     try {
@@ -538,7 +549,8 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(launchFileOptions)(
                 std::remove_if(options.suggestions.begin(), options.suggestions.end(), [&](const std::string &file) {
                     return ValidateManagedLaunchFile(root, root / fs::u8path(file)).reason != routing::LaunchReason::None;
                 }), options.suggestions.end());
-            return WriteJson(env, {{"canSelect", options.can_select}, {"suggestions", options.suggestions}});
+            return WriteJson(env, {{"canSelect", options.can_select}, {"suggestions", options.suggestions},
+                                   {"canSetStartupScript", options.can_set_startup_script}});
         }
     } catch (const std::exception &) {
     }
@@ -745,15 +757,16 @@ extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(destroy)(JNIEnv *, jobject, jlong 
 static jstring OpenWithEnhancement(
     JNIEnv *env, jlong handle, jbyteArray path, jbyteArray selected, jbyteArray app_storage,
     jbyteArray font, jbyteArray library, jbyteArray previous_runtime, jbyteArray plugin_load_mode,
-    jbyteArray game_enhancement, jbyteArray app_enhancement) {
+    jbyteArray game_enhancement, jbyteArray app_enhancement, jbyteArray startup_script = nullptr) {
     auto *player = FromHandle(handle).player.get();
     const auto mode = ReadUtf8(env, plugin_load_mode);
     aether_runtime_playback_set_kirikiri_plugin_load_mode(
         player, mode.find('\0') == mode.npos ? mode.c_str() : nullptr);
-    const bool started = aether_runtime_playback_open_library_game(
+    const auto script = ReadUtf8(env, startup_script);
+    const bool started = aether_runtime_playback_open_game_with_startup_script(
         player, ReadUtf8(env, path).c_str(), ReadUtf8(env, selected).c_str(),
         ReadUtf8(env, app_storage).c_str(), ReadUtf8(env, font).c_str(), ReadUtf8(env, library).c_str(),
-        ReadUtf8(env, previous_runtime).c_str());
+        ReadUtf8(env, previous_runtime).c_str(), nullptr, script.find('\0') == script.npos ? script.c_str() : nullptr);
     if (started) {
         auto enhancement = routing::ResolveGameFrameEnhancementSettings(
             aether_runtime_playback_game_render_config_root(player), ReadUtf8(env, game_enhancement).c_str(),
@@ -797,6 +810,14 @@ extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(openWithPluginLoadMode)(
     jbyteArray game, jbyteArray app) {
     return OpenWithEnhancement(env, handle, path, selected, app_storage, font, library, previous_runtime,
                                plugin_load_mode, game, app);
+}
+
+extern "C" JNIEXPORT jstring JNICALL RUNTIME_JNI(openWithStartupScript)(
+    JNIEnv *env, jobject, jlong handle, jbyteArray path, jbyteArray selected, jbyteArray app_storage,
+    jbyteArray font, jbyteArray library, jbyteArray previous_runtime, jbyteArray plugin_load_mode,
+    jbyteArray game, jbyteArray app, jbyteArray startup_script) {
+    return OpenWithEnhancement(env, handle, path, selected, app_storage, font, library, previous_runtime,
+                               plugin_load_mode, game, app, startup_script);
 }
 
 extern "C" JNIEXPORT void JNICALL RUNTIME_JNI(setOutputSampling)(

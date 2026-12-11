@@ -109,6 +109,9 @@ json CardHints(const json &records, bool legacy) {
                 else card["launchFile"] = std::move(relative);
             }
         }
+        auto startup = aether::native_host::NormalizeQlieStartupScript(
+            ReadString(record, "startupScript", kEntryMaximumBytes));
+        if (!startup.empty()) card["startupScript"] = std::move(startup);
         cards.push_back(std::move(card));
     }
     return cards;

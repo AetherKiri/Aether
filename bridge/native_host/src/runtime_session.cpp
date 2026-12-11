@@ -49,6 +49,9 @@
 #if defined(AETHERKIRI_WITH_NEXAS)
 extern "C" void AetherNeXASRegisterRuntime(void);
 #endif
+#if defined(AETHER_NATIVE_HOST_WITH_QLIE)
+extern "C" void AetherInternalRegisterQlieRuntime();
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_CMVS)
 #include "cmvs_runtime_provider.h"
 #elif defined(AETHER_NATIVE_HOST_WITH_ANDROID_CMVS)
@@ -309,6 +312,9 @@ const std::vector<std::string> &RegisterProviders() {
 #if defined(AETHERKIRI_WITH_NEXAS)
         add("nexas", AetherNeXASRegisterRuntime);
 #endif
+#if defined(AETHER_NATIVE_HOST_WITH_QLIE)
+        add("qlie", AetherInternalRegisterQlieRuntime);
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_CMVS)
         add("cmvs", aetherkiri::cmvs::RegisterRuntimeProvider);
 #elif defined(AETHER_NATIVE_HOST_WITH_ANDROID_CMVS)
@@ -535,6 +541,14 @@ std::string RuntimeWritablePath(const LaunchRoute &route, std::string_view app_s
     }
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
+#if defined(AETHER_NATIVE_HOST_WITH_QLIE)
+    if (route.runtime == "qlie") {
+        return PrepareQlieSaveDirectory({std::filesystem::u8path(route.root),
+            std::filesystem::u8path(app_storage), route.runtime, {}, {}, {}, {},
+            managed_library ? std::filesystem::u8path(managed_library) : std::filesystem::path{},
+            prior_game_root ? std::filesystem::u8path(prior_game_root) : std::filesystem::path{}}).u8string();
+    }
+#endif
 #if defined(AETHERKIRI_WITH_NEXAS)
     if (route.runtime == "nexas") {
         return PrepareNexasWritableRoot({std::filesystem::u8path(route.root),

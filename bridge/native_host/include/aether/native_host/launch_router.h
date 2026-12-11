@@ -42,6 +42,7 @@ struct LaunchRequest {
     HostPreference host = HostPreference::Automatic;
     bool prerelease = false;
     std::string previous_runtime;
+    std::string qlie_startup_script;
 };
 
 struct LaunchCapabilities {
@@ -92,6 +93,7 @@ struct GameImportInfo {
 struct LaunchFileOptions {
     bool can_select = false;
     std::vector<std::string> suggestions;
+    bool can_set_startup_script = false;
 };
 
 struct LaunchFileSelection {
@@ -99,6 +101,7 @@ struct LaunchFileSelection {
     std::string relative;
 };
 
+std::string NormalizeQlieStartupScript(std::string_view script);
 LaunchFileOptions GameLaunchFileOptions(const LaunchEnvironment &environment, const std::string &root);
 LaunchFileSelection ValidateGameLaunchFile(const game_detection::Files &files, const std::string &root,
                                            const std::string &selected_path);
@@ -128,6 +131,9 @@ std::optional<GameImportInfo> InspectGameImport(const LaunchEnvironment &environ
                                                const std::string &path);
 std::optional<GameImportInfo> InspectGameImport(const LaunchEnvironment &environment,
                                                const std::string &path, const std::string &previous_runtime);
+std::optional<GameImportInfo> InspectGameImport(const LaunchEnvironment &environment,
+                                               const std::string &path, const std::string &previous_runtime,
+                                               const std::string &qlie_startup_script);
 // The provider appends its game identity below this path. An empty result
 // leaves the writable directory to the platform's application storage.
 std::string LocalGameWritablePath(const LaunchRoute &route);

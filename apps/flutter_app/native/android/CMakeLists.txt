@@ -52,6 +52,13 @@ target_include_directories(aether_flutter_android PRIVATE
 set_target_properties(aether_flutter_android PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN YES)
+if(AETHERKIRI_STANDALONE_QLIE)
+    foreach(_port IN ITEMS boost-locale brotli bzip2 ffmpeg fmt freetype libiconv libjpeg-turbo
+                           liblzma libogg libpng libvorbis openal-soft openssl spdlog zlib)
+        install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/${_port}/copyright"
+            DESTINATION "assets/licenses/qlie/vcpkg" RENAME "${_port}.txt" COMPONENT FlutterAndroid)
+    endforeach()
+endif()
 if(TARGET aether_siglus_runtime)
     target_compile_definitions(aether_flutter_android PRIVATE AETHER_FLUTTER_ANDROID_SIGLUS)
 endif()

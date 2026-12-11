@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'astryx.dart';
+import 'shell_model.dart' show normalizeQlieStartupScript;
 
 class LegacyGameCard {
   const LegacyGameCard({
@@ -10,6 +11,7 @@ class LegacyGameCard {
     required this.playDurationSeconds,
     this.locationName,
     this.launchFile,
+    this.startupScript = '',
     this.directFile,
     this.invalidLaunchFile = false,
   });
@@ -17,6 +19,7 @@ class LegacyGameCard {
   final String title;
   final String? locationName;
   final String? launchFile;
+  final String startupScript;
   final String? directFile;
   final bool invalidLaunchFile;
   final int lastPlayed;
@@ -40,6 +43,10 @@ class LegacyGameCard {
         launchFile: switch (value['launchFile']) {
           final String entry => entry,
           _ => null,
+        },
+        startupScript: switch (value['startupScript']) {
+          final String script => normalizeQlieStartupScript(script) ?? '',
+          _ => '',
         },
         directFile: switch (value['directFile']) {
           final String file when file.isNotEmpty => file,
@@ -138,6 +145,7 @@ class _LegacyGameCardsPageState extends State<LegacyGameCardsPage> {
                 if (card.directFile case final entry?) Text(entry),
                 if (card.launchFile case final entry? when entry.isNotEmpty)
                   Text(entry),
+                if (card.startupScript.isNotEmpty) Text(card.startupScript),
                 if (status != null) Text(status),
                 if (card.invalidLaunchFile) Text(_error('entry_outside_game')),
                 if (_errors[index] case final code?) Text(_error(code)),

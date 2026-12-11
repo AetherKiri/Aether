@@ -290,6 +290,19 @@
         {"name": "sdl2-ttf", "features": ["harfbuzz"]}
       ]
     },
+    "qlie": {
+      "description": "Dependencies for embedded QLIE audio, movies and presentation",
+      "dependencies": [
+        {"name": "boost-locale", "default-features": false},
+        {"name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "swresample", "swscale"]},
+        "freetype",
+        "libjpeg-turbo",
+        "libpng",
+        "libvorbis",
+        {"name": "openal-soft", "default-features": false},
+        "zlib"
+      ]
+    },
     "siglus": {
       "description": "Dependencies for embedded Siglus audio and JPEG decoding",
       "dependencies": [

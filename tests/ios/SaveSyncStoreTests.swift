@@ -72,6 +72,17 @@ private final class SyncEvents: @unchecked Sendable {
         check(!fm.fileExists(atPath: abandoned.path))
         try check(fm.contentsOfDirectory(atPath: local.deletingLastPathComponent().path) == ["savedata"])
 
+        let qlie = root.appendingPathComponent("local/Games/QLIE/SaveData")
+        let qlieCloud = root.appendingPathComponent("aether/Games/QLIE/savedata")
+        let localMarker = qlie.appendingPathComponent(".aether-local-bank-v1")
+        try fm.createDirectory(at: qlie, withIntermediateDirectories: true)
+        try fm.createDirectory(at: qlieCloud, withIntermediateDirectories: true)
+        try Data([1]).write(to: localMarker)
+        try Data([2]).write(to: qlieCloud.appendingPathComponent("slot.svd"))
+        try AetherSaveSyncStore.replaceLocal(from: qlieCloud, to: qlie)
+        try check(Data(contentsOf: localMarker) == Data([1]))
+        try check(Data(contentsOf: qlie.appendingPathComponent("slot.svd")) == Data([2]))
+
         let invalidBank = root.appendingPathComponent("not-a-directory")
         try Data([5]).write(to: invalidBank)
         do { _ = try AetherSaveSyncStore.cloudBankExists(invalidBank); preconditionFailure("File accepted as a cloud bank") }

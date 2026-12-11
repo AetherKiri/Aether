@@ -169,13 +169,17 @@ bool HasAutomaticProvider(const LaunchEnvironment &environment, const std::strin
 
 std::string StartupScript(const LaunchEnvironment &environment, const LaunchRequest &request,
                           const LaunchRoute &route, const std::string &relative) {
+    if (route.runtime == "qlie") {
+        return NormalizeQlieStartupScript(request.qlie_startup_script.empty()
+            ? request.startup_script : request.qlie_startup_script);
+    }
     std::string script = Slashes(std::string{Trim(request.startup_script)});
     if (request.source != LaunchSource::Probe && script.empty() &&
         (route.runtime == "entisgls" || route.runtime == "majiro")) {
         script = relative;
     }
     if (!script.empty()) {
-        return route.runtime == "qlie" || AbsolutePath(script) ? script : Join(route.entry, script);
+        return AbsolutePath(script) ? script : Join(route.entry, script);
     }
     if (request.source == LaunchSource::Probe || route.runtime != "yuris") return {};
     constexpr std::string_view candidates[] = {
@@ -230,6 +234,19 @@ LaunchRoute DedicatedRoute(const LaunchEnvironment &environment, LaunchRoute rou
 }
 } // namespace
 
+std::string NormalizeQlieStartupScript(std::string_view script) {
+    auto path = Slashes(std::string{Trim(script)});
+    if (path.empty() || path.find(':') != path.npos || path.find('\0') != path.npos) return {};
+    std::string_view remaining = path;
+    for (;;) {
+        const auto slash = remaining.find('/');
+        const auto component = remaining.substr(0, slash);
+        if (component.empty() || component == "." || component == "..") return {};
+        if (slash == remaining.npos) return path;
+        remaining.remove_prefix(slash + 1);
+    }
+}
+
 LaunchFileOptions GameLaunchFileOptions(const LaunchEnvironment &environment, const std::string &root) {
     if (!environment.files.DirectoryExists(root)) return {};
     const auto runtime = Inspect(environment, root).engine;
@@ -238,6 +255,7 @@ LaunchFileOptions GameLaunchFileOptions(const LaunchEnvironment &environment, co
         IsVisualArtsLegacyRuntime(runtime)) {
         return {};
     }
+    if (runtime == "qlie") return {false, {}, true};
     if (runtime == "rfvp") return {true, detection::HcbEntries(environment.files, root)};
     return {true, {}};
 }
@@ -296,7 +314,11 @@ AutomaticSaveSyncRoute ResolveAutomaticSaveSyncRoute(
 
     auto local = root / "savedata";
     std::string bank = "savedata";
-    if (runtime == "reallive" || runtime == "siglus") {
+    if (runtime == "qlie") {
+        const auto entry_root = fs::canonical(fs::u8path(launch_entry), error);
+        if (error || entry_root != root) return {};
+        local = root / "SaveData";
+    } else if (runtime == "reallive" || runtime == "siglus") {
         // The shared Apple sync protocol names these banks after the actual
         // game-local folder. AVG32 and UK2 still sync their parent savedata.
         const auto entry_root = fs::canonical(fs::u8path(launch_entry), error);
@@ -432,6 +454,12 @@ std::optional<GameImportInfo> InspectGameImport(const LaunchEnvironment &environ
 
 std::optional<GameImportInfo> InspectGameImport(const LaunchEnvironment &environment,
                                                const std::string &input, const std::string &previous_runtime) {
+    return InspectGameImport(environment, input, previous_runtime, {});
+}
+
+std::optional<GameImportInfo> InspectGameImport(const LaunchEnvironment &environment,
+                                               const std::string &input, const std::string &previous_runtime,
+                                               const std::string &qlie_startup_script) {
     const auto &files = environment.files;
     const auto path = Slashes(input);
     if (Trim(path).empty()) return std::nullopt;
@@ -466,6 +494,7 @@ std::optional<GameImportInfo> InspectGameImport(const LaunchEnvironment &environ
     request.selected_file = info.launch_file;
     request.host = HostPreference::Native;
     request.previous_runtime = previous_runtime;
+    request.qlie_startup_script = qlie_startup_script;
     info.route = ResolveLaunch(routing, request);
     if (!file_entry && KeepPreviousRuntime(environment, info.metadata, previous_runtime)) {
         info.metadata.engine = previous_runtime;

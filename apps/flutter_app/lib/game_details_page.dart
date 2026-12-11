@@ -28,10 +28,12 @@ class GameDetailsPage extends StatefulWidget {
     this.diagnostics,
     required this.rename,
     required this.setLaunchFile,
+    this.setStartupScript,
     required this.coverChanged,
     required this.recordSaveBackup,
     required this.backgroundEffects,
     required this.startGame,
+    this.startQlieGame,
     required this.removeGame,
     required this.appPlayback,
     required this.changePlayback,
@@ -42,10 +44,12 @@ class GameDetailsPage extends StatefulWidget {
   final RuntimeDiagnostics? diagnostics;
   final Future<bool> Function(String) rename;
   final Future<bool> Function(String) setLaunchFile;
+  final Future<bool> Function(String)? setStartupScript;
   final VoidCallback coverChanged;
   final Future<bool> Function(String) recordSaveBackup;
   final bool backgroundEffects;
   final ValueChanged<GameEntry>? startGame;
+  final ValueChanged<GameEntry>? startQlieGame;
   final Future<bool> Function() removeGame;
   final PlaybackPreferences appPlayback;
   final ValueChanged<GamePlaybackOverrides> changePlayback;
@@ -58,6 +62,7 @@ class GameDetailsPage extends StatefulWidget {
 class _GameDetailsPageState extends State<GameDetailsPage> {
   late String _title = widget.game.title;
   late String _launchFile = widget.game.launchFile ?? '';
+  late String _startupScript = widget.game.startupScript;
   late Future<Uint8List?> _cover = readGameCover(widget.game);
   late GamePlaybackOverrides _playback = widget.game.playback;
   GameScaling? _gameFileScaling;
@@ -66,14 +71,22 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
   bool _saving = false;
   bool _coverBusy = false;
   bool _canSelectLaunchFile = false;
+  bool _detectedQlie = false;
   bool _canPlayWebRange = false;
   bool _androidSavesAvailable = false;
   Future<bool>? _modsAvailable;
   List<String> _suggestions = const [];
 
+  bool get _usesQlieStartup =>
+      !kIsWeb &&
+      widget.game.directFile == null &&
+      (widget.game.runtime == 'qlie' || _detectedQlie);
+
+  ValueChanged<GameEntry>? get _startGame =>
+      _usesQlieStartup ? widget.startQlieGame : widget.startGame;
+
   bool get _showsGraphicsSettings =>
-      widget.startGame != null &&
-      !dedicatedPlayers.containsKey(widget.game.runtime);
+      _startGame != null && !dedicatedPlayers.containsKey(widget.game.runtime);
 
   bool get _isWebRangeGame =>
       kIsWeb && widget.game.path.startsWith('/webgames/');
@@ -177,6 +190,7 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
       if (options == null || !mounted) return;
       setState(() {
         _canSelectLaunchFile = options['canSelect'] == true;
+        _detectedQlie = options['canSetStartupScript'] == true;
         _canPlayWebRange = options['canPlay'] == true;
         _suggestions = (options['suggestions'] as List? ?? []).cast<String>();
       });
@@ -279,6 +293,24 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
       ],
     ),
   );
+
+  Future<void> _changeStartupScript() async {
+    final update = widget.setStartupScript;
+    if (update == null) return;
+    final script = await showDialog<String>(
+      context: context,
+      builder: (context) => _QlieStartupDialog(script: _startupScript),
+    );
+    if (script == null || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      if (await update(script) && mounted) {
+        setState(() => _startupScript = script);
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
 
   Future<void> _chooseCoverSource() async {
     final source = await showModalBottomSheet<_CoverSource>(
@@ -649,11 +681,11 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
       ?lastPlayed,
       if (duration > 0) _playDuration(duration),
     ];
-    final start = !_isWebRangeGame || _canPlayWebRange
-        ? widget.startGame
-        : null;
+    final start = !_isWebRangeGame || _canPlayWebRange ? _startGame : null;
     final selected = widget.game.copyWith(
       title: _title,
+      runtime: _usesQlieStartup ? 'qlie' : null,
+      startupScript: _startupScript,
       playback: _playback,
       launchFile: _launchFile == (widget.game.launchFile ?? '')
           ? null
@@ -866,23 +898,38 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
             child: Text(tr(context, 'Rename', '重命名')),
           ),
         ),
-        _field(tr(context, 'Runtime', '游戏引擎'), widget.game.engineLabel),
         _field(
-          tr(context, 'Launch file', '启动文件'),
-          widget.game.directFile ??
-              (_launchFile.isEmpty
-                  ? tr(context, 'Detect automatically', '目录自动检测')
-                  : _launchFile),
-          action: _canSelectLaunchFile
-              ? AstryxButton(
-                  onPressed: _saving
-                      ? null
-                      : () => _changeLaunchFile(reset: false),
-                  child: Text(tr(context, 'Change launch file', '切换启动文件')),
-                )
-              : null,
+          tr(context, 'Runtime', '游戏引擎'),
+          _usesQlieStartup ? 'QLIE' : widget.game.engineLabel,
         ),
-        if (_canSelectLaunchFile && _launchFile.isNotEmpty)
+        if (_usesQlieStartup)
+          _field(
+            tr(context, 'QLIE startup script', 'QLIE 启动脚本'),
+            _startupScript.isEmpty ? 'startup.s' : _startupScript,
+            action: widget.setStartupScript == null
+                ? null
+                : AstryxButton(
+                    onPressed: _saving ? null : _changeStartupScript,
+                    child: Text(tr(context, 'Edit startup script', '编辑启动脚本')),
+                  ),
+          )
+        else
+          _field(
+            tr(context, 'Launch file', '启动文件'),
+            widget.game.directFile ??
+                (_launchFile.isEmpty
+                    ? tr(context, 'Detect automatically', '目录自动检测')
+                    : _launchFile),
+            action: _canSelectLaunchFile
+                ? AstryxButton(
+                    onPressed: _saving
+                        ? null
+                        : () => _changeLaunchFile(reset: false),
+                    child: Text(tr(context, 'Change launch file', '切换启动文件')),
+                  )
+                : null,
+          ),
+        if (!_usesQlieStartup && _canSelectLaunchFile && _launchFile.isNotEmpty)
           Align(
             alignment: AlignmentDirectional.centerEnd,
             child: AstryxButton(
@@ -963,6 +1010,73 @@ class _RenameGameDialog extends StatefulWidget {
 
   @override
   State<_RenameGameDialog> createState() => _RenameGameDialogState();
+}
+
+class _QlieStartupDialog extends StatefulWidget {
+  const _QlieStartupDialog({required this.script});
+
+  final String script;
+
+  @override
+  State<_QlieStartupDialog> createState() => _QlieStartupDialogState();
+}
+
+class _QlieStartupDialogState extends State<_QlieStartupDialog> {
+  late final _controller = TextEditingController(text: widget.script);
+  bool _invalid = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final script = normalizeQlieStartupScript(_controller.text);
+    if (script == null) {
+      setState(() => _invalid = true);
+    } else {
+      Navigator.pop(context, script);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(tr(context, 'QLIE startup script', 'QLIE 启动脚本')),
+    content: TextField(
+      key: const Key('qlie-startup-script'),
+      autofocus: true,
+      controller: _controller,
+      textInputAction: TextInputAction.done,
+      decoration: InputDecoration(
+        hintText: 'startup.s',
+        helperText: tr(
+          context,
+          'Enter a path inside the game archive. Leave blank for startup.s.',
+          '请输入游戏封包内的路径。留空时使用 startup.s。',
+        ),
+        helperMaxLines: 3,
+        errorText: _invalid
+            ? tr(
+                context,
+                'Enter a valid relative archive path.',
+                '请输入有效的封包相对路径。',
+              )
+            : null,
+      ),
+      onChanged: (_) {
+        if (_invalid) setState(() => _invalid = false);
+      },
+      onSubmitted: (_) => _submit(),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(tr(context, 'Cancel', '取消')),
+      ),
+      FilledButton(onPressed: _submit, child: Text(tr(context, 'Save', '保存'))),
+    ],
+  );
 }
 
 class _RenameGameDialogState extends State<_RenameGameDialog> {

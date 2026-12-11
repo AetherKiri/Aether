@@ -1570,6 +1570,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
       data: {
         'manualEntry':
             widget.game.directFile != null ||
+            widget.game.startupScript.isNotEmpty ||
             widget.game.launchFile?.isNotEmpty == true,
         'scaling': widget.preferences.scaling.id,
       },

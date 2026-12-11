@@ -36,7 +36,8 @@ constexpr auto kYurisMarker = ".aether-yuris-migrated";
 
 class MigrationStage {
 public:
-    explicit MigrationStage(const fs::path &parent) : path_((parent / ".aether-save-stage-XXXXXX").native()) {
+    explicit MigrationStage(const fs::path &parent, const char *pattern = ".aether-save-stage-XXXXXX")
+        : path_((parent / pattern).native()) {
         if (mkdtemp(path_.data()) == nullptr) path_.clear();
     }
     ~MigrationStage() {
@@ -210,6 +211,43 @@ bool ExchangeSaveBanks(const fs::path &left, const fs::path &right) {
 #else
     return syscall(SYS_renameat2, AT_FDCWD, left.c_str(), AT_FDCWD, right.c_str(), 2 /* RENAME_EXCHANGE */) == 0;
 #endif
+}
+
+bool QlieLocalBankIsSafe(const fs::path &bank) {
+    std::error_code error;
+    for (fs::recursive_directory_iterator entry(bank, error), end; !error && entry != end; entry.increment(error)) {
+        const auto status = entry->symlink_status(error);
+        if (error || (!fs::is_regular_file(status) && !fs::is_directory(status))) return false;
+    }
+    return !error;
+}
+
+bool PrepareSelectedQlieBank(const SaveLocations &locations) {
+    if (!locations.restore_error.empty()) return false;
+    const auto &bank = locations.for_restore.at("main");
+    std::error_code error;
+    const bool exists = fs::is_directory(bank.root, error);
+    if (exists && !QlieLocalBankIsSafe(bank.root)) return false;
+
+    const auto source = locations.migration_sources.find("main");
+    if (source == locations.migration_sources.end()) {
+        return BringBankForward({}, bank, "qlie") && WritableSaveBank(bank.root);
+    }
+    const auto &legacy = source->second;
+    if (!exists || !HasSaveBankMarker(legacy.parent_path() / kQlieLegacyBankMarker)) {
+        return BringBankForward(legacy, bank, "qlie") && WritableSaveBank(bank.root);
+    }
+    if (HasSaveBankMarker(bank.root / kMarker)) return WritableSaveBank(bank.root);
+
+    // The marked fallback can contain newer slots than the local game.
+    // Atomically replace the bank and keep the displaced slots for recovery.
+    MigrationStage backup(bank.root.parent_path(), ".aether-save-backup-XXXXXX");
+    if (backup.Path().empty()) return false;
+    const auto staging = fs::path(backup.Path());
+    if (!CopyLegacy(legacy, staging, bank, "qlie") || !WriteMigrationMarker(staging / kMarker) ||
+        !ExchangeSaveBanks(staging, bank.root)) return false;
+    backup.Keep();
+    return WritableSaveBank(bank.root);
 }
 
 bool HasYurisMarker(const fs::path &directory) {
@@ -501,6 +539,21 @@ fs::path PrepareRenpyStorage(const fs::path &game_root, const fs::path &user_roo
 }
 #endif
 
+fs::path PrepareQlieSaveDirectory(const SaveLocationRequest &request) {
+    std::error_code error;
+    const auto game = fs::canonical(request.game_root, error);
+    if (error) return {};
+    const int fd = open(game.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd == -1) return {};
+    fs::path path;
+    if (flock(fd, LOCK_EX) == 0) {
+        const auto locations = ResolveSaveLocations(request);
+        if (PrepareSelectedQlieBank(locations)) path = locations.for_restore.at("main").root;
+    }
+    close(fd);
+    return path;
+}
+
 fs::path PrepareNexasWritableRoot(const SaveLocationRequest &request) {
     const auto locations = ResolveSaveLocations(request);
     // Only actual playback may make the provider's first-game ownership decision.
@@ -632,6 +685,9 @@ SaveArchiveResult RestoreGameSaveArchive(std::string_view title, const SaveLocat
             return !error && SeedYurisGameBank(game, source->second) ? "" : "write_failed";
         }
 #endif
+        if (request.runtime == "qlie") {
+            return PrepareQlieSaveDirectory(request).empty() ? "write_failed" : "";
+        }
         if (request.runtime == "majiro" || request.runtime == "rfvp") {
             return BringSelectedBankForward(current, request.runtime) ? "" : "write_failed";
         }

@@ -112,6 +112,7 @@ final class RuntimePlayback {
   // The presentation and Apple controller callbacks belong to the main queue.
   private var siglusControllers: SiglusControllerMonitor?
   private lazy var siglusPresentation = SiglusPresentation { [weak self] in self?.runtimePresenter?() }
+  private var qlieFontLocations: (game: URL, fonts: URL)?
   private var majiroGameRoot: URL?
   private var majiroManualPending = false
   // Only UIKit's main queue accesses the preview.
@@ -231,7 +232,7 @@ final class RuntimePlayback {
   }
 
   func open(resolveLocation: @escaping () throws -> AppDelegate.GameLocation?, selectedFile: String?, runtime: String?,
-            priorGamePath: String?, storage: URL, pluginLoadMode: String?, rendering: RenderPreferences,
+            startupScript: String?, priorGamePath: String?, storage: URL, pluginLoadMode: String?, rendering: RenderPreferences,
             result: @escaping FlutterResult) {
     queue.async {
       guard self.canStartStorageWork else {
@@ -246,12 +247,16 @@ final class RuntimePlayback {
         let grant = AppleGameGrant(location.scopeURL)
         let game = self.syncGame(location, runtime: runtime, selectedFile: selectedFile)
         let enabled = try game?.enabled() == true
+        if let game, enabled, !self.prepareSaveSyncBank(game, storage: storage) {
+          self.complete(result, self.syncError("save_sync_failed"))
+          return
+        }
         let session = SaveSyncSession(grant: grant)
         self.saveSyncSession = session
         let open = { [weak self] in
           guard let self else { return }
           self.complete(result, self.openSession(location, selectedFile: selectedFile, previousRuntime: runtime,
-                                                priorGamePath: priorGamePath, storage: storage,
+                                                startupScript: startupScript, priorGamePath: priorGamePath, storage: storage,
                                                 pluginLoadMode: pluginLoadMode, rendering: rendering))
         }
         if let game, enabled {
@@ -275,7 +280,7 @@ final class RuntimePlayback {
   }
 
   func automaticSaveSync(resolveLocation: @escaping () throws -> AppDelegate.GameLocation?, runtime: String?,
-                         selectedFile: String?, enabled: Bool?, result: @escaping FlutterResult) {
+                         selectedFile: String?, storage: URL, enabled: Bool?, result: @escaping FlutterResult) {
     queue.async {
       do {
         guard let location = try resolveLocation(),
@@ -291,6 +296,10 @@ final class RuntimePlayback {
           let grant = AppleGameGrant(location.scopeURL)
           defer { withExtendedLifetime(grant) {} }
           if enabled, try !game.enabled(validateBankPreferences: true) {
+            guard self.prepareSaveSyncBank(game, storage: storage) else {
+              self.complete(result, self.syncError("save_sync_failed"))
+              return
+            }
             self.configuringSync = game
             let started = AetherCloudSaveSync.shared.begin(.enable, path: game.saves.path, game: game.name,
                                                            bank: game.bank,
@@ -333,6 +342,15 @@ final class RuntimePlayback {
     do { status = try game.enabled() }
     catch { status = syncError("save_sync_failed", error.localizedDescription) }
     for read in reads { complete(read, status) }
+  }
+
+  private func prepareSaveSyncBank(_ game: AppleSaveSyncGame, storage: URL) -> Bool {
+    guard game.saves.lastPathComponent == "SaveData" else { return true }
+    var prepared = false
+    NSFileCoordinator().coordinate(writingItemAt: game.directory, options: [], error: nil) { directory in
+      prepared = aether_ios_prepare_qlie_saves(directory.path, storage.path, AppDelegate.managedLibrary.path) != 0
+    }
+    return prepared
   }
 
   private func syncGame(_ location: AppDelegate.GameLocation, runtime: String?, selectedFile: String?,
@@ -582,7 +600,8 @@ final class RuntimePlayback {
   private var needsPlatformReady: Bool {
     pendingArtemisSelection || runtime == "softpal" || runtime == "kaguya" || runtime == "systemc" || runtime == "escude" ||
       runtime == "yuris" || runtime == "catsystem2" || runtime == "artemis" || runtime == "advhd" ||
-      runtime == "majiro" || runtime == "exhibit" || runtime == "siglus" || runtime == "xsystem4" || isVisualArtsLegacy
+      runtime == "majiro" || runtime == "exhibit" || runtime == "siglus" || runtime == "xsystem4" ||
+      runtime == "qlie" || isVisualArtsLegacy
   }
 
   private var isVisualArtsLegacy: Bool {
@@ -753,7 +772,7 @@ final class RuntimePlayback {
   }
 
   private func openSession(_ location: AppDelegate.GameLocation, selectedFile: String?, previousRuntime: String?,
-                           priorGamePath: String?, storage: URL, pluginLoadMode: String?,
+                           startupScript: String?, priorGamePath: String?, storage: URL, pluginLoadMode: String?,
                            rendering: RenderPreferences) -> Any {
     guard let registry, let player else {
       closeSession()
@@ -769,9 +788,9 @@ final class RuntimePlayback {
       guard let readable = location.item(in: root) else { return }
       started = onRuntimeThread {
         aether_runtime_playback_set_kirikiri_plugin_load_mode(player, pluginLoadMode)
-        let opened = aether_runtime_playback_open_ios_game(player, readable.path,
+        let opened = aether_runtime_playback_open_game_with_startup_script(player, readable.path,
           location.directFile == nil ? (selectedFile ?? "") : "", storage.path, font ?? "",
-          AppDelegate.managedLibrary.path, previousRuntime ?? "", location.priorRoot(priorGamePath) ?? "")
+          AppDelegate.managedLibrary.path, previousRuntime ?? "", location.priorRoot(priorGamePath) ?? "", startupScript)
         if opened {
           aether_runtime_playback_set_output_sampling(player, rendering.scalingOverride, rendering.defaultScaling)
           aether_runtime_playback_set_output_resolution(player, rendering.resolutionOverride, rendering.defaultResolution)
@@ -792,6 +811,9 @@ final class RuntimePlayback {
       }
       if started, let name = aether_runtime_playback_game_scaling(player) {
         gameFileScaling = String(cString: name)
+      }
+      if started, route?["runtime"] == "qlie" {
+        qlieFontLocations = (readable, storage.appendingPathComponent("qlie_fonts", isDirectory: true))
       }
       if started, route?["runtime"] == "majiro" {
         var isDirectory: ObjCBool = false
@@ -860,6 +882,7 @@ final class RuntimePlayback {
     platformIsReady = false
     pendingArtemisSelection = false
     lastGameTextInput = nil
+    qlieFontLocations = nil
     majiroGameRoot = nil
     if majiroManualPending {
       majiroManualPending = false
@@ -922,7 +945,7 @@ final class RuntimePlayback {
       case "kirikiri":
         if foreground, !userPaused { publishGameTextInput() }
       case "xsystem4", "entisgls", "minori", "exhibit", "majiro", "siglus", "softpal", "kaguya", "systemc",
-           "systemnnn", "escude", "yuris", "catsystem2", "artemis", "advhd", "avg32", "reallive", "uk2", "nexas":
+           "systemnnn", "escude", "yuris", "catsystem2", "artemis", "advhd", "avg32", "reallive", "uk2", "nexas", "qlie":
         if needsPlatformReady, !platformIsReady { break }
         if supportsVisualArtsTextInput || runtime == "nexas", foreground, !userPaused { publishGameTextInput() }
         if pollRuntimeRequests() {
@@ -1012,6 +1035,13 @@ final class RuntimePlayback {
         var arguments: [String: Any] = ["slot": slot, "requestId": preview.requestID]
         arguments["png"] = image["png"] as? String
         sendRuntimeEvent("runtimeFormPreview", arguments: arguments)
+      case "qlie_font_chooser" where runtime == "qlie":
+        guard !runtimeFilePending else { continue }
+        guard let locations = qlieFontLocations else { submitRuntimeResponse(name, ""); continue }
+        chooseRuntimeDocument(["font": "1", "initial": locations.game.path + "/"]) { [weak self] _, file in
+          let path = file.flatMap { Self.importQlieFont($0, to: locations.fonts) }
+          self?.submitRuntimeResponse(name, path ?? "")
+        }
       case "exhibit_shortcut_file" where runtime == "exhibit":
         guard form == "import" || form == "export" else {
           submitRuntimeResponse(name, "")
@@ -1058,7 +1088,7 @@ final class RuntimePlayback {
           "initial": form,
           "extension": name == "majiro_export_text" ? "txt" : "sav",
         ], operation: name) { $0 ?? "" }
-      case "text_input" where runtime == "minori" || runtime == "yuris":
+      case "text_input" where runtime == "minori" || runtime == "yuris" || runtime == "qlie":
         let fields = form.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
         guard fields.count == 3 else {
           submitRuntimeResponse(name, "result=cancel")
@@ -1511,6 +1541,34 @@ final class RuntimePlayback {
     default:
       break
     }
+  }
+
+  private static func importQlieFont(_ source: URL, to fonts: URL) -> String? {
+    guard ["ttf", "otf"].contains(source.pathExtension.lowercased()) else { return nil }
+    let scoped = source.startAccessingSecurityScopedResource()
+    defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+    var result: String?
+    var error: NSError?
+    NSFileCoordinator().coordinate(readingItemAt: source, options: .withoutChanges, error: &error) { file in
+      let limit = 32 * 1024 * 1024
+      guard let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+            values.isRegularFile == true, let size = values.fileSize, (12...limit).contains(size),
+            let data = try? Data(contentsOf: file), data.count == size,
+            [[0, 1, 0, 0], Array("OTTO".utf8), Array("true".utf8)].contains(Array(data.prefix(4))),
+            let provider = CGDataProvider(data: data as CFData),
+            let font = CGFont(provider), font.numberOfGlyphs > 0 else { return }
+      // The provider stores the chosen path in its settings across launches.
+      let directory = fonts.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      let copy = directory.appendingPathComponent(source.lastPathComponent)
+      do {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try data.write(to: copy)
+        result = copy.path
+      } catch {
+        try? FileManager.default.removeItem(at: directory)
+      }
+    }
+    return result
   }
 
   private func requestRuntimeFile(_ fields: [String: String], operation: String,

@@ -10,9 +10,14 @@ extern "C" {
 // The caller releases the returned string with aether_ios_free_import.
 __attribute__((visibility("default"))) char *aether_ios_inspect_game(const char *path);
 __attribute__((visibility("default"))) char *aether_ios_inspect_library_game(const char *path, const char *previous_runtime);
+__attribute__((visibility("default"))) char *aether_ios_inspect_game_with_startup_script(
+    const char *path, const char *previous_runtime, const char *qlie_startup_script);
 __attribute__((visibility("default"))) char *aether_ios_launch_file_options(const char *path);
 __attribute__((visibility("default"))) char *aether_ios_validate_launch_file(
     const char *root, const char *selected_path);
+// Prepares the game-local bank before automatic sync can replace the directory.
+__attribute__((visibility("default"))) int aether_ios_prepare_qlie_saves(
+    const char *game, const char *storage, const char *managed_library);
 // PNG buffers are released with aether_ios_free_import.
 __attribute__((visibility("default"))) char *aether_ios_cover_preview(const char *root, int small, size_t *length);
 __attribute__((visibility("default"))) char *aether_ios_read_cover_image(const char *path, size_t *length);

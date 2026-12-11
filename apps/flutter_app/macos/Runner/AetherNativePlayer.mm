@@ -444,6 +444,14 @@ routing::LaunchCapabilities GameLaunchCapabilities() {
     return capabilities;
 }
 
+std::string QlieStartupScript(NSDictionary *arguments) {
+    id value = arguments[@"startupScript"];
+    if (![value isKindOfClass:NSString.class]) return {};
+    NSString *script = value;
+    const auto *utf8 = script.UTF8String;
+    return utf8 ? std::string(utf8, [script lengthOfBytesUsingEncoding:NSUTF8StringEncoding]) : std::string{};
+}
+
 routing::LaunchRoute ResolveGame(NSURL *location, NSDictionary *arguments, std::string &error) {
     routing::LaunchRequest request;
     request.path = location.fileSystemRepresentation;
@@ -454,6 +462,9 @@ routing::LaunchRoute ResolveGame(NSURL *location, NSDictionary *arguments, std::
     if (!arguments[@"directFile"] && [launchFile isKindOfClass:NSString.class]) {
         request.selected_file = launchFile.UTF8String;
     }
+    if (request.source == routing::LaunchSource::Library) {
+        request.qlie_startup_script = QlieStartupScript(arguments);
+    }
     const auto capabilities = GameLaunchCapabilities();
     NSString *runtime = arguments[@"runtime"];
     if ([runtime isKindOfClass:NSString.class]) {
@@ -463,12 +474,12 @@ routing::LaunchRoute ResolveGame(NSURL *location, NSDictionary *arguments, std::
     return routing::ResolvePlaybackLaunch(environment, request, error);
 }
 
-NSDictionary *InspectGame(NSURL *location, NSString *previousRuntime) {
+NSDictionary *InspectGame(NSURL *location, NSString *previousRuntime, const std::string &startupScript) {
     if (!location) return nil;
     const auto capabilities = GameLaunchCapabilities();
     const routing::LaunchEnvironment environment{aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
     const auto info = routing::InspectGameImport(environment, location.fileSystemRepresentation,
-                                                  previousRuntime.UTF8String ?: "");
+                                                  previousRuntime.UTF8String ?: "", startupScript);
     if (!info) return nil;
     NSMutableArray<NSString *> *signals = [NSMutableArray array];
     for (const auto &signal : info->metadata.signals) {
@@ -1217,7 +1228,9 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
                 for (const auto &entry : options.suggestions) {
                     if (NSString *name = [NSString stringWithUTF8String:entry.c_str()]) [suggestions addObject:name];
                 }
-                Complete(result, @{@"canSelect": @(options.can_select), @"suggestions": suggestions});
+                Complete(result, @{@"canSelect": @(options.can_select),
+                                   @"canSetStartupScript": @(options.can_set_startup_script),
+                                   @"suggestions": suggestions});
                 return;
             }
             if (id portable = arguments[@"portableEntry"]) {
@@ -1258,7 +1271,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
             GameLocation selection(arguments);
             NSString *previousRuntime = arguments[@"previousRuntime"];
             if (![previousRuntime isKindOfClass:NSString.class]) previousRuntime = nil;
-            NSDictionary *details = InspectGame(selection.location(), previousRuntime);
+            NSDictionary *details = InspectGame(selection.location(), previousRuntime, QlieStartupScript(arguments));
             Complete(result, details ?: PlayerError(@"Choose a readable game folder or file."));
         });
     } else if (([call.method isEqualToString:@"inspectArchive"] || [call.method isEqualToString:@"extractArchive"]) &&
@@ -1773,7 +1786,8 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
         Complete(result, PlayerError(@"The game cache is unavailable."));
         return;
     }
-    auto writable = routing::ResolvePlaybackWritablePath(route, appStorage.fileSystemRepresentation);
+    auto writable = routing::ResolvePlaybackWritablePath(route, appStorage.fileSystemRepresentation,
+        route.runtime == "qlie" ? ManagedLibrary().fileSystemRepresentation : nullptr);
     if (!writable) {
         Complete(result, PlayerError(@"The game save directory is unavailable."));
         return;
@@ -1832,9 +1846,11 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     NSString *pluginLoadMode = arguments[@"pluginLoadMode"];
     if (![pluginLoadMode isKindOfClass:NSString.class]) pluginLoadMode = nil;
     const engine_option_t flags{"wa2.system_flags_dir", wa2Flags.c_str()};
+    const engine_option_t qlieSaves{"qlie.save_directory", writable->c_str()};
     const bool configured = engine_set_option(engine, &runtime) == ENGINE_RESULT_OK &&
         engine_set_option(engine, &defaultFont) == ENGINE_RESULT_OK &&
         (wa2Flags.empty() || engine_set_option(engine, &flags) == ENGINE_RESULT_OK) &&
+        (route.runtime != "qlie" || engine_set_option(engine, &qlieSaves) == ENGINE_RESULT_OK) &&
         routing::ConfigureStandaloneRuntime(engine, route, configRoot,
             appStorage.fileSystemRepresentation, pluginLoadMode.UTF8String ?: "",
             nullptr, nullptr, font.fileSystemRepresentation) == ENGINE_RESULT_OK;
@@ -1912,12 +1928,12 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     }
     if (_runtime == "minori") opened[@"overlayFontPath"] = font;
     // Majiro can queue the initial cursor before the first frame.
-    // Auto selection can open Artemis on a KiriKiri-labelled directory. Its boot
-    // script may already have queued a dialog before Flutter receives the session.
+    // Artemis and QLIE boot scripts can queue a dialog before Flutter receives the session.
+    // Auto selection can also open Artemis on a KiriKiri-labelled directory.
     const bool pendingArtemis = _runtime == "kirikiri" && disk.DirectoryExists(route.entry) &&
         routing::SupportsRuntime("artemis");
     _waitingForPlatformReady = pendingArtemis || _runtime == "artemis" || _runtime == "xsystem4" ||
-        _runtime == "majiro" || routing::IsVisualArtsLegacyRuntime(_runtime);
+        _runtime == "majiro" || _runtime == "qlie" || routing::IsVisualArtsLegacyRuntime(_runtime);
     if (_waitingForPlatformReady) opened[@"requiresPlatformReady"] = @YES;
     if (_siglusKeys) opened[@"siglusPad"] = @YES;
     Complete(result, opened);
@@ -3648,7 +3664,7 @@ NSData *RuntimeFramePNG(engine_handle_t engine) {
     const bool advhd = _runtime == "advhd";
     const bool handlesRuntimeRequests = _audio || _movies || _presentation || systemNnn || entisGls ||
         majiro || siglus || catSystem || artemis || exhibit || kaguya || softPal || escude || yuris || systemC || advhd ||
-        _runtime == "xsystem4" || visualArts;
+        _runtime == "xsystem4" || _runtime == "qlie" || visualArts;
     routing::PlatformRequest request;
     for (size_t count = 0; !_waitingForPlatformReady && count < 256 && routing::PollPlatformRequest(engine, request); ++count) {
         if (request.operation == "runtime_aspect_mode" || (softPal && request.operation == "softpal_aspect_mode")) {

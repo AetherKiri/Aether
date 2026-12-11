@@ -4,6 +4,7 @@
 #include "aether/native_host/apple_game_text.h"
 #include "aether/native_host/launch_router.h"
 #include "aether/native_host/runtime_session.h"
+#include "aether/native_host/save_locations.h"
 #include "aether/native_host/renpy_launch.h"
 
 #include <nlohmann/json.hpp>
@@ -16,6 +17,11 @@ char *aether_ios_inspect_game(const char *path) {
 }
 
 char *aether_ios_inspect_library_game(const char *path, const char *previous_runtime) {
+    return aether_ios_inspect_game_with_startup_script(path, previous_runtime, nullptr);
+}
+
+char *aether_ios_inspect_game_with_startup_script(
+    const char *path, const char *previous_runtime, const char *qlie_startup_script) {
     if (!path) return nullptr;
     namespace routing = aether::native_host;
     try {
@@ -33,7 +39,8 @@ char *aether_ios_inspect_library_game(const char *path, const char *previous_run
 #endif
         const routing::LaunchEnvironment environment{
             aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
-        const auto info = routing::InspectGameImport(environment, path, previous_runtime ? previous_runtime : "");
+        const auto info = routing::InspectGameImport(environment, path,
+            previous_runtime ? previous_runtime : "", qlie_startup_script ? qlie_startup_script : "");
         if (!info) return nullptr;
 
         nlohmann::json result{
@@ -63,7 +70,8 @@ char *aether_ios_launch_file_options(const char *path) {
             aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
         const auto options = routing::GameLaunchFileOptions(environment, path);
         const auto json = nlohmann::json{
-            {"canSelect", options.can_select}, {"suggestions", options.suggestions}}.dump();
+            {"canSelect", options.can_select}, {"suggestions", options.suggestions},
+            {"canSetStartupScript", options.can_set_startup_script}}.dump();
         return strdup(json.c_str());
     } catch (...) {
         return nullptr;
@@ -82,6 +90,21 @@ char *aether_ios_validate_launch_file(const char *root, const char *selected_pat
     } catch (...) {
         return nullptr;
     }
+}
+
+int aether_ios_prepare_qlie_saves(const char *game, const char *storage, const char *managed_library) {
+#if defined(AETHER_FLUTTER_IOS_SAVE_SYNC)
+    if (!game || !storage || !managed_library) return 0;
+    try {
+        namespace fs = std::filesystem;
+        return !aether::native_host::PrepareQlieSaveDirectory({
+            fs::u8path(game), fs::u8path(storage), "qlie", {}, {}, {}, {}, fs::u8path(managed_library)}).empty();
+    } catch (...) {
+        return 0;
+    }
+#else
+    return 0;
+#endif
 }
 
 namespace {

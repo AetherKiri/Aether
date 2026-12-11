@@ -15,6 +15,7 @@
 namespace aether::native_host {
 
 inline constexpr auto kMarker = ".aether-local-bank-v1";
+inline constexpr auto kQlieLegacyBankMarker = ".aether-save-bank";
 inline constexpr std::string_view kStagePrefix = ".aether-save-stage-";
 inline constexpr std::string_view kWriteProbePrefix = ".aether-save-write-";
 
@@ -45,6 +46,11 @@ inline bool SafeBankBelow(const std::filesystem::path &anchor, const std::filesy
         if (error || !fs::is_directory(status)) return false;
     }
     return true;
+}
+
+inline bool HasSaveBankMarker(const std::filesystem::path &path) {
+    std::error_code error;
+    return std::filesystem::is_regular_file(std::filesystem::symlink_status(path, error));
 }
 
 inline bool CanWriteSaveBank(const std::filesystem::path &base, const std::filesystem::path &bank) {

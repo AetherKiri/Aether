@@ -25,6 +25,7 @@ void main() {
   String? stored;
   var nativeSessions = defaultNativeSessions;
   String? pickedLaunchFile;
+  var qlieLaunchOptions = false;
   String? gameRenderScaling;
   String? gameFileOutputResolution;
   String? legacyTextEncoding;
@@ -57,6 +58,7 @@ void main() {
     stored = null;
     nativeSessions = defaultNativeSessions;
     pickedLaunchFile = null;
+    qlieLaunchOptions = false;
     gameRenderScaling = null;
     gameFileOutputResolution = null;
     legacyTextEncoding = null;
@@ -171,6 +173,9 @@ void main() {
             'outputResolution': ?gameFileOutputResolution,
           };
         case 'launchFileOptions':
+          if (qlieLaunchOptions) {
+            return {'canSelect': false, 'canSetStartupScript': true};
+          }
           return {
             'canSelect': true,
             'suggestions': ['Script.HCB'],
@@ -365,6 +370,139 @@ void main() {
       TargetPlatform.iOS,
       TargetPlatform.macOS,
       TargetPlatform.linux,
+    }),
+  );
+
+  test(
+    'QLIE startup paths use archive syntax and round-trip on folder cards',
+    () {
+      const card = {
+        'path': '/game',
+        'title': 'QLIE fixture',
+        'runtime': 'qlie',
+        'launchFile': 'original.EXE',
+      };
+      expect(
+        normalizeQlieStartupScript(r' Script\alternate.s '),
+        'Script/alternate.s',
+      );
+      expect(normalizeQlieStartupScript('   '), '');
+      for (final invalid in [
+        '/absolute.s',
+        r'C:\absolute.s',
+        'folder/../other.s',
+        'folder/./other.s',
+        'folder//other.s',
+        'folder/',
+        'folder/a\u0000.s',
+      ]) {
+        expect(normalizeQlieStartupScript(invalid), isNull, reason: invalid);
+        expect(
+          GameEntry.fromJson({
+            ...card,
+            'startupScript': invalid,
+          })!.startupScript,
+          '',
+        );
+      }
+      final game = GameEntry.fromJson({
+        ...card,
+        'bookmark': 'opaque-bookmark',
+        'startupScript': r'Script\alternate.s',
+      })!;
+      expect(game.launchArguments, {
+        'path': '/game',
+        'bookmark': 'opaque-bookmark',
+        'startupScript': 'Script/alternate.s',
+      });
+      expect(
+        GameEntry.fromJson(game.toJson())!.startupScript,
+        'Script/alternate.s',
+      );
+      expect(
+        game.copyWith(startupScript: '').toJson(),
+        isNot(contains('startupScript')),
+      );
+      expect(
+        game.copyWith(directFile: 'original.EXE').launchArguments,
+        isNot(contains('startupScript')),
+      );
+    },
+  );
+
+  testWidgets(
+    'QLIE startup edit recognizes a stale card and reaches ordinary open',
+    (tester) async {
+      final android = defaultTargetPlatform == TargetPlatform.android;
+      final mobile = defaultTargetPlatform != TargetPlatform.macOS;
+      await tester.binding.setSurfaceSize(
+        mobile ? const Size(402, 874) : const Size(1100, 900),
+      );
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      nativeSessions = ['qlie'];
+      qlieLaunchOptions = true;
+      final game = GameEntry(
+        path: path,
+        title: 'QLIE fixture',
+        runtime: 'kirikiri',
+        bookmark: android ? null : 'opaque-bookmark',
+      );
+      stored = jsonEncode({
+        'games': [game.toJson()],
+      });
+      await tester.pumpWidget(const AetherPlayerApp());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Manage game'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Game details'));
+      await tester.pumpAndSettle();
+      final options = calls.singleWhere(
+        (call) => call.method == 'launchFileOptions',
+      );
+      expect(options.arguments, game.folder);
+
+      final edit = find.text('Edit startup script');
+      await tester.ensureVisible(edit);
+      await tester.tap(edit);
+      await tester.pumpAndSettle();
+      final entry = find.byKey(const Key('qlie-startup-script'));
+      final save = find.widgetWithText(FilledButton, 'Save');
+      await tester.enterText(entry, '../alternate.s');
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.text('Enter a valid relative archive path.'), findsOneWidget);
+      expect((await ShellData.load()).games.single.runtime, 'kirikiri');
+      await tester.enterText(entry, r' Script\alternate.s ');
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.text('Script/alternate.s'), findsOneWidget);
+      expect(find.text('Change launch file'), findsNothing);
+      expect(calls.where((call) => call.method == 'chooseLaunchFile'), isEmpty);
+
+      final saved = (await ShellData.load()).games.single;
+      expect(saved.runtime, 'qlie');
+      expect(saved.startupScript, 'Script/alternate.s');
+      expect(saved.bookmark, game.bookmark);
+      final start = find.byKey(const Key('game-details-start'));
+      await tester.ensureVisible(start);
+      await tester.tap(start);
+      await tester.pump();
+      final open = calls.singleWhere((call) => call.method == 'open');
+      expect(open.arguments, containsPair('runtime', 'qlie'));
+      expect(
+        open.arguments,
+        containsPair('startupScript', 'Script/alternate.s'),
+      );
+      expect(open.arguments, isNot(contains('launchFile')));
+      if (!android) {
+        expect(open.arguments, containsPair('bookmark', game.bookmark));
+      }
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.iOS,
+      TargetPlatform.android,
     }),
   );
 

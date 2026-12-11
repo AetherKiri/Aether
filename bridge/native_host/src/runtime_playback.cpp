@@ -327,7 +327,7 @@ extern "C" bool aether_runtime_playback_open_with_library(
 static bool OpenLibraryGame(
     aether_runtime_playback *player, const char *path, const char *selected_file,
     const char *app_storage, const char *default_font, const char *managed_library,
-    const char *previous_runtime, const char *prior_game_root) {
+    const char *previous_runtime, const char *prior_game_root, const char *qlie_startup_script) {
     if (!player) return false;
     const auto plugin_mode = std::exchange(player->kirikiri_full_plugins_on_open, false)
         ? ENGINE_PLUGIN_LOAD_MODE_AETHER_ALL : ENGINE_PLUGIN_LOAD_MODE_KRKRSDL3;
@@ -348,6 +348,7 @@ static bool OpenLibraryGame(
         request.host = routing::HostPreference::Native;
         if (selected_file) request.selected_file = selected_file;
         if (previous_runtime) request.previous_runtime = previous_runtime;
+        if (qlie_startup_script) request.qlie_startup_script = qlie_startup_script;
         const auto &sessions = routing::RegisterProviders();
         const routing::LaunchCapabilities capabilities{
             routing::RegisteredLaunchProviders(), sessions, {}, true};
@@ -411,10 +412,16 @@ static bool OpenLibraryGame(
         font.key_utf8 = route.runtime == "wa2" ? "wa2.font_path" : "default_font";
         font.value_utf8 = default_font;
         const engine_option_t flags{"wa2.system_flags_dir", wa2_flags.c_str()};
+#if defined(AETHER_NATIVE_HOST_WITH_QLIE) && defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
+        const engine_option_t qlie_saves{"qlie.save_directory", writable->c_str()};
+#endif
         bool kirikiri = false;
         if (engine_set_option(engine, &runtime) != ENGINE_RESULT_OK ||
             engine_set_option(engine, &font) != ENGINE_RESULT_OK ||
             (!wa2_flags.empty() && engine_set_option(engine, &flags) != ENGINE_RESULT_OK) ||
+#if defined(AETHER_NATIVE_HOST_WITH_QLIE) && defined(AETHER_NATIVE_HOST_WITH_SAVE_LOCATIONS)
+            (route.runtime == "qlie" && engine_set_option(engine, &qlie_saves) != ENGINE_RESULT_OK) ||
+#endif
             routing::ConfigureStandaloneRuntime(engine, route, config_root, app_storage, plugin_mode,
                 managed_library, prior_game_root, default_font, kirikiri) != ENGINE_RESULT_OK) {
             return player->fail_engine();
@@ -474,7 +481,7 @@ extern "C" bool aether_runtime_playback_open_library_game(
     const char *app_storage, const char *default_font, const char *managed_library,
     const char *previous_runtime) {
     return OpenLibraryGame(player, path, selected_file, app_storage, default_font,
-                           managed_library, previous_runtime, nullptr);
+                           managed_library, previous_runtime, nullptr, nullptr);
 }
 
 #if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
@@ -483,9 +490,17 @@ extern "C" bool aether_runtime_playback_open_ios_game(
     const char *app_storage, const char *default_font, const char *managed_library,
     const char *previous_runtime, const char *prior_game_root) {
     return OpenLibraryGame(player, path, selected_file, app_storage, default_font,
-                           managed_library, previous_runtime, prior_game_root);
+                           managed_library, previous_runtime, prior_game_root, nullptr);
 }
 #endif
+
+extern "C" bool aether_runtime_playback_open_game_with_startup_script(
+    aether_runtime_playback *player, const char *path, const char *selected_file,
+    const char *app_storage, const char *default_font, const char *managed_library,
+    const char *previous_runtime, const char *prior_game_root, const char *qlie_startup_script) {
+    return OpenLibraryGame(player, path, selected_file, app_storage, default_font,
+                           managed_library, previous_runtime, prior_game_root, qlie_startup_script);
+}
 
 extern "C" aether_runtime_playback_state aether_runtime_playback_tick(aether_runtime_playback *player) {
     if (!player) return AETHER_RUNTIME_IDLE;

@@ -1113,6 +1113,17 @@ scaling and access to the keyboard shortcut editor. Import, export, and
 screenshot requests open a macOS file panel. The app bundles third-party
 notices under `Contents/Resources/licenses/exhibit`. ExHIBIT is off by default.
 
+For the optional QLIE preview on macOS arm64, iOS, or Android, initialize
+the authorized `packages/AetherELIQ` checkout and set `AETHERKIRI_ENABLE_QLIE=ON`
+when running the platform's build script. Set `AETHERKIRI_ELIQ_DIR` to use
+another checkout of the pinned package. The preview defaults to off.
+
+Import the game folder and select the archive startup script in Game Details.
+Leaving it empty uses `startup.s`. QLIE saves to the game-local `SaveData`
+directory. The native host can bring a recognized Godot fallback bank forward
+before launching or restoring a save. iOS automatic sync uses the existing
+`savedata` cloud bank for managed games.
+
 For the optional CMVS preview on macOS or iOS, initialize `packages/AetherCMVS`
 and set `AETHERKIRI_ENABLE_CMVS=ON` when running `build_macos.sh` or
 `build_ios.sh`. Choose a directory recognized by the provider's game profile

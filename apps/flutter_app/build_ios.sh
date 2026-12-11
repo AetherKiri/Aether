@@ -180,6 +180,10 @@ if [[ "$yuris" == ON ]]; then
     fi
     yuris_dependencies=(boost-locale freetype openssl)
 fi
+qlie_dependencies=()
+if [[ "${AETHERKIRI_ENABLE_QLIE:-OFF}" == ON ]]; then
+    qlie_dependencies=(boost-locale openssl freetype libvorbis)
+fi
 nexas_dependencies=()
 if [[ "${AETHERKIRI_ENABLE_NEXAS:-OFF}" == ON ]]; then
     nexas_dependencies=(boost-locale freetype libvorbis stb)
@@ -259,6 +263,7 @@ for arch in "${architectures[@]}"; do
         ${escude_dependencies[@]+"${escude_dependencies[@]}"} \
         ${kaguya_dependencies[@]+"${kaguya_dependencies[@]}"} \
         ${systemc_dependencies[@]+"${systemc_dependencies[@]}"} \
+        ${qlie_dependencies[@]+"${qlie_dependencies[@]}"} \
         ${nexas_dependencies[@]+"${nexas_dependencies[@]}"} \
         ${yuris_dependencies[@]+"${yuris_dependencies[@]}"} \
         ${mages_dependencies[@]+"${mages_dependencies[@]}"}
@@ -279,6 +284,8 @@ for arch in "${architectures[@]}"; do
         "-DAETHERKIRI_ENABLE_SIGLUS=${AETHERKIRI_ENABLE_SIGLUS:-OFF}" \
         "-DAETHERKIRI_ENABLE_EXHIBIT=${AETHERKIRI_ENABLE_EXHIBIT:-OFF}" \
         "-DAETHERKIRI_EXHIBIT_DIR=${AETHERKIRI_EXHIBIT_DIR:-$root/packages/AetherExHIBIT}" \
+        "-DAETHERKIRI_ENABLE_QLIE=${AETHERKIRI_ENABLE_QLIE:-OFF}" \
+        "-DAETHERKIRI_ELIQ_DIR=${AETHERKIRI_ELIQ_DIR:-$root/packages/AetherELIQ}" \
         "-DAETHERKIRI_ENABLE_NEXAS=${AETHERKIRI_ENABLE_NEXAS:-OFF}" \
         "-DAETHERKIRI_NEXAS_DIR=${AETHERKIRI_NEXAS_DIR:-$root/packages/AetherNeXAS}" \
         "-DAETHERKIRI_ENABLE_SOFTPAL_RUNTIME=${AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:-OFF}" \

@@ -496,6 +496,44 @@ void AddBank(SaveLocations &result, const std::string &name, const fs::path &loc
     if (mode == LegacyBank::MoveForward && !legacy.empty()) result.migration_sources.emplace(name, legacy);
 }
 
+void AddQlieBank(SaveLocations &result, const Paths &paths, const fs::path &godot,
+                 const fs::path &managed_library, fs::path &godot_migration_bank) {
+    const auto local = paths.game / "SaveData";
+    AddBank(result, "main", local);
+    if (HasSaveBankMarker(local / kMarker)) return;
+
+    fs::path legacy;
+    bool fallback_was_active = false;
+    for (const auto &base : {paths.user, godot}) {
+        if (base.empty()) continue;
+        auto identity = paths.game.generic_u8string();
+        if (paths.game != base && Within(base, paths.game)) {
+            identity = "user://" + paths.game.lexically_relative(base).generic_u8string();
+        } else if (base == godot && !managed_library.empty() &&
+                   paths.game.parent_path() == Normalize(managed_library)) {
+            // A game imported into the Flutter library may once have had
+            // the same name under the shared Godot user://Games directory.
+            identity = "user://Games/" + paths.game.filename().generic_u8string();
+        }
+        const auto candidate = base / "qlie_saves" / SaveDigest(identity) / "SaveData";
+        if (!SafeBankBelow(base, candidate.parent_path())) continue;
+        if (HasSaveBankMarker(candidate.parent_path() / kQlieLegacyBankMarker)) {
+            legacy = candidate;
+            fallback_was_active = true;
+            break;
+        }
+        if (legacy.empty() && SafeBankBelow(base, candidate) && Directory(candidate)) legacy = candidate;
+    }
+    if (legacy.empty()) return;
+    if (fallback_was_active || !Directory(local)) result.for_export.at("main").root = legacy;
+    if (fallback_was_active && !Directory(legacy)) {
+        result.restore_error = "save_location_unavailable";
+        return;
+    }
+    result.migration_sources.emplace("main", legacy);
+    if (!godot.empty() && Within(godot, legacy)) godot_migration_bank = legacy;
+}
+
 #if defined(AETHER_NATIVE_HOST_WITH_SAVE_ARCHIVES)
 std::error_code CmvsPathAccess(const fs::path &path, int mode) {
     return access(path.c_str(), mode) == 0 ? std::error_code{} : std::error_code(errno, std::generic_category());
@@ -1018,7 +1056,8 @@ SaveLocations ResolveSaveLocations(const SaveLocationRequest &request) {
     const bool alice = IsAliceSaveRuntime(runtime);
     const auto godot = runtime == "wa2" || runtime == "mages" || runtime == "yuris" || runtime == "artemis" ||
         runtime == "catsystem2" || runtime == "systemc" || runtime == "kaguya" || runtime == "nexas" ||
-        runtime == "tyranoscript" || runtime == "renpy" || runtime == "majiro" || runtime == "advhd" || alice
+        runtime == "tyranoscript" || runtime == "renpy" || runtime == "majiro" || runtime == "advhd" ||
+        runtime == "qlie" || alice
         ? AppleGodotUserRoot(user) : fs::path{};
     auto game_bank_root = game;
     fs::path godot_migration_bank;
@@ -1047,7 +1086,9 @@ SaveLocations ResolveSaveLocations(const SaveLocationRequest &request) {
         }
     }
 #endif
-    if (runtime == "systemnnn") {
+    if (runtime == "qlie") {
+        AddQlieBank(result, paths, godot, request.managed_library, godot_migration_bank);
+    } else if (runtime == "systemnnn") {
         std::string folder = "sav";
         if (!Directory(game / folder)) {
             std::vector<std::string> matches;

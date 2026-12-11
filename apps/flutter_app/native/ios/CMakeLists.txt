@@ -6,8 +6,10 @@ target_link_libraries(AetherFlutterNative PRIVATE aether_native_host nlohmann_js
 target_link_options(AetherFlutterNative PRIVATE
     "LINKER:-exported_symbol,_aether_ios_inspect_game"
     "LINKER:-exported_symbol,_aether_ios_inspect_library_game"
+    "LINKER:-exported_symbol,_aether_ios_inspect_game_with_startup_script"
     "LINKER:-exported_symbol,_aether_ios_launch_file_options"
     "LINKER:-exported_symbol,_aether_ios_validate_launch_file"
+    "LINKER:-exported_symbol,_aether_ios_prepare_qlie_saves"
     "LINKER:-exported_symbol,_aether_ios_cover_preview"
     "LINKER:-exported_symbol,_aether_ios_read_cover_image"
     "LINKER:-exported_symbol,_aether_ios_save_cover"
@@ -27,7 +29,7 @@ target_link_options(AetherFlutterNative PRIVATE
 foreach(symbol IN ITEMS aether_runtime_playback_provider_count aether_runtime_playback_provider_at
         aether_runtime_playback_create aether_runtime_playback_destroy aether_runtime_playback_close
         aether_runtime_playback_open aether_runtime_playback_open_with_library
-        aether_runtime_playback_open_library_game
+        aether_runtime_playback_open_library_game aether_runtime_playback_open_game_with_startup_script
         aether_runtime_playback_set_kirikiri_plugin_load_mode
         aether_runtime_playback_tick aether_runtime_playback_set_paused
         aether_runtime_playback_input aether_runtime_playback_read_frame aether_runtime_playback_error
@@ -56,6 +58,7 @@ foreach(symbol IN ITEMS aether_runtime_playback_provider_count aether_runtime_pl
     target_link_options(AetherFlutterNative PRIVATE "LINKER:-u,_${symbol}" "LINKER:-exported_symbol,_${symbol}")
 endforeach()
 if(BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
+    target_compile_definitions(AetherFlutterNative PRIVATE AETHER_FLUTTER_IOS_SAVE_SYNC)
     foreach(symbol IN ITEMS aether_archive_job_create aether_archive_job_destroy
             aether_archive_job_progress aether_archive_job_cancel aether_archive_job_inspect
             aether_archive_job_extract aether_archive_job_extract_to aether_archive_free_result

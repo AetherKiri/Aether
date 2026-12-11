@@ -810,10 +810,14 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     if (launchFile != null && launchFile.isNotEmpty) {
       launchFile = await _validatePortableGameEntry(folder, launchFile);
     }
+    final startupScript = directFile == null
+        ? existing?.startupScript ?? legacyCard?.startupScript ?? ''
+        : '';
     final previousRuntime = existing?.runtime;
     final details = await runtimeChannel
         .invokeMapMethod<String, Object?>('inspect', {
           ...location,
+          if (startupScript.isNotEmpty) 'startupScript': startupScript,
           if (previousRuntime != null &&
               !kIsWeb &&
               (defaultTargetPlatform == TargetPlatform.android ||
@@ -835,6 +839,8 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
         'launchFile': ?(old?.launchFile ?? launchFile)
       else
         'launchFile': null,
+      if (startupScript.isNotEmpty)
+        'startupScript': old?.startupScript ?? startupScript,
       'lastSaveBackup': ?old?.lastSaveBackup,
       if ((_pendingGamePlayback[path]?.value ?? old?.playback)
           case final playback?)
@@ -1071,6 +1077,11 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
 
   void _showGameDetails(BuildContext context, GameEntry game) {
     FocusManager.instance.primaryFocus?.unfocus();
+    void start(GameEntry selected) {
+      Navigator.of(context).pop();
+      _playGame(context, selected);
+    }
+
     unawaited(
       Navigator.of(context)
           .push<void>(
@@ -1092,11 +1103,9 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                     ((kIsWeb && game.path.startsWith('/webgames/')) ||
                         _availableDedicatedPlayers.contains(game.runtime) ||
                         _nativeSessions.contains(game.runtime))
-                    ? (selected) {
-                        Navigator.of(context).pop();
-                        _playGame(context, selected);
-                      }
+                    ? start
                     : null,
+                startQlieGame: _nativeSessions.contains('qlie') ? start : null,
                 removeGame: () => _remove(context, game),
                 coverChanged: () => _coverChanged(game.path),
                 rename: (title) => _updateGame(
@@ -1110,6 +1119,11 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                 setLaunchFile: (file) => _updateGame(
                   game,
                   (current) => current.copyWith(launchFile: file),
+                ),
+                setStartupScript: (script) => _updateGame(
+                  game,
+                  (current) =>
+                      current.copyWith(runtime: 'qlie', startupScript: script),
                 ),
               ),
             ),

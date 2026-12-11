@@ -69,6 +69,8 @@ internal object NativeRuntime {
     external fun flashCatalog(root: ByteArray, relative: ByteArray, query: Int): String?
     external fun inspect(path: ByteArray, tyranoAvailable: Boolean, renpyAvailable: Boolean,
                          previousRuntime: ByteArray?): String?
+    external fun inspectWithStartupScript(path: ByteArray, tyranoAvailable: Boolean, renpyAvailable: Boolean,
+                                          previousRuntime: ByteArray?, startupScript: ByteArray): String?
     external fun launchFileOptions(path: ByteArray?, library: ByteArray): String
     external fun parseLegacyGameCards(data: ByteArray): String?
     external fun validatePortableLaunchFile(path: ByteArray?, library: ByteArray, relative: ByteArray): String
@@ -108,6 +110,19 @@ internal object NativeRuntime {
         pluginLoadMode: ByteArray?,
         frameEnhancement: ByteArray?,
         appFrameEnhancement: ByteArray?,
+    ): String
+    external fun openWithStartupScript(
+        handle: Long,
+        path: ByteArray,
+        selected: ByteArray?,
+        storage: ByteArray,
+        font: ByteArray,
+        library: ByteArray,
+        previousRuntime: ByteArray?,
+        pluginLoadMode: ByteArray?,
+        frameEnhancement: ByteArray?,
+        appFrameEnhancement: ByteArray?,
+        startupScript: ByteArray,
     ): String
 
     external fun setOutputSampling(handle: Long, scalingOverride: ByteArray?, defaultScaling: ByteArray?)

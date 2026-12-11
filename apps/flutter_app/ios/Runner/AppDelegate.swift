@@ -146,7 +146,7 @@ import UniformTypeIdentifiers
       }
       let location = values.compactMapValues { $0 as? String }
       playback.automaticSaveSync(resolveLocation: { try Self.gameLocation(location) }, runtime: location["runtime"],
-                                 selectedFile: location["launchFile"],
+                                 selectedFile: location["launchFile"], storage: Self.appStorage(),
                                  enabled: call.method == "setEnabled" ? flag : nil, result: result)
     }
     channel.setMethodCallHandler { [weak self] call, result in
@@ -411,7 +411,7 @@ import UniformTypeIdentifiers
         let arguments = values.compactMapValues { $0 as? String }
         playback.open(resolveLocation: { try Self.gameLocation(arguments) },
                       selectedFile: arguments["launchFile"], runtime: arguments["runtime"],
-                      priorGamePath: arguments["path"], storage: Self.appStorage(),
+                      startupScript: arguments["startupScript"], priorGamePath: arguments["path"], storage: Self.appStorage(),
                       pluginLoadMode: arguments["pluginLoadMode"],
                       rendering: RuntimePlayback.RenderPreferences(
                         scalingOverride: arguments["gameScalingOverride"],
@@ -934,7 +934,8 @@ import UniformTypeIdentifiers
   nonisolated private static func inspect(_ arguments: [String: String]) -> Any {
     withLocation(arguments) { readable in
       readable.withUnsafeFileSystemRepresentation { location in
-        Self.decodeJSON(aether_ios_inspect_library_game(location, arguments["previousRuntime"] ?? ""))
+        Self.decodeJSON(aether_ios_inspect_game_with_startup_script(
+          location, arguments["previousRuntime"] ?? "", arguments["startupScript"]))
       }
     }
   }
@@ -1370,6 +1371,7 @@ private final class RuntimeFileDialog: NSObject, UIDocumentPickerDelegate, UIAda
   private let title: String
   private let initial: String
   private let preferredExtension: String
+  private let choosingFont: Bool
   private let folder: Int
 
   var isFinishing: Bool { completion == nil }
@@ -1380,6 +1382,7 @@ private final class RuntimeFileDialog: NSObject, UIDocumentPickerDelegate, UIAda
     saving = fields["save"] == "1"
     initial = (fields["initial"] ?? "").replacingOccurrences(of: "\\", with: "/")
     preferredExtension = fields["extension"] ?? ""
+    choosingFont = fields["font"] == "1"
     folder = Int(fields["folder"] ?? "") ?? 0
     let requestedTitle = fields["title"] ?? ""
     title = requestedTitle.isEmpty
@@ -1388,6 +1391,10 @@ private final class RuntimeFileDialog: NSObject, UIDocumentPickerDelegate, UIAda
   }
 
   func start() {
+    if choosingFont {
+      browse([.font])
+      return
+    }
     let name = initial.hasSuffix("/") ? "" : (initial as NSString).lastPathComponent
     if saving {
       enterName(name)

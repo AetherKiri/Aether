@@ -151,12 +151,19 @@ internal class AndroidRuntimePlayback(
     }
 
     fun inspect(path: String, previousRuntime: String?, tyranoAvailable: Boolean, renpyAvailable: Boolean,
-                result: MethodChannel.Result, legacyTextEncoding: String? = null) {
+                result: MethodChannel.Result, legacyTextEncoding: String? = null,
+                startupScript: String? = null) {
         owner.post {
             NativeRuntime.prepareMagesData(application)
-            val inspected = NativeRuntime.inspect(path.toByteArray(), tyranoAvailable, renpyAvailable,
-                previousRuntime?.toByteArray())
-                ?.let { JSONObject(it).values() }
+            val location = path.toByteArray()
+            val previous = previousRuntime?.toByteArray()
+            val response = if (startupScript.isNullOrEmpty()) {
+                NativeRuntime.inspect(location, tyranoAvailable, renpyAvailable, previous)
+            } else {
+                NativeRuntime.inspectWithStartupScript(location, tyranoAvailable, renpyAvailable, previous,
+                    startupScript.toByteArray())
+            }
+            val inspected = response?.let { JSONObject(it).values() }
             val runtime = inspected?.get("runtime") as? String
             if (legacyTextEncoding != null && runtime != null && runtime in setOf("rfvp", "systemc", "yuris")) {
                 runCatching {
@@ -246,7 +253,8 @@ internal class AndroidRuntimePlayback(
     }
 
     fun open(path: String, selected: String?, previousRuntime: String?,
-             pluginLoadMode: String?, rendering: RenderPreferences, result: MethodChannel.Result) {
+             pluginLoadMode: String?, rendering: RenderPreferences, result: MethodChannel.Result,
+             startupScript: String? = null) {
         if (currentTexture != null) {
             result.error("runtime_player", "A game is already open.", null)
             return
@@ -283,14 +291,22 @@ internal class AndroidRuntimePlayback(
                     openFailed(next, result, "The game session was closed.")
                     return@post
                 }
-                JSONObject(NativeRuntime.openWithPluginLoadMode(
-                    next.handle, path.toByteArray(), selected?.toByteArray(),
-                    application.filesDir.absolutePath.toByteArray(), font,
-                    library.absolutePath.toByteArray(), previousRuntime?.toByteArray(),
-                    pluginLoadMode?.toByteArray(),
-                    rendering.frameEnhancement?.let { JSONObject(it).toString().toByteArray() },
-                    rendering.appFrameEnhancement?.let { JSONObject(it).toString().toByteArray() },
-                ))
+                val location = path.toByteArray()
+                val launchFile = selected?.toByteArray()
+                val storage = application.filesDir.absolutePath.toByteArray()
+                val managedLibrary = library.absolutePath.toByteArray()
+                val previous = previousRuntime?.toByteArray()
+                val mode = pluginLoadMode?.toByteArray()
+                val enhancement = rendering.frameEnhancement?.let { JSONObject(it).toString().toByteArray() }
+                val appEnhancement = rendering.appFrameEnhancement?.let { JSONObject(it).toString().toByteArray() }
+                val response = if (startupScript.isNullOrEmpty()) {
+                    NativeRuntime.openWithPluginLoadMode(next.handle, location, launchFile, storage, font,
+                        managedLibrary, previous, mode, enhancement, appEnhancement)
+                } else {
+                    NativeRuntime.openWithStartupScript(next.handle, location, launchFile, storage, font,
+                        managedLibrary, previous, mode, enhancement, appEnhancement, startupScript.toByteArray())
+                }
+                JSONObject(response)
             } catch (error: IOException) {
                 openFailed(next, result, error.localizedMessage ?: "Could not read the runtime font.")
                 return@post
@@ -343,7 +359,7 @@ internal class AndroidRuntimePlayback(
             val requiresPlatformReady = runtime == "minori" || runtime == "xsystem4" || runtime == "softpal" || runtime == "kaguya" ||
                 runtime == "systemc" || runtime == "advhd" || next.isEntisGls || next.isMajiro || next.exhibitGame != null ||
                 next.isEscude || next.isYuris || next.isCatSystem2 || next.isArtemis || isSiglus || runtime == "uk2" ||
-                next.supportsGameTextInput
+                runtime == "qlie" || next.supportsGameTextInput
             next.platformReady = !requiresPlatformReady
             next.isSiglus = isSiglus
             val gameFileScaling = reply.stringOrNull("gameFileScaling")

@@ -61,6 +61,9 @@ std::filesystem::path PrepareRenpyStorage(const std::filesystem::path &game_root
                                          const std::filesystem::path &godot_user_root);
 #endif
 
+// Prepares the game-local QLIE bank, including an active Godot fallback if present.
+std::filesystem::path PrepareQlieSaveDirectory(const SaveLocationRequest &request);
+
 // Opens the pinned NeXAS provider against its application root after bringing
 // forward an identified Godot bank. ZIP inspection never calls this helper.
 std::filesystem::path PrepareNexasWritableRoot(const SaveLocationRequest &request);

@@ -99,7 +99,12 @@ enum AetherSaveSyncStore {
         let previous = local.deletingLastPathComponent().appendingPathComponent(previousName)
         let existed = fm.fileExists(atPath: local.path)
         if existed {
-            _ = try snapshot(local)
+            let before = try snapshot(local)
+            let marker = ".aether-local-bank-v1"
+            // Older QLIE backups may predate the game-local migration marker.
+            if local.lastPathComponent == "SaveData", before[marker] != nil, files[marker] == nil {
+                try copyFile(local.appendingPathComponent(marker), to: stage.appendingPathComponent(marker))
+            }
             try fm.moveItem(at: local, to: previous)
         }
         do { try fm.moveItem(at: stage, to: local) }

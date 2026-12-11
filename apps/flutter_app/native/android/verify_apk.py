@@ -126,6 +126,13 @@ SIGLUS_NOTICES = {
     SIGLUS_RUST_NOTICE_ROOT + "cargo-packages.txt",
     SIGLUS_RUST_NOTICE_ROOT + "rust-std-COPYRIGHT.html",
 }
+QLIE_NOTICE_ROOT = "assets/licenses/qlie/"
+QLIE_NOTICES = {
+    f"{QLIE_NOTICE_ROOT}vcpkg/{port}.txt" for port in (
+        "boost-locale", "brotli", "bzip2", "ffmpeg", "fmt", "freetype", "libiconv", "libjpeg-turbo",
+        "liblzma", "libogg", "libpng", "libvorbis", "openal-soft", "openssl", "spdlog", "zlib",
+    )
+}
 SOFTPAL_NOTICE_ROOT = "assets/licenses/softpal/"
 SOFTPAL_NOTICES = {
     *(SOFTPAL_NOTICE_ROOT + name for name in ("AetherSoftPal.txt", "stb_image.txt", "stb_image_write.txt")),
@@ -226,7 +233,7 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
            siglus: bool = False, softpal: bool = False, cmvs: bool = False, mages: bool = False,
            bgi: bool = False, kaguya: bool = False, systemc: bool = False, escude: bool = False,
            yuris: bool = False, catsystem2: bool = False, artemis: bool = False,
-           save_archives: bool = False, advhd: bool = False, rfvp: bool = False) -> None:
+           save_archives: bool = False, advhd: bool = False, rfvp: bool = False, qlie: bool = False) -> None:
     if catsystem2 and abi != "arm64-v8a":
         raise ValueError("CatSystem2 requires the Android arm64-v8a SDK")
     if advhd and abi != "arm64-v8a":
@@ -253,6 +260,11 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
         host = archive.read(f"lib/{abi}/libaether_native_host.so")
         if advhd != (b"runtime=advhd renderer=gles\0" in host):
             raise ValueError(f"Unexpected native ADVHD GLES provider state for advhd={advhd}")
+        # The provider is linked into the host and its registration symbol is hidden.
+        if qlie != (b"invalid QLIE runtime\0" in host):
+            raise ValueError(f"Unexpected native QLIE provider state for qlie={qlie}")
+        if not qlie and any(entry.startswith(QLIE_NOTICE_ROOT) for entry in asset_names):
+            raise ValueError("Unexpected QLIE notices in the opt-out APK")
         if rfvp != (RFVP_LIBRARY in libraries):
             raise ValueError(f"Unexpected RFVP library state for rfvp={rfvp}")
         if not rfvp and any(entry.startswith(RFVP_NOTICE_ROOT) for entry in asset_names):
@@ -359,6 +371,8 @@ def verify(abi: str, ndk: Path, apk: Path, renpy: bool = False, n2system: bool =
             required_assets.update(CMVS_NOTICES)
         if mages:
             required_assets.update(MAGES_RESOURCES | MAGES_NOTICES)
+        if qlie:
+            required_assets.update(QLIE_NOTICES)
         if siglus:
             required_assets.update(SIGLUS_NOTICES)
         if softpal:
@@ -426,6 +440,7 @@ if __name__ == "__main__":
     parser.add_argument("--majiro", action="store_true", help="require the API 26 Majiro runtime library")
     parser.add_argument("--cmvs", action="store_true", help="require the API 26 CMVS runtime library")
     parser.add_argument("--mages", action="store_true", help="require MAGES engine assets and notices")
+    parser.add_argument("--qlie", action="store_true", help="require the QLIE provider and its third-party notices")
     parser.add_argument("--siglus", action="store_true", help="require Siglus third-party notices")
     parser.add_argument("--softpal", action="store_true", help="require SoftPal audio and notices")
     parser.add_argument("--bgi", action="store_true", help="require BGI third-party notices")
@@ -442,4 +457,4 @@ if __name__ == "__main__":
     verify(args.abi, args.ndk, args.apk, args.renpy, args.n2system, args.entisgls,
            args.majiro, args.exhibit, args.siglus, args.softpal, args.cmvs, args.mages, args.bgi,
            args.kaguya, args.systemc, args.escude, args.yuris, args.catsystem2, args.artemis,
-           args.save_archives, args.advhd, args.rfvp)
+           args.save_archives, args.advhd, args.rfvp, args.qlie)

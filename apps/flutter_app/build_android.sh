@@ -59,6 +59,7 @@ AETHERKIRI_ENABLE_SIGLUS="${AETHERKIRI_ENABLE_SIGLUS:-OFF}"
 AETHERKIRI_ENABLE_SOFTPAL_RUNTIME="${AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:-OFF}"
 AETHERKIRI_ENABLE_CMVS="${AETHERKIRI_ENABLE_CMVS:-OFF}"
 AETHERKIRI_ENABLE_MAGES="${AETHERKIRI_ENABLE_MAGES:-OFF}"
+AETHERKIRI_ENABLE_QLIE="${AETHERKIRI_ENABLE_QLIE:-OFF}"
 AETHERKIRI_ENABLE_BGI="${AETHERKIRI_ENABLE_BGI:-OFF}"
 AETHERKIRI_ENABLE_KAGUYA="${AETHERKIRI_ENABLE_KAGUYA:-OFF}"
 AETHERKIRI_ENABLE_SYSTEMC="${AETHERKIRI_ENABLE_SYSTEMC:-OFF}"
@@ -71,7 +72,7 @@ case "$flash" in
     ON|OFF) ;;
     *) printf 'AETHERKIRI_ENABLE_FLASH must be ON or OFF.\n' >&2; exit 2 ;;
 esac
-for runtime in onscripter:ONSCRIPTER system3:SYSTEM3 xsystem35:XSYSTEM35 xsystem4:XSYSTEM4 systemnnn:SYSTEMNNN catsystem2:CATSYSTEM2 artemis:ARTEMIS_RUNTIME kirikiri:KRKR2 wa2:WA2 minori:MINORI n2system:N2SYSTEM entisgls:ENTISGLS exhibit:EXHIBIT majiro:MAJIRO siglus:SIGLUS softpal:SOFTPAL_RUNTIME mages:MAGES "${internal_runtimes[@]}"; do
+for runtime in onscripter:ONSCRIPTER system3:SYSTEM3 xsystem35:XSYSTEM35 xsystem4:XSYSTEM4 systemnnn:SYSTEMNNN catsystem2:CATSYSTEM2 artemis:ARTEMIS_RUNTIME kirikiri:KRKR2 wa2:WA2 minori:MINORI n2system:N2SYSTEM entisgls:ENTISGLS exhibit:EXHIBIT majiro:MAJIRO siglus:SIGLUS softpal:SOFTPAL_RUNTIME mages:MAGES qlie:QLIE "${internal_runtimes[@]}"; do
     feature="${runtime%%:*}"
     option="AETHERKIRI_ENABLE_${runtime#*:}"
     enabled="${!option:-ON}"
@@ -195,6 +196,10 @@ if [[ "$AETHERKIRI_ENABLE_MAGES" == ON ]]; then
         "-DAETHERKIRI_MAGES_DIR=${AETHERKIRI_MAGES_DIR:-$root/packages/AetherMAGES}"
     )
 fi
+if [[ "$AETHERKIRI_ENABLE_QLIE" == ON ]]; then
+    apk_checks+=(--qlie)
+    runtime_options+=("-DAETHERKIRI_ELIQ_DIR=${AETHERKIRI_ELIQ_DIR:-$root/packages/AetherELIQ}")
+fi
 if [[ "$AETHERKIRI_ENABLE_SIGLUS" == ON ]]; then
     apk_checks+=(--siglus)
     runtime_options+=(
@@ -298,6 +303,10 @@ fi
 rm -rf "$stage_dir/assets/licenses/softpal"
 if [[ "$AETHERKIRI_ENABLE_SOFTPAL_RUNTIME" == ON ]]; then
     mv "$jni_stage/assets/licenses/softpal" "$stage_dir/assets/licenses/"
+fi
+rm -rf "$stage_dir/assets/licenses/qlie"
+if [[ "$AETHERKIRI_ENABLE_QLIE" == ON ]]; then
+    mv "$jni_stage/assets/licenses/qlie" "$stage_dir/assets/licenses/"
 fi
 rm -rf "$stage_dir/assets/licenses/cmvs"
 if [[ "$AETHERKIRI_ENABLE_CMVS" == ON ]]; then

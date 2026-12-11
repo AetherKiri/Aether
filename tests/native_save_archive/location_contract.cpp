@@ -6,6 +6,7 @@
 #include "aether/native_host/yuris_save_bank.h"
 #include "aether/native_host/save_locations.h"
 #include "aether/native_host/save_exchange.h"
+#include "aether/native_host/launch_router.h"
 #if defined(AETHER_NATIVE_HOST_WITH_IOS_MANAGED_SAVES)
 #include "aether/native_host/renpy_launch.h"
 #endif
@@ -26,7 +27,6 @@
 
 #if defined(AETHER_TEST_ARTEMIS_SAVES)
 #include "aether/native_host/artemis_save_bank.h"
-#include "aether/native_host/launch_router.h"
 #include "storage/Sha1.h"
 #endif
 
@@ -1483,6 +1483,71 @@ std::string GodotSha256(const std::string &text) {
         key << std::hex << std::setw(2) << std::setfill('0') << unsigned(byte);
     }
     return key.str();
+}
+
+void ExerciseQlieSaveLocations() {
+    const Fixture fixture;
+    const auto user = fs::canonical(fixture.root) / "user";
+    const auto game = user / "Games/QLIE";
+    const auto legacy = user / "qlie_saves" / GodotSha256("user://Games/QLIE") / "SaveData";
+    const auto local = game / "SaveData";
+    const auto state = local / ".aether-local-bank-v1";
+    const auto fallback = legacy.parent_path() / ".aether-save-bank";
+    const SaveLocationRequest request{game, user, "qlie"};
+    Put(local / "outdated.svd", "previous local slot");
+    Put(legacy / "latest.svd", "newer fallback slot");
+    const auto sync = ResolveAutomaticSaveSyncRoute(game.u8string(), "qlie", game.u8string(), "qlie");
+    Check(sync.path == local.u8string() && sync.game == "QLIE" && sync.bank == "savedata",
+          "QLIE synchronizes capitalized SaveData through the legacy cloud bank");
+    Check(ResolveSaveLocations(request).for_export.at("main").root == local,
+          "QLIE uses an existing local bank when the fallback was inactive");
+    Put(fallback, "active");
+    Check(ResolveSaveLocations(request).for_export.at("main").root == legacy &&
+          ResolveSaveLocations(request).for_restore.at("main").root == local,
+          "QLIE export follows the active fallback and restore targets capitalized SaveData");
+
+    const auto incoming = fixture.root / "incoming";
+    const auto archive = fixture.root / "incoming.zip";
+    const auto backup = fixture.root / "backup.zip";
+    Put(incoming / "restored.svd", "portable slot");
+    Check(static_cast<bool>(ExportSaveArchive("QLIE", "qlie", {{"main", {incoming}}}, archive)),
+          "create a QLIE archive");
+    const auto restored = RestoreGameSaveArchive("QLIE", request, archive, backup);
+    Check(restored && restored.backed_up && fs::is_regular_file(state) &&
+          Read(local / "latest.svd") == "newer fallback slot" &&
+          Read(local / "restored.svd") == "portable slot" &&
+          Read(legacy / "latest.svd") == "newer fallback slot",
+          "QLIE restores over the migrated bank without changing the source");
+    bool displaced = false;
+    for (const auto &entry : fs::directory_iterator(game)) {
+        if (entry.path().filename().u8string().find(".aether-save-backup-") == 0) {
+            displaced = Read(entry.path() / "outdated.svd") == "previous local slot";
+        }
+    }
+    Check(displaced, "keep the displaced game-local bank");
+    const auto snapshot = fixture.root / "snapshot";
+    Check(static_cast<bool>(RestoreSaveArchive("QLIE", "qlie", {{"main", {snapshot}}},
+                                             backup, fixture.root / "unused.zip")) &&
+          Read(snapshot / "latest.svd") == "newer fallback slot" &&
+          !fs::exists(snapshot / "restored.svd") && !fs::exists(snapshot / state.filename()),
+          "portable backup holds the pre-restore slots without the local marker");
+    fs::remove(local / "latest.svd");
+    fs::remove_all(legacy);
+    Check(PrepareQlieSaveDirectory(request) == local && !fs::exists(local / "latest.svd"),
+          "completed migration survives a missing fallback without resurrecting a deleted slot");
+    fs::remove(state);
+    Check(ResolveSaveLocations(request).restore_error == "save_location_unavailable" &&
+          PrepareQlieSaveDirectory(request).empty(),
+          "block launch when an identified active fallback is missing");
+    fs::remove(fallback);
+    const auto fresh_game = user / "Games/Fresh QLIE";
+    fs::create_directories(fresh_game);
+    const auto fresh_bank = fresh_game / "SaveData";
+    Check(PrepareQlieSaveDirectory({fresh_game, user, "qlie"}) == fresh_bank &&
+          fs::is_regular_file(fresh_bank / state.filename()), "prepare an empty local bank for a first launch");
+    fs::create_symlink(archive, fresh_bank / "redirect.svd");
+    Check(PrepareQlieSaveDirectory({fresh_game, user, "qlie"}).empty(),
+          "refuse a redirected slot in the game-local bank");
 }
 
 void ExerciseAppleMajiroSaves() {
@@ -3564,6 +3629,7 @@ int main(int argc, char **argv) {
             ExerciseMinoriLegacyRecovery();
             ExerciseRfvpSelectedHcbArchive();
 #if defined(__APPLE__)
+            ExerciseQlieSaveLocations();
             ExerciseAppleWa2Flags();
             ExerciseAppleMagesSaves();
             ExerciseAppleSystemCSaves();

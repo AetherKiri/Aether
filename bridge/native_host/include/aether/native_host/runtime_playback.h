@@ -77,6 +77,11 @@ bool aether_runtime_playback_open_ios_game(aether_runtime_playback *player, cons
                                            const char *selected_file, const char *app_storage,
                                            const char *default_font, const char *managed_library,
                                            const char *previous_runtime, const char *prior_game_root);
+// Opens a library game with an optional QLIE archive-relative startup script.
+bool aether_runtime_playback_open_game_with_startup_script(
+    aether_runtime_playback *player, const char *path, const char *selected_file,
+    const char *app_storage, const char *default_font, const char *managed_library,
+    const char *previous_runtime, const char *prior_game_root, const char *qlie_startup_script);
 aether_runtime_playback_state aether_runtime_playback_tick(aether_runtime_playback *player);
 // Query after tick first returns PLAYING. The library route can still be labelled KiriKiri.
 bool aether_runtime_playback_uses_artemis(const aether_runtime_playback *player);

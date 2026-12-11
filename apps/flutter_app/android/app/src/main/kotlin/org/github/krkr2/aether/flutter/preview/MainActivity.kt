@@ -242,7 +242,8 @@ class MainActivity : FlutterActivity() {
                     if (player == null) unavailable(result)
                     else if (path.isNullOrEmpty()) result.success(null)
                     else player.inspect(path, call.argument<String>("previousRuntime"), tyrano.available, renpy.available,
-                        result, call.argument<String>(LEGACY_TEXT_ENCODING_ARGUMENT))
+                        result, call.argument<String>(LEGACY_TEXT_ENCODING_ARGUMENT),
+                        startupScript = call.argument<Any>("startupScript") as? String)
                 }
                 "frameEnhancementCapabilities" -> if (player == null) {
                     result.success(mapOf("presets" to emptyList<String>(), "stages" to emptyList<String>()))
@@ -287,7 +288,7 @@ class MainActivity : FlutterActivity() {
                                 call.argument<String>("defaultGameOutputResolution"),
                                 call.argument<Map<*, *>>("frameEnhancement"),
                                 call.argument<Map<*, *>>("appFrameEnhancement"),
-                            ), result,
+                            ), result, startupScript = call.argument<Any>("startupScript") as? String,
                         )
                     }
                 }

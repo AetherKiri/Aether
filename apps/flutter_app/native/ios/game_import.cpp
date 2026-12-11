@@ -1,0 +1,123 @@
+#include "game_import.h"
+
+#include "aether/native_host/apple_game_cover.h"
+#include "aether/native_host/launch_router.h"
+#include "aether/native_host/runtime_session.h"
+
+#include <nlohmann/json.hpp>
+
+#include <cstdlib>
+#include <cstring>
+
+char *aether_ios_inspect_game(const char *path) {
+    if (!path) return nullptr;
+    namespace routing = aether::native_host;
+    try {
+        const auto &sessions = routing::RegisterProviders();
+        const routing::LaunchCapabilities capabilities{
+            routing::RegisteredLaunchProviders(), sessions, {}, false};
+        const routing::LaunchEnvironment environment{
+            aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
+        const auto info = routing::InspectGameImport(environment, path);
+        if (!info) return nullptr;
+
+        nlohmann::json result{
+            {"title", info->title.empty() ? "Game" : info->title},
+            {"runtime", info->metadata.engine},
+            {"metadataSignals", info->metadata.signals},
+            {"canPlay", info->route.host == routing::LaunchHost::Native},
+            {"routeReason", routing::LaunchReasonName(info->route.reason)},
+        };
+        if (!info->launch_file.empty()) result["launchFile"] = info->launch_file;
+        const auto json = result.dump();
+        return strdup(json.c_str());
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+char *aether_ios_launch_file_options(const char *path) {
+    if (!path) return nullptr;
+    namespace routing = aether::native_host;
+    try {
+        const auto &sessions = routing::RegisterProviders();
+        const routing::LaunchCapabilities capabilities{
+            routing::RegisteredLaunchProviders(), sessions, {}, false};
+        const routing::LaunchEnvironment environment{
+            aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
+        const auto options = routing::GameLaunchFileOptions(environment, path);
+        const auto json = nlohmann::json{
+            {"canSelect", options.can_select}, {"suggestions", options.suggestions}}.dump();
+        return strdup(json.c_str());
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+char *aether_ios_validate_launch_file(const char *root, const char *selected_path) {
+    if (!root || !selected_path) return nullptr;
+    namespace routing = aether::native_host;
+    try {
+        const auto selected = routing::ValidateGameLaunchFile(aether::game_detection::DiskFiles(),
+                                                              root, selected_path);
+        const auto json = nlohmann::json{
+            {"reason", routing::LaunchReasonName(selected.reason)}, {"launchFile", selected.relative}}.dump();
+        return strdup(json.c_str());
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+namespace {
+char *CopyCover(const std::vector<uint8_t> &preview, size_t *length) {
+    *length = 0;
+    if (preview.empty()) return nullptr;
+    auto *result = static_cast<char *>(std::malloc(preview.size()));
+    if (!result) return nullptr;
+    std::memcpy(result, preview.data(), preview.size());
+    *length = preview.size();
+    return result;
+}
+} // namespace
+
+char *aether_ios_cover_preview(const char *root, int small, size_t *length) {
+    if (!root || !length) return nullptr;
+    try {
+        return CopyCover(aether::native_host::AppleGameCoverPreview(root, small != 0), length);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+char *aether_ios_read_cover_image(const char *path, size_t *length) {
+    if (!path || !length) return nullptr;
+    try {
+        return CopyCover(aether::native_host::ReadAppleCoverImage(path), length);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+const char *aether_ios_save_cover(const char *root, const void *png, size_t length) {
+    using namespace aether::native_host;
+    if (!root || !png || !length) return GameCoverStatusName(GameCoverStatus::InvalidImage);
+    try {
+        return GameCoverStatusName(StoreAppleGameCover(root, {static_cast<const char *>(png), length}));
+    } catch (...) {
+        return GameCoverStatusName(GameCoverStatus::FileError);
+    }
+}
+
+const char *aether_ios_clear_cover(const char *root) {
+    using namespace aether::native_host;
+    if (!root) return GameCoverStatusName(GameCoverStatus::FileError);
+    try {
+        return GameCoverStatusName(ClearGameCover(root));
+    } catch (...) {
+        return GameCoverStatusName(GameCoverStatus::FileError);
+    }
+}
+
+void aether_ios_free_import(char *result) {
+    std::free(result);
+}

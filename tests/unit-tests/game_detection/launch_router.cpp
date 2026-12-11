@@ -166,6 +166,19 @@ TEST_CASE("Game import distinguishes directory hints and explicit file entries")
     CHECK(archive->route.provider == ProviderStatus::Deferred);
 }
 
+TEST_CASE("Shared local writable paths match the Godot provider layout") {
+    LaunchRoute route;
+    route.root = "/games/ AliceSoft ";
+    for (const std::string runtime : {"system3", "xsystem35", "xsystem4", "minori", "mages"}) {
+        CAPTURE(runtime);
+        route.runtime = runtime;
+        const auto suffix = runtime == "minori" || runtime == "mages" ? "/" + runtime : "";
+        CHECK(LocalGameWritablePath(route) == "/games/ AliceSoft /savedata" + suffix);
+    }
+    route.runtime = "onscripter";
+    CHECK(LocalGameWritablePath(route).empty());
+}
+
 TEST_CASE("Library launch file options follow the Godot runtime and directory rules") {
     RouteFixture fixture;
     CHECK(GameLaunchFileOptions(fixture.environment, fixture.request.path).can_select);

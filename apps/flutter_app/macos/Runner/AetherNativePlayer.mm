@@ -2,12 +2,16 @@
 
 #import <AppKit/AppKit.h>
 #import <CoreVideo/CoreVideo.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
+#include "aether/native_host/apple_game_cover.h"
+#include "aether/native_host/archive_import.h"
 #include "aether/native_host/launch_router.h"
 #include "aether/native_host/runtime_session.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -33,15 +37,15 @@ void Complete(FlutterResult reply, id value) {
 }
 
 // A selected folder outside the sandbox can be revisited on later launches.
-class GameFolder {
+class GameLocation {
 public:
-    explicit GameFolder(NSDictionary *arguments) {
+    explicit GameLocation(NSDictionary *arguments) {
         NSString *path = arguments[@"path"];
         NSString *savedBookmark = arguments[@"bookmark"];
         if (![path isKindOfClass:NSString.class] || path.length == 0) {
             return;
         }
-        location_ = [NSURL fileURLWithPath:path isDirectory:YES];
+        location_ = [NSURL fileURLWithPath:path];
         if (![savedBookmark isKindOfClass:NSString.class]) {
             return;
         }
@@ -58,12 +62,12 @@ public:
         }
     }
 
-    ~GameFolder() {
+    ~GameLocation() {
         [scoped_ stopAccessingSecurityScopedResource];
     }
 
-    GameFolder(const GameFolder &) = delete;
-    GameFolder &operator=(const GameFolder &) = delete;
+    GameLocation(const GameLocation &) = delete;
+    GameLocation &operator=(const GameLocation &) = delete;
     NSURL *location() const { return location_; }
 
 private:
@@ -71,16 +75,50 @@ private:
     NSURL *scoped_ = nil;
 };
 
-routing::LaunchRoute ResolveGame(NSURL *location) {
-    routing::LaunchRequest request;
-    request.source = routing::LaunchSource::Direct;
-    request.path = location.fileSystemRepresentation;
-    request.host = routing::HostPreference::Native;
+routing::LaunchCapabilities GameLaunchCapabilities() {
     const auto &sessions = routing::RegisterProviders();
-    const routing::LaunchCapabilities capabilities{
-        routing::RegisteredLaunchProviders(), sessions, {}, true};
+    return {routing::RegisteredLaunchProviders(), sessions, {}, true};
+}
+
+routing::LaunchRoute ResolveGame(NSURL *location, NSDictionary *arguments) {
+    routing::LaunchRequest request;
+    request.path = location.fileSystemRepresentation;
+    request.source = aether::game_detection::DiskFiles().FileExists(request.path)
+        ? routing::LaunchSource::Direct : routing::LaunchSource::Library;
+    request.host = routing::HostPreference::Native;
+    NSString *launchFile = arguments[@"launchFile"];
+    if ([launchFile isKindOfClass:NSString.class]) {
+        request.selected_file = launchFile.UTF8String;
+    }
+    const auto capabilities = GameLaunchCapabilities();
     const routing::LaunchEnvironment environment{aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
     return routing::ResolveLaunch(environment, request);
+}
+
+NSDictionary *InspectGame(NSURL *location) {
+    if (!location) return nil;
+    const auto capabilities = GameLaunchCapabilities();
+    const routing::LaunchEnvironment environment{aether::game_detection::DiskFiles(), capabilities, {}, {}, {}};
+    const auto info = routing::InspectGameImport(environment, location.fileSystemRepresentation);
+    if (!info) return nil;
+    NSMutableArray<NSString *> *signals = [NSMutableArray array];
+    for (const auto &signal : info->metadata.signals) {
+        if (NSString *name = [NSString stringWithUTF8String:signal.c_str()]) {
+            [signals addObject:name];
+        }
+    }
+    NSString *title = [NSString stringWithUTF8String:info->title.c_str()];
+    NSMutableDictionary *details = [@{
+        @"title": title.length ? title : @"Game",
+        @"runtime": [NSString stringWithUTF8String:info->metadata.engine.c_str()] ?: @"",
+        @"metadataSignals": signals,
+        @"canPlay": @(info->route.host == routing::LaunchHost::Native),
+        @"routeReason": [NSString stringWithUTF8String:routing::LaunchReasonName(info->route.reason)] ?: @"",
+    } mutableCopy];
+    if (!info->launch_file.empty()) {
+        details[@"launchFile"] = [NSString stringWithUTF8String:info->launch_file.c_str()];
+    }
+    return details;
 }
 
 FlutterError *RouteError(const routing::LaunchRoute &route) {
@@ -97,8 +135,11 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
 
     // The serial queue owns the engine, clock, pool, and input dispatch.
     dispatch_queue_t _queue;
+    dispatch_queue_t _coverQueue;
     dispatch_source_t _timer;
-    std::unique_ptr<GameFolder> _folder;
+    std::unique_ptr<GameLocation> _folder;
+    // Main owns the pointer. The serial worker borrows it until completion.
+    aether_archive_job *_archiveJob;
     aether::native_host::RuntimeSession _session;
     Clock::time_point _lastTick;
     Clock::time_point _startupDeadline;
@@ -124,6 +165,7 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
     player->_channel = [FlutterMethodChannel methodChannelWithName:@"aether/runtime_player"
                                                    binaryMessenger:registrar.messenger];
     player->_queue = dispatch_queue_create("org.github.krkr2.runtime-player", DISPATCH_QUEUE_SERIAL);
+    player->_coverQueue = dispatch_queue_create("org.github.krkr2.game-cover", DISPATCH_QUEUE_SERIAL);
     player->_frameLock = [[NSLock alloc] init];
     player->_active = YES;
     [registrar addMethodCallDelegate:player channel:player->_channel];
@@ -167,16 +209,53 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
         NSURL *url = value ? [NSURL URLWithString:value] : nil;
         result(@([url.scheme isEqualToString:@"https"] && url.host.length > 0 &&
                  [NSWorkspace.sharedWorkspace openURL:url]));
-    } else if ([call.method isEqualToString:@"chooseFolder"]) {
+    } else if ([call.method isEqualToString:@"nativeSessions"]) {
+        dispatch_async(_queue, ^{
+            NSMutableArray<NSString *> *sessions = [NSMutableArray array];
+            for (const auto &id : routing::RegisterProviders()) {
+                if (NSString *name = [NSString stringWithUTF8String:id.c_str()]) {
+                    [sessions addObject:name];
+                }
+            }
+            Complete(result, sessions);
+        });
+    } else if ([call.method isEqualToString:@"chooseFolder"] ||
+               [call.method isEqualToString:@"chooseArchive"] ||
+               [call.method isEqualToString:@"chooseLaunchFile"] ||
+               [call.method isEqualToString:@"chooseCover"]) {
+        const BOOL archive = [call.method isEqualToString:@"chooseArchive"];
+        const BOOL launchFile = [call.method isEqualToString:@"chooseLaunchFile"];
+        const BOOL cover = [call.method isEqualToString:@"chooseCover"];
+        NSDictionary *arguments = [call.arguments isKindOfClass:NSDictionary.class] ? call.arguments : @{};
+        auto folder = std::make_shared<GameLocation>(arguments);
         NSOpenPanel *panel = [NSOpenPanel openPanel];
-        panel.title = NSLocalizedString(@"Import", nil);
-        panel.canChooseDirectories = YES;
-        panel.canChooseFiles = NO;
+        panel.title = launchFile ? NSLocalizedString(@"Choose Launch File", nil) : NSLocalizedString(@"Import", nil);
+        if (cover) panel.title = NSLocalizedString(@"Choose Cover", nil);
+        panel.canChooseDirectories = !archive && !launchFile && !cover;
+        panel.canChooseFiles = !panel.canChooseDirectories;
+        if (launchFile) {
+            panel.directoryURL = folder->location();
+            panel.showsHiddenFiles = YES;
+            NSMutableArray<UTType *> *types = [NSMutableArray array];
+            for (NSString *extension in @[@"exe", @"xp3", @"hcb"]) {
+                if (UTType *type = [UTType typeWithFilenameExtension:extension]) [types addObject:type];
+            }
+            panel.allowedContentTypes = types;
+        } else if (cover) {
+            panel.directoryURL = folder->location();
+            panel.allowedContentTypes = @[UTTypePNG, UTTypeJPEG, UTTypeWebP];
+        }
         panel.allowsMultipleSelection = NO;
         void (^complete)(NSModalResponse) = ^(NSModalResponse response) {
             NSURL *location = response == NSModalResponseOK ? panel.URL : nil;
             if (!location) {
                 result(nil);
+                return;
+            }
+            // Keep access to the folder until the picker has closed.
+            (void)folder;
+            if (launchFile) {
+                result(location.path);
                 return;
             }
             NSError *error = nil;
@@ -185,7 +264,7 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
             [location stopAccessingSecurityScopedResource];
             NSString *path = location.path;
             if (!bookmark || !path) {
-                result(PlayerError(error.localizedDescription ?: @"Could not save access to the game folder."));
+                result(PlayerError(error.localizedDescription ?: @"Could not save access to the selected item."));
                 return;
             }
             result(@{@"path": path, @"bookmark": [bookmark base64EncodedStringWithOptions:0]});
@@ -195,26 +274,101 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
         } else {
             [panel beginWithCompletionHandler:complete];
         }
+    } else if (([call.method isEqualToString:@"coverPreview"] ||
+                [call.method isEqualToString:@"saveCover"] ||
+                [call.method isEqualToString:@"clearCover"]) &&
+               [call.arguments isKindOfClass:NSDictionary.class]) {
+        const BOOL preview = [call.method isEqualToString:@"coverPreview"];
+        const BOOL clear = [call.method isEqualToString:@"clearCover"];
+        NSDictionary *arguments = call.arguments;
+        dispatch_async(_coverQueue, ^{
+            GameLocation game(arguments);
+            NSURL *root = game.location();
+            if (!root) {
+                Complete(result, PlayerError(@"Choose a readable game folder."));
+                return;
+            }
+            if (preview) {
+                const auto png = routing::AppleGameCoverPreview(root.fileSystemRepresentation,
+                    [arguments[@"small"] isEqual:@"1"]);
+                Complete(result, png.empty() ? nil : [FlutterStandardTypedData typedDataWithBytes:
+                    [NSData dataWithBytes:png.data() length:png.size()]]);
+                return;
+            }
+            routing::GameCoverStatus status;
+            if (clear) {
+                status = routing::ClearGameCover(root.fileSystemRepresentation);
+            } else {
+                GameLocation image(@{
+                    @"path": arguments[@"sourcePath"] ?: @"",
+                    @"bookmark": arguments[@"sourceBookmark"] ?: [NSNull null],
+                });
+                const auto png = routing::ReadAppleCoverImage(image.location().fileSystemRepresentation ?: "");
+                status = png.empty() ? routing::GameCoverStatus::InvalidImage :
+                    routing::StoreAppleGameCover(root.fileSystemRepresentation,
+                        {reinterpret_cast<const char *>(png.data()), png.size()});
+            }
+            if (status == routing::GameCoverStatus::Ok) {
+                Complete(result, nil);
+            } else {
+                NSString *code = [NSString stringWithUTF8String:routing::GameCoverStatusName(status)] ?: @"cover_file_error";
+                Complete(result, [FlutterError errorWithCode:code message:nil details:nil]);
+            }
+        });
+    } else if (([call.method isEqualToString:@"launchFileOptions"] ||
+                [call.method isEqualToString:@"validateLaunchFile"]) &&
+               [call.arguments isKindOfClass:NSDictionary.class]) {
+        NSDictionary *arguments = call.arguments;
+        const BOOL validate = [call.method isEqualToString:@"validateLaunchFile"];
+        dispatch_async(_queue, ^{
+            GameLocation selection(arguments);
+            NSURL *root = selection.location();
+            if (!root) {
+                Complete(result, PlayerError(@"Choose a readable game folder."));
+                return;
+            }
+            const auto &files = aether::game_detection::DiskFiles();
+            if (!validate) {
+                const auto capabilities = GameLaunchCapabilities();
+                const routing::LaunchEnvironment environment{files, capabilities, {}, {}, {}};
+                const auto options = routing::GameLaunchFileOptions(environment, root.fileSystemRepresentation);
+                NSMutableArray<NSString *> *suggestions = [NSMutableArray array];
+                for (const auto &entry : options.suggestions) {
+                    if (NSString *name = [NSString stringWithUTF8String:entry.c_str()]) [suggestions addObject:name];
+                }
+                Complete(result, @{@"canSelect": @(options.can_select), @"suggestions": suggestions});
+                return;
+            }
+            NSString *path = arguments[@"selectedPath"];
+            NSString *suggestion = arguments[@"suggestion"];
+            if ([suggestion isKindOfClass:NSString.class]) path = [root URLByAppendingPathComponent:suggestion].path;
+            if (![path isKindOfClass:NSString.class]) {
+                Complete(result, PlayerError(@"Choose a launch file."));
+                return;
+            }
+            const auto validated = routing::ValidateGameLaunchFile(files, root.fileSystemRepresentation,
+                                                                    path.fileSystemRepresentation);
+            Complete(result, @{
+                @"reason": [NSString stringWithUTF8String:routing::LaunchReasonName(validated.reason)] ?: @"",
+                @"launchFile": [NSString stringWithUTF8String:validated.relative.c_str()] ?: @"",
+            });
+        });
     } else if ([call.method isEqualToString:@"inspect"] &&
                [call.arguments isKindOfClass:NSDictionary.class]) {
         NSDictionary *arguments = call.arguments;
         dispatch_async(_queue, ^{
-            GameFolder folder(arguments);
-            NSURL *location = folder.location();
-            if (!location || !aether::game_detection::DiskFiles().DirectoryExists(location.fileSystemRepresentation)) {
-                Complete(result, PlayerError(@"Choose a readable game folder."));
-                return;
-            }
-            const auto route = ResolveGame(location);
-            if (route.host != routing::LaunchHost::Native) {
-                Complete(result, RouteError(route));
-                return;
-            }
-            Complete(result, @{
-                @"title": location.lastPathComponent ?: @"Game",
-                @"runtime": [NSString stringWithUTF8String:route.runtime.c_str()] ?: @""
-            });
+            GameLocation selection(arguments);
+            NSDictionary *details = InspectGame(selection.location());
+            Complete(result, details ?: PlayerError(@"Choose a readable game folder or file."));
         });
+    } else if (([call.method isEqualToString:@"inspectArchive"] || [call.method isEqualToString:@"extractArchive"]) &&
+               [call.arguments isKindOfClass:NSDictionary.class]) {
+        [self processArchive:call.arguments extract:[call.method isEqualToString:@"extractArchive"] result:result];
+    } else if ([call.method isEqualToString:@"archiveProgress"]) {
+        result(@(aether_archive_job_progress(_archiveJob)));
+    } else if ([call.method isEqualToString:@"cancelArchive"]) {
+        aether_archive_job_cancel(_archiveJob);
+        result(nil);
     } else if ([call.method isEqualToString:@"open"] &&
                [call.arguments isKindOfClass:NSDictionary.class]) {
         NSDictionary *arguments = call.arguments;
@@ -260,15 +414,56 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
     }
 }
 
-- (void)open:(NSDictionary *)arguments result:(FlutterResult)result {
-    [self closeSession];
-    auto folder = std::make_unique<GameFolder>(arguments);
-    NSURL *location = folder->location();
-    if (!location || !aether::game_detection::DiskFiles().DirectoryExists(location.fileSystemRepresentation)) {
-        Complete(result, PlayerError(@"The game folder is unavailable. Import it again to renew access."));
+- (void)processArchive:(NSDictionary *)arguments extract:(BOOL)extract result:(FlutterResult)result {
+    if (_archiveJob) {
+        result(PlayerError(@"An archive import is already running."));
         return;
     }
-    const auto route = ResolveGame(location);
+    auto *job = aether_archive_job_create();
+    if (!job) {
+        result(PlayerError(@"Could not start archive import."));
+        return;
+    }
+    _archiveJob = job;
+    dispatch_async(_queue, ^{
+        GameLocation selection(arguments);
+        const char *path = selection.location().fileSystemRepresentation;
+        NSString *password = arguments[@"password"];
+        const char *secret = [password isKindOfClass:NSString.class] ? password.UTF8String : nullptr;
+        char *json;
+        if (extract) {
+            NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
+                                                                 inDomains:NSUserDomainMask].firstObject;
+            NSURL *library = [support URLByAppendingPathComponent:@"Games" isDirectory:YES];
+            json = aether_archive_job_extract(job, path, library.fileSystemRepresentation, secret);
+        } else {
+            json = aether_archive_job_inspect(job, path, secret);
+        }
+        id details = nil;
+        if (json) {
+            NSData *data = [NSData dataWithBytes:json length:std::strlen(json)];
+            details = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            aether_archive_free_result(json);
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_archiveJob = nullptr;
+            aether_archive_job_destroy(job);
+            result(details ?: PlayerError(@"Could not read the selected archive."));
+        });
+    });
+}
+
+- (void)open:(NSDictionary *)arguments result:(FlutterResult)result {
+    [self closeSession];
+    auto folder = std::make_unique<GameLocation>(arguments);
+    NSURL *location = folder->location();
+    const auto &disk = aether::game_detection::DiskFiles();
+    if (!location || (!disk.DirectoryExists(location.fileSystemRepresentation)
+                      && !disk.FileExists(location.fileSystemRepresentation))) {
+        Complete(result, PlayerError(@"The game location is unavailable. Import it again to renew access."));
+        return;
+    }
+    const auto route = ResolveGame(location, arguments);
     NSLog(@"Aether launch runtime=%s host=%s reason=%s", route.runtime.c_str(),
           routing::LaunchHostName(route.host), routing::LaunchReasonName(route.reason));
     if (route.host != routing::LaunchHost::Native) {
@@ -282,10 +477,9 @@ FlutterError *RouteError(const routing::LaunchRoute &route) {
     NSURL *appStorage = [root URLByAppendingPathComponent:@"Aether ONS Preview" isDirectory:YES];
     NSURL *cache = [appStorage URLByAppendingPathComponent:@"cache" isDirectory:YES];
     NSURL *storage = appStorage;
-    if (route.runtime == "system3") {
-        NSURL *game = [NSURL fileURLWithFileSystemRepresentation:route.root.c_str()
-                                                    isDirectory:YES relativeToURL:nil];
-        storage = [game URLByAppendingPathComponent:@"savedata" isDirectory:YES];
+    if (const auto local = routing::LocalGameWritablePath(route); !local.empty()) {
+        storage = [NSURL fileURLWithFileSystemRepresentation:local.c_str()
+                                                isDirectory:YES relativeToURL:nil];
     }
     NSError *error = nil;
     if (![files createDirectoryAtURL:cache withIntermediateDirectories:YES

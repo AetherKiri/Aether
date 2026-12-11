@@ -1,0 +1,3 @@
+AETHER_FLUTTER_NATIVE_DIR = $(FLUTTER_APPLICATION_PATH)/build/aether_ios/$(PLATFORM_NAME)
+FRAMEWORK_SEARCH_PATHS = $(inherited) "$(AETHER_FLUTTER_NATIVE_DIR)"
+OTHER_LDFLAGS = $(inherited) -framework AetherFlutterNative

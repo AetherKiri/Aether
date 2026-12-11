@@ -1,0 +1,24 @@
+#pragma once
+
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Returns UTF-8 JSON for an authorized path, or NULL if it cannot be imported.
+// The caller releases the returned string with aether_ios_free_import.
+__attribute__((visibility("default"))) char *aether_ios_inspect_game(const char *path);
+__attribute__((visibility("default"))) char *aether_ios_launch_file_options(const char *path);
+__attribute__((visibility("default"))) char *aether_ios_validate_launch_file(
+    const char *root, const char *selected_path);
+// PNG buffers are released with aether_ios_free_import.
+__attribute__((visibility("default"))) char *aether_ios_cover_preview(const char *root, int small, size_t *length);
+__attribute__((visibility("default"))) char *aether_ios_read_cover_image(const char *path, size_t *length);
+__attribute__((visibility("default"))) const char *aether_ios_save_cover(const char *root, const void *png, size_t length);
+__attribute__((visibility("default"))) const char *aether_ios_clear_cover(const char *root);
+__attribute__((visibility("default"))) void aether_ios_free_import(char *result);
+
+#ifdef __cplusplus
+}
+#endif

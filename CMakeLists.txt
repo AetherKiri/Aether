@@ -197,6 +197,9 @@ endif()
 if(AETHERKIRI_BUILD_QLIE_TESTS AND NOT COMMAND aethereliq_add_tests)
     message(FATAL_ERROR "The AetherELIQ package does not provide aethereliq_add_tests")
 endif()
+
+option(BUILD_NATIVE_HOST_ARCHIVE_IMPORT "include archive import in the standalone native host" OFF)
+option(BUILD_FLUTTER_IOS_HOST "build the standalone native framework for Flutter on iOS" OFF)
 option(BUILD_GPU_BRIDGE "build legacy external GPU bridge renderer" OFF)
 option(AETHERKIRI_ENABLE_CODE_OBFUSCATION
        "obfuscate private Internal translation units in release builds" OFF)
@@ -392,7 +395,13 @@ if(IOS AND AETHERKIRI_ENABLE_ENTISGLS)
     # imported target; separate copies produce duplicate iOS link inputs.
     find_package(ZLIB REQUIRED)
 endif()
-add_subdirectory(bridge/game_hooks)
+if(BUILD_FLUTTER_IOS_HOST AND NOT BUILD_GODOT_EXTENSION AND NOT AETHERKIRI_ENABLE_KRKR2)
+    # The standalone Flutter framework can reuse text settings without the
+    # Lua hooks and resource cache linked by the Godot/KiriKiri build.
+    add_subdirectory(bridge/game_hooks/text_settings)
+else()
+    add_subdirectory(bridge/game_hooks)
+endif()
 
 # The krkr2 engine repository defines the engine targets (external/, core/,
 # plugins/); its integration glue stays in bridge/krkr2_runtime.
@@ -563,8 +572,20 @@ if(BUILD_GODOT_EXTENSION AND
    CMAKE_SYSTEM_NAME MATCHES "^(Darwin|iOS|Android|Linux)$")
     set(AETHERKIRI_NATIVE_HOST_FOR_GODOT ON)
 endif()
+if(BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
+    if(NOT BUILD_NATIVE_HOST)
+        message(FATAL_ERROR "BUILD_NATIVE_HOST_ARCHIVE_IMPORT requires BUILD_NATIVE_HOST")
+    endif()
+    add_subdirectory(bridge/archive_import)
+endif()
 if(TARGET aether_game_detection)
     add_subdirectory(bridge/native_host)
+endif()
+if(BUILD_FLUTTER_IOS_HOST)
+    if(NOT IOS OR NOT TARGET aether_native_host)
+        message(FATAL_ERROR "BUILD_FLUTTER_IOS_HOST requires an iOS build with BUILD_NATIVE_HOST")
+    endif()
+    add_subdirectory(apps/flutter_app/native/ios)
 endif()
 if(BUILD_GODOT_EXTENSION)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/godot_extension)

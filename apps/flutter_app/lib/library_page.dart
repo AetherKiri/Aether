@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'astryx.dart';
+import 'game_cover_image.dart';
 import 'shell_model.dart';
 
 enum ShellPage {
@@ -31,6 +32,7 @@ class LibraryPage extends StatefulWidget {
     required this.changeDisplay,
     required this.play,
     required this.details,
+    required this.coverRevision,
     required this.remove,
   });
 
@@ -43,6 +45,7 @@ class LibraryPage extends StatefulWidget {
   final ValueChanged<bool> changeDisplay;
   final ValueChanged<GameEntry> play;
   final ValueChanged<GameEntry> details;
+  final int Function(GameEntry) coverRevision;
   final ValueChanged<GameEntry> remove;
 
   @override
@@ -350,8 +353,8 @@ class _LibraryPageState extends State<LibraryPage> {
                           tr(context, 'No games added yet', '尚未添加任何游戏'),
                           tr(
                             context,
-                            'Tap Import to choose a visual novel folder',
-                            '点击「导入」选择视觉小说目录',
+                            'Tap Import to choose a game folder or archive',
+                            '点击「导入」选择游戏目录或压缩包',
                           ),
                           'library',
                           action: _import(),
@@ -401,18 +404,11 @@ class _LibraryPageState extends State<LibraryPage> {
 
   Widget _gameTile(GameEntry game, {required bool card}) {
     final palette = AstryxPalette.of(context);
-    final cover = DecoratedBox(
-      decoration: BoxDecoration(
-        color: palette.subtle,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Center(
-        child: AstryxIcon(
-          'library',
-          size: card ? 44 : 24,
-          color: palette.secondary,
-        ),
-      ),
+    final cover = GameCoverImage(
+      game: game,
+      iconSize: card ? 44 : 24,
+      small: !card,
+      revision: widget.coverRevision(game),
     );
     final title = Column(
       crossAxisAlignment: CrossAxisAlignment.start,

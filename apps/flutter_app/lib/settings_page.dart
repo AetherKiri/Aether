@@ -55,6 +55,7 @@ class SettingsPage extends StatefulWidget {
     required this.value,
     required this.changed,
     required this.games,
+    required this.nativeSessions,
     required this.bottomInset,
     required this.detailsOpen,
     required this.onDetailsChanged,
@@ -63,6 +64,7 @@ class SettingsPage extends StatefulWidget {
   final Appearance value;
   final ValueChanged<Appearance> changed;
   final int games;
+  final List<String> nativeSessions;
   final double bottomInset;
   final bool detailsOpen;
   final ValueChanged<bool> onDetailsChanged;
@@ -318,9 +320,9 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           _row(
             _t('Available runtimes', '已接入的引擎'),
-            _mobilePreview
-                ? _t('Interface preview', '界面预览')
-                : 'ONScripterYuri · AliceSoft System 1–3',
+            widget.nativeSessions.isEmpty
+                ? _t('No players in this build', '当前构建尚未接入播放器')
+                : widget.nativeSessions.map(runtimeDisplayName).join(' · '),
           ),
         ],
         _Section.storage => [

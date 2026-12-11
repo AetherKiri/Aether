@@ -111,7 +111,7 @@ class _RuntimePlayerPageState extends State<RuntimePlayerPage> {
     try {
       final result = await _platform.invokeMapMethod<String, Object?>(
         'open',
-        widget.game.folder,
+        widget.game.launchArguments,
       );
       if (!mounted) return;
       setState(() {

@@ -8,12 +8,21 @@ typedef Appearance = ({bool dark, bool backgroundEffects, String language});
 
 const defaultAppearance = (dark: false, backgroundEffects: true, language: '');
 
+String runtimeDisplayName(String runtime) => switch (runtime) {
+  'onscripter' => 'ONScripterYuri',
+  'system3' => 'AliceSoft System 1–3',
+  'xsystem35' => 'AliceSoft System 3.5/3.9',
+  _ => runtime,
+};
+
 class GameEntry {
   const GameEntry({
     required this.path,
     required this.title,
     required this.runtime,
     this.bookmark,
+    this.launchFile,
+    this.metadataSignals = const [],
     this.lastPlayed = 0,
   });
 
@@ -21,33 +30,39 @@ class GameEntry {
   final String title;
   final String runtime;
   final String? bookmark;
+  final String? launchFile;
+  final List<String> metadataSignals;
   final int lastPlayed;
 
-  String get engineLabel => switch (runtime) {
-    'onscripter' => 'ONScripterYuri',
-    'system3' => 'AliceSoft System 1–3',
-    _ => runtime,
-  };
+  String get engineLabel => runtimeDisplayName(runtime);
 
   Map<String, String> get folder => {'path': path, 'bookmark': ?bookmark};
+  Map<String, String> get launchArguments => {
+    ...folder,
+    'launchFile': ?launchFile,
+  };
 
   Map<String, Object> toJson() => {
-    ...folder,
+    ...launchArguments,
     'title': title,
     'runtime': runtime,
+    if (metadataSignals.isNotEmpty) 'metadataSignals': metadataSignals,
     'lastPlayed': lastPlayed,
   };
 
   GameEntry played() =>
       copyWith(lastPlayed: DateTime.now().millisecondsSinceEpoch);
 
-  GameEntry copyWith({String? title, int? lastPlayed}) => GameEntry(
-    path: path,
-    title: title ?? this.title,
-    runtime: runtime,
-    bookmark: bookmark,
-    lastPlayed: lastPlayed ?? this.lastPlayed,
-  );
+  GameEntry copyWith({String? title, int? lastPlayed, String? launchFile}) =>
+      GameEntry(
+        path: path,
+        title: title ?? this.title,
+        runtime: runtime,
+        bookmark: bookmark,
+        launchFile: launchFile ?? this.launchFile,
+        metadataSignals: metadataSignals,
+        lastPlayed: lastPlayed ?? this.lastPlayed,
+      );
 
   static GameEntry? fromJson(Object? value) {
     if (value case {
@@ -62,6 +77,14 @@ class GameEntry {
         bookmark: switch (value['bookmark']) {
           final String bookmark => bookmark,
           _ => null,
+        },
+        launchFile: switch (value['launchFile']) {
+          final String path => path,
+          _ => null,
+        },
+        metadataSignals: switch (value['metadataSignals']) {
+          final List<Object?> signals => signals.whereType<String>().toList(),
+          _ => const [],
         },
         lastPlayed: switch (value['lastPlayed']) {
           final int lastPlayed => lastPlayed,

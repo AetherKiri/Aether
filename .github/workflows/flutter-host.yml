@@ -95,13 +95,14 @@ jobs:
           done
           git submodule update --init --depth 1 packages/AetherONScripterYuri
           git submodule update --init --recursive --depth 1 packages/AetherSystem3
+          git submodule update --init --recursive --depth 1 packages/AetherUnzip
           "$FLUTTER_BIN" --version
           "$FLUTTER_BIN" precache --macos
           python3 .github/scripts/bootstrap-ci-vcpkg.py "$VCPKG_ROOT"
           "$VCPKG_ROOT/vcpkg" install --classic --triplet arm64-osx \
             --x-install-root="$VCPKG_INSTALLED_DIR" \
             --overlay-ports="$PWD/vcpkg/ports" --overlay-triplets="$PWD/vcpkg/triplets" \
-            boost-locale bzip2 libjpeg-turbo lua nlohmann-json openssl spdlog zlib zstd sdl2 \
+            boost-locale brotli bzip2 'libarchive[aether-unzip]' liblzma lz4 libjpeg-turbo lua nlohmann-json openssl spdlog zlib zstd sdl2 \
             'sdl2-image[libjpeg-turbo,libwebp]' 'sdl2-mixer[mpg123]' 'sdl2-ttf[harfbuzz]'
 
       - name: Analyze Flutter and run widget tests
@@ -139,9 +140,12 @@ jobs:
   ios:
     name: Build Flutter Host (iOS device)
     runs-on: xcode-27
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      FLUTTER_BIN: ${{ github.workspace }}/.devtools/flutter-sdk/bin/flutter
+      VCPKG_ROOT: ${{ github.workspace }}/.devtools/vcpkg
+      VCPKG_MAX_CONCURRENCY: '3'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -156,19 +160,26 @@ jobs:
           persist-credentials: false
 
       - name: Build and package the unsigned iOS preview
-        working-directory: apps/flutter_app
         run: |
           xcrun --sdk iphoneos --show-sdk-version
-          if ! command -v pod >/dev/null; then
-            brew install cocoapods
-          fi
-          "$FLUTTER_BIN" pub get --enforce-lockfile
-          "$FLUTTER_BIN" build ios --release --no-codesign --no-pub
+          for formula in cmake ninja pkgconf cocoapods; do
+            if ! brew list --versions "$formula" >/dev/null; then
+              brew install "$formula"
+            fi
+          done
+          git submodule update --init --recursive --depth 1 packages/AetherUnzip
+          "$FLUTTER_BIN" precache --ios
+          (cd apps/flutter_app && "$FLUTTER_BIN" pub get --enforce-lockfile)
+          python3 .github/scripts/bootstrap-ci-vcpkg.py "$VCPKG_ROOT"
+          JOBS=3 apps/flutter_app/build_ios.sh --release --no-codesign --no-pub
 
+          app="$PWD/apps/flutter_app/build/ios/iphoneos/Runner.app"
+          test -x "$app/Runner"
+          test -f "$app/Frameworks/AetherFlutterNative.framework/AetherFlutterNative"
           staging=$(mktemp -d "$RUNNER_TEMP/flutter-ios.XXXXXX")
-          ipa="$PWD/build/ios/Aether-Flutter-Preview-Unsigned.ipa"
+          ipa="$PWD/apps/flutter_app/build/ios/Aether-Flutter-Preview-Unsigned.ipa"
           mkdir "$staging/Payload"
-          ditto build/ios/iphoneos/Runner.app "$staging/Payload/Runner.app"
+          ditto "$app" "$staging/Payload/Runner.app"
           (cd "$staging" && zip -qry "$ipa" Payload)
 
       - uses: actions/upload-artifact@v7

@@ -83,7 +83,9 @@ flutter -d macos test \
   integration_test/playback_test.dart
 ```
 
-Flutter currently supports directory imports for the two included runtimes.
+The macOS and iOS library can import game directories and supported archives through
+the shared native detector. Imported titles and selected launch files are retained
+when the library is reopened.
 Video and Flash playback, the remaining Godot settings, additional platform
 adapters and GPU shared frames are tracked in
 [the migration plan](https://github.com/AetherKiri/Aether/issues/596).

@@ -98,6 +98,9 @@ LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequ
 // of whether its player is available in the current build.
 std::optional<GameImportInfo> InspectGameImport(const LaunchEnvironment &environment,
                                                const std::string &path);
+// The provider appends its game identity below this path. An empty result
+// leaves the writable directory to the platform's application storage.
+std::string LocalGameWritablePath(const LaunchRoute &route);
 const char *HostPreferenceName(HostPreference host);
 const char *LaunchHostName(LaunchHost host);
 const char *ProviderStatusName(ProviderStatus status);

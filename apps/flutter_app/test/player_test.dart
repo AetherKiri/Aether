@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../integration_test/cover_fixture.dart' show redCover, blueCover;
+
 void main() {
   const path = '/test/ons';
   const importButton = Key('import-game');
@@ -17,6 +19,8 @@ void main() {
   var externalLinkOpens = true;
   Completer<void>? pendingSave;
   var failNextSave = false;
+  String? pickedLaunchFile;
+  Uint8List? cover;
 
   setUp(() {
     final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -30,6 +34,8 @@ void main() {
     externalLinkOpens = true;
     pendingSave = null;
     failNextSave = false;
+    pickedLaunchFile = null;
+    cover = null;
     messenger.setMockMethodCallHandler(runtimeChannel, (call) async {
       calls.add(call);
       switch (call.method) {
@@ -49,8 +55,46 @@ void main() {
           return externalLinkOpens;
         case 'chooseFolder':
           return {'path': path, 'bookmark': 'opaque-bookmark'};
+        case 'chooseArchive':
+          return {'path': '/test/game.zip', 'bookmark': 'archive-bookmark'};
+        case 'inspectArchive':
+          return {
+            'status': -12,
+            'format': 'zip',
+            'entries': 1,
+            'requiresPassword': true,
+          };
+        case 'extractArchive':
+          return {
+            'status': 0,
+            'gamePath': '/managed/Archive ONS',
+            'bookmark': 'game-bookmark',
+          };
         case 'inspect':
           return {'title': 'ONS fixture', 'runtime': 'onscripter'};
+        case 'launchFileOptions':
+          return {
+            'canSelect': true,
+            'suggestions': ['Script.HCB'],
+          };
+        case 'chooseLaunchFile':
+          return pickedLaunchFile;
+        case 'validateLaunchFile':
+          final args = (call.arguments as Map).cast<String, String>();
+          if (args['suggestion'] == 'Script.HCB') {
+            return {'reason': '', 'launchFile': 'Script.HCB'};
+          }
+          return {'reason': 'entry_outside_game', 'launchFile': ''};
+        case 'coverPreview':
+          return cover;
+        case 'chooseCover':
+          return {'path': '/photos/new.png', 'bookmark': 'image-bookmark'};
+        case 'saveCover':
+          cover = base64Decode(blueCover);
+          return null;
+        case 'clearCover':
+          cover = null;
+          return null;
         case 'open':
           return {'textureId': 7};
       }
@@ -70,6 +114,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('No games added yet'), findsOneWidget);
     await tester.tap(find.byKey(importButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Game folder'));
     await tester.pumpAndSettle();
     expect(find.text('ONS fixture'), findsOneWidget);
     expect(calls.where((call) => call.method == 'open'), isEmpty);
@@ -179,6 +225,8 @@ void main() {
           title: 'Original title',
           runtime: 'kirikiri',
           bookmark: 'opaque-bookmark',
+          launchFile: 'Data.PART.XP3',
+          metadataSignals: ['xp3-entry'],
           lastPlayed: 42,
         ),
       ],
@@ -191,6 +239,7 @@ void main() {
     await tester.tap(find.text('Game details'));
     await tester.pumpAndSettle();
     expect(find.text(path), findsOneWidget);
+    expect(find.text('Data.PART.XP3'), findsOneWidget);
     expect(find.text('Original title'), findsOneWidget);
 
     await tester.tap(find.text('Rename'));
@@ -210,6 +259,8 @@ void main() {
       'title': '巡音',
       'runtime': 'kirikiri',
       'bookmark': 'opaque-bookmark',
+      'launchFile': 'Data.PART.XP3',
+      'metadataSignals': ['xp3-entry'],
       'lastPlayed': 42,
     });
     expect(find.text('巡音'), findsOneWidget);
@@ -219,15 +270,178 @@ void main() {
 
     await tester.tap(find.byKey(importButton));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Game folder'));
     await tester.pumpAndSettle();
     final reimported = (await ShellData.load()).games.single;
     expect(reimported.title, '巡音');
     expect(reimported.lastPlayed, 42);
+    expect(reimported.launchFile, 'Data.PART.XP3');
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(const AetherPlayerApp());
     await tester.pumpAndSettle();
     expect(find.text('巡音'), findsOneWidget);
+  });
+
+  testWidgets('selects, validates and resets a game launch file', (
+    tester,
+  ) async {
+    await const ShellData(
+      games: [
+        GameEntry(
+          path: path,
+          title: 'Game',
+          runtime: 'rfvp',
+          bookmark: 'opaque-bookmark',
+        ),
+      ],
+    ).save();
+    await tester.pumpWidget(const AetherPlayerApp());
+    await tester.pumpAndSettle();
+    Future<void> details() async {
+      await tester.tap(find.byTooltip('Manage game'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Game details'));
+      await tester.pumpAndSettle();
+    }
+
+    await details();
+    final change = find.text('Change launch file');
+    await tester.tap(change);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Script.HCB'));
+    await tester.pumpAndSettle();
+    expect((await ShellData.load()).games.single.launchFile, 'Script.HCB');
+    expect(
+      calls.lastWhere((call) => call.method == 'validateLaunchFile').arguments,
+      {'path': path, 'bookmark': 'opaque-bookmark', 'suggestion': 'Script.HCB'},
+    );
+
+    pickedLaunchFile = '/unrelated/Game.EXE';
+    await tester.tap(change);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Browse files'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('The launch file must be inside this game folder.'),
+      findsOneWidget,
+    );
+    expect((await ShellData.load()).games.single.launchFile, 'Script.HCB');
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(playButton));
+    await tester.pump();
+    expect(calls.lastWhere((call) => call.method == 'open').arguments, {
+      'path': path,
+      'bookmark': 'opaque-bookmark',
+      'launchFile': 'Script.HCB',
+    });
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(const AetherPlayerApp());
+    await tester.pumpAndSettle();
+    await details();
+    await tester.tap(find.text('Restore auto-detection'));
+    await tester.pumpAndSettle();
+    expect(find.text('Detect automatically'), findsOneWidget);
+    expect((await ShellData.load()).games.single.launchFile, '');
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(importButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Game folder'));
+    await tester.pumpAndSettle();
+    expect((await ShellData.load()).games.single.launchFile, '');
+  });
+
+  testWidgets('refreshes the detail and library cover after change and clear', (
+    tester,
+  ) async {
+    await const ShellData(
+      games: [
+        GameEntry(
+          path: path,
+          title: 'Game',
+          runtime: 'onscripter',
+          bookmark: 'opaque-bookmark',
+        ),
+      ],
+    ).save();
+    final initial = cover = base64Decode(redCover);
+    await tester.pumpWidget(const AetherPlayerApp());
+    await tester.pumpAndSettle();
+    final image = find.byWidgetPredicate(
+      (widget) => widget is Image && widget.image is MemoryImage,
+    );
+    Uint8List currentImage() =>
+        (tester.widget<Image>(image).image as MemoryImage).bytes;
+    expect(currentImage(), initial);
+
+    Future<void> openDetails() async {
+      await tester.tap(find.byTooltip('Manage game'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Game details'));
+      await tester.pumpAndSettle();
+    }
+
+    await openDetails();
+    await tester.ensureVisible(find.text('Set cover'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Set cover'));
+    await tester.pumpAndSettle();
+    expect(currentImage(), cover);
+    expect(calls.lastWhere((call) => call.method == 'saveCover').arguments, {
+      'path': path,
+      'bookmark': 'opaque-bookmark',
+      'sourcePath': '/photos/new.png',
+      'sourceBookmark': 'image-bookmark',
+    });
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(currentImage(), cover);
+
+    await openDetails();
+    await tester.ensureVisible(find.text('Clear cover'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear cover'));
+    await tester.pumpAndSettle();
+    expect(image, findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(image, findsNothing);
+  });
+
+  testWidgets('imports a password-protected archive into the library', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const AetherPlayerApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(importButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Compressed archive'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Archive password'),
+      'test password',
+    );
+    await tester.tap(find.text('Extract and import'));
+    await tester.pumpAndSettle();
+    expect(
+      calls.singleWhere((call) => call.method == 'extractArchive').arguments,
+      {
+        'path': '/test/game.zip',
+        'bookmark': 'archive-bookmark',
+        'password': 'test password',
+      },
+    );
+    final imported = (await ShellData.load()).games.single;
+    expect(imported.path, '/managed/Archive ONS');
+    expect(imported.bookmark, 'game-bookmark');
+    expect(imported.runtime, 'onscripter');
+    expect(calls.where((call) => call.method == 'open'), isEmpty);
   });
 
   testWidgets(
@@ -453,6 +667,8 @@ void main() {
 
     await tapKey('nav-games');
     await tapKey('import-game');
+    await tester.tap(find.text('Game folder'));
+    await tester.pumpAndSettle();
     await tapKey('nav-settings');
     await tapKey('edit-theme');
     await tapKey('theme-light');

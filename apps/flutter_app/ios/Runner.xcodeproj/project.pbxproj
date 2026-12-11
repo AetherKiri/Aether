@@ -201,6 +201,7 @@
 				97C146EC1CF9000F007C117D /* Resources */,
 				9705A1C41CF9048500538489 /* Embed Frameworks */,
 				3B06AD1E1E4923F5004D2608 /* Thin Binary */,
+				F52E3C63C6FD4E85823F7431 /* Embed Aether Native Framework */,
 				F199EFEDCE32C05A5B30C941 /* [CP] Embed Pods Frameworks */,
 			);
 			buildRules = (
@@ -273,6 +274,22 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		F52E3C63C6FD4E85823F7431 /* Embed Aether Native Framework */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(AETHER_FLUTTER_NATIVE_DIR)/AetherFlutterNative.framework/AetherFlutterNative",
+			);
+			name = "Embed Aether Native Framework";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/AetherFlutterNative.framework/AetherFlutterNative",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "/bin/bash \"$SRCROOT/embed_native.sh\"\n";
+		};
 		3B06AD1E1E4923F5004D2608 /* Thin Binary */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;

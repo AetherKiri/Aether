@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'astryx.dart';
+import 'archive_import_dialog.dart';
 import 'game_details_page.dart';
 import 'library_page.dart';
 import 'runtime_player.dart';
@@ -25,10 +26,12 @@ class AetherPlayerApp extends StatefulWidget {
 
 class _AetherPlayerAppState extends State<AetherPlayerApp> {
   final _messenger = GlobalKey<ScaffoldMessengerState>();
+  final _coverRevisions = <String, int>{};
   ShellData _data = const ShellData();
   Appearance _appearance = defaultAppearance;
   late Future<void> _saveTail;
   int _appearanceRevision = 0;
+  List<String> _nativeSessions = const [];
   ShellPage _page = ShellPage.games;
   GameEntry? _playing;
   bool _railExpanded = false;
@@ -44,6 +47,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
   void initState() {
     super.initState();
     _saveTail = _load();
+    unawaited(_loadNativeSessions());
     unawaited(_loadTabImages());
   }
 
@@ -88,6 +92,21 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       if (mounted) setState(() => _tabImages = icons);
     } catch (error) {
       debugPrint('Could not prepare the iOS tab bar icons: $error');
+    }
+  }
+
+  Future<void> _loadNativeSessions() async {
+    try {
+      final sessions = await runtimeChannel.invokeListMethod<String>(
+        'nativeSessions',
+      );
+      if (mounted && sessions != null) {
+        setState(() => _nativeSessions = sessions);
+      }
+    } on MissingPluginException {
+      // Native sessions are introduced independently on each platform.
+    } on PlatformException catch (error) {
+      debugPrint('Could not read the available game sessions: ${error.code}');
     }
   }
 
@@ -140,35 +159,68 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
       ) ??
       false;
 
-  Future<void> _import() async {
+  Future<void> _import(BuildContext context) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final Map<String, String>? folder;
+      Map<String, String>? folder;
       if (widget.chooseFolder case final choose?) {
         final path = await choose();
         folder = path == null ? null : {'path': path};
       } else {
-        folder = await runtimeChannel.invokeMapMethod<String, String>(
-          'chooseFolder',
+        final archive = await showDialog<bool>(
+          context: context,
+          builder: (context) => SimpleDialog(
+            title: Text(tr(context, 'Import game', '导入游戏')),
+            children: [
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(tr(context, 'Game folder', '游戏目录')),
+              ),
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(tr(context, 'Compressed archive', '压缩包')),
+              ),
+            ],
+          ),
         );
+        if (archive == null || !mounted) return;
+        folder = await runtimeChannel.invokeMapMethod<String, String>(
+          archive ? 'chooseArchive' : 'chooseFolder',
+        );
+        if (archive && folder != null && context.mounted) {
+          final selection = folder;
+          folder = await showDialog<Map<String, String>>(
+            context: context,
+            barrierDismissible: false,
+            builder: (context) => ArchiveImportDialog(selection: selection),
+          );
+        }
       }
-      if (folder == null || !mounted) return;
-      final details = await runtimeChannel.invokeMapMethod<String, String>(
+      if (folder == null || !mounted || folder['path'] == null) return;
+      final details = await runtimeChannel.invokeMapMethod<String, Object?>(
         'inspect',
         folder,
       );
       if (details == null || !mounted) return;
       final path = folder['path']!;
       final old = _data.games.where((game) => game.path == path).firstOrNull;
-      final game = GameEntry(
-        path: path,
-        title: old?.title ?? details['title']!,
-        runtime: details['runtime']!,
-        bookmark: folder['bookmark'],
-        lastPlayed: old?.lastPlayed ?? 0,
-      );
-      await _save(
+      final game = GameEntry.fromJson({
+        ...details,
+        ...folder,
+        'lastPlayed': old?.lastPlayed ?? 0,
+        'title': ?old?.title,
+        'launchFile': ?old?.launchFile,
+      });
+      if (game == null) {
+        if (context.mounted) {
+          _notify(
+            tr(context, 'Could not read the game information.', '无法读取游戏信息。'),
+          );
+        }
+        return;
+      }
+      final saved = await _save(
         (current) => current.copyWith(
           games: [
             for (final entry in current.games)
@@ -177,6 +229,16 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
           ],
         ),
       );
+      if (saved && old != null) _coverChanged(path);
+      if (saved && details['canPlay'] == false && context.mounted) {
+        _notify(
+          tr(
+            context,
+            'Added to the library. The player for this game is unavailable in this build.',
+            '已加入游戏库。当前构建暂未提供此游戏的播放器。',
+          ),
+        );
+      }
     } on PlatformException catch (error) {
       if (mounted) _notify(error.message ?? error.code);
     } finally {
@@ -236,13 +298,29 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
     if (mounted) setState(() => _busy = false);
   }
 
+  void _coverChanged(String path) {
+    if (!mounted) return;
+    setState(
+      () => _coverRevisions.update(
+        path,
+        (revision) => revision + 1,
+        ifAbsent: () => 1,
+      ),
+    );
+  }
+
   void _showGameDetails(BuildContext context, GameEntry game) {
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (context) => GameDetailsPage(
           game: game,
+          coverChanged: () => _coverChanged(game.path),
           rename: (title) =>
               _updateGame(game, (current) => current.copyWith(title: title)),
+          setLaunchFile: (file) => _updateGame(
+            game,
+            (current) => current.copyWith(launchFile: file),
+          ),
         ),
       ),
     );
@@ -382,6 +460,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                     value: appearance,
                     changed: _changeAppearance,
                     games: _data.games.length,
+                    nativeSessions: _nativeSessions,
                     bottomInset: bottomInset,
                     detailsOpen: _settingsDetailsOpen,
                     onDetailsChanged: (open) {
@@ -397,10 +476,11 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
                     bottomInset: bottomInset,
                     cards: _data.cards,
                     busy: _busy || _loading,
-                    importGame: () => unawaited(_import()),
+                    importGame: () => unawaited(_import(context)),
                     changeDisplay: (value) => unawaited(_changeDisplay(value)),
                     play: (game) => setState(() => _playing = game),
                     details: (game) => _showGameDetails(context, game),
+                    coverRevision: (game) => _coverRevisions[game.path] ?? 0,
                     remove: (game) => unawaited(_remove(context, game)),
                   );
             final pane = ClipRRect(

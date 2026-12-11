@@ -1,0 +1,28 @@
+find_package(nlohmann_json CONFIG REQUIRED)
+
+add_library(AetherFlutterNative SHARED game_import.cpp)
+target_compile_features(AetherFlutterNative PRIVATE cxx_std_17)
+target_link_libraries(AetherFlutterNative PRIVATE aether_native_host nlohmann_json::nlohmann_json)
+target_link_options(AetherFlutterNative PRIVATE
+    "LINKER:-exported_symbol,_aether_ios_inspect_game"
+    "LINKER:-exported_symbol,_aether_ios_launch_file_options"
+    "LINKER:-exported_symbol,_aether_ios_validate_launch_file"
+    "LINKER:-exported_symbol,_aether_ios_cover_preview"
+    "LINKER:-exported_symbol,_aether_ios_read_cover_image"
+    "LINKER:-exported_symbol,_aether_ios_save_cover"
+    "LINKER:-exported_symbol,_aether_ios_clear_cover"
+    "LINKER:-exported_symbol,_aether_ios_free_import"
+)
+if(BUILD_NATIVE_HOST_ARCHIVE_IMPORT)
+    foreach(symbol IN ITEMS aether_archive_job_create aether_archive_job_destroy
+            aether_archive_job_progress aether_archive_job_cancel aether_archive_job_inspect
+            aether_archive_job_extract aether_archive_free_result)
+        target_link_options(AetherFlutterNative PRIVATE "LINKER:-u,_${symbol}" "LINKER:-exported_symbol,_${symbol}")
+    endforeach()
+endif()
+set_target_properties(AetherFlutterNative PROPERTIES
+    FRAMEWORK TRUE
+    MACOSX_FRAMEWORK_IDENTIFIER org.github.krkr2.aetherFlutterNative
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN YES
+)

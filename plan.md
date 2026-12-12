@@ -25,6 +25,8 @@
 - P0b 私有提交 `c5d9814`，宿主适配使用 `AetherLucaRegisterRuntime()`。
 - 数值 VM 私有提交 `4cf5f6a`。
 - CZ 解码私有提交 `ae2784f`。独立上游 LucaKit Release 测试 9/9。Swift 仅用于开发对照。
+- 字符串与跨脚本 VM 私有提交 `a7fa038`。
+- [x] P2 子项：上一主仓 `d3ebd742`。VARSTR 直接赋值和按脚本的 `_varstr` 引用、UTF-16 代理对、JUMP/FARCALL/FARRETURN。CTest 4/4 和宿主合成帧通过。RB 隔离启动已执行 120 个 tick，第 121 个停在偏移 788 的 TASK 16，无真实帧。字符串模式语义基于样本推断，未完成全脚本对照。等待期间查询帧会报 invalid state。下一步确认 TASK 16 的语义及处理首帧前的宿主状态。
 - [x] P1c 图片子项（上一主仓 `89ddce56`）：CZ0–4、两种 LZW、调色板、行差分及带裁剪的透明叠加。Release CTest 4/4，宿主合成帧和扩展构建通过。RB 六个包的首项分别解码，与固定版 LucaKit 比较尺寸及整帧 RGBA FNV-1a，6/6 一致（含字体图集）。未验证全部图片、自动表情匹配和字形排版。
 - [x] P2 数值表达式、赋值、算术、位运算、条件跳转、GOTO 与脚本内子程序。上一主仓 `e332dda0`。Release CTest 3/3，含深度、溢出和非法目标。宿主合成帧通过，扩展重链接成功（原宿主 Apple UI 对象部署版本 27.3/27.2 警告）。隔离实测 RB 从偏移 24 前进到 586，停于 VARSTR。下一步验证字符串语义、跨脚本调用与资源解码。
 - P0b 前一主仓 `42128706`。macOS arm64 Ninja + vcpkg 清单配置 `-DAETHERKIRI_RUNTIMES_DEFAULT=OFF -DAETHERKIRI_ENABLE_LUCA=ON -DBUILD_NATIVE_HOST=ON -DBUILD_TESTING=OFF -DENABLE_TESTS=OFF -DBUILD_TOOLS=OFF`，仅 LUCA，Native Host 及 Godot 扩展链接成功。独立 CTest 2/2，`luca-host-test` 注册、探测、打开、暂停恢复、点击、读回合成 CZ0 像素成功。Godot 4.7.2 headless 启动路径、输入、触摸（164 项）通过。Python runtime selection 7/7、私有模块初始化模拟 2/2。CI 密钥及移动设备未验证。

@@ -17,6 +17,8 @@
 
 ## 进度、问题与提交
 
+- [x] P4 MVT（上一主仓 `0d1c814a`）：基于 PAK 条目的有界 AVIO 读取，按 PTS 推进、循环和图层释放，支持下方与右侧透明平面。macOS 音视频 Release CTest 12/12、独立无音视频 ASan/UBSan 9/9，宿主和扩展链接成功。RB 701、708 均在 10 tick 内更新 5 次，透明度范围分别为 0–161、144–255。透明度暂取转换后遮罩红通道，未对照全部特效和性能。
+
 - [x] P4 WebM 子项（上一主仓 `2594649d`）。独立 FFmpeg VP9/Vorbis、SDL3、MOVIE 等待、暂停、结束与跳过。macOS Release CTest 12/12，含原创合成短片，Native Host 合成回归、仅 Luca 扩展链接成功。RB 实库片头单独解码 120 tick，1920×1080 共 60 帧、192896 个采样。未验证完整影片同步或默认流程内播放。下一步处理包内 MVT。
 
 - [x] P3 文本（上一主仓 `09d34b0a`）：`luca.language` 支持 ja/en/zh，中文使用 FONTZC 图集，分离姓名、处理变量及换行、保留注音基文。RB 指定序章三种语言各执行三条 MESSAGE，帧序号均为 62/80/82，音频 CTest 10/10、无音频 ASan/UBSan 9/9。未实现注音小字、颜色及字号控制。
@@ -66,6 +68,7 @@
 - 历史回滚私有提交 `021d0db`。
 - 三语文本与消息标记私有提交 `503dd17`。宿主按 Aether 界面语言选择，中文与日文以外使用英文。Godot 启动路由和原生宿主回归通过。
 - WebM 播放私有提交 `3ba74e6`。
+- MVT 图层私有提交 `6200c7e`。
 - [ ] [私有库 Actions 48935693584](https://github.com/AetherKiri/AetherLuca/actions/runs/48935693584) 五个任务均因账户付款或消费限额问题未启动，实际运行步骤为零。需管理员检查 Billing & plans 后重跑，不能计作平台实测。
 - [x] Godot 4.7.2 headless 加载本批 macOS GDExtension，隔离工程中 AetherRuntimePlayer 对 RB 探测 980，指定序章同步打开，两次回车和暂停恢复，读回 1920×1080 帧序号 62/65/68，三个哈希不同，日志写入 writable/aether-luca.log。未跑完整图形界面。
 - [x] 宿主日志隔离（上一主仓 `4e9f8f46`）。同步与异步启动 Luca 时仅使用宿主指定的可写目录，改为追加独立日志。macOS Native Host 合成回归通过，包括已有游戏目录日志保留检查；Godot 扩展重链接成功。

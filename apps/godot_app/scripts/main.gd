@@ -3132,6 +3132,7 @@ const RUNTIME_ONSCRIPTER := "onscripter"
 const RUNTIME_MINORI := "minori"
 const RUNTIME_CMVS := "cmvs"
 const RUNTIME_NEXAS := "nexas"
+const RUNTIME_LUCA := "luca"
 const RUNTIME_SOFTPAL := "softpal"
 const RUNTIME_CATSYSTEM2 := "catsystem2"
 const RUNTIME_SIGLUS := "siglus"
@@ -13414,6 +13415,8 @@ func _probe_game_runtime_kind(root: String, runtime_kind: String, startup_script
             return RUNTIME_YURIS
         if int(player.probe_runtime(RUNTIME_CATSYSTEM2, root)) > 0:
             return RUNTIME_CATSYSTEM2
+        if int(player.probe_runtime(RUNTIME_LUCA, root)) >= 980:
+            return RUNTIME_LUCA
         if int(player.probe_runtime(RUNTIME_NEXAS, root)) >= 100:
             return RUNTIME_NEXAS
         if int(player.probe_runtime(RUNTIME_SOFTPAL, root)) > 0:

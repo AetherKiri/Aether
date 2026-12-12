@@ -35,6 +35,11 @@ class RuntimeSelectionTests(unittest.TestCase):
         )
         self.assertEqual(runtime in inventory.split(";"), enabled)
 
+    def test_luca_is_opt_in_without_krkr2(self):
+        self.check_runtime("LUCA", False)
+        self.check_runtime("LUCA", True, "-DAETHERKIRI_RUNTIMES_DEFAULT=OFF",
+                           "-DAETHERKIRI_ENABLE_LUCA=ON", "-DAETHERKIRI_ENABLE_KRKR2=OFF")
+
     def test_cmvs_enabled_by_default_on_product_platforms(self):
         for platform in ["Darwin", "iOS", "Android", "Linux"]:
             with self.subTest(platform=platform):

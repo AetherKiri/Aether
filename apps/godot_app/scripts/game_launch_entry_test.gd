@@ -174,6 +174,11 @@ func _init() -> void:
         "NeXAS directory launch path"
     )
     _expect_equal(
+        GameLaunchEntry.resolve_for_runtime({"path": root, GameLaunchEntry.FIELD: "开始游戏.exe"}, "luca"),
+        root,
+        "Luca directory launch path"
+    )
+    _expect_equal(
         GameLaunchEntry.resolve_for_runtime(
             {"path": root, GameLaunchEntry.FIELD: "开始游戏.exe"},
             "softpal"

@@ -704,6 +704,16 @@ Result InspectFlash(const Files &files, const std::string &path) {
 }
 
 void ApplyProviderProbes(Result &result, const std::string &root, const ProviderProbe &probe) {
+    if (result.engine == "kirikiri" || result.engine == "n2system") {
+        const auto score = probe("luca", root.c_str());
+        if (score >= 980) {
+            result.engine = "luca";
+            result.launch_file.clear();
+            result.provider_score = score;
+            result.signals = {"luca-script-index"};
+            return;
+        }
+    }
     const auto qlie_score = probe("qlie", root.c_str());
     if (qlie_score >= 950) {
         result.engine = "qlie";

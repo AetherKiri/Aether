@@ -78,6 +78,13 @@ export GIT_SSH_COMMAND="ssh -i $key_dir/nexas -o IdentitiesOnly=yes -o StrictHos
 git submodule update --init --depth 1 packages/AetherNeXAS
 test "$(git -C packages/AetherNeXAS rev-parse HEAD)" = "$(git rev-parse HEAD:packages/AetherNeXAS)"
 
+if [[ -n "${AETHER_LUCA_DEPLOY_KEY:-}" ]]; then
+    write_deploy_key luca "$AETHER_LUCA_DEPLOY_KEY"
+    GIT_SSH_COMMAND="ssh -i $key_dir/luca -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+        git submodule update --init --depth 1 packages/AetherLuca
+    test "$(git -C packages/AetherLuca rev-parse HEAD)" = "$(git rev-parse HEAD:packages/AetherLuca)"
+fi
+
 GIT_SSH_COMMAND="ssh -i $key_dir/eliq -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
     git submodule update --init --recursive --depth 1 packages/AetherELIQ
 

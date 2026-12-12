@@ -23,6 +23,8 @@ on:
     secrets:
       AETHERSECRET:
         required: false
+      AETHER_LUCA_DEPLOY_KEY:
+        required: false
       AETHER_NEXAS_DEPLOY_KEY:
         required: false
       AETHER_SOFTPAL_DEPLOY_KEY:
@@ -139,6 +141,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
+          AETHER_LUCA_DEPLOY_KEY: ${{ secrets.AETHER_LUCA_DEPLOY_KEY }}
           AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
           AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
           AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}

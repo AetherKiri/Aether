@@ -28,6 +28,7 @@ const DIRECTORY_RUNTIME_KINDS := [
     "yuris",
     "siglus",
     "nexas",
+    "luca",
     "softpal",
     "tyranoscript",
     "wa2",

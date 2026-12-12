@@ -31,6 +31,7 @@ RELEASES = {
 IOS_RELEASES = {
     "2017.4.8f1": ("5ab7f4878ef1", "d75f13736bf15db19d1f64ea4d4ddef552be6ef17c1cbf048fc6e975baece0d2"),
     "2018.2.19f1": ("06990f28ba00", "a6b244bb6ef0a67f208323838a78f172294f346b32f5cc915198532e8d1ffd9e"),
+    "2018.3.10f1": ("f88de2c96e63", "md5-5OKRlnIe1rd8RtEzcG6P0Q=="),
     "2020.3.20f1": ("41c4e627c95f", "md5-vT/RpzxxH5+3QYbz98Xb6Q=="),
     "2021.3.15f1": ("e8e88683f834", "md5-DlmKfzY7NgFuP6nJ9acPlw=="),
     "2021.3.45f1": ("0da89fac8e79", "md5-xfReds8k+ck6+P8/kWYtKg=="),
@@ -760,7 +761,7 @@ def verify_package(app=None, ipa=None):
                 raise ValueError(f"Unity {version} built-in resources do not target iOS")
             expected_record = {"framework": name, "architecture": "arm64", "backend": "mono-interpreter",
                                "sdk": checksum_id(checksum), "interpreter": interpreter, "defaults": hashlib.sha256(defaults).hexdigest()}
-            if modern:
+            if modern or version not in ("2017.4.8f1", "2018.2.19f1"):
                 expected_record["managed"] = version
             if catalog[version] != expected_record:
                 raise ValueError(f"Unexpected iOS player record for {version}")

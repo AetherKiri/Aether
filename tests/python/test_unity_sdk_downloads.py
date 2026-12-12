@@ -17,7 +17,7 @@ import unity_legacy_sdk
 
 class UnitySDKDownloadTests(unittest.TestCase):
     def test_all_2020_and_2021_sdks_pin_global_digests_only(self):
-        for version in ("2020.3.20f1", "2021.3.15f1", "2021.3.45f1"):
+        for version in ("2018.3.10f1", "2020.3.20f1", "2021.3.15f1", "2021.3.45f1"):
             ios_digest = unity_legacy_sdk.IOS_RELEASES[version][1]
             android_digest = stage_unity_android.PLAYERS[version][2]
             linux_digest = stage_unity_linux.LINUX_MODULES[version][3]

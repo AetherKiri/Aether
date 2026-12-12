@@ -23,6 +23,7 @@ PLAYERS = {
     # supports arm64 and retains the on-disk player class layouts used by 4.8.
     "2017.4.8f1": ("2017.4.16f1", "7f7bdd1ef02b", "93c7220bb0978fb564ef81a6d0c88f0f1b8d9c8ffec9b3eacd6c6eba18f7f764", "exe"),
     "2018.2.19f1": ("2018.2.19f1", "06990f28ba00", "8f776778c8aef511ce24308d88cd1cb427ed4d8e6028b83e739c53112eb9e0f1", "exe"),
+    "2018.3.10f1": ("2018.3.10f1", "f88de2c96e63", "md5-+LJnm6KeYk0pthMhQhcbCw==", "pkg"),
     "2020.3.20f1": ("2020.3.20f1", "41c4e627c95f", "md5-S2iEDIbEXPvmO9eZPo/Fgw==", "pkg"),
     "2021.3.15f1": ("2021.3.15f1", "e8e88683f834", "md5-gbGYIf1o0gNaWzBNeCU1ng==", "pkg"),
     "2021.3.45f1": ("2021.3.45f1", "0da89fac8e79", "md5-C4EvUprQm4pwOtjWcqXVWA==", "pkg"),

@@ -16257,6 +16257,12 @@ func _ensure_player_initialized(launch_root: String = "", route: Dictionary = {}
         player.destroy_engine()
         return false
 
+    if runtime_id == RUNTIME_LUCA:
+        var luca_language := "zh" if active_language in [LANG_ZH_HANS, LANG_ZH_HANT] else ("ja" if active_language == LANG_JA else "en")
+        if int(player.set_engine_option("luca.language", luca_language)) != ENGINE_RESULT_OK:
+            _append_log("Cannot configure Luca language: " + String(player.get_last_error()))
+            player.destroy_engine()
+            return false
     if local_provider_saves and int(player.set_engine_option("aether.game_local_saves", "1")) != ENGINE_RESULT_OK:
         _append_log("Cannot configure game-local saves: " + String(player.get_last_error()))
         player.destroy_engine()

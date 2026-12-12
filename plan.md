@@ -17,6 +17,8 @@
 
 ## 进度、问题与提交
 
+- [x] RB 标题页（上一主仓 `01957233`）。使用安装包内的背景、标志和版权图，原生绘制开始、快速读档和章节选择。Native Host 在第 1 tick 读回 1920×1080，独立实库测试验证菜单、上下翻页、章节启动和临时目录中的快速读档。开始后在默认脚本偏移 788 报告 Mayohiga(0)。标题按钮命中测试和原有 12 个音视频测试均通过。
+
 - [x] P3 图层混合（上一主仓 `ba218438`）。BMODE 0/1/2、混合模式存档回读、无参数 VOICE 按等待语音结束处理（推断，待对照）。macOS 音视频 Release 12/12、无音视频 ASan/UBSan 9/9，宿主及扩展构建通过。RB 显式进入 7 月 25 日序章，从偏移 0 开始，865 tick、14 条非空消息后到达首个四选项。尚未从默认入口通过 Mayohiga。
 
 - [x] P2 五款游戏配置识别与差异处理（上一主仓 `c05ffb83`）。读取包内任务表，处理 LOOPERS 的指令偏移、全局字符串表、JUMPPOINT、LOG_BEGIN。macOS Release 音视频 12/12、无音视频 ASan/UBSan 9/9，宿主及扩展链接成功。实库默认入口均未通过，RB 788 TASK 16 Mayohiga，AIR 1376 opcode 137，Kanon 32 opcode 130，Harmonia 186 opcode 135，LOOPERS 56 TASK 2 Light_disp。偏移为字节数。
@@ -43,7 +45,7 @@
 
 - [x] P4 音频子项（上一主仓 `53a3e6f8`）：Vorbis 解码和 SDL3 流式提交，MESSAGE 语音、BGM、SE、循环、停止、淡出及暂停恢复。macOS vcpkg 音频构建 9/9，独立无音频 8/8，宿主与扩展链接成功。SDL dummy 下 RB 语音、音乐、音效共排入 39552 个采样，指定序章三帧回归一致。未做听感、实机音频、视频、音画同步或移动音频构建验证。
 
-当前：默认 RB 入口停在 TASK 16，指定序章已验证三条对话。下一步确认任务行为、处理首帧等待及文本标记，继续音视频、存档和实机测试。
+当前 RB 可进入标题和选择章节。默认剧情仍停在 TASK 16，7 月 25 日序章可单独运行到首次四选项。下一步核对开场资源和任务行为，继续专用指令及实机验证。
 
 - [x] P6 核心交叉编译（上一主仓 `8c149573`）。macOS arm64 Release 与 Debug ASan/UBSan 各 8/8，含 C17 ABI。Android NDK 28.2 API 26 arm64 和 iOS 15 arm64 核心静态库编译通过。Zig 0.14.1 Clang 交叉编译 Linux/Windows x86-64，系统 ranlib 不识别目标，改用 llvm-ar 重新归档并成功链接会话测试 ELF 和 PE32+。后四个平台未本地运行，未交叉验证完整宿主。已配置私有库 CI 矩阵。
 
@@ -75,6 +77,7 @@
 - MVT 图层私有提交 `6200c7e`。
 - 游戏配置私有提交 `5bfacc2`。Harmonia Native Host 在 tick 301 返回 1280×720 帧描述，尚未确认该帧有可见内容。
 - 序章图层混合私有提交 `41526f3`。
+- 标题页与章节菜单私有提交 `7363628`。
 - [ ] [私有库 Actions 48935693584](https://github.com/AetherKiri/AetherLuca/actions/runs/48935693584) 五个任务均因账户付款或消费限额问题未启动，实际运行步骤为零。需管理员检查 Billing & plans 后重跑，不能计作平台实测。
 - [x] Godot 4.7.2 headless 加载本批 macOS GDExtension，隔离工程中 AetherRuntimePlayer 对 RB 探测 980，指定序章同步打开，两次回车和暂停恢复，读回 1920×1080 帧序号 62/65/68，三个哈希不同，日志写入 writable/aether-luca.log。未跑完整图形界面。
 - [x] 宿主日志隔离（上一主仓 `4e9f8f46`）。同步与异步启动 Luca 时仅使用宿主指定的可写目录，改为追加独立日志。macOS Native Host 合成回归通过，包括已有游戏目录日志保留检查；Godot 扩展重链接成功。

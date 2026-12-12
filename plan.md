@@ -21,3 +21,5 @@
 
 - 2026-12-12 P0a 从 `432ac63bb7` 创建 `feat/luca-runtime`，GitHub 返回 PRIVATE 和空库。本地发现五个游戏目录。尚无代码、合成测试、平台构建或实机验证。下一步建立核心与宿主契约。
 - 私有根提交 `ecc6981`，已核实远端 main 和默认分支。子模块规范见 `packages/AetherLuca/AGENTS.md`。
+- PAK 读取器私有提交 `ad9d459`。
+- [x] P0a 主仓 `c058b991` 已推送。P0b 探测依赖的 P1a 读取器已支持按名和 ID 限量读取。macOS arm64 AppleClang 21 Release CTest 1/1，通过截断、越界及稀疏文件 4 GiB 测试。只读检查 AIR、Harmonia、Kanon、LOOPERS、RB 的脚本包索引及首条读取，分别为 35、18、42、29、427 项。尚未验证执行。非清单模式缺 Catch2 和 spdlog，改用新 vcpkg 清单目录后全关闭的宿主和扩展构建成功。下一步接入 Provider。

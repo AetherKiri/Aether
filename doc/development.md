@@ -585,7 +585,8 @@ scripts, extracted bytecode, DLLs, or machine-local paths.
 ## Code Change Guidelines
 
 - Keep engine behavior independent of the app shell. Follow the
-  [runtime development guidelines](../AGENTS.md) when changing compatibility.
+  [runtime development workflow](../.agents/skills/runtime-development/SKILL.md) for new engines and
+  original-engine comparisons.
 - Keep local test paths out of committed project settings and profiles.
 - Prefer backend-specific fixes over broad behavior changes in the engine core.
 - Do not silently downgrade performance paths to Debug CPU.

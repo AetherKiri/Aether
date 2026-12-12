@@ -1,0 +1,4 @@
+interface:
+  display_name: "Aether Runtime Development"
+  short_description: "Verify engine behavior and isolate the first divergence"
+  default_prompt: "Use $runtime-development to investigate the first difference between an Aether runtime and the original engine."

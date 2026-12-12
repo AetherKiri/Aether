@@ -545,7 +545,7 @@ packages/tjs2Decompiler/target/release/tjs2dec emit-tjs /path/to/script.tjs
 
 ## 代码修改原则
 
-- 引擎行为应独立于应用外壳。修改兼容性时，遵循[运行时开发规范](../AGENTS.md)。
+- 引擎行为应独立于应用外壳。新增引擎或对照原版行为时，遵循[运行时开发规范](../.agents/skills/runtime-development/SKILL.md)。
 - 不要把本地测试游戏路径写入提交的项目设置或 profile。
 - 优先做后端内聚的修复，避免无边界修改 engine core 行为。
 - 不要把性能路径静默降级到 Debug CPU。

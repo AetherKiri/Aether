@@ -361,6 +361,39 @@ static void OnUnityApplicationQuit(void) {
     });
 }
 
+static void EnsureOverlayOrdering(UIWindow *window) {
+    if (!window || !visibleSession) return;
+    if (controlsOverlay) {
+        if (!CGRectEqualToRect(controlsOverlay.frame, window.bounds)) {
+            controlsOverlay.frame = window.bounds;
+        }
+        controlsOverlay.layer.zPosition = 10000.0;
+        if (controlsOverlay.superview != window) {
+            [window addSubview:controlsOverlay];
+        }
+    }
+    if (returnButton) {
+        returnButton.layer.zPosition = 10001.0;
+        if (returnButton.superview != window) {
+            [window addSubview:returnButton];
+        }
+    }
+    NSArray<UIView *> *subs = window.subviews;
+    NSUInteger count = subs.count;
+    BOOL ordered = NO;
+    if (controlsOverlay && returnButton && count >= 2) {
+        ordered = (subs[count - 2] == controlsOverlay && subs[count - 1] == returnButton);
+    } else if (returnButton && !controlsOverlay && count >= 1) {
+        ordered = (subs[count - 1] == returnButton);
+    } else if (controlsOverlay && !returnButton && count >= 1) {
+        ordered = (subs[count - 1] == controlsOverlay);
+    }
+    if (!ordered) {
+        if (controlsOverlay) [window bringSubviewToFront:controlsOverlay];
+        if (returnButton) [window bringSubviewToFront:returnButton];
+    }
+}
+
 static void CancelReturnButtonAutoHide(void) {
     if (returnButtonHideWork) {
         dispatch_block_cancel(returnButtonHideWork);
@@ -688,6 +721,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         [returnButton.topAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.topAnchor constant:4],
         returnButtonWidthConstraint,
         returnButtonHeightConstraint]];
+    EnsureOverlayOrdering(window);
     SetReturnButtonExpanded(YES, NO);
 #else
     NSBundle *app = [NSBundle bundleWithPath:Child(directory, @"Player.app")];
@@ -847,17 +881,7 @@ public:
             controlsOverlay.regions = rects;
             controlsOverlay.hidden = rects.count == 0;
             UIWindow *window = runtime.appController.window;
-            if (window) {
-                if (!CGRectEqualToRect(controlsOverlay.frame, window.bounds)) {
-                    controlsOverlay.frame = window.bounds;
-                }
-                if (controlsOverlay.superview != window) {
-                    if (returnButton && returnButton.superview == window) [window insertSubview:controlsOverlay belowSubview:returnButton];
-                    else [window addSubview:controlsOverlay];
-                } else if (returnButton && returnButton.superview == window) {
-                    [window bringSubviewToFront:returnButton];
-                }
-            }
+            EnsureOverlayOrdering(window);
             [CATransaction commit];
             CGImageRelease(cgImage);
             CGDataProviderRelease(provider);
@@ -884,6 +908,7 @@ public:
         void (^readMetrics)(void) = ^{
             UIWindow *window = runtime.appController.window;
             if (!window) return;
+            EnsureOverlayOrdering(window);
             CGRect bounds = window.bounds;
             if (bounds.size.width <= 0 || bounds.size.height <= 0) return;
             CGRect safe = window.safeAreaLayoutGuide.layoutFrame;

@@ -17,6 +17,10 @@
 
 ## 进度、问题与提交
 
+当前：默认 RB 入口停在 TASK 16，指定序章已验证三条对话。下一步确认任务行为、处理首帧等待及文本标记，继续音视频、存档和实机测试。
+
+- [x] P6 核心交叉编译（上一主仓 `8c149573`）。macOS arm64 Release 与 Debug ASan/UBSan 各 8/8，含 C17 ABI。Android NDK 28.2 API 26 arm64 和 iOS 15 arm64 核心静态库编译通过。Zig 0.14.1 Clang 交叉编译 Linux/Windows x86-64，系统 ranlib 不识别目标，改用 llvm-ar 重新归档并成功链接会话测试 ELF 和 PE32+。后四个平台未本地运行，未交叉验证完整宿主。已配置私有库 CI 矩阵。
+
 勾选表示通过对应验收。未勾选的功能以日志明确列出的子项为限。每批先核实私有提交，再更新 gitlink。主仓提交号在下一批补记。
 
 - 2026-12-12 P0a 从 `432ac63bb7` 创建 `feat/luca-runtime`，GitHub 返回 PRIVATE 和空库。本地发现五个游戏目录。尚无代码、合成测试、平台构建或实机验证。下一步建立核心与宿主契约。
@@ -31,6 +35,8 @@
 - 对话与选项私有提交 `3d08cdb`。
 - 画布与序章验证私有提交 `c184e80`。
 - 日志回归测试私有提交 `f3ce6e6`。
+- C ABI 与五平台核心 CI 私有提交 `29f3ef9`。
+- [ ] [私有库 Actions 48935693584](https://github.com/AetherKiri/AetherLuca/actions/runs/48935693584) 五个任务均因账户付款或消费限额问题未启动，实际运行步骤为零。需管理员检查 Billing & plans 后重跑，不能计作平台实测。
 - [x] Godot 4.7.2 headless 加载本批 macOS GDExtension，隔离工程中 AetherRuntimePlayer 对 RB 探测 980，指定序章同步打开，两次回车和暂停恢复，读回 1920×1080 帧序号 62/65/68，三个哈希不同，日志写入 writable/aether-luca.log。未跑完整图形界面。
 - [x] 宿主日志隔离（上一主仓 `4e9f8f46`）。同步与异步启动 Luca 时仅使用宿主指定的可写目录，改为追加独立日志。macOS Native Host 合成回归通过，包括已有游戏目录日志保留检查；Godot 扩展重链接成功。
 - [x] P3 实库指定章节验证（上一主仓 `7bee6fbd`）：按脚本声明设置画布，SETCGFLAG 记录在会话内。macOS Native Host 隔离根通过 startup_script 从某一序章首指令执行；两次回车，暂停恢复，读回三幅不同的 1920×1080 RGBA（序号 62、65、68）。独立核心同序号分别停在三条不同的 MESSAGE。合成 CTest 7/7，宿主合成回归和扩展链接通过。非默认入口；未确认额外图层参数及转场样式，语音未播放。默认入口仍受 TASK 16 阻塞。

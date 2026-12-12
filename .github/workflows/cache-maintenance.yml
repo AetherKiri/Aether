@@ -2,7 +2,7 @@ name: Maintain build caches
 
 on:
   workflow_run:
-    workflows: [Build, Release]
+    workflows: [Build Android, Build iOS, Build macOS, Build Linux, Release]
     types: [completed]
   schedule:
     - cron: '23 4 * * *'

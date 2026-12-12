@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 
@@ -18,8 +19,21 @@ def bootstrap_tool(root):
     sys.stderr.write(result.stderr)
     if not result.returncode:
         return
-    if not re.search(r"^curl: \(22\) .*returned error: 618\s*$", result.stderr, re.MULTILINE):
+    # vcpkg's pinned bootstrap already enables curl --retry. If it gives up
+    # on a clearly transient HTTP download error, allow one last pass without
+    # repeating a CI job or relaxing the expected SHA-512 checksum.
+    # curl reports each attempt. Only the final error determines recovery.
+    last_error = result.stderr.rstrip().rpartition("\n")[2]
+    match = re.fullmatch(r"curl: \(22\) .*returned error: (429|500|502|503|504|618)", last_error)
+    if not match:
         result.check_returncode()
+    http_status = int(match[1])
+    if http_status != 618:
+        delay = 30 if http_status == 429 else 10
+        print(f"Retrying the vcpkg tool download in {delay}s after HTTP {http_status}", file=sys.stderr, flush=True)
+        time.sleep(delay)
+        subprocess.run(command, cwd=root, check=True)
+        return
     # A cached GitHub redirect can point to an expired signed release asset.
     # Request a fresh URL while the pinned bootstrap still verifies the binary.
     print("Retrying vcpkg bootstrap with a fresh release URL", file=sys.stderr, flush=True)

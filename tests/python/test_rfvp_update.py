@@ -271,8 +271,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("needs.verify.outputs", publish)
 
     def test_all_secret_bearing_build_jobs_block_bot_branches_and_dispatch(self):
-        build = (ROOT / ".github/workflows/build.yml").read_text().split("jobs:\n")[1]
         for name in ("android", "ios", "macos", "linux"):
+            build = (ROOT / f".github/workflows/build-{name}.yml").read_text().split("jobs:\n")[1]
             job = build.split("  " + name + ":\n")[1].split("    name:")[0]
             self.assertIn("!startsWith(github.head_ref, 'rfvp-update/')", job)
             self.assertIn("!startsWith(github.ref_name, 'rfvp-update/')", job)

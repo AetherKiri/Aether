@@ -15,9 +15,45 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build release artifacts
-    uses: ./.github/workflows/build.yml
+  build-android:
+    name: Build Android release artifacts
+    uses: ./.github/workflows/build-android.yml
+    with:
+      release_version: ${{ github.ref_name }}
+      release_build_number: ${{ github.run_number }}
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    secrets: inherit
+
+  build-ios:
+    name: Build iOS release artifacts
+    uses: ./.github/workflows/build-ios.yml
+    with:
+      release_version: ${{ github.ref_name }}
+      release_build_number: ${{ github.run_number }}
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    secrets: inherit
+
+  build-macos:
+    name: Build macOS release artifacts
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      release_version: ${{ github.ref_name }}
+      release_build_number: ${{ github.run_number }}
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    secrets: inherit
+
+  build-linux:
+    name: Build Linux release artifacts
+    uses: ./.github/workflows/build-linux.yml
     with:
       release_version: ${{ github.ref_name }}
       release_build_number: ${{ github.run_number }}
@@ -29,7 +65,7 @@ jobs:
 
   upload-apple:
     name: Upload ${{ matrix.label }} to App Store Connect
-    needs: build
+    needs: [build-android, build-ios, build-macos, build-linux]
     runs-on: macos-latest
     permissions:
       actions: read
@@ -82,7 +118,10 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs:
-      - build
+      - build-android
+      - build-ios
+      - build-macos
+      - build-linux
       - upload-apple
     runs-on: ubuntu-latest
     permissions:

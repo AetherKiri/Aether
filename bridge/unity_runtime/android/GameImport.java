@@ -60,7 +60,26 @@ final class GameImport {
             copy(in, out);
         }
     }
+    private static boolean containsAscii(File file, byte[] needle) throws IOException {
+        byte[] data = Files.readAllBytes(file.toPath());
+        outer:
+        for (int i = 0; i <= data.length - needle.length; ++i) {
+            for (int j = 0; j < needle.length; ++j) if (data[i + j] != needle[j]) continue outer;
+            return true;
+        }
+        return false;
+    }
+    private static boolean preserveDesktopMovieModule(String version, String entryName, File target) throws IOException {
+        if (version == null || !(version.startsWith("2017.") || version.startsWith("2018."))) return false;
+        if (!("Managed/UnityEngine.AudioModule.dll".equals(entryName) ||
+              "Managed/UnityEngine.UnityWebRequestAudioModule.dll".equals(entryName) ||
+              "Managed/UnityEngine.UnityWebRequestWWWModule.dll".equals(entryName))) return false;
+        return target.isFile() && containsAscii(target, "MovieTexture".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+    }
     static void expand(AssetManager assets, String archive, File parent) throws IOException {
+        expand(assets, archive, parent, null);
+    }
+    static void expand(AssetManager assets, String archive, File parent, String version) throws IOException {
         mkdir(parent);
         try (ZipInputStream in = new ZipInputStream(new BufferedInputStream(assets.open(archive)))) {
             for (ZipEntry entry; (entry = in.getNextEntry()) != null;) {
@@ -68,6 +87,7 @@ final class GameImport {
                 if (!file.getCanonicalPath().startsWith(parent.getCanonicalPath() + File.separator))
                     throw new IOException("Invalid engine pack member");
                 if (entry.isDirectory()) { mkdir(file); continue; }
+                if (preserveDesktopMovieModule(version, entry.getName(), file)) continue;
                 mkdir(file.getParentFile());
                 try (OutputStream out = new BufferedOutputStream(new FileOutputStream(file))) { copy(in, out); }
             }
@@ -176,7 +196,7 @@ final class GameImport {
             File data = new File(stage, "Game_Data");
             if (!new File(source, "globalgamemanagers").isFile()) check(unpack(new File(source,"data.unity3d").getPath(), data.getPath()));
             tree(source, source, data, true);
-            expand(assets, pack + "/data.zip", data);
+            expand(assets, pack + "/data.zip", data, version);
             expand(assets, "aether-unity/profile.zip", new File(stage,"profile"));
             check(convert(data.getPath(), version));
             try (CountedStream sink = new CountedStream(new BufferedOutputStream(new FileOutputStream(new File(stage, "data.apk"))));

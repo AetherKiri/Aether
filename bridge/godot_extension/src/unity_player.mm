@@ -175,6 +175,22 @@ static NSString *ImportKey(NSString *source, NSString *packID, NSArray<NSString 
     return key;
 }
 
+#if TARGET_OS_IPHONE
+static BOOL ShouldPreserveDesktopMovieModule(NSString *version, NSString *module, NSString *destination) {
+    if (!([version hasPrefix:@"2017."] || [version hasPrefix:@"2018."])) return NO;
+    if (!([module isEqualToString:@"UnityEngine.AudioModule.dll"] ||
+          [module isEqualToString:@"UnityEngine.UnityWebRequestAudioModule.dll"] ||
+          [module isEqualToString:@"UnityEngine.UnityWebRequestWWWModule.dll"])) return NO;
+    if (!Exists(destination)) return NO;
+    NSData *bytes = [NSData dataWithContentsOfFile:destination];
+    if (!bytes.length) return NO;
+    static NSData *marker;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ marker = [@"MovieTexture" dataUsingEncoding:NSASCIIStringEncoding]; });
+    return [bytes rangeOfData:marker options:0 range:NSMakeRange(0, bytes.length)].location != NSNotFound;
+}
+#endif
+
 static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *temporary, NSString *version, NSString *profile) {
     NSError *error = nil;
     NSString *data = Child(temporary, @"Data");
@@ -189,11 +205,15 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
     if (Exists(target) && ![Files() removeItemAtPath:target error:&error]) return error.localizedDescription;
     if (!CopyImport(Child(kit, defaults), target, &error)) return error.localizedDescription;
     // Windows player builds omit engine callbacks such as the iOS exception and notification handlers.
+    // Desktop Unity 2017/2018 AudioModule and WebRequest movie helpers are otherwise identical on iOS
+    // except that mobile SDKs strip MovieTexture; preserve the game's desktop assembly when present so
+    // scripts with MovieTexture fields still instantiate cleanly.
     NSString *engine = Child(kit, @"Managed");
     NSArray<NSString *> *modules = [Files() contentsOfDirectoryAtPath:engine error:&error];
     if (!modules) return error.localizedDescription;
     for (NSString *module in modules) {
         NSString *destination = Child(Child(data, @"Managed"), module);
+        if (ShouldPreserveDesktopMovieModule(version, module, destination)) continue;
         if (Exists(destination) && ![Files() removeItemAtPath:destination error:&error]) return error.localizedDescription;
         if (!CopyImport(Child(engine, module), destination, &error)) return error.localizedDescription;
     }
@@ -531,7 +551,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     self.legacySource = legacy ? source : nil;
     NSString *packID = nil;
     if (legacy) {
-        packID = [NSString stringWithFormat:@"legacy-metal/5/%@/%@/%@/%@/%@", version, legacy[@"sdk"], legacy[@"compat"] ?: @"", legacy[@"importer"] ?: @"", legacy[@"drawing"] ?: @""];
+        packID = [NSString stringWithFormat:@"legacy-metal/6/%@/%@/%@/%@/%@", version, legacy[@"sdk"], legacy[@"compat"] ?: @"", legacy[@"importer"] ?: @"", legacy[@"drawing"] ?: @""];
     } else if ([version isEqualToString:@"2022.3.62f3"]) {
         packID = [NSString stringWithContentsOfFile:Child(Resources(), @"pack-id") encoding:NSUTF8StringEncoding error:nil];
     }

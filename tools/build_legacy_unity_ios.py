@@ -30,10 +30,12 @@ def generate_registration(archive, destination, modern=False):
     # An imported game can reference any binding in this version of the player.
     symbols = subprocess.check_output(["xcrun", "nm", "-gjU", archive], stderr=subprocess.DEVNULL, text=True)
     modules = set()
+    c_modules = False
     bindings = set()
     for line in symbols.splitlines():
-        if modern and line.startswith("_RegisterModule_"):
+        if line.startswith("_RegisterModule_"):
             modules.add(line[1:])
+            c_modules = True
             continue
         match = re.fullmatch(r"__Z(\d+)(Register(?:Module_|_)[A-Za-z_0-9]+)v", line)
         if match and len(match[2]) == int(match[1]):
@@ -51,6 +53,7 @@ def generate_registration(archive, destination, modern=False):
         if modern:
             output.write('bool il2cpp_no_exceptions = false;\n')
             output.write('extern "C" bool Unity_il2cppNoExceptions() { return il2cpp_no_exceptions; }\n')
+        if c_modules:
             for name in modules:
                 output.write(f'extern "C" void {name}();\n')
             for name in [*bindings, "RegisterAllClassesGranular", "RegisterStaticallyLinkedModuleClasses"]:
@@ -64,6 +67,8 @@ def generate_registration(archive, destination, modern=False):
                 "InvokeRegisterStaticallyLinkedModuleClasses": ["RegisterStaticallyLinkedModuleClasses"],
                 "RegisterAllStrippedInternalCalls": bindings,
             }
+            if not modern:
+                groups["RegisterMonoModules"] = []
         else:
             for name in [*modules, *bindings, "RegisterAllClassesGranular", "RegisterStaticallyLinkedModuleClasses"]:
                 output.write(f"extern void {name}();\n")
@@ -281,6 +286,10 @@ def compile_player(version, sdk, build, managed):
             ],
         }
     else:
+        metal_helper = (root / "Classes/Unity/MetalHelper.mm").read_text(encoding="utf-8-sig")
+        metal_guard = "#if PLATFORM_OSX || PLATFORM_TVOS" if "#if PLATFORM_OSX || PLATFORM_TVOS\n    MTLPixelFormat pixelFormat = MTLPixelFormatDepth32Float_Stencil8;" in metal_helper else "#if PLATFORM_OSX"
+        video_player = (root / "Classes/Unity/FullScreenVideoPlayer.mm").read_text(encoding="utf-8-sig")
+        avkit_lookup = '[[NSBundle bundleWithPath: @"/System/Library/Frameworks/AVKit.framework"] classNamed: @"AVPlayerViewController"]'
         patches = {
             "UnityAppController.mm": [('#import "UnityAppController.h"', '#import "UnityAppController.h"\nextern "C" UIWindow *AetherUnityCreatePlayerWindow(void);'),
                                       ('[[UIWindow alloc] initWithFrame: [UIScreen mainScreen].bounds]', 'AetherUnityCreatePlayerWindow()'),
@@ -296,19 +305,19 @@ def compile_player(version, sdk, build, managed):
                                                  '[_window.screen displayLinkWithTarget:self selector:@selector(repaintDisplayLink)]'),
                                                 ('[_displayLink addToRunLoop: [NSRunLoop currentRunLoop] forMode: NSRunLoopCommonModes]',
                                                  '[_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes]')],
-            "MetalHelper.mm": [('#if PLATFORM_OSX\n    MTLPixelFormat pixelFormat = MTLPixelFormatDepth32Float_Stencil8;',
-                                '#if PLATFORM_OSX || TARGET_OS_IOS\n    MTLPixelFormat pixelFormat = MTLPixelFormatDepth32Float_Stencil8;'),
-                               ('#if PLATFORM_OSX\n    surface->stencilRB = surface->depthRB;',
-                                '#if PLATFORM_OSX || TARGET_OS_IOS\n    surface->stencilRB = surface->depthRB;'),
+            "MetalHelper.mm": [(f'{metal_guard}\n    MTLPixelFormat pixelFormat = MTLPixelFormatDepth32Float_Stencil8;',
+                                f'{metal_guard} || TARGET_OS_IOS\n    MTLPixelFormat pixelFormat = MTLPixelFormatDepth32Float_Stencil8;'),
+                               (f'{metal_guard}\n    surface->stencilRB = surface->depthRB;',
+                                f'{metal_guard} || TARGET_OS_IOS\n    surface->stencilRB = surface->depthRB;'),
                                ('txDesc.textureType = MTLTextureType2DMultisample;',
                                 'txDesc.storageMode = MTLStorageModePrivate;\n        txDesc.textureType = MTLTextureType2DMultisample;'),
                                ('depthTexDesc.usage =', 'depthTexDesc.storageMode = MTLStorageModePrivate;\n    depthTexDesc.usage ='),
                                ('stencilTexDesc.usage =', 'stencilTexDesc.storageMode = MTLStorageModePrivate;\n    stencilTexDesc.usage =')],
-            "FullScreenVideoPlayer.mm": [('[[NSBundle bundleWithPath: @"/System/Library/Frameworks/AVKit.framework"] classNamed: @"AVPlayerViewController"]',
-                                          '[AVPlayerViewController class]')],
             "Filesystem.mm": [('[NSBundle mainBundle].bundlePath', '[NSString stringWithUTF8String:getenv("EMU_APPLE_DATA_ROOT")]'),
                               ('RETURN_SPECIAL_DIR(NSDocumentDirectory);','return getenv("EMU_APPLE_SAVE_ROOT");')]
         }
+        if avkit_lookup in video_player:
+            patches["FullScreenVideoPlayer.mm"] = [(avkit_lookup, '[AVPlayerViewController class]')]
 
     def compile_one(source):
         input_file = source
@@ -350,10 +359,14 @@ def compile_player(version, sdk, build, managed):
             libraries / "libiPhone-lib-il2cpp.a",
             "_Z29DecompressNativeTextureFormat13TextureFormatS_iiPKjiiPj",
         )
+        scene_member, _ = find_sdk_member(
+            libraries / "libiPhone-lib-il2cpp.a",
+            "_Z30GetOrCreateObjectStoredInField17ScriptingFieldPtrR17GeneralMonoObjectb",
+        )
         for member, adapt in [("RenderSurfaceMetal.o", adapt_render_surface),
                               ("TextureFormatMetal.o", adapt_texture_upload),
                               (decomp_member, lambda ir: adapt_texture_decompression(ir, decomp_sym)),
-                              ("runtime_mono_serializationbackend_directmemoryaccess_0.o", adapt_scene_references)]:
+                              (scene_member, adapt_scene_references)]:
             object_files.append(compile_sdk_member(libraries / "libiPhone-lib-il2cpp.a", member, build, clang, target, adapt))
     response = build / "objects.rsp"
     response.write_text("".join('"' + str(p).replace('\\', '\\\\').replace('"', '\\"') + '"\n' for p in object_files))
@@ -467,7 +480,7 @@ def stage_players(cache, frameworks, resources):
         shutil.copytree(managed_cached, destination / "Managed")
         record = {"framework": name, "architecture": "arm64", "backend": "mono-interpreter",
                   "sdk": sdk_checksum, "interpreter": interpreter_id, "defaults": sha256(defaults_cached)}
-        if (cached_res / ".modern").is_file():
+        if (cached_res / ".modern").is_file() or version not in ("2017.4.8f1", "2018.2.19f1"):
             record["managed"] = version
         catalog[version] = record
     shutil.rmtree(cache / "ios-sdk", ignore_errors=True)

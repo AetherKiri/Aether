@@ -19,6 +19,7 @@ LINUX_MODULES = {
                    "dd4d872bbf77c83c390d1f4d7ec8f63a8790c90f3dd20e506d26102989f342d9"),
     "2018.2.19f1": ("06990f28ba00", "exe", "linux64_withgfx_nondevelopment_mono",
                     "97f807a20867eaca57cbb66b0cc320758167d60defd4aa2030df4d22036a7621"),
+    "2018.3.10f1": ("f88de2c96e63", "pkg", "linux64_withgfx_nondevelopment_mono", "md5-G+mL7udtA5qskfXeHCdmLA=="),
     "2020.3.20f1": ("41c4e627c95f", "pkg", "linux64_withgfx_nondevelopment_mono", "md5-47chJNv1UwA0KAar2qlrpA=="),
     "2021.3.15f1": ("e8e88683f834", "pkg", "linux64_player_nondevelopment_mono", "md5-6cxxonYct3JItXY79w/qgQ=="),
     "2021.3.45f1": ("0da89fac8e79", "pkg", "linux64_player_nondevelopment_mono", "md5-xtf81SjTGpwIo97IZt0Ivg=="),
@@ -62,8 +63,9 @@ def install_players(destination, cache, drawing_soname):
         modern = not version.startswith(("2017.", "2018."))
         with tempfile.TemporaryDirectory(dir=cache) as work:
             if kind == "pkg":
-                package = download(cache, revision,
-                                   f"MacEditorTargetInstaller/UnitySetup-Linux-Mono-Support-for-Editor-{version}.pkg", checksum)
+                installer = (f"UnitySetup-Linux-Mono-Support-for-Editor-{version}.pkg"
+                             if modern else f"UnitySetup-Linux-Support-for-Editor-{version}.pkg")
+                package = download(cache, revision, f"MacEditorTargetInstaller/{installer}", checksum)
                 extract_pkg(package, work, (f"*Variations/{variation}/*",))
             else:
                 seven = shutil.which("7zz") or shutil.which("7z")
@@ -88,13 +90,14 @@ def install_players(destination, cache, drawing_soname):
                 src = player / "Data" / name
                 if src.is_dir():
                     shutil.copytree(src, kit / "Data" / name)
-            if modern:
+            if modern or version == "2018.3.10f1":
                 managed_dest = kit / "Data/Managed"
                 managed_dest.mkdir(parents=True, exist_ok=True)
                 for dll in sorted((player / "Data/Managed").glob("UnityEngine*.dll")):
                     shutil.copy2(dll, managed_dest / dll.name)
                 if not (managed_dest / "UnityEngine.CoreModule.dll").is_file():
                     raise RuntimeError(f"Missing Linux UnityEngine.CoreModule.dll for {version}")
+            if modern:
                 if not (kit / "UnityPlayer.so").is_file() or not (kit / "Data/MonoBleedingEdge/x86_64/libmonobdwgc-2.0.so").is_file():
                     raise RuntimeError(f"Incomplete Linux Unity {version} runtime")
             for config in (kit / "Data").glob("Mono*/etc/mono/config"):

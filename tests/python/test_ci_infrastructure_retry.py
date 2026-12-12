@@ -31,7 +31,7 @@ def annotation(message=infra.NOT_ACQUIRED, **changes):
 
 def run(attempt=1, **changes):
     return {
-        "id": 42, "run_attempt": attempt, "head_sha": "abc",
+        "id": 42, "run_attempt": attempt, "head_sha": "abc", "head_branch": "feature/retry",
         "status": "completed", "conclusion": "failure",
         "event": "pull_request", "head_repository": {"id": 7},
         "path": ".github/workflows/build-macos.yml", **changes,
@@ -44,6 +44,14 @@ class ClassifierTests(unittest.TestCase):
         self.assertTrue(infra.classify(job(), a))
         self.assertFalse(infra.classify(job(runner_id=3), a))
         self.assertFalse(infra.classify(job(steps=[{"name": "Build", "conclusion": "success"}]), a))
+        self.assertFalse(infra.classify(job(), [annotation(start_line=130, end_line=130)]))
+
+    def test_cancellation_requires_an_unassigned_job_and_acquisition_error(self):
+        cancelled = job(conclusion="cancelled")
+        self.assertIsNone(infra.classify(cancelled, [annotation("The run was canceled by @user.")]))
+        self.assertIsNone(infra.classify(cancelled, [annotation(infra.LOST_RUNNER)]))
+        self.assertIsNone(infra.classify(job(conclusion="cancelled", runner_id=5), [annotation()]))
+        self.assertIsNone(infra.classify(job(conclusion="cancelled", failed_steps=["Build"]), [annotation()]))
 
     def test_lost_runner_requires_no_reported_build_failure(self):
         a = [annotation(infra.LOST_RUNNER + ". " + infra.LOST_SUFFIX)]
@@ -51,8 +59,12 @@ class ClassifierTests(unittest.TestCase):
         self.assertFalse(infra.classify(job(failed_steps=["Build Android Release"]), a))
 
     def test_actual_aether_checkout_unavailability_signature(self):
-        a = [annotation(infra.GITHUB_NO_SERVER)]
-        self.assertTrue(infra.classify(job(failed_steps=[infra.PUBLIC_CHECKOUT]), a))
+        # Job 149128815871 reported the checkout failure on log line 130.
+        a = [annotation(infra.GITHUB_NO_SERVER, start_line=130, end_line=130)]
+        checkout = job(failed_steps=[infra.PUBLIC_CHECKOUT])
+        self.assertTrue(infra.classify(checkout, a))
+        self.assertFalse(infra.classify(checkout, [dict(a[0], end_line=131)]))
+        self.assertFalse(infra.classify(checkout, [dict(a[0], path="other")]))
         self.assertFalse(infra.classify(job(failed_steps=["Build iOS Debug"]), a))
         self.assertFalse(infra.classify(job(failed_steps=[infra.PUBLIC_CHECKOUT, "Test"]), a))
 
@@ -62,7 +74,6 @@ class ClassifierTests(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertIsNone(infra.classify(job(failed_steps=["Build"]), [annotation(message)]))
         self.assertIsNone(infra.classify(job(conclusion="timed_out"), []))
-        self.assertIsNone(infra.classify(job(conclusion="cancelled"), [annotation()]))
         self.assertIsNone(infra.classify(job(), [annotation(path="test/file")]))
         self.assertIsNone(infra.classify(job(), [annotation(title="custom command")]))
 
@@ -75,14 +86,20 @@ class ClassifierTests(unittest.TestCase):
 
 
 class FakeAPI:
-    def __init__(self, observations, attempts, errors=None):
+    def __init__(self, observations, attempts, errors=None, tips=("abc", "abc")):
         self.observations = iter(observations)
+        self.tips = iter(tips)
         self.attempts = attempts
         self.posts = []
         self.errors = errors or {}
 
     def request(self, endpoint, method="GET"):
         if method == "GET":
+            if endpoint in ("git/ref/heads/feature/retry", "git/ref/heads/main"):
+                tip = next(self.tips)
+                if tip is None:
+                    raise HTTPError("", 404, "Not Found", {}, None)
+                return {"ref": endpoint.replace("git/ref/", "refs/"), "object": {"sha": tip}}
             assert endpoint == "actions/runs/42", endpoint
             return next(self.observations)
         self.posts.append(endpoint)
@@ -120,6 +137,35 @@ class ControllerTests(unittest.TestCase):
         api = FakeAPI([run(), run(), run(2, conclusion="success")], {1: [(job(), [annotation()])]})
         self.execute(api)
         self.assertEqual(len(api.posts), 1)
+
+    def test_failed_run_with_cancelled_unacquired_job(self):
+        # Flutter Host run 48585278378, attempt 1.
+        failed = run(path=".github/workflows/flutter-host.yml")
+        unacquired = job(149289864879, conclusion="cancelled", runner_id=0, steps=[])
+        attempts = {1: [(unacquired, [annotation()])]}
+        api = FakeAPI([failed, failed, run(2, conclusion="success", path=failed["path"])], attempts)
+        self.execute(api, failed)
+        self.assertEqual(api.posts, ["actions/jobs/149289864879/rerun"])
+
+        cancelled = dict(failed, conclusion="cancelled")
+        api = FakeAPI([cancelled], attempts)
+        self.execute(api, cancelled)
+        self.assertEqual(api.posts, [])
+
+    def test_new_commit_or_deleted_branch_blocks_rerun(self):
+        for source in (run(), run(event="push", head_branch="main"), run(event="workflow_dispatch", head_branch="main")):
+            for tip in ("new", None):
+                with self.subTest(event=source["event"], tip=tip):
+                    api = FakeAPI([source, source], {1: [(job(), [annotation()])]}, tips=[tip])
+                    self.execute(api, source)
+                    self.assertEqual(api.posts, [])
+
+    def test_push_during_first_retry_blocks_second_retry(self):
+        api = FakeAPI([run(), run(), run(2), run(2)],
+                      {1: [(job(11), [annotation()])], 2: [(job(22), [annotation()])]},
+                      tips=["abc", "new"])
+        self.execute(api)
+        self.assertEqual(api.posts, ["actions/jobs/11/rerun"])
 
     def test_never_reruns_normal_failure_in_mixed_run(self):
         api = FakeAPI([run(), run(), run(2)],

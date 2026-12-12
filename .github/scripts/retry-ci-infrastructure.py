@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import time
 from urllib.error import HTTPError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 REPO = "AetherKiri/Aether"
@@ -77,13 +78,14 @@ def eligible(run, repo_id):
     )
 
 
-def system_messages(annotations):
+def system_messages(annotations, *, checkout=False):
     for a in annotations:
-        # Match the server/global annotation shape seen in real runs. PRs from
-        # a different repository are excluded; do not trust arbitrary logs.
+        # Runner failures use line 1. Checkout errors point to a log line.
+        line = a.get("start_line")
         if (
             a.get("path") == ".github"
-            and a.get("start_line") == a.get("end_line") == 1
+            and isinstance(line, int) and line > 0 and line == a.get("end_line")
+            and (checkout or line == 1)
             and a.get("annotation_level") == "failure"
             and not a.get("title")
             and not a.get("raw_details")
@@ -92,19 +94,47 @@ def system_messages(annotations):
             yield a["message"].strip()
 
 
+def unassigned(job):
+    return not job.get("steps") and not job.get("runner_id")
+
+
+def candidate(job):
+    # GitHub can mark an unacquired job cancelled while the run fails.
+    return job.get("status") == "completed" and (
+        job.get("conclusion") in FAILURES
+        or (job.get("conclusion") == "cancelled" and unassigned(job))
+    )
+
+
 def classify(job, annotations):
-    if job.get("status") != "completed" or job.get("conclusion") not in FAILURES:
+    if not candidate(job):
         return None
-    steps = job.get("steps") or []
-    messages = set(system_messages(annotations))
-    if messages & {NOT_ACQUIRED, NOT_ACQUIRED + "."} and not steps and not job.get("runner_id"):
+    failures = {step["name"] for step in job.get("steps") or [] if step.get("conclusion") == "failure"}
+    checkout = failures == {PUBLIC_CHECKOUT}
+    messages = set(system_messages(annotations, checkout=checkout))
+    if unassigned(job) and messages & {NOT_ACQUIRED, NOT_ACQUIRED + "."}:
         return "hosted runner did not acquire job"
-    failures = {step["name"] for step in steps if step.get("conclusion") == "failure"}
+    if job.get("conclusion") == "cancelled":
+        return None
     if messages & {LOST_RUNNER, LOST_RUNNER + ".", f"{LOST_RUNNER}. {LOST_SUFFIX}"} and not failures:
         return "hosted runner lost communication"
-    if failures == {PUBLIC_CHECKOUT} and GITHUB_NO_SERVER in messages:
+    if checkout and GITHUB_NO_SERVER in messages:
         return "GitHub unavailable during public vcpkg checkout"
     return None
+
+
+def at_branch_tip(api, run):
+    # A push creates a different run ID, leaving the old run_attempt intact.
+    branch = run.get("head_branch")
+    if not branch or not run.get("head_sha"):
+        return False
+    try:
+        ref = api.request(f"git/ref/heads/{quote(branch)}")
+    except HTTPError as exc:
+        if exc.code == 404:
+            return False
+        raise
+    return ref.get("ref") == f"refs/heads/{branch}" and ref["object"]["sha"] == run["head_sha"]
 
 
 def same_attempt(a, b, repo_id):
@@ -180,7 +210,7 @@ def retry(api, event, *, wait_seconds=8400, sleep=time.sleep, now=time.monotonic
             )
             if (
                 not isinstance(job_id, int) or job_id <= 0 or not match
-                or job.get("status") != "completed" or job.get("conclusion") not in FAILURES
+                or not candidate(job)
             ):
                 continue
             annotations = list(api.pages(f"check-runs/{match[1]}/annotations"))
@@ -192,6 +222,9 @@ def retry(api, event, *, wait_seconds=8400, sleep=time.sleep, now=time.monotonic
             # have started a newer attempt. Do not replay a failed or ambiguous POST.
             if not same_attempt(current, api.request(run_path), repo_id):
                 report("Skip: another attempt started before the rerun request.")
+                return
+            if not at_branch_tip(api, current):
+                report("Skip: the source branch moved or no longer exists.")
                 return
             try:
                 api.request(f"actions/jobs/{job_id}/rerun", method="POST")

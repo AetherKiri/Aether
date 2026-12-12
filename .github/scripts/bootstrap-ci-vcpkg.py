@@ -22,7 +22,9 @@ def bootstrap_tool(root):
     # vcpkg's pinned bootstrap already enables curl --retry. If it gives up
     # on a clearly transient HTTP download error, allow one last pass without
     # repeating a CI job or relaxing the expected SHA-512 checksum.
-    match = re.search(r"^curl: \(22\) .*returned error: (429|500|502|503|504|618)[ 	]*$", result.stderr, re.MULTILINE)
+    # curl reports each attempt. Only the final error determines recovery.
+    last_error = result.stderr.rstrip().rpartition("\n")[2]
+    match = re.fullmatch(r"curl: \(22\) .*returned error: (429|500|502|503|504|618)", last_error)
     if not match:
         result.check_returncode()
     http_status = int(match[1])

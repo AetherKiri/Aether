@@ -65,7 +65,8 @@ permissions:
 concurrency:
   # Reusable Release calls share the caller workflow name; isolate platforms.
   group: build-macos-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  # Only fresh runs may cancel a build already running for this ref.
+  cancel-in-progress: ${{ github.run_attempt == 1 }}
 
 env:
   # GitHub does not expose repository secrets to fork or Dependabot pull

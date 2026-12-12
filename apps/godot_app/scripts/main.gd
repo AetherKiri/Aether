@@ -13350,13 +13350,14 @@ func _inspect_game_metadata(path: String, probe_root: String = "") -> Dictionary
     var metadata := GameMetadata.inspect(path)
     if not probe_root.is_empty():
         metadata.engine = _probe_game_runtime_kind(probe_root, String(metadata.engine))
-        if metadata.engine in GameLaunchEntry.VISUALARTS_LEGACY_RUNTIMES:
+        if metadata.engine == RUNTIME_LUCA or metadata.engine in GameLaunchEntry.VISUALARTS_LEGACY_RUNTIMES:
             var signals: PackedStringArray = metadata.signals
-            var old_marker := signals.find("siglus-marker")
+            var luca: bool = metadata.engine == RUNTIME_LUCA
+            var old_marker := signals.find("n2system-profile-or-npa" if luca else "siglus-marker")
             if old_marker < 0:
                 old_marker = signals.find("kirikiri-xp3-or-default")
             if old_marker >= 0:
-                signals[old_marker] = "visualarts-scenario"
+                signals[old_marker] = "luca-script-index" if luca else "visualarts-scenario"
             metadata.signals = signals
             metadata.launchFile = ""
     return metadata
@@ -13401,12 +13402,14 @@ func _detect_game_runtime(path: String, startup_script: String) -> String:
 func _probe_game_runtime_kind(root: String, runtime_kind: String, startup_script: String = "") -> String:
     if player == null or not player.has_method("probe_runtime"):
         return runtime_kind
+    # Match native detection and probe launches: a verified Luca script wins
+    # over the generic fallback or an N2 marker, never over other formats.
+    if runtime_kind in [RUNTIME_KIRIKIRI, RUNTIME_N2SYSTEM] and int(player.probe_runtime(RUNTIME_LUCA, root)) >= 980:
+        return RUNTIME_LUCA
     # A verified QLIE startup takes priority over loose engine markers.
     var qlie_score := int(player.probe_runtime(RUNTIME_QLIE, root))
     if qlie_score >= QLIE_VERIFIED_STARTUP_SCORE:
         return RUNTIME_QLIE
-    if runtime_kind in [RUNTIME_KIRIKIRI, RUNTIME_N2SYSTEM] and int(player.probe_runtime(RUNTIME_LUCA, root)) >= 980:
-        return RUNTIME_LUCA
     if runtime_kind in [RUNTIME_SIGLUS, RUNTIME_KIRIKIRI]:
         for engine in GameLaunchEntry.VISUALARTS_LEGACY_RUNTIMES:
             if int(player.probe_runtime(engine, root)) > 0:

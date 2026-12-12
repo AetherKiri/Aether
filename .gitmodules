@@ -102,3 +102,7 @@
 	url = git@github.com:AetherKiri/AetherNeXAS.git
 	branch = main
 	ignore = dirty
+[submodule "luca-native-fresh"]
+	path = packages/AetherLuca
+	url = git@github.com:AetherKiri/AetherLuca.git
+	branch = main

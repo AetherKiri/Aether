@@ -100,6 +100,7 @@ jobs:
       GODOT_RELEASE: 4.7.2-stable
       GODOT_TEMPLATE_VERSION: 4.7.2.stable
       ANDROID_NDK_VERSION: 28.1.13356709
+      AETHERKIRI_ENABLE_RFVP: 'ON'
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.aetherkiri-cache/android/vcpkg-binaries
       VCPKG_DOWNLOADS: ${{ github.workspace }}/.aetherkiri-cache/android/vcpkg-downloads
 
@@ -174,6 +175,7 @@ jobs:
           git submodule update --init --depth 1 packages/AetherONScripterYuri
           git submodule update --init --recursive --depth 1 packages/psdfile
           git submodule update --init --depth 1 packages/AetherSiglus
+          git submodule update --init --depth 1 packages/rfvp
           git submodule update --init --depth 1 packages/AetherMinori
           git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS
           git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN

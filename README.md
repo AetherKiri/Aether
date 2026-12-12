@@ -264,6 +264,8 @@ The N2System submodule pins a commit from its `aether` integration branch. N2Sys
 
 ### Optional Components
 
+- **RFVP on Android** is included in the arm64-v8a CI APKs. For local builds, run `git submodule update --init packages/rfvp` before `./build.sh android release`. The script enables RFVP when the checkout is present. Set `AETHERKIRI_ENABLE_RFVP=OFF` to omit it. See the [RFVP build notes](bridge/rfvp_runtime/README.md#build).
+
 - **Private package** — maintainers with access to the complete E-mote and
   native Live2D implementations can enable them before building:
 

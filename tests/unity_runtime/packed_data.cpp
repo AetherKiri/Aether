@@ -11,9 +11,22 @@
 namespace {
 namespace fs = std::filesystem;
 struct Folder {
-    fs::path path = fs::temp_directory_path() / ("aether-unity-" +
-        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    Folder() { fs::create_directory(path); }
+    fs::path path;
+    Folder() {
+        // Parallel CTest processes can see the same clock tick. Another test
+        // can even remove its directory between mkdir and the library's stat.
+        const auto root = fs::temp_directory_path();
+        auto id = std::chrono::steady_clock::now().time_since_epoch().count();
+        for (;;) {
+            path = root / ("aether-unity-" + std::to_string(id++));
+            std::error_code error;
+            if (fs::create_directory(path, error)) break;
+            if (error && error != std::errc::file_exists)
+                throw fs::filesystem_error("Cannot create Unity test directory", path, error);
+        }
+    }
+    Folder(const Folder &) = delete;
+    Folder &operator=(const Folder &) = delete;
     ~Folder() { std::error_code ignored; fs::remove_all(path, ignored); }
 };
 

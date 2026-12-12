@@ -15217,6 +15217,9 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
             if argument.get_extension().to_lower() in ["txt", "htm", "html", "pdf", "rtf", "hlp", "chm"]:
                 OS.shell_open(argument)
         return
+    if operation == "runtime_window_width":
+        runtime_display_settings.request_width(argument.to_int(), last_texture_size, runtime_display_state.aspect_mode)
+        return
     if operation == "runtime_display_settings":
         var shortcuts := Callable()
         if active_runtime_kind == RUNTIME_EXHIBIT:

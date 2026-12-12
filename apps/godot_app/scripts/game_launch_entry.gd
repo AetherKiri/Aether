@@ -137,9 +137,16 @@ static func normalize_qlie_startup_script(entry: String) -> String:
     return relative
 
 
+static func normalize_luca_startup_script(entry: String) -> String:
+    var name := entry.strip_edges()
+    if name in [".", ".."] or name.contains("/") or name.contains("\\") or name.contains(":"):
+        return ""
+    return name
+
+
 static func resolve_startup_script(runtime_kind: String, root: String, entry: String) -> String:
-    # QLIE resolves logical entries through its game archive.
-    if runtime_kind == "qlie" or entry.is_empty() or entry.begins_with("/"):
+    # Archive backends consume logical names, not filesystem paths.
+    if runtime_kind in ["qlie", "luca"] or entry.is_empty() or entry.begins_with("/"):
         return entry
     return root.path_join(entry)
 

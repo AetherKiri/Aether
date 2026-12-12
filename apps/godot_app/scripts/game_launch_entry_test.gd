@@ -11,6 +11,8 @@ class ProbePlayer extends RefCounted:
     var other_runtime := ""
 
     func probe_runtime(runtime: String, _root: String) -> int:
+        if runtime == "luca" and other_runtime == "luca":
+            return 980
         if runtime == "qlie":
             return qlie_score
         return 100 if runtime == other_runtime else 0
@@ -43,6 +45,13 @@ func _check_qlie_library(root: String) -> void:
     var app := Main.new()
     var player := ProbePlayer.new()
     app.player = player
+    player.other_runtime = "luca"
+    _expect_equal(app._probe_game_runtime_kind(root, "n2system"), "luca", "Verified Luca archive overrides a loose marker")
+    var launch := ProbeConfig.configure_native_launch(player, {"startup_script": "章_01"}, root)
+    _expect_equal(launch.get("startup_script"), "章_01", "Probe preserves logical Luca name")
+    _expect_equal(app._game_launch_entry_label({"startupScript": "章_01"}, "luca"), "章_01", "Luca chapter label")
+    _expect_equal(GameLaunchEntry.normalize_luca_startup_script(" ../intro "), "", "Reject Luca filesystem paths")
+    player.other_runtime = ""
     player.qlie_score = 700
     _expect_equal(app._probe_game_runtime_kind(root, "kirikiri"), "qlie", "Alternate-only QLIE can be imported without a script already configured")
     player.other_runtime = "yuris"

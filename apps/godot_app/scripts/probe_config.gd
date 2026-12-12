@@ -110,7 +110,9 @@ static func configure_native_launch(player: Object, config: Dictionary, root: St
     var startup := string_value(config, "startup_script", "").strip_edges()
     if runtime.is_empty() or runtime == "auto":
         # An explicit archive entry also supports QLIE games without startup.s.
-        if not startup.is_empty() and int(player.probe_runtime("qlie", root)) >= 700:
+        if not startup.is_empty() and int(player.probe_runtime("luca", root)) >= 980:
+            runtime = "luca"
+        elif not startup.is_empty() and int(player.probe_runtime("qlie", root)) >= 700:
             runtime = "qlie"
     if not runtime.is_empty() and int(player.set_engine_option("runtime", runtime)) != OK:
         return {"ok": false}

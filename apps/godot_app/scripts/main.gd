@@ -583,6 +583,9 @@ const UI_TEXT := {
         "detail.qlie_startup": "QLIE 启动脚本",
         "detail.qlie_startup_hint": "请输入包内相对路径，例如 Script/intro.s。留空使用 startup.s。",
         "detail.qlie_startup_invalid": "请输入有效的包内相对路径。",
+        "detail.luca_startup": "Luca 启动脚本",
+        "detail.luca_startup_hint": "输入 SCRIPT.PAK 中的脚本名。留空使用默认入口。",
+        "detail.luca_startup_invalid": "请输入脚本名，不要包含目录。",
         "detail.script_encoding": "脚本编码",
         "detail.reset_launch_file": "恢复目录自动检测",
         "detail.rfvp_encoding": "RFVP 文本编码",
@@ -1084,6 +1087,9 @@ const UI_TEXT := {
         "detail.qlie_startup": "QLIE 啟動指令碼",
         "detail.qlie_startup_hint": "請輸入封包內相對路徑，例如 Script/intro.s。留空使用 startup.s。",
         "detail.qlie_startup_invalid": "請輸入有效的封包內相對路徑。",
+        "detail.luca_startup": "Luca 啟動腳本",
+        "detail.luca_startup_hint": "輸入 SCRIPT.PAK 中的腳本名稱。留白使用預設入口。",
+        "detail.luca_startup_invalid": "請輸入腳本名稱，不要包含目錄。",
         "detail.script_encoding": "腳本編碼",
         "detail.reset_launch_file": "恢復目錄自動偵測",
         "detail.rfvp_encoding": "RFVP 文字編碼",
@@ -1583,6 +1589,9 @@ You can find it any time under Settings → QQ Group.",
         "detail.qlie_startup": "QLIE startup script",
         "detail.qlie_startup_hint": "Enter a path inside the game archive, such as Script/intro.s. Leave blank to use startup.s.",
         "detail.qlie_startup_invalid": "Enter a valid relative path inside the archive.",
+        "detail.luca_startup": "Luca startup script",
+        "detail.luca_startup_hint": "Enter a script name from SCRIPT.PAK. Leave blank for the default entry.",
+        "detail.luca_startup_invalid": "Enter a script name without a directory.",
         "detail.script_encoding": "Script encoding",
         "detail.reset_launch_file": "Restore Folder Auto-detect",
         "detail.rfvp_encoding": "RFVP Text Encoding",
@@ -2051,6 +2060,9 @@ You can find it any time under Settings → QQ Group.",
         "detail.qlie_startup": "QLIE 起動スクリプト",
         "detail.qlie_startup_hint": "アーカイブ内の相対パス（例：Script/intro.s）を入力してください。空欄の場合は startup.s を使います。",
         "detail.qlie_startup_invalid": "アーカイブ内の有効な相対パスを入力してください。",
+        "detail.luca_startup": "Luca 起動スクリプト",
+        "detail.luca_startup_hint": "SCRIPT.PAK 内のスクリプト名を入力してください。空欄の場合は既定のスクリプトで起動します。",
+        "detail.luca_startup_invalid": "ディレクトリを含めずにスクリプト名を入力してください。",
         "detail.script_encoding": "スクリプトの文字コード",
         "detail.reset_launch_file": "フォルダーの自動検出に戻す",
         "detail.rfvp_encoding": "RFVP 文字エンコーディング",
@@ -2517,6 +2529,9 @@ You can find it any time under Settings → QQ Group.",
         "detail.qlie_startup": "QLIE 시작 스크립트",
         "detail.qlie_startup_hint": "Script/intro.s처럼 아카이브 내부의 상대 경로를 입력하세요. 비워 두면 startup.s를 사용합니다.",
         "detail.qlie_startup_invalid": "아카이브 내부의 올바른 상대 경로를 입력하세요.",
+        "detail.luca_startup": "Luca 시작 스크립트",
+        "detail.luca_startup_hint": "SCRIPT.PAK 안의 스크립트 이름을 입력하세요. 비워 두면 기본 스크립트를 사용합니다.",
+        "detail.luca_startup_invalid": "폴더 경로 없이 스크립트 이름을 입력하세요.",
         "detail.script_encoding": "스크립트 인코딩",
         "detail.reset_launch_file": "폴더 자동 감지 복원",
         "detail.rfvp_encoding": "RFVP 텍스트 인코딩",
@@ -3011,6 +3026,9 @@ You can find it any time under Settings → QQ Group.",
         "detail.qlie_startup": "Script de inicio de QLIE",
         "detail.qlie_startup_hint": "Introduce una ruta dentro del archivo, como Script/intro.s. Déjala vacía para usar startup.s.",
         "detail.qlie_startup_invalid": "Introduce una ruta relativa válida dentro del archivo.",
+        "detail.luca_startup": "Script de inicio de Luca",
+        "detail.luca_startup_hint": "Introduce el nombre de un script de SCRIPT.PAK. Déjalo en blanco para usar el predeterminado.",
+        "detail.luca_startup_invalid": "Introduce el nombre del script sin directorios.",
         "detail.script_encoding": "Codificación de los scripts",
         "detail.reset_launch_file": "Restaurar la detección automática de la carpeta",
         "detail.rfvp_encoding": "Codificación de texto de RFVP",
@@ -10118,10 +10136,11 @@ func _detail_tools(game: Dictionary) -> FlowContainer:
                 encoding.select(maxi(0, encodings.find(saved)))
         )
         tools.add_child(encoding)
-    if detail_runtime == RUNTIME_QLIE and OS.get_name() != "Web":
-        var edit_startup := _icon_action_button(ICON_PLAY, _t("detail.qlie_startup"),
-            _show_qlie_startup_dialog.bind(String(game.get("path", ""))))
-        _reveal_icon_action_label_on_hover(edit_startup, _t("detail.qlie_startup"))
+    if detail_runtime in [RUNTIME_QLIE, RUNTIME_LUCA] and OS.get_name() != "Web":
+        var startup_title := _t("detail.%s_startup" % detail_runtime)
+        var edit_startup := _icon_action_button(ICON_PLAY, startup_title,
+            _show_archive_startup_dialog.bind(String(game.get("path", "")), detail_runtime))
+        _reveal_icon_action_label_on_hover(edit_startup, startup_title)
         tools.add_child(edit_startup)
     elif _can_configure_launch_file(game, detail_runtime):
         var set_launch := _icon_action_button(ICON_PLAY, _t("detail.set_launch_file"), func(): _set_launch_file_for_selected())
@@ -11244,6 +11263,9 @@ func _record_selected_cover(library_path: String, cover_path: String) -> void:
     CoverIndex.save_index(index)
 
 func _game_launch_entry_label(game: Dictionary, runtime: String = "") -> String:
+    if runtime == RUNTIME_LUCA or String(game.get("engine", "")) == RUNTIME_LUCA:
+        var name := String(game.get(GameLaunchEntry.STARTUP_SCRIPT_FIELD, ""))
+        return _t("detail.default_launch_entry") if name.is_empty() else name
     if runtime == RUNTIME_QLIE or String(game.get("engine", "")) == RUNTIME_QLIE:
         var script_path := String(game.get(GameLaunchEntry.STARTUP_SCRIPT_FIELD, ""))
         return "startup.s" if script_path.is_empty() else script_path
@@ -11254,31 +11276,32 @@ func _game_launch_entry_label(game: Dictionary, runtime: String = "") -> String:
         return _t("detail.default_launch_entry")
     return relative_path
 
-func _show_qlie_startup_dialog(library_path: String) -> void:
+func _show_archive_startup_dialog(library_path: String, runtime: String) -> void:
     if library_path.is_empty() or library_path != String(selected_game.get("path", "")):
         return
     var dialog := _modal_dialog(Vector2(520, 300))
-    var box := _modal_stack(dialog, _t("detail.qlie_startup"), ICON_PLAY)
-    box.add_child(_dialog_body_label(_t("detail.qlie_startup_hint")))
+    var label := "detail.%s_startup" % runtime
+    var box := _modal_stack(dialog, _t(label), ICON_PLAY)
+    box.add_child(_dialog_body_label(_t(label + "_hint")))
     var input := LineEdit.new()
     input.text = String(selected_game.get(GameLaunchEntry.STARTUP_SCRIPT_FIELD, ""))
-    input.placeholder_text = "startup.s"
-    input.accessibility_name = _t("detail.qlie_startup")
+    input.placeholder_text = _t("detail.default_launch_entry") if runtime == RUNTIME_LUCA else "startup.s"
+    input.accessibility_name = _t(label)
     input.custom_minimum_size.y = 48
     ui_widgets.line_edit(input)
     box.add_child(input)
-    var error := _dialog_body_label(_t("detail.qlie_startup_invalid"))
+    var error := _dialog_body_label(_t(label + "_invalid"))
     error.hide()
     box.add_child(error)
     var save := _pill_button(_t("settings.save"))
     save.size_flags_horizontal = Control.SIZE_SHRINK_END
     var commit := func():
-        var entry := GameLaunchEntry.normalize_qlie_startup_script(input.text)
+        var entry := GameLaunchEntry.normalize_luca_startup_script(input.text) if runtime == RUNTIME_LUCA else GameLaunchEntry.normalize_qlie_startup_script(input.text)
         if not input.text.strip_edges().is_empty() and entry.is_empty():
             error.show()
             return
         _dismiss_modal(func():
-            _update_game(library_path, {GameLaunchEntry.STARTUP_SCRIPT_FIELD: entry, "engine": RUNTIME_QLIE})
+            _update_game(library_path, {GameLaunchEntry.STARTUP_SCRIPT_FIELD: entry, "engine": runtime})
             _show_detail(selected_game)
         )
     save.pressed.connect(commit)
@@ -11293,7 +11316,7 @@ func _show_qlie_startup_dialog(library_path: String) -> void:
 func _can_configure_launch_file(game: Dictionary, runtime: String = "") -> bool:
     return OS.get_name() != "Web" \
         and not builtin_demo.is_game(game) \
-        and (runtime if not runtime.is_empty() else _game_runtime_kind(String(game.get("path", "")))) not in [RUNTIME_NEXAS, RUNTIME_ONSCRIPTER, RUNTIME_N2SYSTEM, RUNTIME_XSYSTEM4, RUNTIME_XSYSTEM35, RUNTIME_SYSTEM3, RUNTIME_QLIE] \
+        and (runtime if not runtime.is_empty() else _game_runtime_kind(String(game.get("path", "")))) not in [RUNTIME_NEXAS, RUNTIME_ONSCRIPTER, RUNTIME_N2SYSTEM, RUNTIME_XSYSTEM4, RUNTIME_XSYSTEM35, RUNTIME_SYSTEM3, RUNTIME_QLIE, RUNTIME_LUCA] \
         and String(game.get("type", "Directory")).to_lower() == "directory"
 
 func _set_launch_file_for_selected() -> void:
@@ -13382,6 +13405,8 @@ func _probe_game_runtime_kind(root: String, runtime_kind: String, startup_script
     var qlie_score := int(player.probe_runtime(RUNTIME_QLIE, root))
     if qlie_score >= QLIE_VERIFIED_STARTUP_SCORE:
         return RUNTIME_QLIE
+    if runtime_kind in [RUNTIME_KIRIKIRI, RUNTIME_N2SYSTEM] and int(player.probe_runtime(RUNTIME_LUCA, root)) >= 980:
+        return RUNTIME_LUCA
     if runtime_kind in [RUNTIME_SIGLUS, RUNTIME_KIRIKIRI]:
         for engine in GameLaunchEntry.VISUALARTS_LEGACY_RUNTIMES:
             if int(player.probe_runtime(engine, root)) > 0:
@@ -13415,8 +13440,6 @@ func _probe_game_runtime_kind(root: String, runtime_kind: String, startup_script
             return RUNTIME_YURIS
         if int(player.probe_runtime(RUNTIME_CATSYSTEM2, root)) > 0:
             return RUNTIME_CATSYSTEM2
-        if int(player.probe_runtime(RUNTIME_LUCA, root)) >= 980:
-            return RUNTIME_LUCA
         if int(player.probe_runtime(RUNTIME_NEXAS, root)) >= 100:
             return RUNTIME_NEXAS
         if int(player.probe_runtime(RUNTIME_SOFTPAL, root)) > 0:

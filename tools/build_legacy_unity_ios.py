@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-from unity_legacy_sdk import IOS_RELEASES, arm64_uuid, checksum_id, ios_framework_name, sha256
+from unity_legacy_sdk import IOS_RELEASES, arm64_uuid, checksum_id, ios_framework_name, ios_sdk, sha256
 from stage_ios_game_import import app_target, read_project
 
 HOST = Path(__file__).resolve().parents[1] / "bridge/unity_runtime/legacy_ios_host.mm"
@@ -394,46 +394,81 @@ def compile_player(version, sdk, build, managed):
     (framework / "PrivacyInfo.xcprivacy").write_bytes(plistlib.dumps(privacy_manifest))
     return framework
 
-def stage_players(sdks, cache, frameworks, resources):
+def stage_players(cache, frameworks, resources):
     # The 2017/2018/2020 C interfaces are subsets of the 2021.3 C interface.
     # All native players link to the same interpreter and platform class library.
-    api = sdks["2021.3.45f1"] / "il2cpp/libil2cpp/include"
+    api_version = "2021.3.45f1"
+    api_stamp_id = checksum_id(IOS_RELEASES[api_version][1])
+    api = cache / "legacy-mono-api"
+    api_stamp = api / ".source-sha256"
+    if not (api_stamp.is_file() and api_stamp.read_text().strip() == api_stamp_id and
+            (api / "il2cpp-api.h").is_file() and (api / "il2cpp-api-functions.h").is_file()):
+        sdk_for_api = ios_sdk(cache, api_version)
+        with tempfile.TemporaryDirectory(dir=cache) as tmp:
+            staged_api = Path(tmp) / "include"
+            shutil.copytree(sdk_for_api / "il2cpp/libil2cpp/include", staged_api)
+            (staged_api / api_stamp.name).write_text(api_stamp_id + "\n")
+            if api.exists():
+                shutil.rmtree(api)
+            staged_api.rename(api)
     builder = HOST.parents[2] / "packages/AetherUnity/runtime/legacy_ios/build_interpreter.py"
     subprocess.run([sys.executable, builder, "--cache", cache, "--api", api, "--profile", resources / "Data/EmuAOT",
                     "--frameworks", frameworks], check=True)
+    # Free the Mono bare git mirrors once AetherUnityManaged.framework is cached.
+    shutil.rmtree(cache / "mono-source", ignore_errors=True)
     managed = frameworks / "AetherUnityManaged.framework/AetherUnityManaged"
     interpreter_id = arm64_uuid(managed)
     recipe = HOST.read_bytes() + WEBVIEW.read_bytes() + BCDEC.read_bytes() + Path(__file__).read_bytes() + subprocess.check_output(["xcodebuild", "-version"])
     recipe += subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-version"])
     catalog = {}
-    for version, sdk in sdks.items():
+    for version in IOS_RELEASES:
         name = ios_framework_name(version)
         sdk_checksum = checksum_id(IOS_RELEASES[version][1])
         fingerprint = hashlib.sha256(recipe + sdk_checksum.encode() + interpreter_id.encode()).hexdigest()[:16]
         directory = cache / "ios-players" / fingerprint / version
         directory.mkdir(parents=True, exist_ok=True)
         binary = directory / (name + ".framework")
-        if not binary.is_dir():
-            with tempfile.TemporaryDirectory(dir=directory) as tmp:
-                result = compile_player(version, sdk, Path(tmp), managed)
-                result.rename(binary)
+        cached_res = directory / "resources"
+        defaults_cached = cached_res / "unity default resources"
+        managed_cached = cached_res / "Managed"
+        if not (binary.is_dir() and defaults_cached.is_file() and (managed_cached / "UnityEngine.CoreModule.dll").is_file()):
+            sdk = ios_sdk(cache, version)
+            try:
+                if not binary.is_dir():
+                    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+                        result = compile_player(version, sdk, Path(tmp), managed)
+                        result.rename(binary)
+                if not (defaults_cached.is_file() and (managed_cached / "UnityEngine.CoreModule.dll").is_file()):
+                    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+                        staged_res = Path(tmp) / "resources"
+                        staged_res.mkdir()
+                        shutil.copyfile(sdk / "Trampoline/Data/unity default resources", staged_res / "unity default resources")
+                        modules = staged_res / "Managed"
+                        modules.mkdir()
+                        managed_src = sdk / "Variations/il2cpp/Managed"
+                        if not managed_src.is_dir():
+                            managed_src = sdk / "Managed"
+                        for assembly in managed_src.glob("UnityEngine*.dll"):
+                            if re.fullmatch(r"UnityEngine(?:\.[A-Za-z0-9_]+)*\.dll", assembly.name):
+                                shutil.copyfile(assembly, modules / assembly.name)
+                        if (sdk / "Trampoline/UnityFramework").is_dir():
+                            (staged_res / ".modern").write_text("1\n")
+                        if cached_res.exists():
+                            shutil.rmtree(cached_res)
+                        staged_res.rename(cached_res)
+            finally:
+                # Reclaim ~350 MiB per extracted SDK once its framework and runtime data are cached.
+                shutil.rmtree(sdk, ignore_errors=True)
         command(["lipo", binary / name, "-verify_arch", "arm64"])
         shutil.copytree(binary, frameworks / binary.name)
-        defaults = sdk / "Trampoline/Data/unity default resources"
         destination = resources / "legacy" / version
         destination.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(defaults, destination / defaults.name)
-        modules = destination / "Managed"
-        modules.mkdir()
-        managed_src = sdk / "Variations/il2cpp/Managed"
-        if not managed_src.is_dir():
-            managed_src = sdk / "Managed"
-        for assembly in managed_src.glob("UnityEngine*.dll"):
-            if re.fullmatch(r"UnityEngine(?:\.[A-Za-z0-9_]+)*\.dll", assembly.name):
-                shutil.copyfile(assembly, modules / assembly.name)
+        shutil.copyfile(defaults_cached, destination / "unity default resources")
+        shutil.copytree(managed_cached, destination / "Managed")
         record = {"framework": name, "architecture": "arm64", "backend": "mono-interpreter",
-                  "sdk": sdk_checksum, "interpreter": interpreter_id, "defaults": sha256(defaults)}
-        if (sdk / "Trampoline/UnityFramework").is_dir():
+                  "sdk": sdk_checksum, "interpreter": interpreter_id, "defaults": sha256(defaults_cached)}
+        if (cached_res / ".modern").is_file():
             record["managed"] = version
         catalog[version] = record
+    shutil.rmtree(cache / "ios-sdk", ignore_errors=True)
     (resources / "legacy-players.plist").write_bytes(plistlib.dumps(catalog))

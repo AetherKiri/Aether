@@ -579,28 +579,27 @@ def extract_pkg(package, destination, patterns):
             raise ValueError(f"No matching Unity player files extracted from {package}")
 
 
-def ios_sdks(cache):
-    """Prepare device-only player, IL2CPP headers and Xcode trampoline in the build cache."""
-    result = {}
-    for version, (revision, checksum) in IOS_RELEASES.items():
-        modern = not version.startswith(("2017.", "2018."))
-        stamp_id = checksum_id(checksum)
-        dest = cache / "ios-sdk" / version
-        libraries = dest / "Trampoline/Libraries"
-        stamp = dest / ".source-sha256"
-        archives = ("libiPhone-lib-il2cpp.a", "baselib.a") if modern else ("libiPhone-lib-il2cpp.a", "libil2cpp.a")
-        managed_core = (dest / "Variations/il2cpp/Managed/UnityEngine.CoreModule.dll"
-                        if modern else dest / "Managed/UnityEngine.CoreModule.dll")
-        if (stamp.is_file() and stamp.read_text().strip() == stamp_id and
-                all((libraries / name).is_file() for name in archives) and
-                (dest / "Trampoline/Data/unity default resources").is_file() and
-                managed_core.is_file() and
-                (dest / "il2cpp/libil2cpp/include/il2cpp-api.h").is_file() and
-                (dest / "Trampoline/Classes/UnityAppController.mm").is_file()):
-            result[version] = dest
-            continue
-        package = download(cache, revision, f"MacEditorTargetInstaller/UnitySetup-iOS-Support-for-Editor-{version}.pkg", checksum)
-        dest.parent.mkdir(parents=True, exist_ok=True)
+def ios_sdk(cache, version):
+    """Prepare one device-only player, IL2CPP headers and Xcode trampoline in the build cache."""
+    revision, checksum = IOS_RELEASES[version]
+    modern = not version.startswith(("2017.", "2018."))
+    stamp_id = checksum_id(checksum)
+    dest = cache / "ios-sdk" / version
+    libraries = dest / "Trampoline/Libraries"
+    stamp = dest / ".source-sha256"
+    archives = ("libiPhone-lib-il2cpp.a", "baselib.a") if modern else ("libiPhone-lib-il2cpp.a", "libil2cpp.a")
+    managed_core = (dest / "Variations/il2cpp/Managed/UnityEngine.CoreModule.dll"
+                    if modern else dest / "Managed/UnityEngine.CoreModule.dll")
+    if (stamp.is_file() and stamp.read_text().strip() == stamp_id and
+            all((libraries / name).is_file() for name in archives) and
+            (dest / "Trampoline/Data/unity default resources").is_file() and
+            managed_core.is_file() and
+            (dest / "il2cpp/libil2cpp/include/il2cpp-api.h").is_file() and
+            (dest / "Trampoline/Classes/UnityAppController.mm").is_file()):
+        return dest
+    package = download(cache, revision, f"MacEditorTargetInstaller/UnitySetup-iOS-Support-for-Editor-{version}.pkg", checksum)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
         with tempfile.TemporaryDirectory(dir=dest.parent) as work:
             work = Path(work)
             if modern:
@@ -642,8 +641,14 @@ def ios_sdks(cache):
                     child.rename(dest / child.name)
             else:
                 sdk.rename(dest)
-        result[version] = dest
-    return result
+    finally:
+        package.unlink(missing_ok=True)
+    return dest
+
+
+def ios_sdks(cache):
+    """Prepare all device-only players, IL2CPP headers and Xcode trampolines in the build cache."""
+    return {version: ios_sdk(cache, version) for version in IOS_RELEASES}
 
 
 def arm64_uuid(binary):

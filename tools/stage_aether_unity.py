@@ -13,7 +13,7 @@ import zipfile
 
 from build_legacy_unity_ios import stage_players
 from unity_legacy_sdk import (build_mac_presentation, install_mac_players, install_mac_presentation,
-                              ios_sdks, verify_managed_host)
+                              verify_managed_host)
 from stage_ios_game_import import app_target, read_project, write_project
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -329,7 +329,7 @@ def stage_ios(project, cache):
             cubism = ios_cubism_framework(frameworks)
             stamp(resources, fingerprint + digest(binary) + digest(offline) + digest(compatibility)
                   + (digest(cubism) if cubism else ""))
-            stage_players(ios_sdks(cache), cache, frameworks, resources)
+            stage_players(cache, frameworks, resources)
         for directory in (resources, frameworks):
             target = project.parent / "Aether" / directory.name
             target.parent.mkdir(parents=True, exist_ok=True)

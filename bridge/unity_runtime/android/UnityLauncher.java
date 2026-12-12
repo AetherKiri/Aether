@@ -7,6 +7,8 @@ import android.os.Bundle;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.UUID;
 
 public final class UnityLauncher extends Fragment {
@@ -14,9 +16,28 @@ public final class UnityLauncher extends Fragment {
     static final String CLOSE = "org.aether.unity.CLOSE";
     private String state;
     public static boolean supported(Context context, String version) {
-        if (!("2017.4.8f1".equals(version) || "2018.2.19f1".equals(version))) return false;
+        if (version == null || !version.matches("[0-9]+\\.[0-9]+\\.[0-9]+f[0-9]+")) return false;
         try (InputStream stream = context.getAssets().open("aether-unity/" + version + "/pack-id")) { return stream.read() != -1; }
         catch(IOException error) { return false; }
+    }
+    public static String versions(Context context) {
+        try {
+            String[] entries = context.getAssets().list("aether-unity");
+            if (entries == null) return "";
+            ArrayList<String> available = new ArrayList<>();
+            for (String entry : entries) {
+                if (supported(context, entry)) available.add(entry);
+            }
+            Collections.sort(available);
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < available.size(); ++i) {
+                if (i > 0) out.append('\n');
+                out.append(available.get(i));
+            }
+            return out.toString();
+        } catch (IOException error) {
+            return "";
+        }
     }
     public static String open(Activity library, String data, String version, String cache, String saves) {
         File status = new File(cache,"session-" + UUID.randomUUID());

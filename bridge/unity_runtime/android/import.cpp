@@ -30,8 +30,11 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_aether_unity_GameImport_convert(
         JNIEnv *env, jclass, jstring directory, jstring version) {
     try {
         auto path = Text(env, directory);
-        aether::unity::SelectLegacyRenderer(std::filesystem::path(path) / "globalgamemanagers",
-                Text(env, version), aether::unity::LegacyRenderer::OpenGLES3);
+        auto revision = Text(env, version);
+        if (revision == "2017.4.8f1" || revision == "2018.2.19f1") {
+            aether::unity::SelectLegacyRenderer(std::filesystem::path(path) / "globalgamemanagers",
+                    revision, aether::unity::LegacyRenderer::OpenGLES3);
+        }
         char error[768]{};
         if (EmuImportLegacyAndroid(path.c_str(), error, sizeof(error))) return env->NewStringUTF(error);
         return nullptr;

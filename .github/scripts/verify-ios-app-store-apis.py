@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -16,12 +17,48 @@ REQUIRED_PURPOSES = {
     b"_OBJC_CLASS_$_AVCaptureVideoDataOutput": "NSCameraUsageDescription",
     b"_OBJC_CLASS_$_CLLocationManager": "NSLocationWhenInUseUsageDescription",
 }
+REQUIRED_PRIVACY_MANIFEST_FRAMEWORKS = (
+    "UnityFramework.framework",
+    "AetherUnityManaged.framework",
+)
+
+
+def _needs_privacy_manifest(framework):
+    if framework in REQUIRED_PRIVACY_MANIFEST_FRAMEWORKS:
+        return True
+    return (framework.startswith("AetherUnity") and framework.endswith(".framework")
+            and len(framework) > len("AetherUnity.framework") and framework[len("AetherUnity")].isdigit())
 
 
 def verify(ipa):
     failures = []
     with zipfile.ZipFile(ipa) as archive, tempfile.TemporaryDirectory() as scratch:
+        names = set(archive.namelist())
         info = plistlib.loads(archive.read(APP + "Info.plist"))
+        frameworks_prefix = APP + "Frameworks/"
+        embedded = sorted({
+            name[len(frameworks_prefix):].split("/", 1)[0]
+            for name in names
+            if name.startswith(frameworks_prefix) and "/" in name[len(frameworks_prefix):]
+        })
+        for framework in embedded:
+            prefix = frameworks_prefix + framework + "/"
+            fw_info_path = prefix + "Info.plist"
+            if fw_info_path in names:
+                fw_info = plistlib.loads(archive.read(fw_info_path))
+                fw_id = fw_info.get("CFBundleIdentifier")
+                if isinstance(fw_id, str) and not re.fullmatch(r"[A-Za-z0-9.-]+", fw_id):
+                    failures.append(f"{fw_info_path} has invalid CFBundleIdentifier: {fw_id}")
+            if not _needs_privacy_manifest(framework):
+                continue
+            manifest_path = prefix + "PrivacyInfo.xcprivacy"
+            if manifest_path not in names:
+                failures.append(f"{prefix} is missing PrivacyInfo.xcprivacy")
+                continue
+            manifest = plistlib.loads(archive.read(manifest_path))
+            api_types = manifest.get("NSPrivacyAccessedAPITypes")
+            if not isinstance(manifest, dict) or not isinstance(api_types, list) or not api_types:
+                failures.append(f"{manifest_path} must declare NSPrivacyAccessedAPITypes")
         binary = Path(scratch) / "executable"
         for item in archive.infolist():
             if not item.filename.startswith(APP) or item.file_size < 4:

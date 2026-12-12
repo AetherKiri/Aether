@@ -13,7 +13,7 @@ import zipfile
 
 from build_legacy_unity_ios import stage_players
 from unity_legacy_sdk import (build_mac_presentation, install_mac_players, install_mac_presentation,
-                              ios_sdks, verify_managed_host)
+                              verify_managed_host)
 from stage_ios_game_import import app_target, read_project, write_project
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -197,8 +197,9 @@ def importer_framework(build, directory):
     run("xcrun", "--sdk", "iphoneos", "clang++", "-target", "arm64-apple-ios16",
         "-isysroot", sdk, "-dynamiclib", "-Wl,-u,_EmuImportApple", "-Wl,-exported_symbol,_EmuImportApple",
         "-Wl,-u,_EmuImportLegacyMetal", "-Wl,-exported_symbol,_EmuImportLegacyMetal",
+        "-Wl,-u,_EmuImportLegacyMetalBundle", "-Wl,-exported_symbol,_EmuImportLegacyMetalBundle",
         "-Wl,-install_name,@rpath/" + name + ".framework/" + name,
-        build / "libemuimport.a", build / "libhlslcc.a", build / "liblz4.a", "-o", framework / name)
+        build / "libemuimport.a", build / "libhlslcc.a", build / "liblz4.a", "-lz", "-o", framework / name)
     info = {"CFBundleIdentifier": "org.aetherkiri.unityimport", "CFBundleExecutable": name,
             "CFBundleName": name, "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0",
             "CFBundlePackageType": "FMWK", "CFBundleSupportedPlatforms": ["iPhoneOS"], "MinimumOSVersion": "16.0"}
@@ -219,6 +220,28 @@ def offline_steam_framework(directory):
              "CFBundleName": name, "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0",
              "CFBundlePackageType": "FMWK", "CFBundleSupportedPlatforms": ["iPhoneOS"], "MinimumOSVersion": "16.0"}
     (framework / "Info.plist").write_bytes(plistlib.dumps(props))
+    return framework / name
+
+
+def ios_cubism_framework(frameworks):
+    core = ROOT / "packages/AetherInternal/third_party/cubism/Core/lib/ios/Release-iphoneos/libLive2DCubismCore.a"
+    if not core.is_file():
+        return None
+    name = "AetherUnityCubism"
+    framework = frameworks / (name + ".framework")
+    framework.mkdir()
+    sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
+    run("xcrun", "--sdk", "iphoneos", "clang++", "-target", "arm64-apple-ios16",
+        "-isysroot", sdk, "-dynamiclib", "-Wl,-force_load," + str(core),
+        "-Wl,-alias,_csmGetRenderOrders,_csmGetDrawableRenderOrders",
+        "-Wl,-install_name,@rpath/" + framework.name + "/" + name, "-o", framework / name)
+    props = {"CFBundleIdentifier": "org.aetherkiri.unitycubism", "CFBundleExecutable": name,
+             "CFBundleName": name, "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0",
+             "CFBundlePackageType": "FMWK", "CFBundleSupportedPlatforms": ["iPhoneOS"], "MinimumOSVersion": "16.0"}
+    (framework / "Info.plist").write_bytes(plistlib.dumps(props))
+    (framework / "PrivacyInfo.xcprivacy").write_bytes(plistlib.dumps({
+        "NSPrivacyTracking": False, "NSPrivacyTrackingDomains": [],
+        "NSPrivacyCollectedDataTypes": [], "NSPrivacyAccessedAPITypes": []}))
     return framework / name
 
 
@@ -303,8 +326,10 @@ def stage_ios(project, cache):
             binary = importer_framework(build_importer(cache, "ios", "arm64"), frameworks)
             offline = offline_steam_framework(frameworks)
             compatibility = ios_compatibility_framework(cache, frameworks)
-            stamp(resources, fingerprint + digest(binary) + digest(offline) + digest(compatibility))
-            stage_players(ios_sdks(cache), cache, frameworks, resources)
+            cubism = ios_cubism_framework(frameworks)
+            stamp(resources, fingerprint + digest(binary) + digest(offline) + digest(compatibility)
+                  + (digest(cubism) if cubism else ""))
+            stage_players(cache, frameworks, resources)
         for directory in (resources, frameworks):
             target = project.parent / "Aether" / directory.name
             target.parent.mkdir(parents=True, exist_ok=True)

@@ -19,7 +19,7 @@ def initializer_command(test_git_dir=None):
     return [BASH, SCRIPT.as_posix()]
 
 PRIVATE = ("AetherInternal", "AetherSoftPal", "AetherLeafTtt", "AetherExHIBIT",
-           "AetherNeXAS", "AetherELIQ", "AetherUnity")
+           "AetherNeXAS", "AetherLuca", "AetherELIQ", "AetherUnity")
 SELECTOR = REPO / ".github/scripts/select-submodule-app-remotes.py"
 
 
@@ -63,7 +63,7 @@ class RuntimeAppCheckoutTests(unittest.TestCase):
                             assert 'IdentityFile=none' in os.environ['GIT_SSH_COMMAND']
                             assert '--remote' not in args
                             assert '--depth' in args and args[args.index('--depth') + 1] == '1'
-                            assert ('--recursive' in args) == (package not in ('AetherNeXAS', 'AetherSoftPal'))
+                            assert ('--recursive' in args) == (package not in ('AetherNeXAS', 'AetherSoftPal', 'AetherLuca'))
                             if os.environ['TEST_FAIL'] == '1':
                                 sys.exit(18)
                         else:

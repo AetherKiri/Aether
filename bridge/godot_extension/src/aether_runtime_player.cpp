@@ -94,6 +94,9 @@ extern "C" engine_result_t aetherkiri_minori_register_runtime_provider();
 #if defined(AETHERKIRI_WITH_SOFTPAL)
 extern "C" void AetherSoftPalRegisterRuntime(void);
 #endif
+#if defined(AETHERKIRI_WITH_LUCA)
+extern "C" void AetherLucaRegisterRuntime(void);
+#endif
 #if defined(AETHERKIRI_WITH_NEXAS)
 extern "C" void AetherNeXASRegisterRuntime(void);
 #endif
@@ -14842,6 +14845,9 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
 #endif
 #if defined(AETHERKIRI_WITH_SOFTPAL)
     AetherSoftPalRegisterRuntime();
+#endif
+#if defined(AETHERKIRI_WITH_LUCA)
+    AetherLucaRegisterRuntime();
 #endif
 #if defined(AETHERKIRI_WITH_NEXAS)
     AetherNeXASRegisterRuntime();

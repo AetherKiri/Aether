@@ -98,3 +98,7 @@
 	path = packages/AetherShiinaRio
 	url = https://github.com/AetherKiri/AetherShiinaRio.git
 	branch = aether
+[submodule "luca-native-fresh"]
+	path = packages/AetherLuca
+	url = git@github.com:AetherKiri/AetherLuca.git
+	branch = main

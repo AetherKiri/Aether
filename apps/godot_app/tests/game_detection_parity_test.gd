@@ -222,7 +222,8 @@ func _initialize() -> void:
         var result: String = app._probe_game_runtime_kind(fixture.get_current_dir(), direct)
         _expect(result == test.engine, "%s legacy probe expected=%s actual=%s" % [test.name, test.engine, result])
         if direct not in ["kirikiri", "siglus"]:
-            _expect(mock.calls == 1, "legacy checks verified QLIE before a recognized runtime")
+            var expected_calls := 2 if direct == "n2system" and result != "luca" else 1
+            _expect(mock.calls == expected_calls, "%s probes only eligible overrides" % test.name)
     app.player = null
     _check_detection_settings(app)
     app.ui_motion.free()

@@ -707,10 +707,13 @@ void ApplyProviderProbes(Result &result, const std::string &root, const Provider
     if (result.engine == "kirikiri" || result.engine == "n2system") {
         const auto score = probe("luca", root.c_str());
         if (score >= 980) {
+            const auto old_signal = result.engine == "n2system" ? "n2system-profile-or-npa" : "kirikiri-xp3-or-default";
+            auto marker = std::find(result.signals.begin(), result.signals.end(), old_signal);
+            if (marker == result.signals.end()) result.signals.emplace_back("luca-script-index");
+            else *marker = "luca-script-index";
             result.engine = "luca";
             result.launch_file.clear();
             result.provider_score = score;
-            result.signals = {"luca-script-index"};
             return;
         }
     }

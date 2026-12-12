@@ -261,6 +261,18 @@ extern "C" bool AetherUnityDecompressBCGraphicsTexture(int srcGfx, int dstGfx, i
                                           AetherUnityGetTextureFormat(dstGfx),
                                           sw, sh, src, dw, dh, dst);
 }
+#ifdef AETHER_UNITY_WRAP_DECOMPRESS_GRAPHICS
+extern "C" bool AetherOrigNativeTexture(int, int, int, int, const void *, int, int, void *)
+    asm("__Z23AetherOrigNativeTexture14GraphicsFormatS_iiPKjiiPj");
+extern "C" bool AetherWrapDecompressNativeTexture(int srcGfx, int dstGfx, int sw, int sh, const void *src,
+                                                  int dw, int dh, void *dst)
+    asm("__Z23DecompressNativeTexture14GraphicsFormatS_iiPKjiiPj");
+extern "C" bool AetherWrapDecompressNativeTexture(int srcGfx, int dstGfx, int sw, int sh, const void *src,
+                                                  int dw, int dh, void *dst) {
+    if (AetherOrigNativeTexture(srcGfx, dstGfx, sw, sh, src, dw, dh, dst)) return true;
+    return AetherUnityDecompressBCGraphicsTexture(srcGfx, dstGfx, sw, sh, src, dw, dh, dst);
+}
+#endif
 #endif
 
 // Used only by the render-surface allocator in the legacy Unity player.
@@ -333,6 +345,12 @@ extern "C" UIWindow *AetherUnityCreatePlayerWindow(void) {
     AetherUnitySetGameWindow(_controller.window);
 #ifdef AETHER_UNITY_MODERN_TRAMPOLINE
     [_controller applicationWillEnterForeground:app];
+    // Unity 2020.3+ initializes g_PlayerIsFocused = true, making startUnity:'s
+    // UnitySetPlayerFocus(1) a no-op so MonoBehaviours gating input on
+    // OnApplicationFocus(true) never receive initial focus until a background/
+    // foreground cycle. Clear focus before applicationDidBecomeActive: so Unity
+    // transitions false -> true and dispatches OnApplicationFocus(true).
+    if (_unityAppReady) UnitySetPlayerFocus(0);
 #endif
     [_controller applicationDidBecomeActive:app];
 #if defined(AETHER_UNITY_MODERN_TRAMPOLINE) && defined(UNITY_VERSION_VER) && UNITY_VERSION_VER >= 2021

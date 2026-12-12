@@ -436,7 +436,7 @@ jobs:
                 test -x "$binary"
                 readelf -h "$binary" | grep -F "$ELF_MACHINE"
               done
-              for version in 2017.4.8f1 2018.2.19f1; do
+              for version in 2017.4.8f1 2018.2.19f1 2018.3.10f1; do
                 test -s "$rt/$version/pack-id"
                 test -x "$rt/$version/LinuxPlayer"
                 test -s "$rt/$version/Data/Mono/x86_64/libmono.so"

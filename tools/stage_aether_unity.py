@@ -198,6 +198,7 @@ def importer_framework(build, directory):
         "-isysroot", sdk, "-dynamiclib", "-Wl,-u,_EmuImportApple", "-Wl,-exported_symbol,_EmuImportApple",
         "-Wl,-u,_EmuImportLegacyMetal", "-Wl,-exported_symbol,_EmuImportLegacyMetal",
         "-Wl,-u,_EmuImportLegacyMetalBundle", "-Wl,-exported_symbol,_EmuImportLegacyMetalBundle",
+        "-Wl,-u,_EmuPrepareVersionResource", "-Wl,-exported_symbol,_EmuPrepareVersionResource",
         "-Wl,-install_name,@rpath/" + name + ".framework/" + name,
         build / "libemuimport.a", build / "libhlslcc.a", build / "liblz4.a", "-lz", "-o", framework / name)
     info = {"CFBundleIdentifier": "org.aetherkiri.unityimport", "CFBundleExecutable": name,

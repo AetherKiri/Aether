@@ -31,9 +31,11 @@ RELEASES = {
 IOS_RELEASES = {
     "2017.4.8f1": ("5ab7f4878ef1", "d75f13736bf15db19d1f64ea4d4ddef552be6ef17c1cbf048fc6e975baece0d2"),
     "2018.2.19f1": ("06990f28ba00", "a6b244bb6ef0a67f208323838a78f172294f346b32f5cc915198532e8d1ffd9e"),
+    "2018.3.10f1": ("f88de2c96e63", "md5-5OKRlnIe1rd8RtEzcG6P0Q=="),
     "2020.3.20f1": ("41c4e627c95f", "md5-vT/RpzxxH5+3QYbz98Xb6Q=="),
     "2021.3.15f1": ("e8e88683f834", "md5-DlmKfzY7NgFuP6nJ9acPlw=="),
     "2021.3.45f1": ("0da89fac8e79", "md5-xfReds8k+ck6+P8/kWYtKg=="),
+    "2022.3.26f1": ("ec6cd8118806", "md5-sMuv9+OpzU+5BB3kaDsg7A=="),
 }
 
 
@@ -229,8 +231,9 @@ def install_mono_window_api(player, build, drawing):
                    "SetWindowText", "SetWindowTextA", "SetWindowTextW", "IsIconic", "GetWindowRect",
                    "GetClientRect", "GetCursorPos", "SetCursorPos", "ClientToScreen", "SetWindowPos", "MoveWindow",
                    "ShowWindow", "GetTopWindow", "GetWindow", "GetWindowThreadProcessId", "GetWindowLong", "GetWindowLongPtr", "SetWindowLong", "SetWindowLongPtr",
-                   "CallWindowProc", "DefWindowProc"),
-        "kernel32": ("GetUserDefaultUILanguage",),
+                   "CallWindowProc", "DefWindowProc", "MessageBox", "MessageBoxA", "MessageBoxW"),
+        "kernel32": ("GetUserDefaultUILanguage", "GetWindowsDirectory", "GetWindowsDirectoryA", "GetWindowsDirectoryW",
+                     "GetVolumeInformation", "GetVolumeInformationA", "GetVolumeInformationW"),
     }
     for runtime in ("Mono", "MonoBleedingEdge"):
         config = player / "Contents" / runtime / "etc/mono/config"
@@ -594,7 +597,8 @@ def ios_sdk(cache, version):
             all((libraries / name).is_file() for name in archives) and
             (dest / "Trampoline/Data/unity default resources").is_file() and
             managed_core.is_file() and
-            (dest / "il2cpp/libil2cpp/include/il2cpp-api.h").is_file() and
+            ((dest / "il2cpp/libil2cpp/include/il2cpp-api.h").is_file() or
+             (dest / "il2cpp/libil2cpp/il2cpp-api.h").is_file()) and
             (dest / "Trampoline/Classes/UnityAppController.mm").is_file()):
         return dest
     package = download(cache, revision, f"MacEditorTargetInstaller/UnitySetup-iOS-Support-for-Editor-{version}.pkg", checksum)
@@ -605,6 +609,9 @@ def ios_sdk(cache, version):
             if modern:
                 patterns = [
                     "*il2cpp/libil2cpp/include*",
+                    "*il2cpp/libil2cpp/il2cpp-api*.h",
+                    "*il2cpp/libil2cpp/il2cpp-config*.h",
+                    "*il2cpp/libil2cpp/os/c-api/il2cpp-config*.h",
                     "*Trampoline/Classes*",
                     "*Trampoline/UnityFramework*",
                     "*Trampoline/Data/unity default resources",
@@ -760,7 +767,7 @@ def verify_package(app=None, ipa=None):
                 raise ValueError(f"Unity {version} built-in resources do not target iOS")
             expected_record = {"framework": name, "architecture": "arm64", "backend": "mono-interpreter",
                                "sdk": checksum_id(checksum), "interpreter": interpreter, "defaults": hashlib.sha256(defaults).hexdigest()}
-            if modern:
+            if modern or version not in ("2017.4.8f1", "2018.2.19f1"):
                 expected_record["managed"] = version
             if catalog[version] != expected_record:
                 raise ValueError(f"Unexpected iOS player record for {version}")

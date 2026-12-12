@@ -2,6 +2,7 @@ package org.aether.unity;
 
 import android.content.res.AssetManager;
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.MessageDigest;
 import java.util.*;
@@ -24,6 +25,7 @@ final class GameImport {
     }
     static native String unpack(String archive, String destination);
     static native String convert(String data, String revision);
+    static native String versionResource(String source, String destination);
     private static final int BUFFER_SIZE = 128 * 1024;
 
     static void check(String error) throws IOException { if (error != null) throw new IOException(error); }
@@ -60,7 +62,26 @@ final class GameImport {
             copy(in, out);
         }
     }
+    private static boolean containsAscii(File file, byte[] needle) throws IOException {
+        byte[] data = Files.readAllBytes(file.toPath());
+        outer:
+        for (int i = 0; i <= data.length - needle.length; ++i) {
+            for (int j = 0; j < needle.length; ++j) if (data[i + j] != needle[j]) continue outer;
+            return true;
+        }
+        return false;
+    }
+    private static boolean preserveDesktopMovieModule(String version, String entryName, File target) throws IOException {
+        if (version == null || !(version.startsWith("2017.") || version.startsWith("2018."))) return false;
+        if (!("Managed/UnityEngine.AudioModule.dll".equals(entryName) ||
+              "Managed/UnityEngine.UnityWebRequestAudioModule.dll".equals(entryName) ||
+              "Managed/UnityEngine.UnityWebRequestWWWModule.dll".equals(entryName))) return false;
+        return target.isFile() && containsAscii(target, "MovieTexture".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+    }
     static void expand(AssetManager assets, String archive, File parent) throws IOException {
+        expand(assets, archive, parent, null);
+    }
+    static void expand(AssetManager assets, String archive, File parent, String version) throws IOException {
         mkdir(parent);
         try (ZipInputStream in = new ZipInputStream(new BufferedInputStream(assets.open(archive)))) {
             for (ZipEntry entry; (entry = in.getNextEntry()) != null;) {
@@ -68,6 +89,7 @@ final class GameImport {
                 if (!file.getCanonicalPath().startsWith(parent.getCanonicalPath() + File.separator))
                     throw new IOException("Invalid engine pack member");
                 if (entry.isDirectory()) { mkdir(file); continue; }
+                if (preserveDesktopMovieModule(version, entry.getName(), file)) continue;
                 mkdir(file.getParentFile());
                 try (OutputStream out = new BufferedOutputStream(new FileOutputStream(file))) { copy(in, out); }
             }
@@ -158,14 +180,70 @@ final class GameImport {
             out.closeEntry();
         }
     }
+    private static List<File> desktopSidecars(File data) {
+        File parent = data.getParentFile();
+        if (parent == null) return Collections.emptyList();
+        File archive = new File(parent, "CatSystem");
+        if (!new File(data, "Managed/CatSystem.File.dll").isFile() || !archive.isDirectory()) return Collections.emptyList();
+        List<File> result = new ArrayList<>();
+        result.add(archive);
+        String name = data.getName();
+        if (name.toLowerCase(Locale.ROOT).endsWith("_data")) {
+            String exe = name.substring(0, name.length() - 5) + ".exe";
+            File[] siblings = parent.listFiles();
+            if (siblings != null) {
+                for (File entry : siblings) {
+                    if (entry.isFile() && entry.getName().equalsIgnoreCase(exe)) {
+                        result.add(entry);
+                        break;
+                    }
+                }
+            }
+        }
+        return result;
+    }
+    static void prepareCatSystemConfig(File config, File data) throws IOException {
+        File destination = config;
+        File appInfo = new File(data, "app.info");
+        if (appInfo.isFile()) {
+            String metadata = new String(Files.readAllBytes(appInfo.toPath()), StandardCharsets.UTF_8);
+            String[] lines = metadata.split("\n", -1);
+            if (lines.length >= 2) {
+                for (int i = 0; i < 2; ++i) {
+                    String name = lines[i].replace("\r", "");
+                    if (name.isEmpty() || ".".equals(name) || "..".equals(name) || hasInvalidPathChars(name)) {
+                        destination = config;
+                        break;
+                    }
+                    destination = new File(destination, name);
+                }
+            }
+        }
+        mkdir(destination);
+    }
+    private static boolean hasInvalidPathChars(String value) {
+        for (int i = 0; i < value.length(); ++i) {
+            char c = value.charAt(i);
+            if (c < 0x20 || c == 0x7f || c == '/' || c == '\\' || c == ':') return true;
+        }
+        return false;
+    }
     static File prepare(AssetManager assets, File source, String version, File cache, File saves) throws Exception {
         String pack = "aether-unity/" + version;
+        List<File> sidecars = desktopSidecars(source);
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
         try (DataOutputStream stamp = new DataOutputStream(new java.security.DigestOutputStream(new OutputStream() {
             @Override public void write(int ignored) {}
             @Override public void write(byte[] ignored, int start, int length) {}
         }, sha))) {
             stamp.writeUTF(assetText(assets, pack + "/pack-id")); stamp.writeUTF(source.getCanonicalPath()); index(source, source, stamp);
+            for (File sidecar : sidecars) {
+                if (sidecar.isDirectory()) index(sidecar.getParentFile(), sidecar, stamp);
+                else if (sidecar.isFile()) {
+                    stamp.writeUTF("../" + sidecar.getName());
+                    stamp.writeLong(sidecar.length()); stamp.writeLong(sidecar.lastModified());
+                }
+            }
         }
         byte[] id = sha.digest();
         mkdir(cache); mkdir(saves);
@@ -176,8 +254,13 @@ final class GameImport {
             File data = new File(stage, "Game_Data");
             if (!new File(source, "globalgamemanagers").isFile()) check(unpack(new File(source,"data.unity3d").getPath(), data.getPath()));
             tree(source, source, data, true);
-            expand(assets, pack + "/data.zip", data);
+            expand(assets, pack + "/data.zip", data, version);
             expand(assets, "aether-unity/profile.zip", new File(stage,"profile"));
+            for (File sidecar : sidecars) {
+                File dest = new File(stage, sidecar.getName());
+                if (sidecar.getName().toLowerCase(Locale.ROOT).endsWith(".exe")) check(versionResource(sidecar.getPath(), dest.getPath()));
+                else if (sidecar.isDirectory()) tree(sidecar, sidecar, dest, true);
+            }
             check(convert(data.getPath(), version));
             try (CountedStream sink = new CountedStream(new BufferedOutputStream(new FileOutputStream(new File(stage, "data.apk"))));
                  ZipOutputStream out = new ZipOutputStream(sink)) {

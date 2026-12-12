@@ -3,12 +3,13 @@
 [English](development.md) | [简体中文](development.zh-CN.md)
 
 This document is the main engineering reference for AetherKiri. It covers the
-current Godot-native architecture, repository layout, important files, build
+current Godot integration, repository layout, important files, build
 flows, test flows, probe configuration, platform notes, and debugging habits.
 
 ## Current Product Shape
 
-AetherKiri is a Godot-hosted KiriKiri2 runtime:
+Aether supports multiple runtimes. The KiriKiri2 path in the Godot app is
+one example:
 
 ```text
 Godot App Shell
@@ -18,7 +19,9 @@ Godot App Shell
         -> KiriKiri Runtime / Plugins
 ```
 
-The product path is the Godot app in `apps/godot_app`.
+The Godot app in `apps/godot_app` can also use the [native host](../bridge/native_host/README.md)
+for supported sessions. The [migration plan](https://github.com/AetherKiri/Aether/issues/596)
+tracks the transition to a Flutter shell by runtime and platform.
 
 ## Rendering Architecture
 
@@ -581,7 +584,9 @@ scripts, extracted bytecode, DLLs, or machine-local paths.
 
 ## Code Change Guidelines
 
-- Keep the Godot app as the product shell.
+- Keep engine behavior independent of the app shell. Follow the
+  [runtime development workflow](../.agents/skills/runtime-development/SKILL.md) for new engines and
+  original-engine comparisons.
 - Keep local test paths out of committed project settings and profiles.
 - Prefer backend-specific fixes over broad behavior changes in the engine core.
 - Do not silently downgrade performance paths to Debug CPU.

@@ -26,23 +26,14 @@ RELEASES = {
 }
 
 # Official iOS Build Support SDKs linked against AetherUnityManaged.framework.
-# 2020.3+ entries carry Unity's official release-API SRI integrity (global CDN)
-# alongside the regional mirror SHA-256 so builds verify in both regions.
+# 2020.3+ entries pin Unity's official global Release API SRI digests so builds
+# never silently ingest regional China-edition (f1c*) binaries.
 IOS_RELEASES = {
     "2017.4.8f1": ("5ab7f4878ef1", "d75f13736bf15db19d1f64ea4d4ddef552be6ef17c1cbf048fc6e975baece0d2"),
     "2018.2.19f1": ("06990f28ba00", "a6b244bb6ef0a67f208323838a78f172294f346b32f5cc915198532e8d1ffd9e"),
-    "2020.3.20f1": ("41c4e627c95f", (
-        "md5-vT/RpzxxH5+3QYbz98Xb6Q==",
-        "cc3f9da8301ef602f86ead4916c4806da28757708626542fb38a4a54ee06ba9c",
-    )),
-    "2021.3.15f1": ("e8e88683f834", (
-        "md5-DlmKfzY7NgFuP6nJ9acPlw==",
-        "9a0c818b97b3502a764092f02c28de38c77bcde1b03943cb5662c89ac5a7b4fa",
-    )),
-    "2021.3.45f1": ("0da89fac8e79", (
-        "md5-xfReds8k+ck6+P8/kWYtKg==",
-        "6e622388f2daeb59192ea30b93f2f1d623afa21123913ca29847b54776ad823e",
-    )),
+    "2020.3.20f1": ("41c4e627c95f", "md5-vT/RpzxxH5+3QYbz98Xb6Q=="),
+    "2021.3.15f1": ("e8e88683f834", "md5-DlmKfzY7NgFuP6nJ9acPlw=="),
+    "2021.3.45f1": ("0da89fac8e79", "md5-xfReds8k+ck6+P8/kWYtKg=="),
 }
 
 
@@ -114,12 +105,21 @@ def cached_download(cache, url, checksum):
         return path
     with tempfile.TemporaryDirectory(dir=directory) as work:
         tmp = Path(work) / path.name
-        subprocess.run(["curl", "-fsSL", "--retry", "3", "--proto", "=https",
-                        "--proto-redir", "=https", "-o", tmp, url], check=True)
+        result = subprocess.run(
+            ["curl", "-fsSL", "--retry", "3", "--proto", "=https",
+             "--proto-redir", "=https", "-w", "%{url_effective}", "-o", tmp, url],
+            check=True, capture_output=True, text=True,
+        )
+        effective = result.stdout.strip()
+        if "unitychina.cn" in effective:
+            raise ValueError(
+                f"Unity download redirected to regional China mirror ({effective}), "
+                "which ships incompatible f1c* binaries. Route download.unity3d.com through a global network."
+            )
         if not matches_checksum(tmp, checksum):
             raise ValueError(
                 f"Runtime download checksum mismatch: {path.name} "
-                f"(size={tmp.stat().st_size}, md5={md5_sri(tmp)}, sha256={sha256(tmp)})"
+                f"(url={effective}, size={tmp.stat().st_size}, md5={md5_sri(tmp)}, sha256={sha256(tmp)})"
             )
         os.replace(tmp, path)
     return path

@@ -6,10 +6,14 @@ signal game_ready
 const UnityGame = preload("res://scripts/unity_game.gd")
 const SaveLocations = preload("res://scripts/game_save_locations.gd")
 const EmbeddedSurface = preload("res://scripts/unity_embedded_surface.gd")
+const NativeControls = preload("res://scripts/native_game_controls.gd")
 var native: RefCounted
 var host
 var surface: EmbeddedSurface
 var surface_background: ColorRect
+var controls_viewport
+var controls
+var entry: Dictionary = {}
 var scrim: ColorRect
 var center: CenterContainer
 var status: Label
@@ -19,6 +23,12 @@ var timer: Timer
 var playing := false
 var closing := false
 var player_started_at := -1
+var _overlay_metrics_ready := false
+var _overlay_last_bounds := Vector2.ZERO
+var _overlay_last_safe := Rect2()
+var _overlay_last_scale := 0.0
+var _overlay_touch_positions := {}
+var _virtual_mouse_synced_active := false
 
 
 func setup(app) -> void:
@@ -59,9 +69,30 @@ func setup(app) -> void:
     timer.wait_time = 0.25
     timer.timeout.connect(_poll)
     add_child(timer)
+    if OS.get_name() == "iOS":
+        controls_viewport = NativeControls.new()
+        controls_viewport.use_external_compositor = true
+        add_child(controls_viewport)
+        controls_viewport.setup(host)
+        controls = controls_viewport.controls
+        controls_viewport.frame_ready.connect(_present_ios_controls)
+        controls.key_event_requested.connect(_on_ios_virtual_key)
+        controls.pointer_move_requested.connect(_on_ios_virtual_pointer_move)
+        controls.pointer_button_requested.connect(_on_ios_virtual_pointer_button)
+        controls.pointer_scroll_requested.connect(_on_ios_virtual_pointer_scroll)
+        controls.menu_open_changed.connect(func(_open): _sync_ios_virtual_mouse())
+        controls.virtual_controls_requested.connect(_sync_ios_virtual_mouse)
+        controls.input_mode_changed.connect(func(_mode): _sync_ios_virtual_mouse())
+        controls.keyboard_requested.connect(func():
+            _sync_ios_virtual_mouse()
+            if DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD):
+                DisplayServer.virtual_keyboard_show(""))
 
 
-func open_entry(entry: Dictionary, route: Dictionary) -> String:
+func open_entry(game_entry: Dictionary, route: Dictionary) -> String:
+    entry = game_entry.duplicate(true)
+    if controls != null:
+        controls.set_layout_profiles(host._virtual_button_layouts(String(entry.get("path", ""))))
     var root := String(route.root)
     var relative := String(route.entry)
     if relative.is_empty():
@@ -142,11 +173,167 @@ func _poll() -> void:
                     surface_background.show()
                     surface.show()
                     surface.grab_focus()
+                if controls_viewport != null:
+                    _sync_ios_overlay_metrics()
                 game_ready.emit()
         "closed":
             close()
         "error":
             _failed(String(native.get_error()))
+
+
+func _process(_delta: float) -> void:
+    if closing or not playing or native == null or controls_viewport == null:
+        return
+    _sync_ios_overlay_metrics()
+    var events: Array = native.poll_overlay_events()
+    if events.is_empty():
+        return
+    var view_size: Vector2 = controls_viewport.view_size
+    for item in events:
+        if not (item is Dictionary):
+            continue
+        var idx := int(item.get("index", 0))
+        var phase := int(item.get("phase", 0))
+        var point := Vector2(float(item.get("x", 0.0)), float(item.get("y", 0.0))) * view_size
+        if phase == 0:
+            _overlay_touch_positions[idx] = point
+            var touch := InputEventScreenTouch.new()
+            touch.index = idx
+            touch.pressed = true
+            touch.position = point
+            controls_viewport.route_input(touch)
+            if idx == 0:
+                var mb := InputEventMouseButton.new()
+                mb.device = -1
+                mb.button_index = MOUSE_BUTTON_LEFT
+                mb.pressed = true
+                mb.position = point
+                mb.global_position = point
+                controls_viewport.push_gui_input(mb)
+        elif phase == 1:
+            var prev: Vector2 = _overlay_touch_positions.get(idx, point)
+            _overlay_touch_positions[idx] = point
+            var drag := InputEventScreenDrag.new()
+            drag.index = idx
+            drag.position = point
+            drag.relative = point - prev
+            controls_viewport.route_input(drag)
+            if idx == 0:
+                var mm := InputEventMouseMotion.new()
+                mm.device = -1
+                mm.position = point
+                mm.global_position = point
+                mm.relative = point - prev
+                mm.button_mask = MOUSE_BUTTON_MASK_LEFT
+                controls_viewport.push_gui_input(mm)
+        else:
+            _overlay_touch_positions.erase(idx)
+            var touch_up := InputEventScreenTouch.new()
+            touch_up.index = idx
+            touch_up.pressed = false
+            touch_up.position = point
+            controls_viewport.route_input(touch_up)
+            if idx == 0:
+                var mb_up := InputEventMouseButton.new()
+                mb_up.device = -1
+                mb_up.button_index = MOUSE_BUTTON_LEFT
+                mb_up.pressed = false
+                var release_pos := point if phase == 2 else Vector2(-1000.0, -1000.0)
+                mb_up.position = release_pos
+                mb_up.global_position = release_pos
+                controls_viewport.push_gui_input(mb_up)
+    _sync_ios_virtual_mouse()
+
+
+func _sync_ios_overlay_metrics() -> void:
+    if native == null or controls_viewport == null:
+        return
+    var metrics: Dictionary = native.get_overlay_metrics()
+    if metrics.is_empty():
+        return
+    var bounds := Vector2(float(metrics.get("width", 0.0)), float(metrics.get("height", 0.0)))
+    if bounds.x < 1.0 or bounds.y < 1.0:
+        return
+    var safe := Rect2(
+        float(metrics.get("safe_x", 0.0)),
+        float(metrics.get("safe_y", 0.0)),
+        float(metrics.get("safe_w", bounds.x)),
+        float(metrics.get("safe_h", bounds.y))
+    )
+    if not safe.has_area():
+        safe = Rect2(Vector2.ZERO, bounds)
+    var scale := clampf(float(metrics.get("scale", 2.0)), 1.0, 2.0)
+    if (
+        not _overlay_metrics_ready
+        or not bounds.is_equal_approx(_overlay_last_bounds)
+        or not safe.is_equal_approx(_overlay_last_safe)
+        or not is_equal_approx(scale, _overlay_last_scale)
+    ):
+        _overlay_last_bounds = bounds
+        _overlay_last_safe = safe
+        _overlay_last_scale = scale
+        controls_viewport.layout(Rect2(Vector2.ZERO, bounds), bounds, safe, scale)
+        if not _overlay_metrics_ready:
+            _overlay_metrics_ready = true
+            controls_viewport.set_enabled(true)
+            _sync_ios_virtual_mouse()
+
+
+func _present_ios_controls(frame: Dictionary) -> void:
+    if closing or not playing or native == null or controls_viewport == null:
+        return
+    var img: Image = controls_viewport.last_image
+    if img == null or img.is_empty():
+        return
+    native.present_controls(img, frame.get("regions", []))
+
+
+func _sync_ios_virtual_mouse() -> void:
+    if closing or not playing or native == null or controls == null:
+        return
+    var active: bool = controls.is_panel_open() and not controls.is_touch_mode()
+    if active == _virtual_mouse_synced_active:
+        return
+    _virtual_mouse_synced_active = active
+    if active:
+        var pos: Vector2 = controls.cursor_screen_position() / controls_viewport.view_size.max(Vector2.ONE)
+        native.send_pointer_event(0, pos.x, pos.y, 0.0, 0.0, 0, true)
+    else:
+        native.send_pointer_event(3, 0.0, 0.0, 0.0, 0.0, 0, false)
+
+
+func _on_ios_virtual_key(pressed: bool, key_code: int, modifiers: int) -> void:
+    if closing or not playing or native == null:
+        return
+    native.send_key_event(pressed, key_code, modifiers)
+
+
+func _on_ios_virtual_pointer_move(screen_position: Vector2, screen_delta: Vector2) -> void:
+    if closing or not playing or native == null or controls_viewport == null:
+        return
+    var vs: Vector2 = controls_viewport.view_size.max(Vector2.ONE)
+    _virtual_mouse_synced_active = true
+    native.send_pointer_event(0, screen_position.x / vs.x, screen_position.y / vs.y, screen_delta.x / vs.x, screen_delta.y / vs.y, 0, true)
+
+
+func _on_ios_virtual_pointer_button(pressed: bool, button: int, _modifiers: int, screen_position: Vector2) -> void:
+    if closing or not playing or native == null or controls_viewport == null:
+        return
+    var vs: Vector2 = controls_viewport.view_size.max(Vector2.ONE)
+    var use_pos: bool = controls != null and not controls.is_touch_mode()
+    var nx := screen_position.x / vs.x if use_pos else -1.0
+    var ny := screen_position.y / vs.y if use_pos else -1.0
+    if use_pos:
+        _virtual_mouse_synced_active = true
+    native.send_pointer_event(1, nx, ny, 0.0, 0.0, button, pressed)
+
+
+func _on_ios_virtual_pointer_scroll(delta_y: float, screen_position: Vector2) -> void:
+    if closing or not playing or native == null or controls_viewport == null:
+        return
+    var vs: Vector2 = controls_viewport.view_size.max(Vector2.ONE)
+    native.send_pointer_event(2, screen_position.x / vs.x, screen_position.y / vs.y, 0.0, delta_y, 0, false)
 
 
 func _failed(message: String) -> void:
@@ -159,9 +346,15 @@ func close() -> void:
         return
     closing = true
     timer.stop()
+    _overlay_touch_positions.clear()
+    _virtual_mouse_synced_active = false
+    if controls_viewport != null:
+        controls_viewport.set_enabled(false)
     if surface != null:
         surface.close()
     if native != null:
+        if OS.get_name() == "iOS" and native.has_method("set_controls_visible"):
+            native.set_controls_visible(false)
         native.close()
         native = null
     closed.emit()

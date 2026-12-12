@@ -23,6 +23,7 @@ LINUX_MODULES = {
     "2020.3.20f1": ("41c4e627c95f", "pkg", "linux64_withgfx_nondevelopment_mono", "md5-47chJNv1UwA0KAar2qlrpA=="),
     "2021.3.15f1": ("e8e88683f834", "pkg", "linux64_player_nondevelopment_mono", "md5-6cxxonYct3JItXY79w/qgQ=="),
     "2021.3.45f1": ("0da89fac8e79", "pkg", "linux64_player_nondevelopment_mono", "md5-xtf81SjTGpwIo97IZt0Ivg=="),
+    "2022.3.26f1": ("ec6cd8118806", "pkg", "linux64_player_nondevelopment_mono", "md5-KuC8AxFgfIYN0TjwqutfaA=="),
 }
 
 
@@ -33,9 +34,11 @@ def configure_mono(config, drawing_soname, has_cubism=False):
         "user32": ("GetActiveWindow", "GetForegroundWindow", "FindWindow", "FindWindowA", "FindWindowW",
                    "GetClientRect", "GetWindowRect", "GetCursorPos", "SetCursorPos", "ClientToScreen",
                    "MoveWindow", "SetWindowPos", "ShowWindow", "IsIconic", "SetWindowText", "SetWindowTextA",
-                   "SetWindowTextW", "GetWindowLong", "GetWindowLongPtr", "SetWindowLong", "SetWindowLongPtr",
-                   "CallWindowProc", "DefWindowProc"),
-        "kernel32": ("GetUserDefaultUILanguage",),
+                   "SetWindowTextW", "GetTopWindow", "GetWindow", "GetWindowThreadProcessId",
+                   "GetWindowLong", "GetWindowLongPtr", "SetWindowLong", "SetWindowLongPtr",
+                   "CallWindowProc", "DefWindowProc", "MessageBox", "MessageBoxA", "MessageBoxW"),
+        "kernel32": ("GetUserDefaultUILanguage", "GetWindowsDirectory", "GetWindowsDirectoryA", "GetWindowsDirectoryW",
+                     "GetVolumeInformation", "GetVolumeInformationA", "GetVolumeInformationW"),
     }
     for module, symbols in apis.items():
         for spelling in (module, module + ".dll"):

@@ -12242,13 +12242,14 @@ func _open_unity_game(entry: Dictionary, route: Dictionary) -> void:
         shell_root.visible = true
         _refresh_games()
     )
+    _set_game_runtime_orientation(true)
     var error: String = unity_view.open_entry(entry, route)
     if not error.is_empty():
         unity_view.close()
         _game_save_sync().stop()
+        _set_game_runtime_orientation(false)
         _show_message(error)
         return
-    _set_game_runtime_orientation(true)
 
 func _is_renpy_active() -> bool:
     return is_instance_valid(renpy_view) and renpy_view.visible

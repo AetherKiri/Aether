@@ -44,7 +44,8 @@ class IOSAppStoreComplianceTests(unittest.TestCase):
             "Payload/Aether.app/Info.plist": plistlib.dumps({"CFBundleIdentifier": "org.aether.test"}),
         }
         for fw in ("UnityFramework", "AetherUnity2017", "AetherUnity2018", "AetherUnity2018_3_10",
-                   "AetherUnity2020_3_20", "AetherUnity2021_3_15", "AetherUnity2021_3_45", "AetherUnityManaged"):
+                   "AetherUnity2020_3_20", "AetherUnity2021_3_15", "AetherUnity2021_3_45",
+                   "AetherUnity2022_3_26", "AetherUnityManaged"):
             entries[f"Payload/Aether.app/Frameworks/{fw}.framework/Info.plist"] = plistlib.dumps({"CFBundleName": fw})
             entries[f"Payload/Aether.app/Frameworks/{fw}.framework/PrivacyInfo.xcprivacy"] = minimal_privacy_manifest()
         result = self.run_verifier(entries)
@@ -52,7 +53,8 @@ class IOSAppStoreComplianceTests(unittest.TestCase):
 
     def test_missing_unity_framework_privacy_manifest_fails(self):
         for missing in ("AetherUnity2017", "AetherUnity2018", "AetherUnity2018_3_10", "AetherUnity2020_3_20",
-                        "AetherUnity2021_3_15", "AetherUnity2021_3_45", "AetherUnityManaged", "UnityFramework"):
+                        "AetherUnity2021_3_15", "AetherUnity2021_3_45", "AetherUnity2022_3_26",
+                        "AetherUnityManaged", "UnityFramework"):
             with self.subTest(missing=missing):
                 entries = {
                     "Payload/Aether.app/Info.plist": plistlib.dumps({"CFBundleIdentifier": "org.aether.test"}),

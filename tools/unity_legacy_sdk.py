@@ -35,6 +35,7 @@ IOS_RELEASES = {
     "2020.3.20f1": ("41c4e627c95f", "md5-vT/RpzxxH5+3QYbz98Xb6Q=="),
     "2021.3.15f1": ("e8e88683f834", "md5-DlmKfzY7NgFuP6nJ9acPlw=="),
     "2021.3.45f1": ("0da89fac8e79", "md5-xfReds8k+ck6+P8/kWYtKg=="),
+    "2022.3.26f1": ("ec6cd8118806", "md5-sMuv9+OpzU+5BB3kaDsg7A=="),
 }
 
 
@@ -230,8 +231,9 @@ def install_mono_window_api(player, build, drawing):
                    "SetWindowText", "SetWindowTextA", "SetWindowTextW", "IsIconic", "GetWindowRect",
                    "GetClientRect", "GetCursorPos", "SetCursorPos", "ClientToScreen", "SetWindowPos", "MoveWindow",
                    "ShowWindow", "GetTopWindow", "GetWindow", "GetWindowThreadProcessId", "GetWindowLong", "GetWindowLongPtr", "SetWindowLong", "SetWindowLongPtr",
-                   "CallWindowProc", "DefWindowProc"),
-        "kernel32": ("GetUserDefaultUILanguage",),
+                   "CallWindowProc", "DefWindowProc", "MessageBox", "MessageBoxA", "MessageBoxW"),
+        "kernel32": ("GetUserDefaultUILanguage", "GetWindowsDirectory", "GetWindowsDirectoryA", "GetWindowsDirectoryW",
+                     "GetVolumeInformation", "GetVolumeInformationA", "GetVolumeInformationW"),
     }
     for runtime in ("Mono", "MonoBleedingEdge"):
         config = player / "Contents" / runtime / "etc/mono/config"
@@ -595,7 +597,8 @@ def ios_sdk(cache, version):
             all((libraries / name).is_file() for name in archives) and
             (dest / "Trampoline/Data/unity default resources").is_file() and
             managed_core.is_file() and
-            (dest / "il2cpp/libil2cpp/include/il2cpp-api.h").is_file() and
+            ((dest / "il2cpp/libil2cpp/include/il2cpp-api.h").is_file() or
+             (dest / "il2cpp/libil2cpp/il2cpp-api.h").is_file()) and
             (dest / "Trampoline/Classes/UnityAppController.mm").is_file()):
         return dest
     package = download(cache, revision, f"MacEditorTargetInstaller/UnitySetup-iOS-Support-for-Editor-{version}.pkg", checksum)
@@ -606,6 +609,9 @@ def ios_sdk(cache, version):
             if modern:
                 patterns = [
                     "*il2cpp/libil2cpp/include*",
+                    "*il2cpp/libil2cpp/il2cpp-api*.h",
+                    "*il2cpp/libil2cpp/il2cpp-config*.h",
+                    "*il2cpp/libil2cpp/os/c-api/il2cpp-config*.h",
                     "*Trampoline/Classes*",
                     "*Trampoline/UnityFramework*",
                     "*Trampoline/Data/unity default resources",

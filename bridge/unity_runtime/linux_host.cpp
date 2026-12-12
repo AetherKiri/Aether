@@ -5,6 +5,7 @@
 #include "packed_data.h"
 #include <pugixml.hpp>
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
@@ -14,6 +15,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <system_error>
 #include <sys/file.h>
 #include <sys/ioctl.h>
@@ -61,8 +63,41 @@ namespace {
         if(!cloned)
             fs::copy_file(from, to, fs::copy_options::overwrite_existing);
     }
-    std::string Snapshot(const fs::path &data, const fs::path &pack) {
+    std::string Lower(std::string n) {
+        std::transform(n.begin(), n.end(), n.begin(),
+                       [](unsigned char c) { return std::tolower(c); });
+        return n;
+    }
+    std::vector<fs::path> DesktopSidecars(const fs::path &data) {
+        auto parent = data.parent_path();
+        auto archive = parent / "CatSystem";
+        if(!fs::is_regular_file(data / "Managed/CatSystem.File.dll") ||
+           !fs::is_directory(archive))
+            return {};
+        std::vector<fs::path> paths{ archive };
+        auto name = data.filename().string();
+        if(name.size() > 5 && Lower(name.substr(name.size() - 5)) == "_data") {
+            auto exe = Lower(name.substr(0, name.size() - 5) + ".exe");
+            for(const auto &entry : fs::directory_iterator(parent)) {
+                if(entry.is_regular_file() &&
+                   Lower(entry.path().filename().string()) == exe) {
+                    paths.push_back(entry.path());
+                    break;
+                }
+            }
+        }
+        return paths;
+    }
+    std::string Snapshot(const fs::path &data, const fs::path &pack,
+                         const std::vector<fs::path> &sidecars) {
         std::set<std::string> entries;
+        auto record = [&](const fs::path &base, const fs::path &path) {
+            std::ostringstream row;
+            row << std::quoted(path.lexically_relative(base).string())
+                << ' ' << fs::file_size(path) << ' '
+                << fs::last_write_time(path).time_since_epoch().count() << '\n';
+            entries.insert(row.str());
+        };
         for(const auto &f : fs::recursive_directory_iterator(data)) {
             if(f.is_symlink())
                 throw std::runtime_error(
@@ -70,11 +105,26 @@ namespace {
                     f.path().string());
             if(!f.is_regular_file())
                 continue;
-            std::ostringstream row;
-            row << std::quoted(f.path().lexically_relative(data).string())
-                << ' ' << f.file_size() << ' '
-                << f.last_write_time().time_since_epoch().count() << '\n';
-            entries.insert(row.str());
+            record(data, f.path());
+        }
+        for(const auto &sidecar : sidecars) {
+            auto base = sidecar.parent_path();
+            if(fs::is_symlink(sidecar))
+                throw std::runtime_error(
+                    "Unity sidecar contains a symbolic link: " +
+                    sidecar.string());
+            if(fs::is_regular_file(sidecar)) {
+                record(base, sidecar);
+                continue;
+            }
+            for(const auto &f : fs::recursive_directory_iterator(sidecar)) {
+                if(f.is_symlink())
+                    throw std::runtime_error(
+                        "Unity sidecar contains a symbolic link: " +
+                        f.path().string());
+                if(f.is_regular_file())
+                    record(base, f.path());
+            }
         }
         std::ostringstream all;
         all << std::quoted(data.string()) << '\n'
@@ -114,11 +164,6 @@ namespace {
         fs::copy(kit / "Data", data,
                  fs::copy_options::recursive |
                      fs::copy_options::overwrite_existing);
-    }
-    std::string Lower(std::string n) {
-        std::transform(n.begin(), n.end(), n.begin(),
-                       [](unsigned char c) { return std::tolower(c); });
-        return n;
     }
     bool SteamName(std::string name) {
         name = Lower(name);
@@ -183,7 +228,8 @@ namespace {
             if(f.is_regular_file() && Lower(f.path().extension()) == ".config")
                 config(f.path(), false);
     }
-    void Convert(const fs::path &tool, const fs::path &data) {
+    void RunImporter(const fs::path &tool, const char *mode,
+                     const fs::path &arg1, const char *arg2) {
         const auto parent = getpid();
         auto pid = fork();
         if(pid < 0)
@@ -192,8 +238,7 @@ namespace {
         if(!pid) {
             if(prctl(PR_SET_PDEATHSIG, SIGTERM) != 0 || getppid() != parent)
                 _exit(1);
-            execl(tool.c_str(), tool.c_str(), "legacy-gl-data", data.c_str(),
-                  "linux", nullptr);
+            execl(tool.c_str(), tool.c_str(), mode, arg1.c_str(), arg2, nullptr);
             _exit(127);
         }
         int status;
@@ -202,6 +247,60 @@ namespace {
                 throw std::system_error(errno, std::generic_category());
         if(!WIFEXITED(status) || WEXITSTATUS(status) != 0)
             throw std::runtime_error("Failed to convert Unity game resources.");
+    }
+    void Convert(const fs::path &tool, const fs::path &data) {
+        RunImporter(tool, "legacy-gl-data", data, "linux");
+    }
+    void StageSidecars(const fs::path &tool, const fs::path &stage,
+                       const std::vector<fs::path> &sidecars) {
+        for(const auto &sidecar : sidecars) {
+            auto dest = stage / sidecar.filename();
+            if(Lower(sidecar.extension().string()) == ".exe") {
+                RunImporter(tool, "version-resource", sidecar, dest.c_str());
+                continue;
+            }
+            fs::create_directories(dest);
+            for(const auto &entry : fs::recursive_directory_iterator(sidecar)) {
+                if(entry.is_symlink())
+                    throw std::runtime_error(
+                        "Unexpected symbolic link in Unity sidecar");
+                auto target = dest / entry.path().lexically_relative(sidecar);
+                if(entry.is_directory())
+                    fs::create_directories(target);
+                else if(entry.is_regular_file())
+                    CopyGameFile(entry.path(), target);
+            }
+        }
+    }
+    void PrepareCatSystemConfig(const fs::path &config, const fs::path &data) {
+        auto destination = config;
+        auto info = data / "app.info";
+        if(fs::is_regular_file(info)) {
+            auto text = Read(info);
+            std::string_view view(text);
+            auto nl = view.find('\n');
+            if(nl != std::string_view::npos) {
+                auto second = view.substr(nl + 1);
+                auto nl2 = second.find('\n');
+                if(nl2 != std::string_view::npos)
+                    second = second.substr(0, nl2);
+                std::string_view parts[2] = { view.substr(0, nl), second };
+                for(auto part : parts) {
+                    while(!part.empty() && part.back() == '\r')
+                        part.remove_suffix(1);
+                    bool bad = part.empty() || part == "." || part == "..";
+                    for(unsigned char c : part)
+                        if(c < 0x20 || c == 0x7f || c == '/' || c == '\\' || c == ':')
+                            bad = true;
+                    if(bad) {
+                        destination = config;
+                        break;
+                    }
+                    destination /= part;
+                }
+            }
+        }
+        fs::create_directories(destination);
     }
     void SeedSaves(const fs::path &src, const fs::path &bank) {
         auto store = bank / "SaveData";
@@ -263,7 +362,8 @@ int main(int argc, char **argv) {
             throw std::runtime_error("This Unity import is already in use.");
         auto active = cache / "Player", stage = cache / "preparing",
              old = cache / "previous";
-        const auto snapshot = Snapshot(source, kit);
+        const auto sidecars = DesktopSidecars(source);
+        const auto snapshot = Snapshot(source, kit, sidecars);
         if(!fs::is_regular_file(active / "source-index") ||
            Read(active / "source-index") != snapshot) {
             fs::remove_all(stage);
@@ -276,6 +376,7 @@ int main(int argc, char **argv) {
                     aether::unity::LegacyRenderer::OpenGLCore);
             }
             ConfigureMono(data);
+            StageSidecars(root / "emuimport", stage, sidecars);
             Convert(root / "emuimport", data);
             fs::copy_file(kit / "LinuxPlayer", stage / "Player");
             if(fs::is_regular_file(kit / "UnityPlayer.so"))
@@ -294,6 +395,8 @@ int main(int argc, char **argv) {
         fs::rename(tmp, mount);
         fs::create_directories(bank / "home");
         fs::create_directories(bank / "config");
+        if(fs::is_directory(active / "CatSystem"))
+            PrepareCatSystemConfig(bank / "config", active / "Player_Data");
         if(const auto *home = std::getenv("HOME")) {
             auto authority = fs::path(home) / ".Xauthority";
             if(fs::is_regular_file(authority))

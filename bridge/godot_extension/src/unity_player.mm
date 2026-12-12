@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/clonefile.h>
+#include <unistd.h>
 #if TARGET_OS_IPHONE
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
@@ -14,6 +15,7 @@
 #include <vector>
 #import <mach-o/ldsyms.h>
 #import <objc/message.h>
+#import <objc/runtime.h>
 #else
 #import <AppKit/AppKit.h>
 #endif
@@ -52,6 +54,10 @@ static NSURL *CanonicalDirectoryURL(NSString *path, NSError **error) {
 static NSString *RelativeEntryPath(NSURL *url, NSString *prefix, NSError **error) {
     NSString *path = url.path;
     if ([path hasPrefix:prefix]) return [path substringFromIndex:prefix.length];
+    NSString *normalizedPath = path.precomposedStringWithCanonicalMapping;
+    NSString *normalizedPrefix = prefix.precomposedStringWithCanonicalMapping;
+    if ([normalizedPath hasPrefix:normalizedPrefix])
+        return [normalizedPath substringFromIndex:normalizedPrefix.length];
     if (error) {
         *error = [NSError errorWithDomain:@"AetherUnity" code:2 userInfo:@{NSLocalizedDescriptionKey:
             [NSString stringWithFormat:@"Enumerated Unity path escaped its root: %@", url.lastPathComponent]}];
@@ -92,10 +98,6 @@ static NSString *PreparePacked(NSString *source, NSString *loose) {
 }
 
 #include "../../unity_runtime/legacy_portable_saves.inc"
-#if !TARGET_OS_IPHONE
-#include "../../unity_runtime/legacy_mac_import.inc"
-
-static NSString *Helpers() { return Child(NSBundle.mainBundle.bundlePath, @"Contents/Helpers/AetherUnity"); }
 
 static NSArray<NSString *> *DesktopSidecars(NSString *data) {
     NSString *parent = data.stringByDeletingLastPathComponent;
@@ -114,6 +116,34 @@ static NSArray<NSString *> *DesktopSidecars(NSString *data) {
     }
     return paths;
 }
+
+static NSString *PrepareCatSystemConfig(NSString *config, NSString *data) {
+    NSString *destination = config;
+    NSString *metadata = [NSString stringWithContentsOfFile:Child(data, @"app.info")
+        encoding:NSUTF8StringEncoding error:nil];
+    NSArray<NSString *> *lines = [metadata componentsSeparatedByString:@"\n"];
+    if (lines.count >= 2) {
+        NSMutableCharacterSet *invalid = NSCharacterSet.controlCharacterSet.mutableCopy;
+        [invalid addCharactersInString:@"/\\:"];
+        for (NSUInteger i = 0; i < 2; ++i) {
+            NSString *name = [lines[i] stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet];
+            if (!name.length || [name isEqualToString:@"."] || [name isEqualToString:@".."] ||
+                [name rangeOfCharacterFromSet:invalid].location != NSNotFound) {
+                destination = config;
+                break;
+            }
+            destination = Child(destination, name);
+        }
+    }
+    NSError *error = nil;
+    [Files() createDirectoryAtPath:destination withIntermediateDirectories:YES attributes:nil error:&error];
+    return error.localizedDescription;
+}
+
+#if !TARGET_OS_IPHONE
+#include "../../unity_runtime/legacy_mac_import.inc"
+
+static NSString *Helpers() { return Child(NSBundle.mainBundle.bundlePath, @"Contents/Helpers/AetherUnity"); }
 
 static NSString *Run(NSString *executable, NSArray<NSString *> *args) {
     NSTask *task = [NSTask new];
@@ -279,6 +309,7 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
 // This HybridCLR pack keeps one managed domain for the lifetime of the process.
 static id<AURuntime> runtime;
 static NSString *loadedImport;
+static NSString *savedWorkingDirectory;
 static UIWindow *libraryWindow;
 static AetherUnitySession *visibleSession;
 static UIButton *returnButton;
@@ -492,7 +523,9 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
             map(alias, vm.fileSystemRepresentation);
         for (const char *alias : {"steam_api", "steam_api.dll", "steam_api64", "steam_api64.dll", "libsteam_api"})
             map(alias, steam.fileSystemRepresentation);
-        for (const char *alias : {"user32", "user32.dll", "kernel32", "kernel32.dll", "gdiplus", "gdiplus.dll", "libgdiplus"})
+        for (const char *alias : {"user32", "user32.dll", "kernel32", "kernel32.dll", "gdiplus", "gdiplus.dll", "libgdiplus",
+                                  "MonoPosixHelper", "libMonoPosixHelper", "libMonoPosixHelper.dylib",
+                                  "libwebp", "libwebp.dll", "libwebpdecoder", "libwebpdecoder.dll", "libwebpdemux", "libwebpdemux.dll"})
             map(alias, compat.fileSystemRepresentation);
         NSString *cubism = Child(frameworks, @"AetherUnityCubism.framework/AetherUnityCubism");
         if (Exists(cubism)) {
@@ -525,13 +558,77 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
     return failure;
 }
 
+static UIInterfaceOrientationMask AetherUnitySupportedOrientations(id, SEL) {
+    return UIInterfaceOrientationMaskLandscape;
+}
+
+static UIInterfaceOrientation AetherUnityPreferredOrientation(id self, SEL) {
+    UIViewController *vc = [self isKindOfClass:UIViewController.class] ? (UIViewController *)self : nil;
+    UIWindowScene *scene = vc.viewIfLoaded.window.windowScene ?: runtime.appController.window.windowScene;
+    if (scene && scene.interfaceOrientation == UIInterfaceOrientationLandscapeLeft)
+        return UIInterfaceOrientationLandscapeLeft;
+    return UIInterfaceOrientationLandscapeRight;
+}
+
+static void LockUnityViewControllersToLandscape(void) {
+    static const char *const kUnityViewControllerClasses[] = {
+        "UnityViewControllerBase",
+        "UnityDefaultViewController",
+        "UnityFixedOrientationViewController",
+        "UnityPortraitOnlyViewController",
+        "UnityPortraitUpsideDownOnlyViewController",
+        "UnityLandscapeLeftOnlyViewController",
+        "UnityLandscapeRightOnlyViewController",
+    };
+    Method supportedBase = class_getInstanceMethod(UIViewController.class, @selector(supportedInterfaceOrientations));
+    Method preferredBase = class_getInstanceMethod(UIViewController.class, @selector(preferredInterfaceOrientationForPresentation));
+    const char *supportedTypes = supportedBase ? method_getTypeEncoding(supportedBase) : "Q@:";
+    const char *preferredTypes = preferredBase ? method_getTypeEncoding(preferredBase) : "q@:";
+    for (const char *name : kUnityViewControllerClasses) {
+        Class cls = objc_getClass(name);
+        if (!cls) continue;
+        class_replaceMethod(cls, @selector(supportedInterfaceOrientations),
+                            reinterpret_cast<IMP>(AetherUnitySupportedOrientations), supportedTypes);
+        class_replaceMethod(cls, @selector(preferredInterfaceOrientationForPresentation),
+                            reinterpret_cast<IMP>(AetherUnityPreferredOrientation), preferredTypes);
+    }
+}
+
+static void EnforceLandscapeOrientation(UIWindow *window) {
+    if (!window) return;
+    if (@available(iOS 16.0, *)) {
+        UIViewController *root = window.rootViewController;
+        if (root) [root setNeedsUpdateOfSupportedInterfaceOrientations];
+        UIWindowScene *scene = window.windowScene;
+        if (scene && UIInterfaceOrientationIsPortrait(scene.interfaceOrientation)) {
+            UIWindowSceneGeometryPreferencesIOS *prefs =
+                [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:UIInterfaceOrientationMaskLandscape];
+            [scene requestGeometryUpdateWithPreferences:prefs errorHandler:nil];
+        }
+    }
+}
+
 static void ForwardLifecycle(NSString *name, SEL selector) {
+    const BOOL isBecomeActive = [name isEqualToString:UIApplicationDidBecomeActiveNotification];
     [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
         usingBlock:^(NSNotification *note) {
             id<AUController> controller = runtime.appController;
             if (visibleSession && [controller respondsToSelector:selector]) {
                 using Callback = void (*)(id, SEL, UIApplication *);
                 reinterpret_cast<Callback>(objc_msgSend)(controller, selector, UIApplication.sharedApplication);
+            }
+            if (visibleSession && isBecomeActive) {
+                UIWindow *window = runtime.appController.window;
+                if (window && !window.isKeyWindow) [window makeKeyAndVisible];
+                EnforceLandscapeOrientation(window);
+                EnsureOverlayOrdering(window);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (!visibleSession) return;
+                    UIWindow *activeWindow = runtime.appController.window;
+                    if (activeWindow && !activeWindow.isKeyWindow) [activeWindow makeKeyAndVisible];
+                    EnforceLandscapeOrientation(activeWindow);
+                    EnsureOverlayOrdering(activeWindow);
+                });
             }
         }];
 }
@@ -551,7 +648,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     self.legacySource = legacy ? source : nil;
     NSString *packID = nil;
     if (legacy) {
-        packID = [NSString stringWithFormat:@"legacy-metal/6/%@/%@/%@/%@/%@", version, legacy[@"sdk"], legacy[@"compat"] ?: @"", legacy[@"importer"] ?: @"", legacy[@"drawing"] ?: @""];
+        packID = [NSString stringWithFormat:@"legacy-metal/8/%@/%@/%@/%@/%@", version, legacy[@"sdk"], legacy[@"compat"] ?: @"", legacy[@"importer"] ?: @"", legacy[@"drawing"] ?: @""];
     } else if ([version isEqualToString:@"2022.3.62f3"]) {
         packID = [NSString stringWithContentsOfFile:Child(Resources(), @"pack-id") encoding:NSUTF8StringEncoding error:nil];
     }
@@ -577,9 +674,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         if (self.cancelled) return;
         NSError *error = nil;
         NSArray *sidecars = @[];
-#if !TARGET_OS_IPHONE
         if (legacy[@"managed"]) sidecars = DesktopSidecars(source);
-#endif
         NSString *key = ImportKey(source, packID, sidecars, &error);
         NSString *root = key ? Child(cache, key) : nil;
         NSString *temporary = Child(cache, [@"preparing-" stringByAppendingString:NSUUID.UUID.UUIDString]);
@@ -603,10 +698,23 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
                 auto convert = handle ? reinterpret_cast<Import>(dlsym(handle, "EmuImportApple")) : nullptr;
                 if (legacy) {
                     using LegacyImport = int (*)(const char *, char *, size_t);
+                    using VersionResource = int (*)(const char *, const char *, char *, size_t);
                     auto shaders = handle ? reinterpret_cast<LegacyImport>(dlsym(handle, "EmuImportLegacyMetal")) : nullptr;
+                    auto versionRes = handle ? reinterpret_cast<VersionResource>(dlsym(handle, "EmuPrepareVersionResource")) : nullptr;
                     problem = shaders ? PrepareLegacyData(input, [input isEqualToString:loose], temporary, version, legacy[@"managed"])
                                       : @"The legacy Unity Metal importer could not be loaded.";
                     char reason[1024] = {};
+                    for (NSString *sidecar in sidecars) {
+                        if (problem) break;
+                        NSString *dest = Child(temporary, sidecar.lastPathComponent);
+                        if ([sidecar.pathExtension.lowercaseString isEqualToString:@"exe"]) {
+                            if (!versionRes) problem = @"The Unity version resource helper could not be loaded.";
+                            else if (versionRes(sidecar.fileSystemRepresentation, dest.fileSystemRepresentation, reason, sizeof(reason)))
+                                problem = [NSString stringWithUTF8String:reason] ?: @"Could not prepare the game version resource.";
+                        } else if (!CopyImport(sidecar, dest, &error)) {
+                            problem = error.localizedDescription;
+                        }
+                    }
                     if (!problem && shaders(Child(temporary, @"Data").fileSystemRepresentation, reason, sizeof(reason)))
                         problem = [NSString stringWithUTF8String:reason] ?: @"Could not convert legacy Unity shaders.";
                 } else if (!convert) problem = @"The bundled AetherUnity importer could not be loaded.";
@@ -667,8 +775,9 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     });
 }
 
-- (void)play:(NSString *)directory {
 #if TARGET_OS_IPHONE
+- (void)play:(NSString *)directory landscapeAttempts:(int)attempts {
+    if (self.cancelled) return;
     if (runtime && ![directory isEqual:loadedImport]) {
         [self fail:@"This Unity pack can resume its current game. Reopen Aether to start a different Unity game."];
         return;
@@ -680,11 +789,20 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     if (!libraryWindow) libraryWindow = UIApplication.sharedApplication.keyWindow;
     if (!libraryWindow) { [self fail:@"Aether has no active window for the Unity player."]; return; }
     if (!runtime) {
+        UIWindowScene *hostScene = libraryWindow.windowScene;
+        if (hostScene && UIInterfaceOrientationIsPortrait(hostScene.interfaceOrientation) && attempts < 8) {
+            EnforceLandscapeOrientation(libraryWindow);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(50 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                if (!self.cancelled) [self play:directory landscapeAttempts:attempts + 1];
+            });
+            return;
+        }
         NSString *frameworkName = self.legacyFramework ?: @"UnityFramework";
         NSBundle *bundle = [NSBundle bundleWithPath:Child(NSBundle.mainBundle.privateFrameworksPath,
             [frameworkName stringByAppendingPathExtension:@"framework"])];
         NSError *error = nil;
         if (![bundle loadAndReturnError:&error]) { [self fail:error.localizedDescription]; return; }
+        LockUnityViewControllersToLandscape();
         if (self.legacyFramework) {
             NSString *problem = MountPortableSaves(directory, self.saves, self.legacySource);
             if (!problem) problem = ConfigureLegacyInterpreter(directory);
@@ -694,10 +812,20 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         if (![cls respondsToSelector:@selector(getInstance)] || !(runtime = [cls getInstance])) {
             [self fail:@"The bundled Unity framework has no runtime entry point."]; return;
         }
+        if (Exists(Child(directory, @"CatSystem"))) {
+            NSString *config = Child(self.saves, @"config");
+            NSString *problem = PrepareCatSystemConfig(config, Child(directory, @"Data"));
+            if (problem) { [self fail:problem]; return; }
+            setenv("XDG_CONFIG_HOME", config.fileSystemRepresentation, 1);
+        }
         loadedImport = directory;
+        if (!savedWorkingDirectory) savedWorkingDirectory = Files().currentDirectoryPath;
+        chdir(directory.fileSystemRepresentation);
+        setenv("AETHER_UNITY_IMPORT_ROOT", directory.fileSystemRepresentation, 1);
         setenv("EMU_APPLE_SAVE_ROOT", self.saves.fileSystemRepresentation, 1);
         setenv("EMU_APPLE_DATA_ROOT", directory.fileSystemRepresentation, 1);
         setenv("EMU_GAME_DATA", Child(directory, @"Data").fileSystemRepresentation, 1);
+        setenv("XDG_DATA_HOME", Child(self.saves, @"data").fileSystemRepresentation, 1);
         NSData *data = [NSData dataWithContentsOfFile:Child(directory, @"display.json")];
         NSDictionary *display = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
         NSNumber *aspect = display[@"aspect"];
@@ -715,11 +843,13 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         ForwardLifecycle(UIApplicationDidReceiveMemoryWarningNotification, @selector(applicationDidReceiveMemoryWarning:));
     }
     visibleSession = self;
+    chdir(directory.fileSystemRepresentation);
     if (unityClearInjectedInput) unityClearInjectedInput();
     [runtime pause:NO];
     [runtime showUnityWindow];
     UIWindow *window = runtime.appController.window;
     if (!window) { [self close]; [self fail:@"Unity could not present its player window."]; return; }
+    EnforceLandscapeOrientation(window);
     [controlsOverlay removeFromSuperview];
     controlsOverlay = [[AetherUnityControlsOverlay alloc] initWithFrame:window.bounds];
     [window addSubview:controlsOverlay];
@@ -743,7 +873,14 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         returnButtonHeightConstraint]];
     EnsureOverlayOrdering(window);
     SetReturnButtonExpanded(YES, NO);
+    self.state = @"running";
+}
+
+- (void)play:(NSString *)directory {
+    [self play:directory landscapeAttempts:0];
+}
 #else
+- (void)play:(NSString *)directory {
     NSBundle *app = [NSBundle bundleWithPath:Child(directory, @"Player.app")];
     if (!app.executableURL) { [self fail:@"The prepared Unity player has no executable."]; return; }
     if (self.legacySource) {
@@ -784,9 +921,9 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     if (![task launchAndReturnError:&error]) { [self fail:error.localizedDescription]; return; }
     self.player = task;
     [[NSRunningApplication runningApplicationWithProcessIdentifier:task.processIdentifier] activateWithOptions:0];
-#endif
     self.state = @"running";
 }
+#endif
 
 #if TARGET_OS_IPHONE
 - (void)onReturnButtonTapped {
@@ -814,6 +951,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         returnButtonHeightConstraint = nil;
         returnButtonExpanded = NO;
         [libraryWindow makeKeyAndVisible];
+        if (savedWorkingDirectory.length) chdir(savedWorkingDirectory.fileSystemRepresentation);
         visibleSession = nil;
     }
 #else

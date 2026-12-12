@@ -27,6 +27,7 @@ PLAYERS = {
     "2020.3.20f1": ("2020.3.20f1", "41c4e627c95f", "md5-S2iEDIbEXPvmO9eZPo/Fgw==", "pkg"),
     "2021.3.15f1": ("2021.3.15f1", "e8e88683f834", "md5-gbGYIf1o0gNaWzBNeCU1ng==", "pkg"),
     "2021.3.45f1": ("2021.3.45f1", "0da89fac8e79", "md5-C4EvUprQm4pwOtjWcqXVWA==", "pkg"),
+    "2022.3.26f1": ("2022.3.26f1", "ec6cd8118806", "md5-8ZdxXE2ZyYYfFbKI8G8Tww==", "pkg"),
 }
 
 

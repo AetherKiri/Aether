@@ -6,6 +6,7 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -211,6 +212,47 @@ def compile_sdk_member(archive, member, build, clang, target, adapt):
     return output
 
 
+def sdk_member_has_bitcode(archive, member, build):
+    probe = build / ("probe-" + member)
+    probe.write_bytes(subprocess.check_output(["xcrun", "ar", "-p", archive, member]))
+    load_cmds = subprocess.check_output(["otool", "-l", probe], text=True)
+    probe.unlink(missing_ok=True)
+    return "__LLVM" in load_cmds
+
+
+def rename_sdk_member_symbol(archive, member, build, old_symbol, new_symbol):
+    # Unity 2022.3+ iOS SDKs omit LLVM bitcode. Rename the Mach-O symbol table
+    # string in-place (equal length) so our C++ wrapper in legacy_ios_host.mm
+    # intercepts DecompressNativeTexture and delegates to the original routine.
+    old_bytes = old_symbol.encode("ascii") + b"\x00"
+    new_bytes = new_symbol.encode("ascii") + b"\x00"
+    if len(old_bytes) != len(new_bytes):
+        raise ValueError(f"Replacement symbol length mismatch: {old_symbol} vs {new_symbol}")
+    data = bytearray(subprocess.check_output(["xcrun", "ar", "-p", archive, member]))
+    magic, _, _, _, ncmds, _, _, _ = struct.unpack_from("<IIIIIIII", data, 0)
+    if magic != 0xFEEDFACF:
+        raise ValueError(f"Expected 64-bit Mach-O object for {member}")
+    offset = 32
+    stroff = strsize = 0
+    for _ in range(ncmds):
+        cmd, cmdsize = struct.unpack_from("<II", data, offset)
+        if cmd == 0x2:  # LC_SYMTAB
+            _, _, stroff, strsize = struct.unpack_from("<IIII", data, offset + 8)
+            break
+        offset += cmdsize
+    if not strsize:
+        raise ValueError(f"Missing LC_SYMTAB in {member}")
+    strtab = bytes(data[stroff:stroff + strsize])
+    needle = b"\x00" + old_bytes
+    if strtab.count(needle) != 1:
+        raise ValueError(f"Expected unique symbol {old_symbol} in {member} string table")
+    pos = stroff + strtab.index(needle) + 1
+    data[pos:pos + len(new_bytes)] = new_bytes
+    output = build / member
+    output.write_bytes(data)
+    return output
+
+
 def compile_player(version, sdk, build, managed):
     name = ios_framework_name(version)
     clang = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--find", "clang++"], text=True).strip()
@@ -219,6 +261,8 @@ def compile_player(version, sdk, build, managed):
     root = sdk / "Trampoline"
     modern = (root / "UnityFramework").is_dir()
     cpp = sdk / "il2cpp/libil2cpp/include"
+    if not cpp.is_dir():
+        cpp = sdk / "il2cpp/libil2cpp"
     libraries = root / "Libraries"
     build.mkdir(parents=True, exist_ok=True)
     info = read_project(root / "Unity-iPhone.xcodeproj")
@@ -257,6 +301,19 @@ def compile_player(version, sdk, build, managed):
             f"-DUNITY_VERSION_MIN={ver_patch}",
         ])
     host_defines = ["-DAETHER_UNITY_MODERN_TRAMPOLINE=1"] if modern else []
+    decomp_member = decomp_sym = None
+    wrap_decompress_native = False
+    if modern:
+        decomp_member, decomp_sym = find_sdk_member(
+            libraries / "libiPhone-lib-il2cpp.a",
+            "_Z23DecompressNativeTexture14GraphicsFormatS_iiPKjiiPj",
+            "_Z29DecompressNativeTextureFormat14GraphicsFormatS_iiPKjiiPj",
+        )
+        if not sdk_member_has_bitcode(libraries / "libiPhone-lib-il2cpp.a", decomp_member, build):
+            if decomp_sym != "_Z23DecompressNativeTexture14GraphicsFormatS_iiPKjiiPj":
+                raise ValueError(f"Unsupported non-bitcode decompression symbol: {decomp_sym}")
+            wrap_decompress_native = True
+            host_defines.append("-DAETHER_UNITY_WRAP_DECOMPRESS_GRAPHICS=1")
     # A legacy standalone player normally resolves both game data and saves relative
     # to the main application. Change those lookups in the SDK build copy only.
     if modern:
@@ -345,15 +402,16 @@ def compile_player(version, sdk, build, managed):
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, os.cpu_count() or 1)) as pool:
         object_files = list(pool.map(compile_one, units))
     if modern:
-        decomp_member, decomp_sym = find_sdk_member(
-            libraries / "libiPhone-lib-il2cpp.a",
-            "_Z23DecompressNativeTexture14GraphicsFormatS_iiPKjiiPj",
-            "_Z29DecompressNativeTextureFormat14GraphicsFormatS_iiPKjiiPj",
-        )
-        object_files.append(compile_sdk_member(
-            libraries / "libiPhone-lib-il2cpp.a", decomp_member, build, clang, target,
-            lambda ir: adapt_texture_decompression(ir, decomp_sym, "AetherUnityDecompressBCGraphicsTexture"),
-        ))
+        if wrap_decompress_native:
+            object_files.append(rename_sdk_member_symbol(
+                libraries / "libiPhone-lib-il2cpp.a", decomp_member, build,
+                "_" + decomp_sym, "__Z23AetherOrigNativeTexture14GraphicsFormatS_iiPKjiiPj",
+            ))
+        else:
+            object_files.append(compile_sdk_member(
+                libraries / "libiPhone-lib-il2cpp.a", decomp_member, build, clang, target,
+                lambda ir: adapt_texture_decompression(ir, decomp_sym, "AetherUnityDecompressBCGraphicsTexture"),
+            ))
     else:
         decomp_member, decomp_sym = find_sdk_member(
             libraries / "libiPhone-lib-il2cpp.a",
@@ -408,9 +466,9 @@ def compile_player(version, sdk, build, managed):
     return framework
 
 def stage_players(cache, frameworks, resources):
-    # The 2017/2018/2020 C interfaces are subsets of the 2021.3 C interface.
+    # The 2017/2018/2020/2021 C interfaces are subsets of the 2022.3 C interface.
     # All native players link to the same interpreter and platform class library.
-    api_version = "2021.3.45f1"
+    api_version = "2022.3.26f1"
     api_stamp_id = checksum_id(IOS_RELEASES[api_version][1])
     api = cache / "legacy-mono-api"
     api_stamp = api / ".source-sha256"
@@ -419,7 +477,19 @@ def stage_players(cache, frameworks, resources):
         sdk_for_api = ios_sdk(cache, api_version)
         with tempfile.TemporaryDirectory(dir=cache) as tmp:
             staged_api = Path(tmp) / "include"
-            shutil.copytree(sdk_for_api / "il2cpp/libil2cpp/include", staged_api)
+            api_src = sdk_for_api / "il2cpp/libil2cpp/include"
+            if api_src.is_dir():
+                shutil.copytree(api_src, staged_api)
+            else:
+                staged_api.mkdir()
+                libil2cpp = sdk_for_api / "il2cpp/libil2cpp"
+                for header in (*libil2cpp.glob("il2cpp-api*.h"), *libil2cpp.glob("il2cpp-config*.h")):
+                    shutil.copyfile(header, staged_api / header.name)
+                os_c_api = libil2cpp / "os/c-api"
+                if os_c_api.is_dir():
+                    (staged_api / "os/c-api").mkdir(parents=True)
+                    for header in os_c_api.glob("il2cpp-config*.h"):
+                        shutil.copyfile(header, staged_api / "os/c-api" / header.name)
             (staged_api / api_stamp.name).write_text(api_stamp_id + "\n")
             if api.exists():
                 shutil.rmtree(api)

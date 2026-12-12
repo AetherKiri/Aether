@@ -38,6 +38,8 @@ class Host extends Node:
         return tyrano
     func _is_renpy_active() -> bool:
         return false
+    func _is_unity_active() -> bool:
+        return false
     func _is_godot_guest_active() -> bool:
         return godot_guest
     func launch() -> void:

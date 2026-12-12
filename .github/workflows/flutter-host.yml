@@ -60,7 +60,8 @@ env:
 
 concurrency:
   group: flutter-host-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Only fresh runs may cancel a build already running for this ref.
+  cancel-in-progress: ${{ github.run_attempt == 1 }}
 
 jobs:
   macos:

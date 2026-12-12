@@ -17,6 +17,7 @@ const FLASH_LIST_FILE := "user://aether_flash.json"
 const FLASH_HIDDEN_FILE := "user://aether_flash_hidden.json"
 const FlashPlayerView = preload("res://scripts/flash_player_view.gd")
 const TyranoPlayerView = preload("res://scripts/tyrano_player_view.gd")
+const UnityPlayerView = preload("res://scripts/unity_player_view.gd")
 const RenpyPlayerView = preload("res://scripts/renpy_player_view.gd")
 const RuntimeDisplayState = preload("res://scripts/runtime_display_state.gd")
 const QLIE_FONT_CHOOSER_REQUEST := "qlie_font_chooser"
@@ -84,6 +85,8 @@ const DISPLAY_CJK_FONT := preload("res://assets/fonts/NotoSerifCJKsc-Regular.otf
 const UI_SYMBOL_FONT := preload("res://assets/fonts/aetherkiri-runtime-symbols.ttf")
 const RUNTIME_FONT_DIR := "user://runtime_fonts"
 const RUNTIME_DEFAULT_FONT_FILE := "default.otf"
+const RUNTIME_LATIN_SEMIBOLD := preload("res://assets/fonts/Figtree-Semibold.ttf")
+const RUNTIME_LATIN_SEMIBOLD_FILE := "latin-semibold.ttf"
 const RUNTIME_SYMBOL_FONT_FILE := "symbols.ttf"
 const ProbeConfig = preload("res://scripts/probe_config.gd")
 const ProbeFrameMetrics = preload("res://scripts/probe_frame_metrics.gd")
@@ -640,6 +643,14 @@ const UI_TEXT := {
         "message.android_choose_local_game_folder": "此目录无法直接读取。请在文件选择器中从设备存储或 SD 卡选择完整游戏文件夹。",
         "message.launch_file_unsupported": "启动文件只支持 EXE、XP3 或 HCB",
         "message.launch_file_outside_game": "启动文件必须位于当前游戏目录内",
+        "unity.data_missing": "找不到 Unity 游戏的数据目录。",
+        "unity.backend": "这个引擎包支持 Mono 游戏。该游戏使用 IL2CPP。",
+        "unity.version": "游戏使用 Unity %s。这一版 AetherUnity 导入器适配的是 %s。",
+        "unity.interpreter": "此 iPad 已包含 Unity %s 播放器。运行导入的游戏脚本仍需要匹配的 Mono 解释器。",
+        "unity.unavailable": "此平台尚未安装 AetherUnity 播放器。",
+        "unity.preparing": "正在为本机准备 Unity 游戏资源…",
+        "unity.running": "Unity 游戏正在运行",
+        "unity.window_unavailable": "无法连接 Aether 游戏窗口。",
         "message.launch_file_missing": "启动文件不存在：%s",
         "message.launch_provider_missing": "当前构建未包含运行时：%s",
         "message.launch_unsupported_game": "无法识别此游戏的引擎。请确认游戏文件完整，且 Aether 支持该游戏的引擎。",
@@ -1131,6 +1142,14 @@ const UI_TEXT := {
         "message.android_choose_local_game_folder": "無法直接讀取此目錄。請在檔案選擇器中從裝置儲存空間或 SD 卡選擇完整遊戲資料夾。",
         "message.launch_file_unsupported": "啟動檔案僅支援 EXE、XP3 或 HCB",
         "message.launch_file_outside_game": "啟動檔案必須位於目前遊戲目錄內",
+        "unity.data_missing": "找不到 Unity 遊戲的資料目錄。",
+        "unity.backend": "這個引擎包支援 Mono 遊戲。此遊戲使用 IL2CPP。",
+        "unity.version": "遊戲使用 Unity %s。此版本的 AetherUnity 匯入器支援 %s。",
+        "unity.interpreter": "此 iPad 已包含 Unity %s 播放器。執行匯入的遊戲腳本仍需要相符的 Mono 直譯器。",
+        "unity.unavailable": "此平台尚未安裝 AetherUnity 播放器。",
+        "unity.preparing": "正在為本機準備 Unity 遊戲資源…",
+        "unity.running": "Unity 遊戲正在執行",
+        "unity.window_unavailable": "無法連接 Aether 遊戲視窗。",
         "message.launch_file_missing": "啟動檔案不存在：%s",
         "message.launch_provider_missing": "目前版本未包含執行階段：%s",
         "message.launch_unsupported_game": "無法辨識此遊戲的引擎。請確認遊戲檔案完整，且 Aether 支援該遊戲的引擎。",
@@ -1624,6 +1643,14 @@ You can find it any time under Settings → QQ Group.",
         "message.android_choose_local_game_folder": "Aether cannot open this folder directly. In the file picker, select the complete game folder from device storage or an SD card.",
         "message.launch_file_unsupported": "The launch file must be an EXE, XP3 or HCB file",
         "message.launch_file_outside_game": "The launch file must be inside this game folder",
+        "unity.data_missing": "Could not locate the Unity player data directory.",
+        "unity.backend": "This engine pack runs Mono games. This game uses IL2CPP.",
+        "unity.version": "This game uses Unity %s. This AetherUnity importer supports %s.",
+        "unity.interpreter": "This iPad build includes Unity %s. Running imported game scripts requires a compatible Mono interpreter.",
+        "unity.unavailable": "The AetherUnity player is unavailable on this platform.",
+        "unity.preparing": "Preparing Unity game data for this device…",
+        "unity.running": "Unity game running",
+        "unity.window_unavailable": "Could not connect to the Aether game window.",
         "message.launch_file_missing": "Launch file does not exist: %s",
         "message.launch_provider_missing": "This build does not include the %s runtime.",
         "message.launch_unsupported_game": "Could not identify this game's engine. Check that the game files are complete and that Aether supports its engine.",
@@ -2082,6 +2109,14 @@ You can find it any time under Settings → QQ Group.",
         "message.android_choose_local_game_folder": "このフォルダーは直接開けません。ファイル選択画面で端末のストレージまたは SD カードから、ゲームフォルダー全体を選択してください。",
         "message.launch_file_unsupported": "起動ファイルは EXE、XP3 または HCB のみ対応しています",
         "message.launch_file_outside_game": "起動ファイルは現在のゲームフォルダー内にある必要があります",
+        "unity.data_missing": "Unity のゲームデータが見つかりません。",
+        "unity.backend": "このエンジンパックは Mono 用です。このゲームは IL2CPP を使用しています。",
+        "unity.version": "このゲームは Unity %s を使用しています。現在の AetherUnity インポーターは %s に対応しています。",
+        "unity.interpreter": "この iPad 版には Unity %s が含まれます。読み込んだゲームのスクリプトを実行するには、対応する Mono インタープリターが必要です。",
+        "unity.unavailable": "この環境では AetherUnity プレイヤーを利用できません。",
+        "unity.preparing": "この端末用に Unity ゲームデータを準備中…",
+        "unity.running": "Unity ゲームを実行中",
+        "unity.window_unavailable": "Aether のゲームウィンドウに接続できませんでした。",
         "message.launch_file_missing": "起動ファイルが存在しません：%s",
         "message.launch_provider_missing": "このビルドには %s ランタイムが含まれていません。",
         "message.launch_unsupported_game": "このゲームのエンジンを識別できませんでした。ゲームのファイルが揃っていることと、Aether がそのエンジンに対応していることを確認してください。",
@@ -2540,6 +2575,14 @@ You can find it any time under Settings → QQ Group.",
         "message.android_choose_local_game_folder": "이 폴더를 직접 열 수 없습니다. 파일 선택기에서 기기 저장소 또는 SD 카드의 전체 게임 폴더를 선택하세요.",
         "message.launch_file_unsupported": "실행 파일은 EXE, XP3 또는 HCB만 지원합니다",
         "message.launch_file_outside_game": "실행 파일은 현재 게임 폴더 안에 있어야 합니다",
+        "unity.data_missing": "Unity 게임 데이터 폴더를 찾을 수 없습니다.",
+        "unity.backend": "이 엔진 팩은 Mono용입니다. 이 게임은 IL2CPP를 사용합니다.",
+        "unity.version": "이 게임은 Unity %s 버전을 사용합니다. 현재 AetherUnity 가져오기 도구는 %s 버전을 지원합니다.",
+        "unity.interpreter": "이 iPad 빌드에는 Unity %s 플레이어가 포함되어 있습니다. 가져온 게임 스크립트를 실행하려면 호환되는 Mono 인터프리터가 필요합니다.",
+        "unity.unavailable": "이 플랫폼에서 AetherUnity 플레이어를 사용할 수 없습니다.",
+        "unity.preparing": "이 기기에서 사용할 Unity 게임 데이터를 준비하고 있습니다…",
+        "unity.running": "Unity 게임 실행 중",
+        "unity.window_unavailable": "Aether 게임 창에 연결할 수 없습니다.",
         "message.launch_file_missing": "실행 파일이 존재하지 않습니다: %s",
         "message.launch_provider_missing": "이 빌드에는 %s 런타임이 포함되어 있지 않습니다.",
         "message.launch_unsupported_game": "이 게임의 엔진을 식별할 수 없습니다. 게임 파일이 모두 있고 Aether가 해당 엔진을 지원하는지 확인하세요.",
@@ -3028,6 +3071,14 @@ You can find it any time under Settings → QQ Group.",
         "message.android_choose_local_game_folder": "Aether no puede abrir esta carpeta directamente. Selecciona la carpeta completa del juego desde el almacenamiento del dispositivo o una tarjeta SD.",
         "message.launch_file_unsupported": "El archivo de inicio debe ser un archivo EXE, XP3 o HCB",
         "message.launch_file_outside_game": "El archivo de inicio debe estar dentro de la carpeta de este juego",
+        "unity.data_missing": "No se encontró la carpeta de datos de Unity.",
+        "unity.backend": "Este paquete admite juegos Mono. El juego utiliza IL2CPP.",
+        "unity.version": "Este juego utiliza Unity %s. Este importador de AetherUnity admite %s.",
+        "unity.interpreter": "Esta versión para iPad incluye Unity %s. Los scripts del juego importado necesitan un intérprete de Mono compatible.",
+        "unity.unavailable": "El reproductor AetherUnity no está disponible en esta plataforma.",
+        "unity.preparing": "Preparando los datos del juego Unity para este dispositivo…",
+        "unity.running": "Juego Unity en ejecución",
+        "unity.window_unavailable": "No se pudo conectar con la ventana de juego de Aether.",
         "message.launch_file_missing": "El archivo de inicio no existe: %s",
         "message.launch_provider_missing": "Esta compilación no incluye el runtime %s.",
         "message.launch_unsupported_game": "No se pudo identificar el motor del juego. Comprueba que los archivos del juego estén completos y que Aether sea compatible con su motor.",
@@ -3183,8 +3234,8 @@ var softpal_aspect_mode := 1
 var runtime_display_state = RuntimeDisplayState.new()
 var runtime_display_settings = RuntimeDisplaySettings.new()
 var runtime_cursor_state = RuntimeCursorState.new()
-var majiro_cursor: Dictionary = {}
-var majiro_cursor_active := false
+var game_cursor: Dictionary = {}
+var game_cursor_active := false
 var runtime_pointer_in_window := true
 var perf: Label
 var perf_layer: CanvasLayer
@@ -3305,6 +3356,7 @@ var flash_view
 var godot_guest_view
 var tyrano_view
 var renpy_view
+var unity_view
 var home_library_mode := "game"
 var home_search_queries := {"game": "", "video": "", "flash": ""}
 var home_search_syncing := false
@@ -3440,6 +3492,7 @@ var player = null
 var current_player_runtime_kind := RUNTIME_KIRIKIRI
 var builtin_demo = BuiltinDemo.new()
 var runtime_default_font_path := ""
+var runtime_latin_semibold_path := ""
 var runtime_font_dir_path := ""
 var selected_backend := PlaybackBackend.AUTOMATIC
 var upscale_algorithm := "bicubic"
@@ -3957,6 +4010,7 @@ func _write_runtime_font(font: FontFile, target_path: String) -> bool:
 
 func _stage_runtime_fonts() -> void:
     runtime_default_font_path = ""
+    runtime_latin_semibold_path = ""
     runtime_font_dir_path = ""
     if OS.get_name() == "Web":
         return
@@ -3973,6 +4027,10 @@ func _stage_runtime_fonts() -> void:
         copied_any = true
     else:
         _append_log("Runtime CJK font staging failed.")
+
+    var latin_target := RUNTIME_FONT_DIR.path_join(RUNTIME_LATIN_SEMIBOLD_FILE)
+    if _write_runtime_font(RUNTIME_LATIN_SEMIBOLD, latin_target):
+        runtime_latin_semibold_path = ProjectSettings.globalize_path(latin_target)
 
     if _write_runtime_font(UI_SYMBOL_FONT, symbols_target):
         copied_any = true
@@ -5679,6 +5737,8 @@ func _apply_engine_options() -> void:
         player.set_engine_option("default_font", runtime_default_font_path)
     if not game_running and not runtime_font_dir_path.is_empty():
         player.set_engine_option("font_dir", runtime_font_dir_path)
+    if not game_running and current_player_runtime_kind == RUNTIME_BGI and not runtime_latin_semibold_path.is_empty():
+        player.set_engine_option("bgi_latin_semibold_font", runtime_latin_semibold_path)
     if current_player_runtime_kind == "rfvp":
         var selected_root := _game_runtime_root(String(selected_game.get("path", "")))
         player.set_engine_option("rfvp_config_root", game_render_root if not game_render_root.is_empty() else selected_root)
@@ -12162,6 +12222,34 @@ func _open_tyrano_game(game: Dictionary, route: Dictionary) -> void:
     _set_game_runtime_orientation(true)
     shell_root.visible = false
 
+func _is_unity_active() -> bool:
+    return is_instance_valid(unity_view) and not unity_view.closing
+
+func _open_unity_game(entry: Dictionary, route: Dictionary) -> void:
+    if _is_unity_active():
+        return
+    _reset_shell_scroll_drag()
+    unity_view = UnityPlayerView.new()
+    add_child(unity_view)
+    unity_view.setup(self)
+    unity_view.game_ready.connect(func():
+        _begin_active_game_session(String(entry.path))
+    )
+    unity_view.closed.connect(func():
+        _finalize_active_game_session()
+        unity_view = null
+        _set_game_runtime_orientation(false)
+        shell_root.visible = true
+        _refresh_games()
+    )
+    var error: String = unity_view.open_entry(entry, route)
+    if not error.is_empty():
+        unity_view.close()
+        _game_save_sync().stop()
+        _show_message(error)
+        return
+    _set_game_runtime_orientation(true)
+
 func _is_renpy_active() -> bool:
     return is_instance_valid(renpy_view) and renpy_view.visible
 
@@ -13274,10 +13362,15 @@ func _game_runtime_kind_for_launch(path: String, startup_script: String) -> Stri
 
 func _detect_game_runtime(path: String, startup_script: String) -> String:
     var root := _game_runtime_root(path)
+    var selection := root
+    var resolved := _resolve_game_path(path)
+    if resolved.get_extension().to_lower() == "exe" and FileAccess.file_exists(resolved):
+        if not GameMetadata.UnityGame.directory(root, resolved).is_empty():
+            selection = resolved
     if _uses_native_game_detection():
-        return String(player.inspect_game(root, root).engine)
+        return String(player.inspect_game(selection, root).engine)
     var runtime_kind := String(
-        GameMetadata.inspect(root).get("engine", RUNTIME_KIRIKIRI)
+        GameMetadata.inspect(selection).get("engine", RUNTIME_KIRIKIRI)
     )
     return _probe_game_runtime_kind(root, runtime_kind, startup_script)
 
@@ -13704,7 +13797,7 @@ func _clear_all_cache(done: Callable) -> void:
     _clear_cache_locations(_all_cache_paths(), done)
 
 func _clear_cache_locations(locations: PackedStringArray, done: Callable) -> void:
-    if game_storage_busy or game_running or _is_tyrano_active() or _is_renpy_active() or _is_godot_guest_active():
+    if game_storage_busy or game_running or _is_tyrano_active() or _is_renpy_active() or _is_unity_active() or _is_godot_guest_active():
         if done.is_valid():
             done.call({"error": ERR_BUSY, "bytes": 0})
         return
@@ -13738,7 +13831,7 @@ func _bind_cache_controls(usage: Label, button: Button, locations: PackedStringA
     _game_cache_jobs().submit(preload("res://scripts/game_cache.gd").measure.bind(locations), finished)
 
 func _remove_game(path: String) -> void:
-    if game_storage_busy or game_running or _is_tyrano_active() or _is_renpy_active() or _is_godot_guest_active():
+    if game_storage_busy or game_running or _is_tyrano_active() or _is_renpy_active() or _is_unity_active() or _is_godot_guest_active():
         return
     var deleting_builtin := builtin_demo.is_path(path)
     var deleted_directory := ""
@@ -14206,7 +14299,7 @@ func _start_selected_game_after_iap() -> void:
     _prepare_ios_library_game(selected_game)
     library_path = String(selected_game.path)
     var selected_runtime_kind := _game_runtime_kind_for_launch(library_path, String(selected_game.get("startupScript", "")))
-    if selected_runtime_kind == RUNTIME_RENPY:
+    if selected_runtime_kind in [RUNTIME_RENPY, "unity"]:
         _start_selected_game_after_entitlements()
         return
     if player == null:
@@ -14348,7 +14441,9 @@ func _check_launch_route(route: Dictionary) -> bool:
         "unsupported_game":
             message = _t("message.launch_unsupported_game")
         "invalid_project":
-            if kind == "godot":
+            if kind == "unity":
+                message = _t("unity.data_missing")
+            elif kind == "godot":
                 message = _t("message.launch_file_missing", [String(route.get("root", ""))])
             else:
                 message = _t("renpy.invalid_project" if kind == RUNTIME_RENPY else "tyrano.invalid_project")
@@ -14356,6 +14451,7 @@ func _check_launch_route(route: Dictionary) -> bool:
             match String(route.get("player", "")):
                 "tyranoscript": message = _t("tyrano.unavailable")
                 "renpy": message = _t("renpy.unavailable")
+                "unity": message = _t("unity.unavailable")
                 "flash": message = _t("flash.unavailable")
                 "godot": message = _t("godot_guest.missing")
                 _: message = _t("alert.runtime_class_missing")
@@ -14377,6 +14473,9 @@ func _start_selected_game_after_save_sync() -> void:
         return
     active_runtime_kind = String(route.runtime)
     match String(route.player):
+        "unity":
+            _open_unity_game(selected_game, route)
+            return
         "godot":
             _open_godot_guest(selected_game, route)
             return
@@ -15198,14 +15297,19 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
         if runtime_form_dialog != null and image is Dictionary and image.get("png") is String:
             runtime_form_dialog.update_preview(int(image.get("slot", -1)), String(image.png))
         return
-    if operation == "majiro_cursor_image":
-        if not _is_touch_platform() and active_runtime_kind == RUNTIME_MAJIRO:
-            var cursor := MajiroCursor.load_cursor(argument)
+    if operation in ["majiro_cursor_image", "runtime_cursor_cur"]:
+        var packed_cursor := operation == "runtime_cursor_cur" and active_runtime_kind == RUNTIME_CATSYSTEM2
+        var file_cursor := operation == "majiro_cursor_image" and active_runtime_kind == RUNTIME_MAJIRO
+        if not _is_touch_platform() and (packed_cursor or file_cursor):
+            var cursor := MajiroCursor.decode_cursor(argument.hex_decode()) if packed_cursor else MajiroCursor.load_cursor(argument)
             if not cursor.is_empty():
-                majiro_cursor = cursor
-                if majiro_cursor_active:
+                game_cursor = cursor
+                if game_cursor_active:
                     Input.set_custom_mouse_cursor(cursor.texture, Input.CURSOR_ARROW, cursor.hotspot)
                 _sync_runtime_cursor()
+        return
+    if operation == "catsystem2_open_manual" and active_runtime_kind == RUNTIME_CATSYSTEM2:
+        OS.shell_open("file://" + argument.uri_encode().replace("%2F", "/"))
         return
     if operation == "softpal_open_target":
         var target := String(_parse_platform_form(argument).get("target", ""))
@@ -18079,6 +18183,8 @@ func _stop_wa2_audio() -> void:
         wa2_audio_host.stop_session()
 
 func _exit_tree() -> void:
+    if _is_unity_active() and unity_view.native != null:
+        unity_view.native.close()
     var sync := get_node_or_null("GameSaveSync")
     if sync != null:
         sync.stop()
@@ -18761,6 +18867,8 @@ func _notification(what: int) -> void:
     if what == NOTIFICATION_WM_GO_BACK_REQUEST:
         _handle_go_back_request()
         return
+    if what == NOTIFICATION_WM_CLOSE_REQUEST and _is_unity_active():
+        unity_view.close()
     if what == NOTIFICATION_WM_CLOSE_REQUEST and _is_renpy_active():
         renpy_view.close()
     if what == NOTIFICATION_WM_CLOSE_REQUEST and _is_flash_active():
@@ -18827,6 +18935,9 @@ func _handle_go_back_request() -> void:
     # explicitly through the graceful exit paths instead.
     if modal_layer != null and modal_layer.visible:
         _dismiss_modal()
+        return
+    if _is_unity_active():
+        unity_view.close()
         return
     if _is_renpy_active():
         renpy_view.close()
@@ -20193,7 +20304,7 @@ func _reset_mobile_edge_back_gesture() -> void:
     mobile_edge_back_cancelled = false
 
 func _mobile_edge_back_available() -> bool:
-    if not _mobile_runtime() or game_running or video_playing or _is_flash_active() or _is_tyrano_active() or _is_renpy_active() or _is_godot_guest_active():
+    if not _mobile_runtime() or game_running or video_playing or _is_flash_active() or _is_tyrano_active() or _is_renpy_active() or _is_unity_active() or _is_godot_guest_active():
         return false
     if shell_root == null or not shell_root.visible:
         return false
@@ -20330,7 +20441,7 @@ func _trace_ios_raw_pointer_event(event: InputEvent) -> void:
         perf_log_file.flush()
 
 func _input(event: InputEvent) -> void:
-    if _is_flash_active() or _is_tyrano_active() or _is_renpy_active() or _is_godot_guest_active():
+    if _is_flash_active() or _is_tyrano_active() or _is_renpy_active() or _is_unity_active() or _is_godot_guest_active():
         return
     _trace_ios_raw_pointer_event(event)
     _note_backdrop_touch(event)
@@ -20587,9 +20698,9 @@ func _can_forward_game_input() -> bool:
 func _sync_runtime_cursor() -> void:
     if runtime_cursor_state == null:
         return
-    if not game_running or active_runtime_kind != RUNTIME_MAJIRO:
-        majiro_cursor.clear()
-    if not runtime_cursor_state.active and majiro_cursor.is_empty() and not majiro_cursor_active:
+    if not game_running or active_runtime_kind not in [RUNTIME_MAJIRO, RUNTIME_CATSYSTEM2]:
+        game_cursor.clear()
+    if not runtime_cursor_state.active and game_cursor.is_empty() and not game_cursor_active:
         return
     var owns_pointer := false
     if game_running and not video_playing and viewport != null and _can_forward_game_input() and runtime_pointer_in_window and get_window().has_focus():
@@ -20597,11 +20708,11 @@ func _sync_runtime_cursor() -> void:
         var mapped := _map_viewport_point(position)
         var hovered := get_viewport().gui_get_hovered_control()
         owns_pointer = mapped.x >= 0.0 and mapped.y >= 0.0 and (hovered == null or hovered == viewport)
-    var show_custom := owns_pointer and not majiro_cursor.is_empty()
-    if show_custom != majiro_cursor_active:
-        majiro_cursor_active = show_custom
-        Input.set_custom_mouse_cursor(majiro_cursor.texture if show_custom else null,
-            Input.CURSOR_ARROW, majiro_cursor.hotspot if show_custom else Vector2.ZERO)
+    var show_custom := owns_pointer and not game_cursor.is_empty()
+    if show_custom != game_cursor_active:
+        game_cursor_active = show_custom
+        Input.set_custom_mouse_cursor(game_cursor.texture if show_custom else null,
+            Input.CURSOR_ARROW, game_cursor.hotspot if show_custom else Vector2.ZERO)
     if not runtime_cursor_state.active or video_playing:
         return
     var mode: int = runtime_cursor_state.mouse_mode(owns_pointer)

@@ -186,6 +186,7 @@ if [[ "$actual_import_id" != "$bundle_id.GameImport" ]]; then
     exit 1
 fi
 codesign --verify --strict --verbose=2 "$import_extension"
+python3 "$script_dir/verify-ios-app-store-apis.py" "$signed_ipa"
 
 mkdir -p "$output_dir"
 output_ipa="$output_dir/Aether-App-Store.ipa"

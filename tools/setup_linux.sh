@@ -46,6 +46,9 @@ install_arch_tool zip zip
 install_arch_tool nasm nasm
 install_arch_tool yasm yasm
 install_arch_tool patchelf patchelf
+if [[ -f "$AETHERKIRI_PROJECT_ROOT/packages/AetherUnity/runtime/CMakeLists.txt" ]] && ! command -v 7z >/dev/null; then
+    install_arch_tool 7zz 7zip
+fi
 
 require_commands=(cmake ninja c++ git curl unzip zip pkg-config patchelf)
 missing_commands=()

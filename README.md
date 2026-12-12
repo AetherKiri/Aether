@@ -10,10 +10,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/AetherKiri/Aether/actions/workflows/build.yml"><img alt="macOS Build" src="https://img.shields.io/github/actions/workflow/status/AetherKiri/Aether/build.yml?branch=main&amp;job=Build%20macOS%20App&amp;label=macOS"></a>
-  <a href="https://github.com/AetherKiri/Aether/actions/workflows/build.yml"><img alt="iOS Build" src="https://img.shields.io/github/actions/workflow/status/AetherKiri/Aether/build.yml?branch=main&amp;job=Build%20iOS%20App&amp;label=iOS"></a>
-  <a href="https://github.com/AetherKiri/Aether/actions/workflows/build.yml"><img alt="Android Build" src="https://img.shields.io/github/actions/workflow/status/AetherKiri/Aether/build.yml?branch=main&amp;job=Build%20Android%20App&amp;label=Android"></a>
-  <a href="https://github.com/AetherKiri/Aether/actions/workflows/build.yml"><img alt="Linux x86_64 Build" src="https://img.shields.io/github/actions/workflow/status/AetherKiri/Aether/build.yml?branch=main&amp;job=Build%20Linux%20App%20%28x86_64%29&amp;label=Linux%20x86_64"></a>
+  <a href="https://github.com/AetherKiri/Aether/actions/workflows/build-macos.yml"><img alt="macOS Build" src="https://img.shields.io/github/actions/workflow/status/AetherKiri/Aether/build-macos.yml?branch=main&amp;job=Build%20macOS%20App&amp;label=macOS"></a>
+  <a href="https://github.com/AetherKiri/Aether/actions/workflows/build-ios.yml"><img alt="iOS Build" src="https://img.shields.io/github/actions/workflow/status/AetherKiri/Aether/build-ios.yml?branch=main&amp;job=Build%20iOS%20App&amp;label=iOS"></a>
+  <a href="https://github.com/AetherKiri/Aether/actions/workflows/build-android.yml"><img alt="Android Build" src="https://img.shields.io/github/actions/workflow/status/AetherKiri/Aether/build-android.yml?branch=main&amp;job=Build%20Android%20App&amp;label=Android"></a>
+  <a href="https://github.com/AetherKiri/Aether/actions/workflows/build-linux.yml"><img alt="Linux x86_64 Build" src="https://img.shields.io/github/actions/workflow/status/AetherKiri/Aether/build-linux.yml?branch=main&amp;job=Build%20Linux%20App%20%28x86_64%29&amp;label=Linux%20x86_64"></a>
   <a href="https://github.com/AetherKiri/Aether/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/AetherKiri/Aether?logo=gnu&label=license"></a>
 </p>
 
@@ -42,7 +42,7 @@ Godot App Shell
             ├─ EntisGLS Runtime ─── EntisGLS / Cotopha (public package)
             ├─ SystemNNN Runtime ─── AetherSystemNNN / Emberfall
             ├─ N2System Runtime ──── AetherN2System / NitroSharp (experimental NativeAOT integration)
-            ├─ Artemis Runtime ──── Artemis (private package)
+            ├─ Artemis Runtime ──── AetherArtemis (runtime package)
             ├─ CatSystem2 Runtime ─ CatSystem2 (private package)
             ├─ BGI Runtime ──────── BGI / Ethornell (private package)
             ├─ ADVHD Runtime ────── ADV Player HD / WillPlus (private package)

@@ -19,6 +19,18 @@ def run(*args):
     return subprocess.run([str(arg) for arg in args], check=True, capture_output=True)
 
 
+def is_intel_unity_runtime(path, contents, kind):
+    parts = path.relative_to(contents).parts
+    if len(parts) < 6 or parts[:2] != ("Helpers", "AetherUnity"):
+        return False
+    if not (parts[2].startswith("Unity") and parts[2].endswith(".app") and parts[3] == "Contents"):
+        return False
+    # The universal launcher runs the embedded Intel Unity player and its
+    # Intel libraries under Rosetta. The launcher's presentation library is native.
+    return ((kind == "EXECUTE" and parts[4:] == ("MacOS", "UnityPlayer"))
+            or (kind == "DYLIB" and parts[4] == "Frameworks" and path.name != "libAetherUnityPresentation.dylib"))
+
+
 def code_files(root, target_arch):
     """Inspect physical files only; resource aliases must not be signed twice."""
     for directory, directories, files in os.walk(root, followlinks=False):
@@ -32,8 +44,6 @@ def code_files(root, target_arch):
             if b"Mach-O" not in run("file", "-b", path).stdout:
                 continue
             architectures = run("lipo", "-archs", path).stdout.decode().split()
-            if target_arch not in architectures:
-                raise ValueError(f"Mac App Store runtime is missing {target_arch}: {path} ({architectures})")
             # File extensions and executable permission bits do not distinguish
             # MH_EXECUTE from MH_DYLIB/MH_BUNDLE, especially in universal files.
             lines = iter(run("otool", "-arch", "all", "-hv", path).stdout.decode().splitlines())
@@ -50,6 +60,9 @@ def code_files(root, target_arch):
                 raise ValueError(f"Inconsistent Mach-O headers: {path}")
             if types[0] not in {"EXECUTE", "DYLIB", "BUNDLE"}:
                 raise ValueError(f"Unsupported packaged Mach-O type {types[0]}: {path}")
+            if (target_arch not in architectures and
+                    not (architectures == ["x86_64"] and is_intel_unity_runtime(path, root, types[0]))):
+                raise ValueError(f"Mac App Store runtime is missing {target_arch}: {path} ({architectures})")
             yield path, architectures, types[0]
 
 
@@ -83,11 +96,18 @@ def check_inheritance(entitlements, path):
         raise ValueError(f"Helper has App Sandbox entitlements incompatible with inheritance: {path}: {incompatible}")
 
 
+def main_executable(app):
+    with (app / "Contents/Info.plist").open("rb") as stream:
+        return app / "Contents/MacOS" / plistlib.load(stream)["CFBundleExecutable"]
+
+
 def sign_nested(app, target_arch, identity, keychain):
-    frameworks = app / "Contents/Frameworks"
+    app = app.absolute()
+    contents = app / "Contents"
+    main = main_executable(app)
     # Complete inspection before changing any signatures. All slices must be
     # compatible with the single entitlements plist codesign applies to them.
-    code = list(code_files(frameworks, target_arch))
+    code = [entry for entry in code_files(contents, target_arch) if entry[0] != main]
     helpers = {}
     originals = {}
     library_entitlements = {}
@@ -106,19 +126,23 @@ def sign_nested(app, target_arch, identity, keychain):
             library_entitlements[path.resolve()] = entitlements
 
     bundles = {}
-    for directory, _, _ in os.walk(frameworks, followlinks=False):
+    for directory, _, _ in os.walk(contents, followlinks=False):
         bundle = Path(directory)
-        if bundle.suffix != ".framework" or bundle.is_symlink():
-            continue
-        info = bundle / "Resources/Info.plist"
-        if not info.is_file():
-            info = bundle / "Info.plist"
-        with info.open("rb") as stream:
-            executable = plistlib.load(stream)["CFBundleExecutable"]
-        binary = (bundle / executable).resolve()
-        if binary not in library_entitlements:
-            raise ValueError(f"Framework executable is not an embedded Mach-O library: {bundle}")
-        bundles[bundle] = library_entitlements[binary]
+        if bundle.suffix == ".framework":
+            info = bundle / "Resources/Info.plist"
+            if not info.is_file():
+                info = bundle / "Info.plist"
+            with info.open("rb") as stream:
+                executable = plistlib.load(stream)["CFBundleExecutable"]
+            binary = (bundle / executable).resolve()
+            if binary not in library_entitlements:
+                raise ValueError(f"Framework executable is not an embedded Mach-O library: {bundle}")
+            bundles[bundle] = (library_entitlements[binary], True)
+        elif bundle.suffix == ".app":
+            binary = main_executable(bundle)
+            if binary not in helpers:
+                raise ValueError(f"Nested application is missing its Mach-O executable: {bundle}")
+            bundles[bundle] = (helpers[binary], False)
 
     signing_args = ["codesign", "--force", "--sign", identity, "--keychain", keychain, "--timestamp"]
     with tempfile.TemporaryDirectory(prefix="aether-helper-entitlements-") as directory:
@@ -133,7 +157,7 @@ def sign_nested(app, target_arch, identity, keychain):
                     extra.append("--force-library-entitlements")
             run(*signing_args, *extra, path)
 
-        # Seal leaves before their enclosing frameworks, then the caller signs
+        # Seal leaves before their enclosing bundles, then the caller signs
         # the main app. Never use --deep for signing.
         for path, _, _ in sorted(code, key=lambda item: len(item[0].parts), reverse=True):
             if path in helpers:
@@ -143,7 +167,8 @@ def sign_nested(app, target_arch, identity, keychain):
                 # preservation. Reapply only the captured original keys.
                 sign(path, library_entitlements[path.resolve()], library=True)
         for bundle in sorted(bundles, key=lambda path: len(path.parts), reverse=True):
-            sign(bundle, bundles[bundle], library=True)
+            entitlements, library = bundles[bundle]
+            sign(bundle, entitlements, library=library)
         for path, architectures, kind in code:
             if kind != "EXECUTE":
                 for architecture in architectures:
@@ -161,13 +186,14 @@ def check_window_api_references(path):
 
 
 def verify(app, target_arch):
-    with (app / "Contents/Info.plist").open("rb") as stream:
-        executable = plistlib.load(stream)["CFBundleExecutable"]
-    main = app / "Contents/MacOS" / executable
+    main = main_executable(app)
     found_main = False
     # Scan all Contents, not only Frameworks, so newly embedded executables
     # cannot escape the check. Libraries, scripts and resource aliases differ.
     for path, architectures, kind in code_files(app / "Contents", target_arch):
+        sections = run("otool", "-arch", "all", "-l", path).stdout.splitlines()
+        if any(line.split() == [b"sectname", b"__interpose"] for line in sections):
+            raise ValueError(f"App Store Connect rejects the __interpose section in {path}")
         check_window_api_references(path)
         if kind != "EXECUTE":
             continue

@@ -40,6 +40,7 @@ class AppleTools:
         self.display_errors = {}
         self.verify_errors = set()
         self.header_types = {}
+        self.sections = {}
         self.imports = {}
 
     def add(self, path, kind="EXECUTE", architectures=("x86_64", "arm64"), entitlements=None):
@@ -63,6 +64,8 @@ class AppleTools:
             stdout = " ".join(self.code[path][1]).encode()
         elif args[0] == "nm" and args[1:5] == ["-arch", "all", "-u", "-j"]:
             stdout = self.imports.get(path, b"")
+        elif args[0] == "otool" and "-l" in args:
+            stdout = self.sections.get(path, b"")
         elif args[0] == "otool":
             kind, architectures = self.code[path]
             types = self.header_types.get(path, [kind] * len(architectures))
@@ -200,6 +203,22 @@ class MacAppStoreSigningTests(unittest.TestCase):
             self.sign()
         self.assertFalse(self.tools.sign_calls)
 
+    def test_unity_launchers_sign_their_intel_runtime_and_require_native_support(self):
+        player = self.app / "Contents/Helpers/AetherUnity/UnityFixture.app"
+        launcher = self.tools.add(player / "Contents/MacOS/AetherUnityLauncher")
+        intel_player = self.tools.add(launcher.with_name("UnityPlayer"), architectures=("x86_64",))
+        intel_library = self.tools.add(player / "Contents/Frameworks/libmono.dylib", "DYLIB",
+                                       architectures=("x86_64",))
+        (player / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": launcher.name}))
+        self.sign()
+        self.assertEqual(self.tools.signatures[intel_player, "x86_64"], HELPER_ENTITLEMENTS)
+        self.assertEqual(self.tools.signatures[intel_library, "x86_64"], {})
+        self.verify()
+        presentation = self.tools.add(intel_library.with_name("libAetherUnityPresentation.dylib"), "DYLIB",
+                                      architectures=("x86_64",))
+        with self.assertRaisesRegex(ValueError, f"missing arm64: .*{presentation.name}"):
+            self.sign()
+
     def test_fails_if_signer_drops_existing_library_entitlements(self):
         library = self.tools.add(self.frameworks / "library.dylib", "DYLIB", entitlements={JIT: True})
         real_run = SIGNING.run
@@ -297,6 +316,13 @@ class MacAppStoreSigningTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "display.bundle.*CGSMainConnectionID"):
             self.verify()
 
+    def test_rejects_interpose_sections_in_embedded_libraries(self):
+        library = self.tools.add(self.frameworks / "presentation.dylib", "DYLIB")
+        self.tools.sections[library] = b"Section\n  sectname __interpose\n   segname __DATA\n"
+        self.sign()
+        with self.assertRaisesRegex(ValueError, "rejects the __interpose section"):
+            self.verify()
+
     def test_invalid_or_unsigned_helper_signature_fails_validation(self):
         self.sign()
         self.tools.verify_errors.add(self.helper)
@@ -340,12 +366,25 @@ class MacAppStoreAdHocSigningTests(unittest.TestCase):
             self.command("clang", "-arch", "x86_64", "-arch", "arm64", "-mmacosx-version-min=11.0",
                          source, "-o", helper)
             shutil.copy2(helper, main)
+            helpers = app / "Contents/Helpers/Player"
+            player = helpers / "Player.app"
+            player_content = player / "Contents"
+            player_main = player_content / "MacOS/Player"
+            player_main.parent.mkdir(parents=True)
+            (player_content / "Info.plist").write_bytes(plistlib.dumps({
+                "CFBundleExecutable": "Player", "CFBundleIdentifier": "test.aether.signing.player",
+                "CFBundlePackageType": "APPL",
+            }))
+            tool = helpers / "import-tool"
+            shutil.copy2(helper, tool)
+            shutil.copy2(helper, player_main)
             for flag, filename in [("-dynamiclib", "library.dylib"), ("-bundle", "extension.so")]:
                 self.command("clang", "-arch", "x86_64", "-arch", "arm64", "-mmacosx-version-min=11.0",
                              flag, source, "-o", frameworks / filename)
             existing = root / "existing.plist"
             existing.write_bytes(plistlib.dumps({JIT: True}))
             self.command("codesign", "--force", "--sign", "-", "--entitlements", existing, helper)
+            self.command("codesign", "--force", "--sign", "-", "--entitlements", existing, player)
             library = frameworks / "library.dylib"
             # macOS 15 requires this opt-in to embed initial library
             # entitlements. Re-signing must retain these existing keys too.
@@ -404,6 +443,8 @@ class MacAppStoreAdHocSigningTests(unittest.TestCase):
             SIGNING.verify(app, "arm64")
             for architecture in ("x86_64", "arm64"):
                 self.assertEqual(SIGNING.read_entitlements(helper, architecture), {**HELPER_ENTITLEMENTS, JIT: True})
+                self.assertEqual(SIGNING.read_entitlements(tool, architecture), HELPER_ENTITLEMENTS)
+                self.assertEqual(SIGNING.read_entitlements(player, architecture), {**HELPER_ENTITLEMENTS, JIT: True})
                 self.assertEqual(SIGNING.read_entitlements(main, architecture), {SANDBOX: True, FILE_ACCESS: True})
                 self.assertEqual(SIGNING.read_entitlements(library, architecture), {JIT: True})
                 self.assertEqual(SIGNING.read_entitlements(framework_library, architecture), {JIT: True})

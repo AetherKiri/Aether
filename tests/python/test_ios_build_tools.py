@@ -56,9 +56,8 @@ shutil.copyfile(pathlib.Path(os.environ['GODOT_TEST_FIXTURES']) / source,
                 archive.writestr("templates/ios.zip", ios)
 
     def install(self):
-        workflow = (REPO / ".github/workflows/build.yml").read_text()
-        ios_job = workflow.split("  ios:\n", 1)[1].split("\n  macos:", 1)[0]
-        step = ios_job.split("      - name: Install Godot export tools\n", 1)[1]
+        workflow = (REPO / ".github/workflows/build-ios.yml").read_text()
+        step = workflow.split("      - name: Install Godot export tools\n", 1)[1]
         script = textwrap.dedent(step.split("        run: |\n", 1)[1].split("\n      - name:", 1)[0])
         # Execute the production step, redirecting only its install location.
         script = script.replace("${HOME}", "${GODOT_TEST_HOME}")

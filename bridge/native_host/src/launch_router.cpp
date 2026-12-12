@@ -17,7 +17,7 @@ bool Includes(const std::vector<std::string> &items, const std::string &value) {
 
 bool DirectoryRuntime(std::string_view runtime) {
     constexpr std::string_view directory_runtimes[] = {
-        "advhd", "renpy", "artemis", "exhibit", "bgi", "escude", "entisgls",
+        "advhd", "unity", "renpy", "artemis", "exhibit", "bgi", "escude", "entisgls",
         "catsystem2", "mages", "n2system", "minori", "cmvs", "onscripter",
         "yuris", "siglus", "avg32", "reallive", "uk2", "nexas", "softpal", "tyranoscript", "wa2", "xsystem4",
         "xsystem35", "system3", "systemc", "systemnnn", "kaguya", "majiro", "qlie",
@@ -178,7 +178,9 @@ LaunchRoute DedicatedRoute(const LaunchEnvironment &environment, LaunchRoute rou
         route.root = Parent(route.entry);
     } else {
         route.root = globalize(route.root);
-        if (route.runtime == "godot") {
+        if (route.runtime == "unity") {
+            route.entry = detection::UnityDirectory(environment.files, route.root, path);
+        } else if (route.runtime == "godot") {
             const auto &preferred = environment.files.FileExists(path) ? path : request.selected_file;
             route.entry = detection::GodotPackEntry(environment.files, route.root, preferred);
         } else if (environment.special_entry) {
@@ -230,9 +232,13 @@ LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequ
     }
     route.root = Root(files, path);
     route.detected_runtime = request.source == LaunchSource::Flash ? "flash" : Inspect(environment, route.root).engine;
+    if (request.source == LaunchSource::Library && path != route.root && files.Lower(Extension(path)) == "exe" &&
+        !detection::UnityDirectory(files, route.root, path).empty()) {
+        route.detected_runtime = "unity";
+    }
     route.runtime = route.detected_runtime;
     if (request.source == LaunchSource::Flash ||
-        (request.source == LaunchSource::Library && (route.runtime == "renpy" || route.runtime == "tyranoscript" || route.runtime == "godot"))) {
+        (request.source == LaunchSource::Library && (route.runtime == "unity" || route.runtime == "renpy" || route.runtime == "tyranoscript" || route.runtime == "godot"))) {
         return DedicatedRoute(environment, std::move(route), request, path);
     }
 

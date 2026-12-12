@@ -334,4 +334,8 @@ if [[ -z "$RENPY_BUNDLE_DIR" ]]; then
 fi
 python3 "$PROJECT_ROOT/tools/stage_renpy_bundle.py" linux \
     --runtime "$RENPY_BUNDLE_DIR" --destination "$GODOT_EXPORT_DIR"
+if [[ -f "$PROJECT_ROOT/packages/AetherUnity/runtime/CMakeLists.txt" ]]; then
+    python3 "$PROJECT_ROOT/tools/stage_unity_linux.py" --destination "$GODOT_EXPORT_DIR" \
+        --prefix "${VCPKG_RUNTIME_DIR%/lib}"
+fi
 echo "Linux build output: $GODOT_EXPORT_APP"

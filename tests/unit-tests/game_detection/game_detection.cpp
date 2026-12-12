@@ -121,6 +121,46 @@ TEST_CASE("Standalone detection can inspect a path and reuse registered Provider
     CHECK(result.root == directory.root.u8string());
 }
 
+TEST_CASE("Unity library entries route to the data directory selected by the executable") {
+    using namespace aether::native_host;
+    TestDirectory temp;
+    for (const char *name : {"First", "Second"}) {
+        const auto data = temp.root / (std::string(name) + "_Data");
+        fs::create_directories(data / "Managed");
+        std::ofstream(data / "data.unity3d", std::ios::binary).write("UnityFS\0", 8);
+        std::ofstream(data / "Managed/Assembly-CSharp.dll").put(0);
+        std::ofstream(temp.root / (std::string(name) + ".exe")).put(0);
+    }
+    LaunchCapabilities capabilities;
+    capabilities.dedicated_players = {"unity"};
+    const LaunchEnvironment environment{detection::DiskFiles(), capabilities, {}, {}, {}};
+    LaunchRequest request;
+    request.path = (temp.root / "Second.exe").string();
+    auto route = ResolveLaunch(environment, request);
+    CHECK(route.host == LaunchHost::Dedicated);
+    CHECK(route.player == "unity");
+    CHECK(route.entry == "Second_Data");
+    capabilities.dedicated_players.clear();
+    CHECK(ResolveLaunch(environment, request).reason == LaunchReason::PlayerUnavailable);
+}
+
+TEST_CASE("Unity folder selection finds a single nested installed player") {
+    using namespace aether::game_detection;
+    TestDirectory directory;
+    const auto game = directory.root / "Game";
+    const auto make_player = [](const fs::path &data) {
+        fs::create_directories(data / "il2cpp_data/Metadata");
+        std::ofstream(data / "il2cpp_data/Metadata/global-metadata.dat").put(0);
+        std::ofstream(data / "data.unity3d", std::ios::binary).write("UnityFS\0", 8);
+    };
+    make_player(game / "Product" / "Player_Data");
+    const auto root = directory.root.string();
+    CHECK(UnityDirectory(DiskFiles(), root, root) == "Game/Product/Player_Data");
+    CHECK(UnityDirectory(DiskFiles(), root, root + "/Launcher.exe").empty());
+    make_player(game / "Other" / "Player_Data");
+    CHECK(UnityDirectory(DiskFiles(), root, root).empty());
+}
+
 TEST_CASE("Godot uses the selected game pack and ignores unrelated PCK formats") {
     TestDirectory directory;
     const auto write = [&](std::string name, const std::string &data) {

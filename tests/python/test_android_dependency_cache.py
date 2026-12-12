@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / ".github/scripts/configure-vcpkg-file-cache.py"
-WORKFLOW = ROOT / ".github/workflows/build.yml"
+WORKFLOW = ROOT / ".github/workflows/build-android.yml"
 
 
 spec = importlib.util.spec_from_file_location("bootstrap_ci_vcpkg", ROOT / ".github/scripts/bootstrap-ci-vcpkg.py")
@@ -92,7 +92,7 @@ class AndroidVcpkgBootstrapTests(unittest.TestCase):
         self.run_bootstrap()
         self.assertEqual((self.checkout / "bootstrap-count").read_text(), "bootstrapped\n")
 
-    def test_expired_release_redirect_is_refreshed_once(self):
+    def test_expired_release_redirect_after_503_is_refreshed_once(self):
         paths = []
 
         class Release(BaseHTTPRequestHandler):
@@ -101,7 +101,9 @@ class AndroidVcpkgBootstrapTests(unittest.TestCase):
 
             def do_GET(self):
                 paths.append(self.path)
-                if self.path.startswith("/tool?ci_retry="):
+                if len(paths) == 1:
+                    self.send_response(503)
+                elif self.path.startswith("/tool?ci_retry="):
                     self.send_response(302)
                     self.send_header("Location", "/binary?signature=fresh")
                 elif self.path == "/binary?signature=fresh":
@@ -117,17 +119,49 @@ class AndroidVcpkgBootstrapTests(unittest.TestCase):
             worker.start()
             try:
                 (self.workspace / "bootstrap-vcpkg.sh").write_text(
-                    f"curl --fail --silent --show-error --location http://127.0.0.1:{server.server_port}/tool -o received\n")
+                    f"curl --retry 1 --fail --silent --show-error --location http://127.0.0.1:{server.server_port}/tool -o received\n")
                 with patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "CURL_HOME": str(self.workspace)}):
                     bootstrap_module.bootstrap_tool(self.workspace)
             finally:
                 server.shutdown()
                 worker.join()
         self.assertEqual((self.workspace / "received").read_bytes(), b"pinned fixture")
-        self.assertEqual(len(paths), 3)
-        self.assertEqual(paths[0], "/tool")
-        self.assertRegex(paths[1], r"^/tool\?ci_retry=[0-9a-f]{32}$")
-        self.assertEqual(paths[2], "/binary?signature=fresh")
+        self.assertEqual(len(paths), 4)
+        self.assertEqual(paths[:2], ["/tool", "/tool"])
+        self.assertRegex(paths[2], r"^/tool\?ci_retry=[0-9a-f]{32}$")
+        self.assertEqual(paths[3], "/binary?signature=fresh")
+
+    def test_earlier_503_does_not_retry_a_terminal_failure(self):
+        for final in ("curl: (22) The requested URL returned error: 404", "curl: (28) Timeout", "SHA-512 mismatch"):
+            with self.subTest(final=final):
+                stderr = f"curl: (22) The requested URL returned error: 503\n{final}\n"
+                result = subprocess.CompletedProcess([], 1, stderr=stderr)
+                with patch.object(bootstrap_module.subprocess, "run", return_value=result) as run, \
+                        patch.object(bootstrap_module.time, "sleep") as sleep:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        bootstrap_module.bootstrap_tool(self.workspace)
+                run.assert_called_once()
+                sleep.assert_not_called()
+
+    def test_transient_http_failures_get_one_more_bootstrap_pass(self):
+        for status in (429, 500, 502, 503, 504):
+            with self.subTest(status=status):
+                first = subprocess.CompletedProcess([], 22, stderr=f"curl: (22) The requested URL returned error: {status}\n")
+                with patch.object(bootstrap_module.subprocess, "run", side_effect=[first, None]) as run:
+                    with patch.object(bootstrap_module.time, "sleep") as sleep:
+                        bootstrap_module.bootstrap_tool(self.workspace)
+                self.assertEqual(run.call_count, 2)
+                self.assertTrue(run.call_args.kwargs["check"])
+                sleep.assert_called_once_with(30 if status == 429 else 10)
+
+    def test_unrecognized_http_errors_do_not_trigger_bootstrap_retry(self):
+        for status in (401, 403, 404, 501, 600, 619):
+            with self.subTest(status=status):
+                first = subprocess.CompletedProcess([], 22, stderr=f"curl: (22) The requested URL returned error: {status}\n")
+                with patch.object(bootstrap_module.subprocess, "run", return_value=first) as run:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        bootstrap_module.bootstrap_tool(self.workspace)
+                run.assert_called_once()
 
     def test_bootstrap_checksum_failure_is_not_retried(self):
         (self.workspace / "bootstrap-vcpkg.sh").write_text(

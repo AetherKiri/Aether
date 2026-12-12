@@ -113,6 +113,35 @@ func _initialize() -> void:
         var path := directory.path_join(row[3]) if row.size() == 4 else directory
         _compare(app, path, row[1], row[0])
 
+    var header := PackedByteArray()
+    header.resize(20)
+    header[11] = 17
+    header.append_array("2017.4.8f1".to_ascii_buffer())
+    header.resize(64)
+    var unity := _make_case("unity-loose", {"Game_Data/globalgamemanagers": header,
+        "Game_Data/Managed/Assembly-CSharp.dll": "", "Game_Data/app.info": "Studio\nFixture Title\r\n", "Game.exe": ""})
+    for selection: String in [unity, unity.path_join("Game_Data"), unity.path_join("Game.exe")]:
+        _compare(app, selection, "unity", "Unity loose player data")
+        var info := Metadata.inspect(selection)
+        _expect(info.title == "Fixture Title" and info.unityVersion == "2017.4.8f1" and info.unityBackend == "Mono", "Unity metadata")
+    var bundle := "UnityFS".to_ascii_buffer()
+    bundle.append_array(PackedByteArray([0, 0, 0, 0, 6]))
+    bundle.append_array("5.x.x".to_ascii_buffer())
+    bundle.append(0)
+    bundle.append_array("2018.2.19f1".to_ascii_buffer())
+    bundle.append(0)
+    var packed := _make_case("unity-packed", {"Packed_Data/data.unity3d": bundle, "Packed_Data/Managed/UnityEngine.dll": ""})
+    _compare(app, packed, "unity", "Unity packed player data")
+    _expect(Metadata.inspect(packed).unityVersion == "2018.2.19f1", "UnityFS editor version")
+    _compare(app, _make_case("not-unity", {"Game_Data/data.unity3d": "invalid", "Game_Data/Managed/UnityEngine.dll": ""}), "kirikiri", "Unrelated data directory")
+    _compare(app, _make_case("unity-no-backend", {"Game_Data/globalgamemanagers": header}), "kirikiri", "Missing script runtime")
+    var collection := _make_case("unity-multiple", {"One.exe": "", "One_Data/globalgamemanagers": header,
+        "One_Data/Managed/UnityEngine.CoreModule.dll": "", "Two_Data/globalgamemanagers": header,
+        "Two_Data/il2cpp_data/Metadata/global-metadata.dat": ""})
+    _compare(app, collection, "kirikiri", "Ambiguous Unity collection")
+    _compare(app, collection.path_join("One.exe"), "unity", "Explicit Unity player in a collection")
+    _expect(Metadata.inspect(collection.path_join("Two_Data")).unityBackend == "IL2CPP", "IL2CPP backend metadata")
+
     var hcb := _make_case("rfvp", {"0.txt": ""})
     _write_hcb(hcb.path_join("Visible.HCB"), 7)
     _write_hcb(hcb.path_join(".Hidden.hcb"), 7)

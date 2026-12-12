@@ -1,6 +1,6 @@
 # Experimental embedded rfvp provider
 
-This is an opt-in native provider for FVP HCB games, using the pinned
+This is a native provider for FVP HCB games, using the pinned
 `packages/rfvp` submodule. It implements `engine_runtime_provider_v1_t`; Godot
 presents the native-resolution frame and owns the window and input coordinates.
 The default `auto` renderer sends RFVP's scene traversal through AetherKiri's
@@ -10,12 +10,27 @@ It does not launch the Windows executable or the standalone rfvp application.
 ## Build
 
 Initialize `packages/rfvp` and install Rust/Cargo with a target matching the C++
-build. Enable `AETHERKIRI_ENABLE_RFVP=ON` on the normal application CMake preset.
-The default remains OFF. Android, Web and universal macOS builds are rejected;
-iOS and macOS must build a single architecture at a time. Native audio needs
-the platform audio development libraries (including ALSA on Linux).
+build. Direct CMake builds opt in with `-DAETHERKIRI_ENABLE_RFVP=ON`. Web is
+unsupported. Build iOS and macOS one architecture at a time. Linux needs ALSA
+development libraries for native audio.
 
-For the independent provider tests, without the other application packages:
+Android CI includes RFVP in both arm64-v8a APKs. For a local Android build,
+follow the normal SDK and NDK setup, then run
+
+```sh
+git submodule update --init packages/rfvp
+rustup target add aarch64-linux-android
+./build.sh android release
+```
+
+The Android script enables RFVP when its sources are present. Set
+`AETHERKIRI_RFVP_DIR` to use another checkout, or `AETHERKIRI_ENABLE_RFVP=OFF`
+to omit it. The provider is linked into `libaether_kiri_godot.so`. The export
+step checks for its display name and GPU renderer in that library before
+replacing the previous APK. The Godot host supplies the Java VM and a global
+Application reference before CPAL opens its audio stream.
+
+To run the standalone provider tests on a desktop host:
 
 ```sh
 cmake -S bridge/rfvp_runtime -B out/rfvp-check -G Ninja -DCMAKE_BUILD_TYPE=Debug
@@ -23,7 +38,14 @@ cmake --build out/rfvp-check
 ctest --test-dir out/rfvp-check --output-on-failure
 ```
 
-`RFVP_CARGO`, `RFVP_RUSTC` and `AETHERKIRI_RFVP_RUST_TARGET` are configurable.
+The standalone Android build produces `rfvp-decoder-link-test` and
+`rfvp-android-context-test`. Run both on the device with `adb shell` and the
+matching C++ runtime. The context test checks that opening a game without
+a Java VM fails cleanly. Test playback through the Android app, which owns
+the Java VM and Application reference.
+
+`RFVP_CARGO` and `RFVP_RUSTC` select the toolchain. Android builds use
+`aarch64-linux-android` for arm64-v8a.
 Cargo uses the committed bridge lockfile with `--locked`. This lockfile covers
 the small generated workspace, not all upstream console and tool packages.
 
@@ -40,9 +62,9 @@ the small generated workspace, not all upstream console and tool packages.
   Translation patches must be prepared as a separate raw HCB first; renaming a
   compressed `.pck` to `.hcb` does not convert it. Windows patch DLLs are not run.
 - One rfvp session may be open per process, because upstream owns global state.
-  Saves and extracted movie caches live beneath the host writable directory,
-  isolated by canonical game/script path and encoding, not in the game folder.
-  Moving the game or changing its entry/encoding changes that save identity.
+  Host-managed saves use the absolute game and script paths and the encoding.
+  Game-local saves under `savedata/rfvp` use the relative script path and
+  encoding, so the game directory can move with its saves.
 - Pointer buttons, cursor, scroll, navigation/function keys and gesture cancel
   are mapped to the upstream input manager. The provider does not advertise
   text-entry/IME support. Pointer positions and deltas use the native frame

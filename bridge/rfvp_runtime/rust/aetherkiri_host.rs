@@ -39,6 +39,29 @@ use std::{
 const MAX_SCRIPT: u64 = 64 * 1024 * 1024;
 const HOST_GPU_CALLBACKS_API_VERSION: u32 = 0x01000000;
 
+#[cfg(target_os = "android")]
+static ANDROID_CONTEXT: std::sync::Once = std::sync::Once::new();
+
+/// # Safety
+/// The host retains the JavaVM and a global Application reference for the
+/// process lifetime. Initialize before creating the first audio manager.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub unsafe extern "C" fn aether_rfvp_initialize_android(
+    vm: *mut c_void,
+    application: *mut c_void,
+) -> bool {
+    if vm.is_null() || application.is_null() {
+        return false;
+    }
+    catch_unwind(|| {
+        ANDROID_CONTEXT.call_once(|| unsafe {
+            ndk_context::initialize_android_context(vm, application);
+        });
+    })
+    .is_ok()
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct HostGpuRect {
@@ -711,6 +734,11 @@ pub unsafe extern "C" fn aether_rfvp_open(
 ) -> i32 {
     call(p, |s| {
         ensure!(s.core.is_none(), "Close the current game before reopening");
+        #[cfg(target_os = "android")]
+        ensure!(
+            ANDROID_CONTEXT.is_completed(),
+            "RFVP Android audio context is missing"
+        );
         let renderer = string(renderer)?;
         let (gpu, require_gpu) = match renderer {
             "auto" => (s.gpu, false),

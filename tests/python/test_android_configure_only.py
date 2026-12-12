@@ -41,7 +41,7 @@ class AndroidConfigureOnlyTests(unittest.TestCase):
                         AETHERKIRI_ENABLE_INTERNAL="OFF", AETHERKIRI_ENABLE_SOFTPAL_RUNTIME="OFF")
         for name in ("SKIP_ANDROID_VCPKG_INSTALL", "CMAKE_MAKE_PROGRAM",
                      "AETHERKIRI_WITH_INTERNAL", "AETHERKIRI_ENABLE_WA2",
-                     "AETHERKIRI_LEAFTTT_DIR"):
+                     "AETHERKIRI_LEAFTTT_DIR", "AETHERKIRI_ENABLE_RFVP", "AETHERKIRI_RFVP_DIR"):
             self.env.pop(name, None)
 
     def tool(self, name, body):
@@ -125,15 +125,33 @@ class AndroidConfigureOnlyTests(unittest.TestCase):
         self.assertEqual(old_apk.read_bytes(), b"previous build")
         self.assertEqual(list(old_apk.parent.glob(".aether-export.*")), [])
 
-        with zipfile.ZipFile(fixture, "a") as apk:
-            for name in ("libaether_kiri_godot.so", "libengine_api.so", "libSDL2.so", "libomp.so"):
-                apk.writestr(f"lib/arm64-v8a/{name}", b"\x7fELFfixture")
+        def write_apk(extension):
+            with zipfile.ZipFile(fixture, "w") as apk:
+                apk.writestr("AndroidManifest.xml", b"manifest")
+                apk.writestr("lib/arm64-v8a/libaether_kiri_godot.so", b"\x7fELF" + extension)
+                for name in ("libengine_api.so", "libSDL2.so", "libomp.so"):
+                    apk.writestr(f"lib/arm64-v8a/{name}", b"\x7fELFfixture")
+
+        write_apk(b"fixture")
         result = export()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(str(old_apk), result.stdout)
         self.assertEqual(old_apk.read_bytes(), fixture.read_bytes())
         self.assertEqual(staged_aar.read_bytes(), b"stock host")
         self.assertEqual(list(old_apk.parent.glob(".aether-export.*")), [])
+
+        self.env["AETHERKIRI_ENABLE_RFVP"] = "ON"
+        previous = old_apk.read_bytes()
+        write_apk(b"rfvp\0fvp-hcb\0")
+        result = export()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing the RFVP runtime", result.stderr)
+        self.assertEqual(old_apk.read_bytes(), previous)
+
+        write_apk(b"FVP (rfvp)\0rfvp Godot GPU Bridge\0")
+        result = export()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(old_apk.read_bytes(), fixture.read_bytes())
 
     def configure_rust_fallback(self, *installed):
         self.env.pop("CARGO", None)
@@ -181,6 +199,31 @@ class AndroidConfigureOnlyTests(unittest.TestCase):
         result = self.run_configure("release")
         self.assertEqual(result.returncode, 17)
         self.assertNotIn("dependencies are ready", result.stdout)
+
+    def test_rfvp_android_checkout_and_override(self):
+        self.env["AETHERKIRI_WITH_INTERNAL"] = "false"
+
+        def check_config(checkout, expected):
+            result = self.run_configure("release")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(f"AETHERKIRI_ENABLE_RFVP={expected}", self.log.read_text())
+            self.assertIn(f"AETHERKIRI_RFVP_DIR={checkout}", self.log.read_text())
+            self.log.unlink()
+
+        default = self.root.resolve() / "packages/rfvp"
+        check_config(default, "OFF")
+        self.env["AETHERKIRI_ENABLE_RFVP"] = "ON"
+        check_config(default, "ON")
+        self.env.pop("AETHERKIRI_ENABLE_RFVP")
+        (default / "crates/rfvp").mkdir(parents=True)
+        (default / "crates/rfvp/Cargo.toml").touch()
+        check_config(default, "ON")
+        custom = self.root / "local rfvp"
+        default.rename(custom)
+        self.env["AETHERKIRI_RFVP_DIR"] = str(custom)
+        check_config(custom, "ON")
+        self.env["AETHERKIRI_ENABLE_RFVP"] = "off"
+        check_config(custom, "OFF")
 
     def test_public_build_disables_wa2_even_with_a_local_provider(self):
         package = self.root / "packages/AetherLeafTtt/cmake"

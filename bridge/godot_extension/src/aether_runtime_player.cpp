@@ -1116,16 +1116,17 @@ jobject AndroidGetApplicationContextLocal(JNIEnv *env) {
     return app;
 }
 
-#if defined(AETHERKIRI_WITH_CMVS)
-bool AndroidInitializeCmvsContext() {
+#if defined(AETHERKIRI_WITH_CMVS) || defined(AETHERKIRI_WITH_RFVP)
+bool AndroidInitializeAudioContext(bool (*initialize)(void*, void*)) {
     static std::mutex mutex;
     std::lock_guard<std::mutex> lock(mutex);
     // CPAL uses this from audio threads. Keep the Application, not an Activity,
     // alive for the process; activity recreation must not invalidate the JNI ref.
+    // The providers share this global reference but each owns its Rust state.
     static jobject application = nullptr;
-    if (application != nullptr) return true;
+    static JavaVM *vm = nullptr;
+    if (application != nullptr) return initialize(vm, application);
     JNIEnv *env = krkr_GetJNIEnv();
-    JavaVM *vm = nullptr;
     if (env == nullptr || env->GetJavaVM(&vm) != JNI_OK) return false;
     jobject local = AndroidGetApplicationContextLocal(env);
     if (local == nullptr) return false;
@@ -1136,12 +1137,8 @@ bool AndroidInitializeCmvsContext() {
         if (global != nullptr) env->DeleteGlobalRef(global);
         return false;
     }
-    if (!aetherkiri::cmvs::InitializeAndroidContext(vm, global)) {
-        env->DeleteGlobalRef(global);
-        return false;
-    }
     application = global;
-    return true;
+    return initialize(vm, application);
 }
 #endif
 
@@ -10857,9 +10854,18 @@ public:
 #if defined(__ANDROID__) && defined(AETHERKIRI_WITH_CMVS)
         if ((normalized_runtime == "cmvs" ||
              (normalized_runtime == "auto" && engine_probe_runtime_provider("cmvs", path_utf8.get_data()) > 0)) &&
-            !AndroidInitializeCmvsContext()) {
+            !AndroidInitializeAudioContext(aetherkiri::cmvs::InitializeAndroidContext)) {
             last_result_ = "INVALID_STATE";
             last_error_ = "Unable to initialize the CMVS Android audio context";
+            return ENGINE_RESULT_INVALID_STATE;
+        }
+#endif
+#if defined(__ANDROID__) && defined(AETHERKIRI_WITH_RFVP)
+        if ((normalized_runtime == "rfvp" ||
+             (normalized_runtime == "auto" && engine_probe_runtime_provider("rfvp", path_utf8.get_data()) > 0)) &&
+            !AndroidInitializeAudioContext(aetherkiri::rfvp::InitializeAndroidContext)) {
+            last_result_ = "INVALID_STATE";
+            last_error_ = "Unable to initialize the RFVP Android audio context";
             return ENGINE_RESULT_INVALID_STATE;
         }
 #endif

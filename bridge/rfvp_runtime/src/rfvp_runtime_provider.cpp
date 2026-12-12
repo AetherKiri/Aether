@@ -10,6 +10,11 @@
 #include <string>
 
 namespace aetherkiri::rfvp {
+#if defined(__ANDROID__)
+bool InitializeAndroidContext(void* vm, void* application) {
+    return aether_rfvp_initialize_android(vm, application);
+}
+#endif
 namespace {
 TVPGodotGpuBridgeCallbacks g_gpu_bridge{};
 TVPGodotGpuBatchCallbacks g_gpu_batch{};

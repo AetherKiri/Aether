@@ -30,6 +30,22 @@ GODOT_TEMPLATE_DIR="${GODOT_TEMPLATE_DIR:-$HOME/Library/Application Support/Godo
 GODOT_APP_DIR="$PROJECT_ROOT/apps/godot_app"
 PARALLEL_JOBS="${JOBS:-8}"
 
+# RFVP is a public, optional checkout. CI requires it for both APKs.
+rfvp_dir="${AETHERKIRI_RFVP_DIR:-$PROJECT_ROOT/packages/rfvp}"
+rfvp_enabled="${AETHERKIRI_ENABLE_RFVP:-}"
+if [[ -z "$rfvp_enabled" ]]; then
+    if [[ -f "$rfvp_dir/crates/rfvp/Cargo.toml" ]]; then
+        rfvp_enabled=ON
+    else
+        rfvp_enabled=OFF
+    fi
+fi
+case "$(printf '%s' "$rfvp_enabled" | tr '[:upper:]' '[:lower:]')" in
+    1|on|true|yes) rfvp_enabled=ON ;;
+    0|off|false|no) rfvp_enabled=OFF ;;
+    *) echo "Error: Invalid AETHERKIRI_ENABLE_RFVP setting: $rfvp_enabled" >&2; exit 1 ;;
+esac
+
 ensure_vcpkg() {
     if [[ -f "$PROJECT_ROOT/.devtools/vcpkg/.vcpkg-root" ]]; then
         export VCPKG_ROOT="$PROJECT_ROOT/.devtools/vcpkg"
@@ -357,6 +373,8 @@ build_abi() {
         -D "AETHERKIRI_ENABLE_WA2=${AETHERKIRI_ENABLE_WA2:-ON}"
         -D "AETHERKIRI_LEAFTTT_DIR=${AETHERKIRI_LEAFTTT_DIR:-$PROJECT_ROOT/packages/AetherLeafTtt}"
         -D "AETHERKIRI_ENABLE_FLASH=${AETHERKIRI_ENABLE_FLASH:-ON}"
+        -D "AETHERKIRI_ENABLE_RFVP=$rfvp_enabled"
+        -D "AETHERKIRI_RFVP_DIR=$rfvp_dir"
         -D "AETHERKIRI_ENABLE_NEXAS=${AETHERKIRI_ENABLE_NEXAS:-OFF}"
         -D "AETHERKIRI_NEXAS_DIR=${AETHERKIRI_NEXAS_DIR:-$PROJECT_ROOT/packages/AetherNeXAS}"
         -D "AETHERKIRI_ENABLE_SOFTPAL_RUNTIME=${AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:-OFF}"
@@ -494,12 +512,12 @@ trap 'rm -rf -- "${export_tmp_dir:?}"' EXIT
 export_tmp_path="$export_tmp_dir/$(basename "$export_path")"
 "${godot_export_command[@]}" --headless --path "$GODOT_APP_DIR" \
     "$export_mode" "$export_preset" "$export_tmp_path"
-python3 - "$export_tmp_path" "$export_path" "${ABI_LIST[@]}" <<'PY'
+python3 - "$export_tmp_path" "$export_path" "$rfvp_enabled" "${ABI_LIST[@]}" <<'PY'
 import os
 import sys
 from zipfile import BadZipFile, ZipFile
 
-apk, destination, *abis = sys.argv[1:]
+apk, destination, rfvp_enabled, *abis = sys.argv[1:]
 required = {"AndroidManifest.xml"}
 for abi in abis:
     required.update(f"lib/{abi}/{name}" for name in (
@@ -508,10 +526,18 @@ for abi in abis:
 try:
     with ZipFile(apk) as archive:
         missing = required - {entry.filename for entry in archive.infolist() if entry.file_size}
+        if missing:
+            sys.exit(f"Error: Android APK is missing required entries: {', '.join(sorted(missing))}")
+        if rfvp_enabled == "ON":
+            # Game detection alone also embeds "rfvp". Require both the
+            # provider's display name and a renderer from its linked code.
+            for abi in abis:
+                name = f"lib/{abi}/libaether_kiri_godot.so"
+                image = archive.read(name)
+                if b"FVP (rfvp)\0" not in image or b"rfvp Godot GPU Bridge\0" not in image:
+                    sys.exit(f"Error: Android APK is missing the RFVP runtime in {name}")
 except (OSError, BadZipFile) as error:
     sys.exit(f"Error: Godot did not produce a readable Android APK: {error}")
-if missing:
-    sys.exit(f"Error: Android APK is missing required entries: {', '.join(sorted(missing))}")
 os.replace(apk, destination)
 PY
 

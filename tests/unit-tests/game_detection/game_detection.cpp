@@ -72,10 +72,44 @@ TEST_CASE("Native detection matches the legacy provider routing matrix") {
         CHECK(result.provider_score == test["score"]);
         const bool visualarts = result.engine == "avg32" || result.engine == "reallive" ||
                                 result.engine == "uk2";
-        CHECK(result.launch_file == (visualarts ? "" : "recorded.xp3"));
+        CHECK(result.launch_file == (visualarts || result.engine == "luca" ? "" : "recorded.xp3"));
         if (test.contains("direct") && test["direct"] != "siglus" && test["direct"] != "kirikiri") {
-            CHECK(calls == 1);
+            CHECK(calls == (test["direct"] == "n2system" && result.engine != "luca" ? 2 : 1));
         }
+    }
+}
+
+TEST_CASE("Luca library and launch probes use the chosen directory, not an old launcher") {
+    using namespace aether::native_host;
+    TestDirectory install;
+    const auto base = install.root / "base";
+    REQUIRE(fs::create_directories(base / "files"));
+    std::ofstream(install.root / "aether-n2system.json") << "{}";
+    const auto &files = detection::DiskFiles();
+    LaunchCapabilities capabilities{{"luca"}, {}, {}, true};
+    for (const auto &directory : {install.root, base}) {
+        const auto root = directory.generic_u8string();
+        CAPTURE(root);
+        std::ofstream(directory / "Game.exe") << "MZ";
+        std::ofstream(directory / "README.md") << "title=Fixture";
+        const auto inspect = [&](const std::string &path) {
+            auto result = detection::Inspect(files, path);
+            detection::ApplyProviderProbes(result, result.root, [&](const char *id, const char *candidate) {
+                return std::string_view(id) == "luca" && candidate == root ? 980 : 0;
+            });
+            return result;
+        };
+        const auto metadata = inspect((directory / "Game.exe").generic_u8string());
+        CHECK(metadata.engine == "luca");
+        CHECK(metadata.launch_file.empty());
+        CHECK(metadata.signals == std::vector<std::string>{"luca-script-index", "content:README.md"});
+        const LaunchEnvironment environment{files, capabilities, inspect, {}, {}};
+        LaunchRequest request{LaunchSource::Library, root, "old/missing.exe", "章_01"};
+        const auto route = ResolveLaunch(environment, request);
+        CHECK(route.provider == ProviderStatus::Registered);
+        CHECK(route.engine_option == "luca");
+        CHECK(route.entry == root);
+        CHECK(route.startup_script == "章_01");
     }
 }
 

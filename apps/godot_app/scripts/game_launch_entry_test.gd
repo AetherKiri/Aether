@@ -41,7 +41,7 @@ func _check_probe_launch(root: String) -> void:
     launch = ProbeConfig.configure_native_launch(player, config, root)
     _expect_equal(str(launch.get("ok")), "false", "Probe propagates runtime selection failure")
 
-func _check_qlie_library(root: String) -> void:
+func _check_archive_library(root: String) -> void:
     var app := Main.new()
     var player := ProbePlayer.new()
     app.player = player
@@ -49,6 +49,22 @@ func _check_qlie_library(root: String) -> void:
     _expect_equal(app._probe_game_runtime_kind(root, "n2system"), "luca", "Verified Luca archive overrides a loose marker")
     var launch := ProbeConfig.configure_native_launch(player, {"startup_script": "章_01"}, root)
     _expect_equal(launch.get("startup_script"), "章_01", "Probe preserves logical Luca name")
+    _expect_equal(player.selected_runtime, "luca", "Probe selects the Luca provider")
+    player.qlie_score = 950
+    _expect_equal(app._probe_game_runtime_kind(root, "kirikiri"), "luca", "Luca priority matches native routing")
+    var fixture := DirAccess.create_temp("aether-luca-import")
+    var directory := fixture.get_current_dir()
+    FileAccess.open(directory.path_join("Game.exe"), FileAccess.WRITE).store_string("MZ")
+    FileAccess.open(directory.path_join("README.md"), FileAccess.WRITE).store_string("title=Fixture")
+    for marker in ["", "aether-n2system.json"]:
+        if not marker.is_empty():
+            FileAccess.open(directory.path_join(marker), FileAccess.WRITE).store_string("{}")
+        var metadata: Dictionary = app._inspect_game_metadata(directory, directory)
+        _expect_equal(metadata.launchFile, "", "Luca clears the legacy executable hint")
+        var imported: Dictionary = app._game_info_from_path(directory)
+        _expect_equal(imported.engine, "luca", "Import selects verified Luca")
+        _expect_equal(",".join(imported.metadataSignals), "luca-script-index,content:README.md", "Import preserves title evidence")
+        _expect_equal(str(app._can_configure_launch_file(imported)), "false", "Luca uses a script selector instead of EXE")
     _expect_equal(app._game_launch_entry_label({"startupScript": "章_01"}, "luca"), "章_01", "Luca chapter label")
     _expect_equal(GameLaunchEntry.normalize_luca_startup_script(" ../intro "), "", "Reject Luca filesystem paths")
     player.other_runtime = ""
@@ -71,7 +87,7 @@ func _check_qlie_library(root: String) -> void:
 func _init() -> void:
     var root := "/Users/test/游戏/NOBLE☆WORKS"
     _check_probe_launch(root)
-    _check_qlie_library(root)
+    _check_archive_library(root)
     var exe_path := root.path_join("开始游戏.exe")
     _expect_equal(
         GameLaunchEntry.resolve_for_runtime({"path": root, GameLaunchEntry.FIELD: "cmvs32_CHS.exe"}, "cmvs"),

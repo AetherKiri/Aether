@@ -17,6 +17,10 @@
 
 ## 进度、问题与提交
 
+- [x] Android 真机复测可选 `--media VCPKG_INSTALLED_DIR`（上一主仓 `6baeaf0b`，私有提交 `e2948ff`）。PKR110 静音及媒体两种模式分别通过 14 项核心检查、跨进程分支 104/130、120 tick 和 20 次重开，均已清理临时目录。媒体模式使用 FreeType 和 AAudio，额外通过 Vorbis、WebM 及长音尾，后两者分别为 497 和 792 ms。
+- [x] Ubuntu 24.04 arm64 容器无媒体 Release，会话、五配置、存档、舞台、播放器、跨进程续跑 6/6。96×96 合成 1200 tick、200 次重开，首帧 0.36 ms，更新帧中位 0.042 ms、p95 0.089 ms、最大 0.208 ms，解码 0.023 ms，峰值 4292608 字节。MinGW x86-64 静态链接的会话、舞台、存档、播放器和五配置测试在 Ubuntu amd64 容器 Wine64 中通过，存档分支 104/130。Wine 初始化缺 32 位 rundll32。两者均为虚拟化环境，Windows、Linux 和 iOS 真机验收仍缺。GitHub Actions 在 `815f95d` 仍因账单限制未执行步骤。
+- [ ] RB 岛王实库核对到 23 处初始化，放置任务另有 3 种参数并按变量 6061 分支。次晨捕获按 1 至 10 循环检查，区分未设置、未捕获和捕获成功。[RB 玩家记录](https://shanxdl.hatenablog.com/entry/2020/08/02/164507)与[攻略](https://2dfan.com/topics/11504/page/21)支持跨周目继承。未确定放置、撤回或结算时是否扣除饲料，暂不模拟扣除或捕获结果。
+
 - [x] Android 原生音视频及输入（上一主仓 `a4ec323`，私有提交 `815f95d`）。PKR110 上首次启用音视频时 SDL 3.4.18 缺少启动信号，补信号和应用名后 dummy 能打开，默认驱动仍在 Java 音频线程初始化时崩溃。改用 [NDK AAudio](https://developer.android.com/ndk/guides/audio/aaudio)（Android API 26+，NDK 28.2，Apache-2.0 头文件），FFmpeg 补链 Iconv。Android arm64 Release Native Host 和 Godot 扩展链接通过。
 - [x] PKR110 真机使用系统音频输出，Native Host、位图及 FreeType 字形、播放器、Vorbis、WebM 和长音尾 6 项通过。普通片段 12 帧、48000 个交错采样、487 ms，长音尾 3 帧、76800 个采样、796 ms，两者排队峰值均为 13776 个采样。已测暂停、跳过、连续影片、自然结束回调、缩放后取消及点击菜单、重建读档选项。已删除设备测试目录。macOS SDL dummy 媒体检查 6/6 及 Native Host 通过。指针由原生接口注入，未安装 APK、未测物理触屏、扬声器声学同步或音频设备切换。
 

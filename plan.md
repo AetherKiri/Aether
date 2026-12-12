@@ -17,6 +17,9 @@
 
 ## 进度、问题与提交
 
+- [x] Android 原生音视频及输入（上一主仓 `a4ec323`，私有提交 `815f95d`）。PKR110 上首次启用音视频时 SDL 3.4.18 缺少启动信号，补信号和应用名后 dummy 能打开，默认驱动仍在 Java 音频线程初始化时崩溃。改用 [NDK AAudio](https://developer.android.com/ndk/guides/audio/aaudio)（Android API 26+，NDK 28.2，Apache-2.0 头文件），FFmpeg 补链 Iconv。Android arm64 Release Native Host 和 Godot 扩展链接通过。
+- [x] PKR110 真机使用系统音频输出，Native Host、位图及 FreeType 字形、播放器、Vorbis、WebM 和长音尾 6 项通过。普通片段 12 帧、48000 个交错采样、487 ms，长音尾 3 帧、76800 个采样、796 ms，两者排队峰值均为 13776 个采样。已测暂停、跳过、连续影片、自然结束回调、缩放后取消及点击菜单、重建读档选项。已删除设备测试目录。macOS SDL dummy 媒体检查 6/6 及 Native Host 通过。指针由原生接口注入，未安装 APK、未测物理触屏、扬声器声学同步或音频设备切换。
+
 - [x] Android 原生复测入口（上一主仓 `601189cf`，私有提交 `bbf4c2a`）。`python3 tools/android_verify.py --serial SERIAL --ndk NDK_DIR` 使用临时构建和原创样本。PKR110 实测 14 个程序通过，两个进程从同一选择点分别到达 104、130，1200 tick 重开 200 次。正常退出及主动触发退出码 17 后均确认已删除设备临时目录。未安装 APK。
 
 - [x] Android 真机原生核心（上一主仓 `6a0aa776`，私有提交 `af2dbcc`）。PKR110，Android 17 API 37，NDK 28.2 arm64 API 26 Release，无音视频、无 FreeType。优化前通过 14 个原生测试程序，合成样本跨进程分支 104/130。216000 个加速 tick、36000 次重开、72001 条消息，用时 20.35 秒，峰值 7114752 字节。RB 指定章节仅临时重打包所需 7 个资源包，选择点 320，跨进程分别到达 506/924，优化后复验存档分支及旧槽第 2 项。手机临时目录和本地重打包副本均已删除。未安装应用，未测 Android 图形宿主、音视频或触屏。

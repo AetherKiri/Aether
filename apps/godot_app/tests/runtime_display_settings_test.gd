@@ -61,6 +61,14 @@ func _run() -> void:
     view.dialog.canceled.emit()
     _check(view.dialog == null and _requests.size() == 2, "Cancel or a different game must preserve the current layout")
     view.end_game()
+    view.request_width(960, Vector2i(1920, 1080), 1)
+    _check(_requests.size() == 2, "A window preset must be ignored on touch platforms")
+    view.begin_game(window, "game-c", true, _request)
+    view.request_width(960, Vector2i(1920, 1080), 1)
+    var preset: Vector2i = view._preferences["size"]
+    _check(preset.x <= 960 and abs(preset.x * 9 - preset.y * 16) <= 8, "Window presets must preserve game proportions")
+    _check(not view._preferences["lock"], "Presets must preserve free resizing")
+    view.end_game()
     window.queue_free()
     await process_frame
     DirAccess.remove_absolute(ProjectSettings.globalize_path(path))

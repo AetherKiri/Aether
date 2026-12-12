@@ -10,8 +10,15 @@ results. Changes apply on the next game launch in either shell interface.
 | Engine | Explicit text encodings | Font override |
 | --- | --- | --- |
 | ONScripter Yuri, RFVP | CP932 / Shift-JIS, GBK, UTF-8 | TTF / OTF |
+| ExHIBIT | CP932 / Shift-JIS, GBK | TTF / OTF |
 | YU-RIS, SystemC, BGI, ADVHD, Escu:de, SoftPal, CatSystem2 | CP932 / Shift-JIS, GBK, GB18030, BIG5, UTF-8 | TTF / OTF |
-| EntisGLS | Native Unicode; no byte-decoding selector | TTF / OTF |
+| EntisGLS | Native Unicode | TTF / OTF |
+
+ExHIBIT applies the selection to dialogue, speaker names and choice labels.
+Automatic mode recognizes Chinese translation packs and Japanese releases
+whose GBK window title matches the original CP932 copyright title. Choosing
+CP932 bypasses the separate Chinese text pack. Script conditions, resource
+paths and save identifiers continue to use the original game language.
 
 Native Unicode representations remain intact: ADVHD's modern UTF-8 scripts
 and SoftPal's native translation dictionaries are not reinterpreted as legacy
@@ -45,7 +52,7 @@ Cancel does not copy anything into the game. Reset saves an empty `font_file`;
 it does not delete user files or previous imports. Fonts are resolved relative
 to the game, so moving the entire directory retains the selection.
 
-The shared `GameTextSettings` loader feeds ONS/RFVP startup directly and feeds
+The shared `GameTextSettings` loader feeds ONS, RFVP and ExHIBIT startup directly and feeds
 the existing `GameHooks` font/encoding consumers for the other eight engines.
 Nonempty JSON choices override Lua patch defaults without changing registered
 resources or creating `aether.lua`. Empty values retain patch/native defaults.
@@ -72,7 +79,7 @@ godot --headless --path apps/godot_app --script res://tests/game_render_config_t
 godot --path apps/godot_app --script res://tests/astryx_shell_test.gd
 ```
 
-These cover the ten-engine settings contract, Lua priority, session isolation,
+These cover the per-game settings contract, Lua priority, session isolation,
 font import/reset, invalid input, legacy migration, launch options and actual
 phone/tablet editor geometry. They do not substitute for playing a title from
 each engine on physical iOS devices. The React preview uses the original Astryx

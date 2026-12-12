@@ -6,10 +6,21 @@
 #include <vector>
 
 namespace aether::text {
+namespace {
+bool SupportsEncoding(const std::string& engine, const std::string& encoding) {
+    if(encoding.empty()) return true;
+    if(engine == "entisgls") return false;
+    if(encoding == "CP932" || encoding == "GBK") return true;
+    if(engine == "exhibit") return false;
+    if(encoding == "GB18030") return engine != "onscripter" && engine != "rfvp";
+    return encoding == "BIG5" || encoding == "CP949" || encoding == "UTF-8";
+}
+} // namespace
+
 GameTextSettings GameTextSettings::Load(const std::filesystem::path& directory,
                                        const std::string& engine) {
     const std::vector<std::string> engines = {"onscripter", "yuris", "systemc",
-        "rfvp", "bgi", "advhd", "escude", "softpal", "catsystem2", "entisgls"};
+        "rfvp", "bgi", "advhd", "escude", "softpal", "catsystem2", "entisgls", "exhibit"};
     GameTextSettings result;
     if(std::find(engines.begin(), engines.end(), engine) == engines.end()) return result;
     const auto root = std::filesystem::canonical(directory);
@@ -25,12 +36,7 @@ GameTextSettings GameTextSettings::Load(const std::filesystem::path& directory,
         const auto& text = document.at("text");
         if(!text.is_object()) throw std::runtime_error("text must be an object");
         result.encoding = text.value("encoding", std::string{});
-        const std::vector<std::string> encodings = engine == "entisgls"
-            ? std::vector<std::string>{""}
-            : engine == "onscripter" || engine == "rfvp"
-                ? std::vector<std::string>{"", "CP932", "GBK", "BIG5", "CP949", "UTF-8"}
-                : std::vector<std::string>{"", "CP932", "GBK", "GB18030", "BIG5", "CP949", "UTF-8"};
-        if(std::find(encodings.begin(), encodings.end(), result.encoding) == encodings.end())
+        if(!SupportsEncoding(engine, result.encoding))
             throw std::runtime_error("unsupported text encoding for " + engine + ": " + result.encoding);
         auto name = text.value("font_file", std::string{});
         if(!name.empty()) {

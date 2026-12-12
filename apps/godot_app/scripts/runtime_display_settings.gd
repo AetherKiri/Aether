@@ -157,13 +157,7 @@ func open(parent: Node, game_size: Vector2i, language: String = "en", current_as
             settings.merge({"screen": screen.selected, "size": Vector2i(roundi(width.value), roundi(height.value)),
                 "resizable": resizable.button_pressed, "lock": ratio.button_pressed,
                 "ratio": float(game_size.x) / game_size.y if game_size.x > 0 and game_size.y > 0 else float(width.value) / maxf(1, height.value)})
-        _apply(settings)
-        var cfg := ConfigFile.new()
-        cfg.load(config_path)
-        cfg.set_value(_section, "settings", _preferences)
-        var error := cfg.save(config_path)
-        if error != OK:
-            push_warning("Could not save display settings: %s" % error_string(error))
+        _apply_and_save(settings)
         _close()
     )
     dialog.canceled.connect(_close)
@@ -184,7 +178,28 @@ func _add_row(parent: VBoxContainer, label_text: String, field: Control) -> void
     row.add_child(field)
     parent.add_child(row)
 
-func _apply(values: Dictionary) -> void:
+func request_width(width: int, game_size: Vector2i, current_aspect: int) -> void:
+    if not _desktop or not is_instance_valid(_window) or width <= 0 or game_size.x <= 0 or game_size.y <= 0:
+        return
+    var ratio := float(game_size.x) / game_size.y
+    var settings := _preferences.duplicate()
+    settings["aspect"] = current_aspect
+    settings["screen"] = _window.current_screen
+    settings["size"] = Vector2i(width, maxi(1, roundi(width / ratio)))
+    settings["ratio"] = ratio
+    settings["resizable"] = not _window.unresizable
+    _apply_and_save(settings, true)
+
+func _apply_and_save(settings: Dictionary, fit_native: bool = false) -> void:
+    _apply(settings, fit_native)
+    var cfg := ConfigFile.new()
+    cfg.load(config_path)
+    cfg.set_value(_section, "settings", _preferences)
+    var error := cfg.save(config_path)
+    if error != OK:
+        push_warning("Could not save display settings: %s" % error_string(error))
+
+func _apply(values: Dictionary, fit_native: bool = false) -> void:
     var index := clampi(int(values.get("aspect", 1)), 0, ASPECT.size() - 1)
     _preferences = {"aspect": index}
     if _on_request.is_valid():
@@ -198,9 +213,12 @@ func _apply(values: Dictionary) -> void:
         usable = Rect2i(_window.position, _window.size.max(Vector2i(1280, 720)))
     var visible := usable.size.max(Vector2i(1, 1))
     var resolution: Vector2i = values["size"].clamp(Vector2i.ONE, visible)
-    _aspect_ratio = clampf(float(values.get("ratio", 0.0)), 0.25, 8.0) if bool(values.get("lock", false)) else 0.0
+    var locked := bool(values.get("lock", false))
+    _aspect_ratio = clampf(float(values.get("ratio", 0.0)), 0.25, 8.0) if locked or fit_native else 0.0
     if _aspect_ratio > 0:
         resolution = _constrain(resolution, true, visible)
+    if not locked:
+        _aspect_ratio = 0.0
     var resizable := bool(values.get("resizable", true))
     _preferences.merge({"screen": screen, "size": resolution, "resizable": resizable, "lock": _aspect_ratio > 0, "ratio": _aspect_ratio})
     _changed_window = true

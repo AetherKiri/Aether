@@ -66,12 +66,15 @@ func _run() -> void:
     _expect(Config.read(root_a, "yuris", legacy).text.encoding == "", "Explicit empty encoding supersedes legacy metadata")
     for engine in Config.ENGINES:
         _write(path, "{}")
-        if engine != "entisgls":
+        if engine not in ["entisgls", "exhibit"]:
             _expect("CP949" in Config.encodings(engine) and "BIG5" in Config.encodings(engine), engine + " offers Korean and Traditional Chinese")
         for encoding in Config.encodings(engine):
             _expect(Config.save(root_a, engine, {}, {"encoding": encoding}) == OK, engine + " supports " + encoding)
             _expect(Config.read(root_a, engine).text.encoding == encoding, "Selected encoding survives reload")
+    _write(path, "{}")
     _expect(Config.encodings("entisgls") == [""], "EntisGLS keeps its native Unicode encoding")
+    _expect(Config.encodings("exhibit") == ["", "CP932", "GBK"], "ExHIBIT offers only its implemented byte decoders")
+    _expect(Config.save(root_a, "exhibit", {}, {"encoding": "UTF-8"}) == ERR_INVALID_PARAMETER, "ExHIBIT rejects unsupported byte encodings")
     _expect(Config.save(root_a, "entisgls", {}, {"encoding": "GBK"}) == ERR_INVALID_PARAMETER, "EntisGLS cannot corrupt native text with a byte decoder")
     _expect(Config.save(root_a, "entisgls", {}, {"font_file": ""}, imported) == OK, "EntisGLS supports a font override")
     _expect(Config.read(root_b, "entisgls").text == {"encoding": "", "font_file": ""}, "A second game inherits independently")
@@ -103,6 +106,21 @@ func _run() -> void:
     root.add_child(host)
     host.runtime_default_font_path = "/app/default.ttf"
     host.runtime_font_dir_path = "/app/fonts"
+    _write(root_b.path_join("ExHIBIT.ini"), "[setting]\nI18N=JP\n")
+    DirAccess.make_dir_recursive_absolute(root_b.path_join("rld"))
+    _write(root_b.path_join("rld/start.rld"), "fixture")
+    var exhibit := {"path": root_b}
+    var tools := host._detail_tools(exhibit)
+    var selector: OptionButton
+    for child in tools.get_children():
+        if child is OptionButton:
+            selector = child
+    _expect(selector != null, "ExHIBIT detail page offers an encoding selector")
+    if selector != null:
+        for index in [2, 1, 0]:
+            selector.item_selected.emit(index)
+            _expect(Config.read(root_b, "exhibit").text.encoding == ["", "CP932", "GBK"][index], "Detail selection persists for this game")
+    tools.free()
     host.current_player_runtime_kind = "rfvp"
     host.selected_game = legacy
     for encoding in ["GBK", "BIG5", "CP949"]:

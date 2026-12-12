@@ -29,6 +29,8 @@ if(NOT WEB AND NOT EMSCRIPTEN AND AETHERKIRI_RUNTIMES_DEFAULT AND
 endif()
 option(AETHERKIRI_ENABLE_NEXAS "Enable the NeXAS runtime" ${_nexas_default})
 unset(_nexas_default)
+option(AETHERKIRI_ENABLE_LUCA "Enable the native Luca System runtime" OFF)
+set(AETHERKIRI_LUCA_DIR "${CMAKE_SOURCE_DIR}/packages/AetherLuca" CACHE PATH "AetherLuca checkout")
 
 # These providers were opt-in before runtime selection was introduced.
 option(AETHERKIRI_ENABLE_RFVP "Enable the experimental RFVP runtime" OFF)
@@ -68,7 +70,7 @@ set(_aetherkiri_enabled_runtimes "")
 foreach(_aetherkiri_runtime IN ITEMS
         KRKR2 ARTEMIS_RUNTIME CATSYSTEM2 WA2 ONSCRIPTER SYSTEMNNN SYSTEM3 XSYSTEM35
         XSYSTEM4 SIGLUS MAGES CMVS MINORI ENTISGLS BGI SYSTEMC KAGUYA ESCUDE YURIS ADVHD
-        EXHIBIT FLASH TYRANO RENPY N2SYSTEM RFVP SOFTPAL_RUNTIME MAJIRO NEXAS QLIE)
+        EXHIBIT FLASH TYRANO RENPY N2SYSTEM RFVP SOFTPAL_RUNTIME MAJIRO NEXAS QLIE LUCA)
     if(AETHERKIRI_ENABLE_${_aetherkiri_runtime})
         list(APPEND _aetherkiri_enabled_runtimes ${_aetherkiri_runtime})
     endif()

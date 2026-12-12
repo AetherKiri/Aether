@@ -1,5 +1,8 @@
 #include "aether/native_host/runtime_session.h"
 #include "aether/native_host/launch_router.h"
+#if defined(AETHER_NATIVE_HOST_WITH_LUCA)
+extern "C" void AetherLucaRegisterRuntime();
+#endif
 
 #if defined(AETHER_NATIVE_HOST_WITH_ONSCRIPTER)
 #include "onscripter_runtime.h"
@@ -65,6 +68,9 @@ const std::vector<std::string> &RegisterProviders() {
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_N2SYSTEM)
         add("n2system", aetherkiri::n2system::RegisterRuntimeProvider);
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_LUCA)
+        add("luca", AetherLucaRegisterRuntime);
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_MINORI)
         add("minori", aetherkiri_minori_register_runtime_provider);

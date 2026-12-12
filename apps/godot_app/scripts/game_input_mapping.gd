@@ -9,7 +9,7 @@ static func input_surface_size(
     content_size: Vector2,
     requested_surface: Vector2
 ) -> Vector2:
-    if runtime_kind in LaunchEntry.VISUALARTS_LEGACY_RUNTIMES or runtime_kind in ["cmvs", "advhd", "entisgls", "exhibit", "minori", "n2system", "onscripter", "rfvp", "siglus", "nexas", "softpal", "xsystem4", "xsystem35", "system3", "systemc", "systemnnn", "kaguya", "majiro", "wa2", "yuris"]:
+    if runtime_kind in LaunchEntry.VISUALARTS_LEGACY_RUNTIMES or runtime_kind in ["cmvs", "advhd", "entisgls", "exhibit", "minori", "n2system", "onscripter", "rfvp", "siglus", "nexas", "luca", "softpal", "xsystem4", "xsystem35", "system3", "systemc", "systemnnn", "kaguya", "majiro", "wa2", "yuris"]:
         return content_size
     if requested_surface.x > 0.0 and requested_surface.y > 0.0:
         return requested_surface
@@ -156,4 +156,4 @@ static func touch_drag_release_is_cancelled(
 static func touch_drag_is_cursor_only(runtime_kind: String) -> bool:
     # BGI and QLIE handle activation separately from cursor movement. QLIE
     # activates on pointer down, so a later release cannot cancel a click.
-    return runtime_kind.strip_edges().to_lower() in ["bgi", "qlie"]
+    return runtime_kind.strip_edges().to_lower() in ["bgi", "qlie", "luca"]

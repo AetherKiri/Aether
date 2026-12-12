@@ -18,7 +18,7 @@ bool Includes(const std::vector<std::string> &items, const std::string &value) {
 bool DirectoryRuntime(std::string_view runtime) {
     constexpr std::string_view directory_runtimes[] = {
         "advhd", "unity", "renpy", "artemis", "exhibit", "bgi", "escude", "entisgls",
-        "catsystem2", "mages", "n2system", "minori", "cmvs", "onscripter",
+        "catsystem2", "mages", "n2system", "luca", "minori", "cmvs", "onscripter",
         "yuris", "siglus", "avg32", "reallive", "uk2", "nexas", "softpal", "tyranoscript", "wa2", "xsystem4",
         "xsystem35", "system3", "systemc", "systemnnn", "kaguya", "majiro", "qlie",
     };

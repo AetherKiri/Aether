@@ -23,6 +23,8 @@
 - 私有根提交 `ecc6981`，已核实远端 main 和默认分支。子模块规范见 `packages/AetherLuca/AGENTS.md`。
 - PAK 读取器私有提交 `ad9d459`。
 - P0b 私有提交 `c5d9814`，宿主适配使用 `AetherLucaRegisterRuntime()`。
+- 数值 VM 私有提交 `4cf5f6a`。
+- [x] P2 数值表达式、赋值、算术、位运算、条件跳转、GOTO 与脚本内子程序。上一主仓 `e332dda0`。Release CTest 3/3，含深度、溢出和非法目标。宿主合成帧通过，扩展重链接成功（原宿主 Apple UI 对象部署版本 27.3/27.2 警告）。隔离实测 RB 从偏移 24 前进到 586，停于 VARSTR。下一步验证字符串语义、跨脚本调用与资源解码。
 - P0b 前一主仓 `42128706`。macOS arm64 Ninja + vcpkg 清单配置 `-DAETHERKIRI_RUNTIMES_DEFAULT=OFF -DAETHERKIRI_ENABLE_LUCA=ON -DBUILD_NATIVE_HOST=ON -DBUILD_TESTING=OFF -DENABLE_TESTS=OFF -DBUILD_TOOLS=OFF`，仅 LUCA，Native Host 及 Godot 扩展链接成功。独立 CTest 2/2，`luca-host-test` 注册、探测、打开、暂停恢复、点击、读回合成 CZ0 像素成功。Godot 4.7.2 headless 启动路径、输入、触摸（164 项）通过。Python runtime selection 7/7、私有模块初始化模拟 2/2。CI 密钥及移动设备未验证。
 - 五款实库探测均为 980。首个逻辑帧均因未支持指令停止。RB 经 Native Host 在偏移 24 遇到 IFN。首次宿主运行覆盖了 RB 根目录已有的 Aether 日志，未备份。已修正测试并复验日志写入临时目录。未验证真实画面或可玩性。当前仅单层 CZ0、简单等待和立即数赋值。下一步补齐表达式和条件跳转。
 - [x] P0a 主仓 `c058b991` 已推送。P0b 探测依赖的 P1a 读取器已支持按名和 ID 限量读取。macOS arm64 AppleClang 21 Release CTest 1/1，通过截断、越界及稀疏文件 4 GiB 测试。只读检查 AIR、Harmonia、Kanon、LOOPERS、RB 的脚本包索引及首条读取，分别为 35、18、42、29、427 项。尚未验证执行。非清单模式缺 Catch2 和 spdlog，改用新 vcpkg 清单目录后全关闭的宿主和扩展构建成功。下一步接入 Provider。

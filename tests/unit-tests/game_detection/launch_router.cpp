@@ -164,6 +164,22 @@ TEST_CASE("Shared launch routing preserves provider startup script rules") {
     CHECK(fixture.Resolve().startup_script.empty());
 }
 
+TEST_CASE("Luca preserves the logical PAK script name across launch sources") {
+    RouteFixture fixture;
+    fixture.detected = "luca";
+    fixture.capabilities.providers = {"luca"};
+    for (const auto source : {LaunchSource::Library, LaunchSource::Direct, LaunchSource::Probe}) {
+        fixture.request.source = source;
+        fixture.request.startup_script = " 章_01 ";
+        const auto route = fixture.Resolve();
+        CHECK(route.entry == fixture.request.path);
+        CHECK(route.engine_option == "luca");
+        CHECK(route.startup_script == "章_01");
+        fixture.request.startup_script.clear();
+        CHECK(fixture.Resolve().startup_script.empty());
+    }
+}
+
 TEST_CASE("QLIE uses its game directory and an archive-relative startup") {
     RouteFixture fixture;
     fixture.detected = "qlie";

@@ -151,7 +151,9 @@ std::string StartupScript(const LaunchEnvironment &environment, const LaunchRequ
         script = relative;
     }
     if (!script.empty()) {
-        return route.runtime == "qlie" || AbsolutePath(script) ? script : Join(route.entry, script);
+        // Luca looks up the logical script name in SCRIPT.PAK.
+        if (route.runtime == "luca" || route.runtime == "qlie" || AbsolutePath(script)) return script;
+        return Join(route.entry, script);
     }
     if (request.source == LaunchSource::Probe || route.runtime != "yuris") return {};
     constexpr std::string_view candidates[] = {

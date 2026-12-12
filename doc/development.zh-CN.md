@@ -2,11 +2,11 @@
 
 [English](development.md) | [简体中文](development.zh-CN.md)
 
-本文是 AetherKiri 当前主要开发文档，覆盖 Godot-native 架构、目录结构、关键文件作用、构建、测试、自动化探针、平台注意事项和调试方法。
+本文是 AetherKiri 当前主要开发文档，覆盖当前 Godot 集成方式、目录结构、关键文件作用、构建、测试、自动化探针、平台注意事项和调试方法。
 
 ## 当前产品形态
 
-AetherKiri 是一个由 Godot 托管的 KiriKiri2 运行时：
+Aether 支持多种运行时。以下以 Godot 应用中的 KiriKiri2 为例：
 
 ```text
 Godot App Shell
@@ -16,7 +16,8 @@ Godot App Shell
         -> KiriKiri Runtime / Plugins
 ```
 
-当前产品入口是 `apps/godot_app`。
+`apps/godot_app` 中的 Godot 应用也可以通过[原生宿主](../bridge/native_host/README.md)管理已支持的会话。
+各运行时在不同平台上逐步迁移到 Flutter 外壳的进度见[迁移计划](https://github.com/AetherKiri/Aether/issues/596)。
 
 ## 渲染架构
 
@@ -544,7 +545,7 @@ packages/tjs2Decompiler/target/release/tjs2dec emit-tjs /path/to/script.tjs
 
 ## 代码修改原则
 
-- Godot app 是当前正式产品 shell。
+- 引擎行为应独立于应用外壳。修改兼容性时，遵循[运行时开发规范](../AGENTS.md)。
 - 不要把本地测试游戏路径写入提交的项目设置或 profile。
 - 优先做后端内聚的修复，避免无边界修改 engine core 行为。
 - 不要把性能路径静默降级到 Debug CPU。

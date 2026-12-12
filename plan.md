@@ -17,6 +17,8 @@
 
 ## 进度、问题与提交
 
+- [x] P5 内存快照（上一主仓 `d37d0fee`）。对话和选项处支持版本化 C ABI 存读档；恢复校验脚本、指令位置、调用栈和数据完整性，动画按目标位置恢复。音频 CTest 10/10、无音频 ASan/UBSan 9/9，宿主和扩展链接通过。指定 RB 章节销毁实例后重建，读档选择画面逐字节一致，分支落在 506/924。尚未验证宿主落盘。
+
 - [x] P1b 游戏库章节路由（上一主仓 `c932dcb1`）。Luca 详情页新增六语启动脚本设置；原样传递包内名称，留空走默认入口。Godot 启动测试通过；C++ 检测和启动选择 15 例 841 断言通过。隔离实库 Godot `resolve_game_launch` 使用 library 请求重放两条分支并重开，哈希符合预期。未人工点击完整 GUI。
 
 - [x] 真实章节分支（上一主仓 `d7f42fcc`）：RB 指定脚本从入口执行，两次推进后到达偏移 320 的选择。`luca-trace` 分别选择 0/1 后到达 506/924 的 MESSAGE。macOS Godot 4.7.2 headless、SDL dummy 下 `tests/branches.gd` 键盘选择 0、指针选择 1、重建后再次选择 0，三个前置帧哈希一致，分支后结果不同且首条可重现。音频 CTest 9/9。macOS 存在 Godot 和静态 SDL3 的 Rumble 类重复警告。默认游戏入口及完整 GUI 仍未验证通过。
@@ -51,6 +53,7 @@
 - 图层动画私有提交 `48b3cf3`。
 - 真实分支重放私有提交 `3b9f0dd`。
 - 游戏库路由重放私有提交 `76794af`。
+- 内存快照私有提交 `b725e30`。
 - [ ] [私有库 Actions 48935693584](https://github.com/AetherKiri/AetherLuca/actions/runs/48935693584) 五个任务均因账户付款或消费限额问题未启动，实际运行步骤为零。需管理员检查 Billing & plans 后重跑，不能计作平台实测。
 - [x] Godot 4.7.2 headless 加载本批 macOS GDExtension，隔离工程中 AetherRuntimePlayer 对 RB 探测 980，指定序章同步打开，两次回车和暂停恢复，读回 1920×1080 帧序号 62/65/68，三个哈希不同，日志写入 writable/aether-luca.log。未跑完整图形界面。
 - [x] 宿主日志隔离（上一主仓 `4e9f8f46`）。同步与异步启动 Luca 时仅使用宿主指定的可写目录，改为追加独立日志。macOS Native Host 合成回归通过，包括已有游戏目录日志保留检查；Godot 扩展重链接成功。

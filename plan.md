@@ -17,6 +17,8 @@
 
 ## 进度、问题与提交
 
+- [x] P4 音频子项（上一主仓 `53a3e6f8`）：Vorbis 解码和 SDL3 流式提交，MESSAGE 语音、BGM、SE、循环、停止、淡出及暂停恢复。macOS vcpkg 音频构建 9/9，独立无音频 8/8，宿主与扩展链接成功。SDL dummy 下 RB 语音、音乐、音效共排入 39552 个采样，指定序章三帧回归一致。未做听感、实机音频、视频、音画同步或移动音频构建验证。
+
 当前：默认 RB 入口停在 TASK 16，指定序章已验证三条对话。下一步确认任务行为、处理首帧等待及文本标记，继续音视频、存档和实机测试。
 
 - [x] P6 核心交叉编译（上一主仓 `8c149573`）。macOS arm64 Release 与 Debug ASan/UBSan 各 8/8，含 C17 ABI。Android NDK 28.2 API 26 arm64 和 iOS 15 arm64 核心静态库编译通过。Zig 0.14.1 Clang 交叉编译 Linux/Windows x86-64，系统 ranlib 不识别目标，改用 llvm-ar 重新归档并成功链接会话测试 ELF 和 PE32+。后四个平台未本地运行，未交叉验证完整宿主。已配置私有库 CI 矩阵。
@@ -36,6 +38,7 @@
 - 画布与序章验证私有提交 `c184e80`。
 - 日志回归测试私有提交 `f3ce6e6`。
 - C ABI 与五平台核心 CI 私有提交 `29f3ef9`。
+- Vorbis 与 SDL3 音频私有提交 `6712faa`。
 - [ ] [私有库 Actions 48935693584](https://github.com/AetherKiri/AetherLuca/actions/runs/48935693584) 五个任务均因账户付款或消费限额问题未启动，实际运行步骤为零。需管理员检查 Billing & plans 后重跑，不能计作平台实测。
 - [x] Godot 4.7.2 headless 加载本批 macOS GDExtension，隔离工程中 AetherRuntimePlayer 对 RB 探测 980，指定序章同步打开，两次回车和暂停恢复，读回 1920×1080 帧序号 62/65/68，三个哈希不同，日志写入 writable/aether-luca.log。未跑完整图形界面。
 - [x] 宿主日志隔离（上一主仓 `4e9f8f46`）。同步与异步启动 Luca 时仅使用宿主指定的可写目录，改为追加独立日志。macOS Native Host 合成回归通过，包括已有游戏目录日志保留检查；Godot 扩展重链接成功。

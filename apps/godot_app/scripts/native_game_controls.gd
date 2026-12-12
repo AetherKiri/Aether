@@ -8,8 +8,11 @@ signal frame_ready(frame: Dictionary)
 const VirtualControls = preload("res://scripts/game_virtual_controls.gd")
 var controls
 var compositor
+var use_external_compositor := false
+var last_image: Image
 var frame: Dictionary = {}
 var view_size := Vector2.ONE
+var _safe_rect := Rect2()
 var _render_scale := Vector2.ONE
 var _draw_pending := 0
 var _previous_pixels := 0
@@ -41,7 +44,7 @@ func setup(host) -> void:
     controls.input_mode_changed.connect(func(mode):
         host._on_game_virtual_input_mode_changed(mode)
         invalidate())
-    if ClassDB.class_exists("AetherNativeControls"):
+    if not use_external_compositor and ClassDB.class_exists("AetherNativeControls"):
         var candidate = ClassDB.instantiate("AetherNativeControls")
         if candidate.is_supported():
             compositor = candidate
@@ -50,17 +53,20 @@ func setup(host) -> void:
             candidate.free()
     RenderingServer.frame_post_draw.connect(_present)
 
-func layout(rect: Rect2, window_size: Vector2) -> void:
+func layout(rect: Rect2, window_size: Vector2, safe_rect: Rect2 = Rect2(), explicit_scale: float = 0.0) -> void:
     # Match the main canvas' backing resolution, including content scale on
     # Retina displays. Layout/input remain in the original logical units.
-    var ratio := Vector2(get_window().size) / window_size.max(Vector2.ONE)
-    var pixels := Vector2i((rect.size * ratio).ceil()).max(Vector2i.ONE)
-    if size != pixels or not view_size.is_equal_approx(rect.size):
-        view_size = rect.size.max(Vector2.ONE)
+    var ratio := Vector2.ONE * explicit_scale if explicit_scale > 0.0 else Vector2(get_window().size) / window_size.max(Vector2.ONE)
+    var target_size := rect.size.max(Vector2.ONE)
+    var target_safe := safe_rect if safe_rect.has_area() else Rect2(Vector2.ZERO, target_size)
+    var pixels := Vector2i((target_size * ratio).ceil()).max(Vector2i.ONE)
+    if size != pixels or not view_size.is_equal_approx(target_size) or not _safe_rect.is_equal_approx(target_safe):
+        view_size = target_size
+        _safe_rect = target_safe
         size = pixels
         _render_scale = Vector2(size) / view_size
         controls.scale = _render_scale
-        controls.layout(view_size, Rect2(Vector2.ZERO, view_size))
+        controls.layout(view_size, _safe_rect)
         invalidate()
     if compositor != null:
         compositor.set_rect(rect, window_size)
@@ -95,6 +101,14 @@ func route_input(event: InputEvent) -> bool:
     _hovering = routed
     return routed
 
+func push_gui_input(event: InputEvent) -> void:
+    var rendered := event.duplicate() as InputEvent
+    rendered.position *= _render_scale
+    if rendered is InputEventMouse:
+        rendered.global_position *= _render_scale
+    push_input(rendered, true)
+    invalidate()
+
 func pointer_input(value: Dictionary) -> void:
     var event: InputEvent
     var point := Vector2(float(value.get("x", 0)), float(value.get("y", 0))) * view_size
@@ -128,11 +142,12 @@ func _present() -> void:
     if pixels == _previous_pixels and not frame.is_empty():
         return
     _previous_pixels = pixels
+    last_image = image
     frame = {"width": size.x, "height": size.y, "regions": regions,
         "menu": controls.is_menu_open(), "controls": controls.is_panel_open()}
     if compositor != null:
         compositor.present(image, regions)
-    else:
+    elif not use_external_compositor:
         frame.image = Marshalls.raw_to_base64(image.save_png_to_buffer())
     frame_ready.emit(frame)
 

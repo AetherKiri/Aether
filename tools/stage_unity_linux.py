@@ -19,18 +19,9 @@ LINUX_MODULES = {
                    "dd4d872bbf77c83c390d1f4d7ec8f63a8790c90f3dd20e506d26102989f342d9"),
     "2018.2.19f1": ("06990f28ba00", "exe", "linux64_withgfx_nondevelopment_mono",
                     "97f807a20867eaca57cbb66b0cc320758167d60defd4aa2030df4d22036a7621"),
-    "2020.3.20f1": ("41c4e627c95f", "pkg", "linux64_withgfx_nondevelopment_mono", (
-        "md5-47chJNv1UwA0KAar2qlrpA==",
-        "6c943a615ac724e6be9ed12651a3570c9031192a3e2e8003f1180e27d64f7908",
-    )),
-    "2021.3.15f1": ("e8e88683f834", "pkg", "linux64_player_nondevelopment_mono", (
-        "md5-6cxxonYct3JItXY79w/qgQ==",
-        "06e3eff86a4ddf7e2dd8f13486434c00ff481f42cfa09e70d0cd49cddab268c6",
-    )),
-    "2021.3.45f1": ("0da89fac8e79", "pkg", "linux64_player_nondevelopment_mono", (
-        "md5-xtf81SjTGpwIo97IZt0Ivg==",
-        "1a98b8dd33adbc9e7e523cf5d001643a9e6137d22b5a98d63bdfa4fd71518532",
-    )),
+    "2020.3.20f1": ("41c4e627c95f", "pkg", "linux64_withgfx_nondevelopment_mono", "md5-47chJNv1UwA0KAar2qlrpA=="),
+    "2021.3.15f1": ("e8e88683f834", "pkg", "linux64_player_nondevelopment_mono", "md5-6cxxonYct3JItXY79w/qgQ=="),
+    "2021.3.45f1": ("0da89fac8e79", "pkg", "linux64_player_nondevelopment_mono", "md5-xtf81SjTGpwIo97IZt0Ivg=="),
 }
 
 

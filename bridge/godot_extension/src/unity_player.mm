@@ -1,19 +1,27 @@
 #import <Foundation/Foundation.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <TargetConditionals.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/clonefile.h>
 #if TARGET_OS_IPHONE
+#import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
+#include <mutex>
 #include <strings.h>
 #include <string>
+#include <vector>
 #import <mach-o/ldsyms.h>
 #import <objc/message.h>
 #else
 #import <AppKit/AppKit.h>
 #endif
+#include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
 #include "../../unity_runtime/packed_data.h"
 #include "../../unity_runtime/legacy_settings.h"
 #include "../../unity_runtime/legacy_plugin_exports.h"
@@ -28,6 +36,29 @@ static BOOL CopyImport(NSString *source, NSString *destination, NSError **error)
     return [Files() copyItemAtPath:source toPath:destination error:error];
 }
 
+// NSDirectoryEnumerator yields canonicalized URLs (for example /private/var/... for /var/...).
+// Resolve the root identically before stripping its prefix so relative paths stay aligned.
+static NSURL *CanonicalDirectoryURL(NSString *path, NSError **error) {
+    char *resolved = realpath(path.fileSystemRepresentation, nullptr);
+    if (!resolved) {
+        if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
+        return nil;
+    }
+    NSString *canonical = [Files() stringWithFileSystemRepresentation:resolved length:strlen(resolved)];
+    free(resolved);
+    return [NSURL fileURLWithPath:canonical isDirectory:YES];
+}
+
+static NSString *RelativeEntryPath(NSURL *url, NSString *prefix, NSError **error) {
+    NSString *path = url.path;
+    if ([path hasPrefix:prefix]) return [path substringFromIndex:prefix.length];
+    if (error) {
+        *error = [NSError errorWithDomain:@"AetherUnity" code:2 userInfo:@{NSLocalizedDescriptionKey:
+            [NSString stringWithFormat:@"Enumerated Unity path escaped its root: %@", url.lastPathComponent]}];
+    }
+    return nil;
+}
+
 // Some desktop builds put the scenes and built-in resources inside data.unity3d
 // while leaving Managed, StreamingAssets and external stream files beside it.
 static NSString *PreparePacked(NSString *source, NSString *loose) {
@@ -36,12 +67,15 @@ static NSString *PreparePacked(NSString *source, NSString *loose) {
     } catch (const std::exception &error) {
         return [NSString stringWithUTF8String:error.what()];
     }
-    NSURL *root = [NSURL fileURLWithPath:source isDirectory:YES];
     __block NSError *failure = nil;
+    NSURL *root = CanonicalDirectoryURL(source, &failure);
+    if (!root) return failure.localizedDescription;
+    NSString *prefix = [root.path hasSuffix:@"/"] ? root.path : [root.path stringByAppendingString:@"/"];
     NSDirectoryEnumerator *entries = [Files() enumeratorAtURL:root includingPropertiesForKeys:@[NSURLIsDirectoryKey]
         options:0 errorHandler:^BOOL(NSURL *url, NSError *error) { failure = error; return NO; }];
     for (NSURL *url in entries) {
-        NSString *relative = [url.path substringFromIndex:root.path.length + 1];
+        NSString *relative = RelativeEntryPath(url, prefix, &failure);
+        if (!relative) break;
         if ([relative isEqualToString:@"data.unity3d"]) continue;
         NSString *target = Child(loose, relative);
         BOOL directory = NO;
@@ -119,12 +153,15 @@ static NSString *ImportKey(NSString *source, NSString *packID, NSArray<NSString 
         NSNumber *directory = nil;
         if (![base getResourceValue:&directory forKey:NSURLIsDirectoryKey error:failure]) return nil;
         if (!directory.boolValue) continue;
+        NSURL *root = CanonicalDirectoryURL(path, failure);
+        if (!root) return nil;
+        NSString *rootPrefix = [root.path hasSuffix:@"/"] ? root.path : [root.path stringByAppendingString:@"/"];
         __block NSError *scanError = nil;
-        NSDirectoryEnumerator *entries = [Files() enumeratorAtURL:base includingPropertiesForKeys:keys options:0
+        NSDirectoryEnumerator *entries = [Files() enumeratorAtURL:root includingPropertiesForKeys:keys options:0
             errorHandler:^BOOL(NSURL *url, NSError *error) { scanError = error; return NO; }];
         for (NSURL *url in entries) {
-            NSString *relative = [url.path substringFromIndex:base.path.length + 1];
-            if (!record(url, sidecar ? Child(prefix,relative) : relative,failure)) return nil;
+            NSString *relative = RelativeEntryPath(url, rootPrefix, failure);
+            if (!relative || !record(url, sidecar ? Child(prefix,relative) : relative,failure)) return nil;
         }
         if (scanError) { *failure = scanError; return nil; }
     }
@@ -225,6 +262,136 @@ static NSString *loadedImport;
 static UIWindow *libraryWindow;
 static AetherUnitySession *visibleSession;
 static UIButton *returnButton;
+static NSLayoutConstraint *returnButtonWidthConstraint;
+static NSLayoutConstraint *returnButtonHeightConstraint;
+static BOOL returnButtonExpanded = NO;
+static dispatch_block_t returnButtonHideWork;
+
+struct UnityOverlayTouch {
+    int index;
+    int phase; // 0=began, 1=moved, 2=ended, 3=cancelled
+    double x;
+    double y;
+};
+static std::mutex overlayTouchMutex;
+static std::vector<UnityOverlayTouch> overlayTouches;
+
+@interface AetherUnityControlsOverlay : UIView
+@property(nonatomic, strong) NSArray<NSArray<NSNumber *> *> *regions;
+@property(nonatomic, strong) NSMutableArray *touchSlots;
+- (BOOL)containsControl:(CGPoint)point;
+- (void)clearTouches;
+@end
+
+@implementation AetherUnityControlsOverlay
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = UIColor.clearColor;
+        self.opaque = NO;
+        self.multipleTouchEnabled = YES;
+        self.layer.contentsGravity = kCAGravityResize;
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        self.hidden = YES;
+        self.touchSlots = [NSMutableArray array];
+    }
+    return self;
+}
+- (BOOL)containsControl:(CGPoint)point {
+    if (self.hidden || self.bounds.size.width <= 0 || self.bounds.size.height <= 0) return NO;
+    const double x = point.x / self.bounds.size.width, y = point.y / self.bounds.size.height;
+    for (NSArray<NSNumber *> *r in self.regions) {
+        if (r.count == 4 && x >= r[0].doubleValue && y >= r[1].doubleValue &&
+            x < r[0].doubleValue + r[2].doubleValue && y < r[1].doubleValue + r[3].doubleValue) return YES;
+    }
+    return NO;
+}
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    return [self containsControl:point] ? self : nil;
+}
+- (int)slotForTouch:(UITouch *)touch allocate:(BOOL)allocate {
+    for (NSUInteger i = 0; i < self.touchSlots.count; ++i) {
+        if (self.touchSlots[i] == touch) return (int)i;
+    }
+    if (!allocate) return -1;
+    for (NSUInteger i = 0; i < self.touchSlots.count; ++i) {
+        if (self.touchSlots[i] == NSNull.null) {
+            self.touchSlots[i] = touch;
+            return (int)i;
+        }
+    }
+    if (self.touchSlots.count >= 10) return -1;
+    int slot = (int)self.touchSlots.count;
+    [self.touchSlots addObject:touch];
+    return slot;
+}
+- (void)enqueueTouches:(NSSet<UITouch *> *)touches phase:(int)phase {
+    const CGSize size = self.bounds.size;
+    if (size.width <= 0 || size.height <= 0) return;
+    std::lock_guard<std::mutex> lock(overlayTouchMutex);
+    for (UITouch *touch in touches) {
+        int slot = [self slotForTouch:touch allocate:(phase == 0)];
+        if (slot < 0) continue;
+        CGPoint p = [touch locationInView:self];
+        overlayTouches.push_back({slot, phase, p.x / size.width, p.y / size.height});
+        if (phase == 2 || phase == 3) self.touchSlots[(NSUInteger)slot] = NSNull.null;
+    }
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self enqueueTouches:touches phase:0]; }
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self enqueueTouches:touches phase:1]; }
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self enqueueTouches:touches phase:2]; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self enqueueTouches:touches phase:3]; }
+- (void)clearTouches {
+    [self.touchSlots removeAllObjects];
+    std::lock_guard<std::mutex> lock(overlayTouchMutex);
+    overlayTouches.clear();
+}
+@end
+
+static AetherUnityControlsOverlay *controlsOverlay;
+
+static void (*unityInjectKey)(int, int);
+static void (*unityInjectMouseButton)(int, int);
+static void (*unityInjectMousePosition)(float, float, int);
+static void (*unityInjectScroll)(float);
+static void (*unityClearInjectedInput)(void);
+
+static void OnUnityApplicationQuit(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (visibleSession) [visibleSession close];
+    });
+}
+
+static void CancelReturnButtonAutoHide(void) {
+    if (returnButtonHideWork) {
+        dispatch_block_cancel(returnButtonHideWork);
+        returnButtonHideWork = nil;
+    }
+}
+
+static void SetReturnButtonExpanded(BOOL expanded, BOOL animated) {
+    if (!returnButton) return;
+    returnButtonExpanded = expanded;
+    CancelReturnButtonAutoHide();
+    void (^apply)(void) = ^{
+        if (!returnButton) return;
+        [returnButton setTitle:(expanded ? @"‹ Aether" : @"‹") forState:UIControlStateNormal];
+        returnButton.alpha = expanded ? 0.85 : 0.18;
+        returnButtonWidthConstraint.constant = expanded ? 82.0 : 28.0;
+        returnButtonHeightConstraint.constant = expanded ? 38.0 : 32.0;
+        [returnButton.superview layoutIfNeeded];
+    };
+    if (animated) [UIView animateWithDuration:0.25 animations:apply];
+    else apply();
+    if (expanded) {
+        __weak UIButton *weakButton = returnButton;
+        returnButtonHideWork = dispatch_block_create((dispatch_block_flags_t)0, ^{
+            if (weakButton && weakButton == returnButton && returnButtonExpanded) {
+                SetReturnButtonExpanded(NO, YES);
+            }
+        });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), returnButtonHideWork);
+    }
+}
 
 // IL2CPP asks its host for an on-device library name before resolving P/Invokes.
 static std::string offlineSteamPath;
@@ -292,6 +459,14 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
                 map(file.stringByDeletingPathExtension.UTF8String, compat.fileSystemRepresentation);
             }
         }
+        using SetQuit = void (*)(void (*)(void));
+        auto setQuit = reinterpret_cast<SetQuit>(dlsym(handle, "AetherUnitySetQuitCallback"));
+        if (setQuit) setQuit(OnUnityApplicationQuit);
+        unityInjectKey = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnityInjectKey"));
+        unityInjectMouseButton = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnityInjectMouseButton"));
+        unityInjectMousePosition = reinterpret_cast<void (*)(float, float, int)>(dlsym(handle, "AetherUnityInjectMousePosition"));
+        unityInjectScroll = reinterpret_cast<void (*)(float)>(dlsym(handle, "AetherUnityInjectScroll"));
+        unityClearInjectedInput = reinterpret_cast<void (*)(void)>(dlsym(handle, "AetherUnityClearInjectedInput"));
     }
     dlclose(handle);
     return failure;
@@ -487,23 +662,33 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         ForwardLifecycle(UIApplicationDidReceiveMemoryWarningNotification, @selector(applicationDidReceiveMemoryWarning:));
     }
     visibleSession = self;
+    if (unityClearInjectedInput) unityClearInjectedInput();
     [runtime pause:NO];
     [runtime showUnityWindow];
     UIWindow *window = runtime.appController.window;
     if (!window) { [self close]; [self fail:@"Unity could not present its player window."]; return; }
+    [controlsOverlay removeFromSuperview];
+    controlsOverlay = [[AetherUnityControlsOverlay alloc] initWithFrame:window.bounds];
+    [window addSubview:controlsOverlay];
+    [returnButton removeFromSuperview];
     returnButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [returnButton setTitle:@"‹ Aether" forState:UIControlStateNormal];
     [returnButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     returnButton.backgroundColor = [UIColor colorWithWhite:0 alpha:.65];
     returnButton.layer.cornerRadius = 8;
+    returnButton.clipsToBounds = YES;
+    returnButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
     returnButton.translatesAutoresizingMaskIntoConstraints = NO;
-    [returnButton addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
+    [returnButton addTarget:self action:@selector(onReturnButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [window addSubview:returnButton];
+    returnButtonWidthConstraint = [returnButton.widthAnchor constraintEqualToConstant:82.0];
+    returnButtonHeightConstraint = [returnButton.heightAnchor constraintEqualToConstant:38.0];
     [NSLayoutConstraint activateConstraints:@[
         [returnButton.leadingAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.leadingAnchor constant:8],
         [returnButton.topAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.topAnchor constant:4],
-        [returnButton.widthAnchor constraintGreaterThanOrEqualToConstant:78],
-        [returnButton.heightAnchor constraintGreaterThanOrEqualToConstant:44]]];
+        returnButtonWidthConstraint,
+        returnButtonHeightConstraint]];
+    SetReturnButtonExpanded(YES, NO);
 #else
     NSBundle *app = [NSBundle bundleWithPath:Child(directory, @"Player.app")];
     if (!app.executableURL) { [self fail:@"The prepared Unity player has no executable."]; return; }
@@ -549,13 +734,31 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     self.state = @"running";
 }
 
+#if TARGET_OS_IPHONE
+- (void)onReturnButtonTapped {
+    if (!returnButtonExpanded) {
+        SetReturnButtonExpanded(YES, YES);
+        return;
+    }
+    [self close];
+}
+#endif
+
 - (void)close {
     self.cancelled = YES;
 #if TARGET_OS_IPHONE
     if (visibleSession == self) {
+        CancelReturnButtonAutoHide();
+        if (unityClearInjectedInput) unityClearInjectedInput();
         [runtime pause:YES];
+        [controlsOverlay clearTouches];
+        [controlsOverlay removeFromSuperview];
+        controlsOverlay = nil;
         [returnButton removeFromSuperview];
         returnButton = nil;
+        returnButtonWidthConstraint = nil;
+        returnButtonHeightConstraint = nil;
+        returnButtonExpanded = NO;
         [libraryWindow makeKeyAndVisible];
         visibleSession = nil;
     }
@@ -578,6 +781,12 @@ protected:
         ClassDB::bind_method(D_METHOD("get_versions"), &AetherUnityPlayer::get_versions);
         ClassDB::bind_method(D_METHOD("get_state"), &AetherUnityPlayer::get_state);
         ClassDB::bind_method(D_METHOD("get_error"), &AetherUnityPlayer::get_error);
+        ClassDB::bind_method(D_METHOD("present_controls", "image", "regions"), &AetherUnityPlayer::present_controls);
+        ClassDB::bind_method(D_METHOD("set_controls_visible", "visible"), &AetherUnityPlayer::set_controls_visible);
+        ClassDB::bind_method(D_METHOD("get_overlay_metrics"), &AetherUnityPlayer::get_overlay_metrics);
+        ClassDB::bind_method(D_METHOD("poll_overlay_events"), &AetherUnityPlayer::poll_overlay_events);
+        ClassDB::bind_method(D_METHOD("send_key_event", "pressed", "key_code", "modifiers"), &AetherUnityPlayer::send_key_event);
+        ClassDB::bind_method(D_METHOD("send_pointer_event", "kind", "nx", "ny", "dx", "dy", "button", "pressed"), &AetherUnityPlayer::send_pointer_event);
         ClassDB::bind_method(D_METHOD("close"), &AetherUnityPlayer::close);
     }
 public:
@@ -607,6 +816,145 @@ public:
     }
     String get_state() const { return String::utf8(session.state.UTF8String ?: "closed"); }
     String get_error() const { return String::utf8(session.failure.UTF8String ?: ""); }
+    void present_controls(const Ref<Image> &image, const Array &regions) {
+#if TARGET_OS_IPHONE
+        if (image.is_null() || image->is_empty()) return;
+        Ref<Image> rgba = image;
+        if (rgba->get_format() != Image::FORMAT_RGBA8) {
+            rgba = image->duplicate();
+            rgba->convert(Image::FORMAT_RGBA8);
+        }
+        const int width = rgba->get_width(), height = rgba->get_height();
+        if (width <= 0 || height <= 0) return;
+        const PackedByteArray pixels = rgba->get_data();
+        NSData *data = [NSData dataWithBytes:pixels.ptr() length:(NSUInteger)pixels.size()];
+        NSMutableArray<NSArray<NSNumber *> *> *rects = [NSMutableArray arrayWithCapacity:(NSUInteger)regions.size()];
+        for (int i = 0; i < regions.size(); ++i) {
+            Array r = regions[i];
+            if (r.size() == 4) {
+                [rects addObject:@[@((double)r[0]), @((double)r[1]), @((double)r[2]), @((double)r[3])]];
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!controlsOverlay || !visibleSession) return;
+            CGColorSpaceRef color = CGColorSpaceCreateDeviceRGB();
+            CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+            CGImageRef cgImage = CGImageCreate(width, height, 8, 32, (size_t)width * 4, color,
+                kCGImageAlphaPremultipliedLast, provider, nullptr, false, kCGRenderingIntentDefault);
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            controlsOverlay.layer.contents = (__bridge id)cgImage;
+            controlsOverlay.regions = rects;
+            controlsOverlay.hidden = rects.count == 0;
+            UIWindow *window = runtime.appController.window;
+            if (window) {
+                if (!CGRectEqualToRect(controlsOverlay.frame, window.bounds)) {
+                    controlsOverlay.frame = window.bounds;
+                }
+                if (controlsOverlay.superview != window) {
+                    if (returnButton && returnButton.superview == window) [window insertSubview:controlsOverlay belowSubview:returnButton];
+                    else [window addSubview:controlsOverlay];
+                } else if (returnButton && returnButton.superview == window) {
+                    [window bringSubviewToFront:returnButton];
+                }
+            }
+            [CATransaction commit];
+            CGImageRelease(cgImage);
+            CGDataProviderRelease(provider);
+            CGColorSpaceRelease(color);
+        });
+#else
+        (void)image; (void)regions;
+#endif
+    }
+    void set_controls_visible(bool visible) {
+#if TARGET_OS_IPHONE
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (controlsOverlay) controlsOverlay.hidden = !visible;
+        });
+#else
+        (void)visible;
+#endif
+    }
+    Dictionary get_overlay_metrics() const {
+        Dictionary result;
+#if TARGET_OS_IPHONE
+        __block BOOL hasWindow = NO;
+        __block double width = 0.0, height = 0.0, sx = 0.0, sy = 0.0, sw = 0.0, sh = 0.0, scale = 2.0;
+        void (^readMetrics)(void) = ^{
+            UIWindow *window = runtime.appController.window;
+            if (!window) return;
+            CGRect bounds = window.bounds;
+            if (bounds.size.width <= 0 || bounds.size.height <= 0) return;
+            CGRect safe = window.safeAreaLayoutGuide.layoutFrame;
+            if (safe.size.width <= 0 || safe.size.height <= 0) safe = bounds;
+            hasWindow = YES;
+            width = bounds.size.width;
+            height = bounds.size.height;
+            sx = safe.origin.x;
+            sy = safe.origin.y;
+            sw = safe.size.width;
+            sh = safe.size.height;
+            scale = (double)(window.screen ? window.screen.scale : 2.0);
+        };
+        if (NSThread.isMainThread) readMetrics();
+        else dispatch_sync(dispatch_get_main_queue(), readMetrics);
+        if (hasWindow) {
+            result["width"] = width;
+            result["height"] = height;
+            result["safe_x"] = sx;
+            result["safe_y"] = sy;
+            result["safe_w"] = sw;
+            result["safe_h"] = sh;
+            result["scale"] = scale;
+        }
+#endif
+        return result;
+    }
+    Array poll_overlay_events() {
+        Array result;
+#if TARGET_OS_IPHONE
+        std::vector<UnityOverlayTouch> pending;
+        {
+            std::lock_guard<std::mutex> lock(overlayTouchMutex);
+            pending.swap(overlayTouches);
+        }
+        for (const auto &t : pending) {
+            Dictionary d;
+            d["index"] = t.index;
+            d["phase"] = t.phase;
+            d["x"] = t.x;
+            d["y"] = t.y;
+            result.push_back(d);
+        }
+#endif
+        return result;
+    }
+    void send_key_event(bool pressed, int key_code, int modifiers) {
+#if TARGET_OS_IPHONE
+        (void)modifiers;
+        if (unityInjectKey) unityInjectKey(key_code, pressed ? 1 : 0);
+#else
+        (void)pressed; (void)key_code; (void)modifiers;
+#endif
+    }
+    void send_pointer_event(int kind, double nx, double ny, double dx, double dy, int button, bool pressed) {
+#if TARGET_OS_IPHONE
+        (void)dx;
+        if (kind == 0) {
+            if (unityInjectMousePosition) unityInjectMousePosition((float)nx, (float)ny, 1);
+        } else if (kind == 1) {
+            if (nx >= 0.0 && ny >= 0.0 && unityInjectMousePosition) unityInjectMousePosition((float)nx, (float)ny, 1);
+            if (unityInjectMouseButton) unityInjectMouseButton(button, pressed ? 1 : 0);
+        } else if (kind == 2) {
+            if (unityInjectScroll) unityInjectScroll((float)dy);
+        } else if (kind == 3) {
+            if (unityInjectMousePosition) unityInjectMousePosition((float)nx, (float)ny, pressed ? 1 : 0);
+        }
+#else
+        (void)kind; (void)nx; (void)ny; (void)dx; (void)dy; (void)button; (void)pressed;
+#endif
+    }
     void close() { [session close]; session = nil; }
     ~AetherUnityPlayer() override { close(); }
 };

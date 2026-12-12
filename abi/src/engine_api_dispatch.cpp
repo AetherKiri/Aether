@@ -370,27 +370,31 @@ std::shared_ptr<spdlog::sinks::sink> g_provider_log_sink;
 // release exports that have no console. The sink flushes on every message to
 // keep the tail readable after a hard crash.
 void AttachProviderGameLogFileSink(const std::string& game_root,
-                                   const std::string& writable_path) {
+                                   const DispatchHandle& handle) {
   std::lock_guard<std::mutex> sink_guard(g_provider_log_sink_mutex);
+  const auto& writable_path = handle.writable_path;
+  // Luca installations are read-only. Never fall back to the selected game
+  // directory, even when the host has no writable directory configured.
+  const bool luca = Normalize(handle.provider->runtime_id_utf8) == "luca";
   std::vector<std::string> candidates;
-  if (!game_root.empty()) {
+  if (!luca && !game_root.empty()) {
     std::string root = game_root;
     while (!root.empty() && (root.back() == '/' || root.back() == '\\')) {
       root.pop_back();
     }
     if (!root.empty()) candidates.push_back(root + "/aetherkiri-engine.log");
   }
-  if (!writable_path.empty()) {
+  if (!writable_path.empty() && (!luca || writable_path != game_root)) {
     std::string root = writable_path;
     while (!root.empty() && (root.back() == '/' || root.back() == '\\')) {
       root.pop_back();
     }
-    if (!root.empty()) candidates.push_back(root + "/aetherkiri-engine.log");
+    if (!root.empty()) candidates.push_back(root + (luca ? "/aether-luca.log" : "/aetherkiri-engine.log"));
   }
   for (const std::string& candidate : candidates) {
     try {
       auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(
-          candidate, true);
+          candidate, !luca);
       auto logger = spdlog::default_logger();
       // Drop any previously attached provider sink before adding the new one.
       if (g_provider_log_sink != nullptr) {
@@ -1243,7 +1247,7 @@ engine_result_t engine_open_game(engine_handle_t public_handle,
     return result;
   }
   handle->startup_state = ENGINE_STARTUP_STATE_RUNNING;
-  AttachProviderGameLogFileSink(game_root_path_utf8, handle->writable_path);
+  AttachProviderGameLogFileSink(game_root_path_utf8, *handle);
   AETHER_DISPATCH_DIAG_LOG("engine_open_game before provider open_game");
   result = RunProviderOpen(handle, game_root_path_utf8, startup_script_utf8);
   AETHER_DISPATCH_DIAG_LOG("engine_open_game after provider open_game");
@@ -1295,7 +1299,7 @@ engine_result_t engine_open_game_async(engine_handle_t public_handle,
                                   ? startup_script_utf8
                                   : "";
   handle->startup_state = ENGINE_STARTUP_STATE_RUNNING;
-  AttachProviderGameLogFileSink(game_root_path_utf8, handle->writable_path);
+  AttachProviderGameLogFileSink(game_root_path_utf8, *handle);
   try {
     handle->startup_thread = StartupThread([handle, root, startup]() {
       const char* startup_value = startup.empty() ? nullptr : startup.c_str();

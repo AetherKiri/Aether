@@ -79,6 +79,21 @@ backs up existing saves to `user://save_backups/<game-folder>/<timestamp>.zip`.
 It replaces matching files and retains files absent from the ZIP; failed writes
 are rolled back. Transfers capture the selected game before asynchronous work.
 
+AetherLuca `.als` files are private diagnostic checkpoints. Native LucaSystem
+save, system-data and unlock formats remain unverified. Keep the two profiles
+separate. Transferring a folder does not convert its contents or establish
+compatibility across script editions. Private v16 checkpoints preserve delayed
+music starts and one-shot completion. Active music restarts from the beginning.
+Wait for active stop fades, music playback fade-ins, pending sound-effect starts
+or releases and timed effect cutoffs to finish before saving. Ordinary effect
+cursors are not restored.
+
+Harmonia Full HD and LOOPERS now require private v17 checkpoints. These retain
+opacity requests before a draw, delayed fades and active fades. LOOPERS also
+retains the relative timer across a message stop. A save made before v17 for
+either layout lacks this information and cannot be loaded. Back up existing
+profiles before switching builds. A transfer does not upgrade a checkpoint.
+
 ## iOS signing setup
 
 The app target requires iCloud Documents and container `iCloud.<bundle-id>`.

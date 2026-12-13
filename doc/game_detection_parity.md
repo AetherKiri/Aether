@@ -54,10 +54,16 @@ stored marker signals, entry hints, and existing title metadata.
 
 The order and thresholds come from
 [`_probe_game_runtime_kind`](../apps/godot_app/scripts/main.gd).
-The native detector uses `engine_probe_runtime_provider` only when the direct
-format check returns KiriKiri. The first eligible Provider wins. An unavailable
-Provider has a negative score and the fallback continues. A direct marker can
-still identify a format when its optional Provider is unavailable.
+Before the KiriKiri fallback list, `ApplyProviderProbes` checks `luca` for
+both KiriKiri and N2System candidates. A score of at least 980 selects `luca`,
+sets the `luca-script-index` signal and clears the launch file. This identifies
+a readable script index. The runtime can still reject an ambiguous entry or
+stop at a native task. Keep the original archive variants and their EXE
+declarations together when testing the detector.
+
+An unavailable Provider has a negative score and the fallback continues.
+A direct marker can still identify a format when its optional Provider is
+unavailable. The following table covers the KiriKiri fallback list.
 
 | Order | Existing runtime ID | Minimum score | Parity result |
 | --- | --- | --- | --- |

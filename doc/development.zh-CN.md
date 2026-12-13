@@ -53,6 +53,7 @@ Godot 实验性的独立渲染线程模式、
 | `bridge/godot_extension/` | 暴露给 Godot 的 C++ GDExtension 类和 host/player 绑定。 |
 | `abi/` | Godot host 与 C++ engine core 之间的稳定 C ABI。这个边界应保持窄且可版本化。 |
 | `packages/AetherKrkr/` | KiriKiri 引擎运行时 submodule：脚本 VM、存储、事件、窗口/图层系统、渲染、音频、视频和插件基础设施（`core/`、`plugins/`、`external/`）。 |
+| `packages/AetherLuca/` | 可选的实验性 LucaSystem 运行时。VM 独立于宿主 UI。详见[证据和测试范围](runtime_regression.md#lucasystem)。 |
 | `bridge/krkr2_runtime/` | KiriKiri 集成胶水：legacy engine_api 实现、host hooks 与 krkr2core/krkr2plugin 链接块。 |
 | `build/` | 各平台构建脚本和验证脚本。 |
 | `tests/` | 单元测试、fixture 和通用 probe profile。提交的 profile 不能包含本机绝对游戏路径。 |

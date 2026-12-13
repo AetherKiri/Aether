@@ -291,6 +291,20 @@ The N2System submodule pins a commit from its `aether` integration branch. N2Sys
   build. Trusted CI uses the read-only `AETHER_NEXAS_DEPLOY_KEY` and checks
   the native image inside each package before upload.
 
+- **Luca runtime** — with a checkout in `packages/AetherLuca` or at
+  `AETHERKIRI_LUCA_DIR`, configure CMake with `-DAETHERKIRI_ENABLE_LUCA=ON`
+  to include the provider or `OFF` to omit it. Keep the installation intact,
+  including `files` (or `base/files`), numbered script and parameter archives
+  and the original EXE. The experimental provider reads archive and paired
+  image declarations without running the EXE. A blank entry requires one
+  unambiguous candidate.
+  Specifying a script starts a diagnostic session and bypasses native startup.
+  Multiple entries, native windows and unsupported tasks can stop execution.
+  Diagnostic checkpoints preserve pending music starts but restart active
+  music. Pending sound effects and active effect cutoffs can prevent a save.
+  Harmonia Full HD and LOOPERS require v17 diagnostic checkpoints. See
+  [save limits](doc/game_save_transfer.md) before moving profiles.
+  No Luca title has passed [same-build verification](doc/runtime_regression.md#lucasystem).
 - **QLIE runtime** — initialize `packages/AetherELIQ` with
   `git submodule update --init packages/AetherELIQ` for native builds. It
   is enabled by default when the package is present and default runtimes are

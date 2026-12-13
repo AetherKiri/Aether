@@ -36,7 +36,7 @@ add_subdirectory(unit-tests/game_detection)
 if(APPLE)
     find_package(lz4 CONFIG REQUIRED)
     find_package(LibLZMA REQUIRED)
-    add_executable(aether-unity-packed-test unity_runtime/packed_data.cpp
+    add_executable(aether-unity-packed-test unity_runtime/packed_data.cpp unity_runtime/viewport.cpp
         ../bridge/unity_runtime/packed_data.cpp ../bridge/unity_runtime/legacy_settings.cpp)
     target_compile_features(aether-unity-packed-test PRIVATE cxx_std_17)
     target_include_directories(aether-unity-packed-test PRIVATE ../bridge/unity_runtime)

@@ -16,6 +16,7 @@
 #import <mach-o/ldsyms.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#include "../../unity_runtime/viewport.h"
 #else
 #import <AppKit/AppKit.h>
 #endif
@@ -558,6 +559,79 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
     return failure;
 }
 
+// UIKit sizes the controller's root view to the whole window. Keep the real
+// UnityView as a child, so Unity reports the fitted drawable size to scripts
+// and UIKit delivers touches in exactly that same coordinate system.
+@interface AetherUnityViewport : UIView
+@property(nonatomic, strong) UIView *game;
+@property(nonatomic) CGFloat aspect;
+@end
+
+@implementation AetherUnityViewport
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGRect area = UIEdgeInsetsInsetRect(self.bounds, self.safeAreaInsets);
+    if (CGRectIsEmpty(area)) return;
+    const aether::unity::Viewport available{area.origin.x, area.origin.y, area.size.width, area.size.height};
+    const auto fit = available.fit(self.aspect, self.window.screen.scale ?: self.contentScaleFactor);
+    CGRect frame = CGRectMake(fit.x, fit.y, fit.width, fit.height);
+    if (!CGRectEqualToRect(self.game.frame, frame)) self.game.frame = frame;
+}
+- (void)safeAreaInsetsDidChange {
+    [super safeAreaInsetsDidChange];
+    [self setNeedsLayout];
+}
+@end
+
+static void FitLegacyUnityView(CGFloat aspect) {
+    Class controller = objc_getClass("UnityViewControllerBase");
+    Class gameClass = objc_getClass("UnityView");
+    if (!controller || !gameClass) return;
+    // A player can replace its controller on rotation. Override only the
+    // Unity controller's setter, before the SDK installs its initial view.
+    Method setter = class_getInstanceMethod(controller, @selector(setView:));
+    using SetView = void (*)(UIViewController *, SEL, UIView *);
+    auto original = reinterpret_cast<SetView>(method_getImplementation(setter));
+    IMP install = imp_implementationWithBlock(^(UIViewController *owner, UIView *view) {
+        if ([view isKindOfClass:gameClass]) {
+            AetherUnityViewport *container = [[AetherUnityViewport alloc] initWithFrame:view.frame];
+            container.backgroundColor = UIColor.blackColor;
+            container.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            container.aspect = aspect;
+            container.game = view;
+            view.autoresizingMask = UIViewAutoresizingNone;
+            [container addSubview:view];
+            [container setNeedsLayout];
+            [container layoutIfNeeded];
+            view = container;
+        }
+        original(owner, @selector(setView:), view);
+    });
+    class_replaceMethod(controller, @selector(setView:), install, method_getTypeEncoding(setter));
+}
+
+// The Aether controls remain full-window. Only their virtual mouse positions
+// need the inverse viewport transform; real touches already land in UnityView.
+static bool UnityGamePoint(double &nx, double &ny) {
+    __block double x = nx, y = ny;
+    __block bool inside = true;
+    void (^convert)(void) = ^{
+        UIWindow *window = runtime.appController.window;
+        UIView *root = window.rootViewController.viewIfLoaded;
+        if (![root isKindOfClass:AetherUnityViewport.class]) return;
+        UIView *game = ((AetherUnityViewport *)root).game;
+        const CGRect rect = [game convertRect:game.bounds toView:window];
+        x = CGRectGetMinX(window.bounds) + x * CGRectGetWidth(window.bounds);
+        y = CGRectGetMinY(window.bounds) + y * CGRectGetHeight(window.bounds);
+        inside = aether::unity::Viewport{rect.origin.x, rect.origin.y, rect.size.width, rect.size.height}.normalize(x, y);
+    };
+    if (NSThread.isMainThread) convert();
+    else dispatch_sync(dispatch_get_main_queue(), convert);
+    nx = x;
+    ny = y;
+    return inside;
+}
+
 static UIInterfaceOrientationMask AetherUnitySupportedOrientations(id, SEL) {
     return UIInterfaceOrientationMaskLandscape;
 }
@@ -831,6 +905,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         NSNumber *aspect = display[@"aspect"];
         if (aspect.doubleValue < .2 || aspect.doubleValue > 5) aspect = @(16.0/9.0);
         setenv("EMU_APPLE_ASPECT", aspect.stringValue.UTF8String, 1);
+        if (self.legacyFramework) FitLegacyUnityView(aspect.doubleValue);
         [runtime setExecuteHeader:&_mh_execute_header];
         if ([runtime respondsToSelector:@selector(setHostWindow:)]) [runtime setHostWindow:libraryWindow];
         static char name[] = "Aether";
@@ -1124,6 +1199,14 @@ public:
     void send_pointer_event(int kind, double nx, double ny, double dx, double dy, int button, bool pressed) {
 #if TARGET_OS_IPHONE
         (void)dx;
+        // Negative coordinates on button events mean "use current position".
+        // Always forward a release, even when a drag ends in the letterbox.
+        if (kind == 0 || (kind == 1 && nx >= 0 && ny >= 0) || (kind == 3 && pressed)) {
+            if (!UnityGamePoint(nx, ny) && kind == 1) {
+                if (pressed) return;
+                nx = ny = -1;
+            }
+        }
         if (kind == 0) {
             if (unityInjectMousePosition) unityInjectMousePosition((float)nx, (float)ny, 1);
         } else if (kind == 1) {

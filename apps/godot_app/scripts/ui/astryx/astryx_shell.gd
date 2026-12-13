@@ -2582,12 +2582,13 @@ func _detail_information(rows: Control, game: Dictionary, runtime: String) -> vo
     launch_copy.name = "Description"
     launch_copy.size_flags_vertical = Control.SIZE_SHRINK_CENTER
     launch_row.add_child(launch_copy)
-    var launch_title := _t("detail.qlie_startup") if runtime == "qlie" else _text("启动文件", "Launch file", "起動ファイル", "啟動檔案", "Archivo de inicio")
+    var archive_startup := runtime in ["qlie", "luca"]
+    var launch_title := _t("detail.%s_startup" % runtime) if archive_startup else _text("启动文件", "Launch file", "起動ファイル", "啟動檔案", "Archivo de inicio")
     launch_copy.add_child(_label(launch_title, 16, false, true))
     launch_copy.add_child(_label(host._game_launch_entry_label(game, runtime), 14, true))
-    if runtime == "qlie" and OS.get_name() != "Web":
-        var edit_startup := _setting_link(_t("detail.qlie_startup"),
-            host._show_qlie_startup_dialog.bind(String(game.get("path", ""))), "AstryxQlieStartup")
+    if archive_startup and OS.get_name() != "Web":
+        var edit_startup := _setting_link(launch_title,
+            host._show_archive_startup_dialog.bind(String(game.get("path", "")), runtime), "Astryx%sStartup" % runtime.capitalize())
         edit_startup.size_flags_horizontal = Control.SIZE_SHRINK_END
         edit_startup.size_flags_vertical = Control.SIZE_SHRINK_CENTER
         launch_row.add_child(edit_startup)

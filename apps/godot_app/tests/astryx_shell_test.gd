@@ -374,6 +374,29 @@ func _check_detail_actions() -> void:
     else:
         _expect(actions.get_child_count() == 1, "An unset cover exposes only Set")
 
+func _check_archive_startup_actions() -> void:
+    var original: Dictionary = app.selected_game
+    var saved := original.duplicate(true)
+    saved.engine = "kirikiri"
+    saved.launchFile = "Game.exe.unpacked.exe"
+    for runtime in ["luca", "qlie"]:
+        app.text_runtime = runtime
+        app._show_detail(saved)
+        controller.view.refresh_content(true)
+        await _settle()
+        var row: Control = controller.view.find_child("AstryxLaunchFileRow", true, false)
+        var copy: Control = row.find_child("Description", true, false)
+        _expect(copy.get_child(1).text == app._game_launch_entry_label(saved, runtime), "Archive startup replaces the stale EXE label")
+        _expect(row.find_child("AstryxSetLaunchFile", true, false) == null, "Archive games do not use the EXE picker")
+        await _click("Astryx%sStartup" % String(runtime).capitalize())
+        _expect(app.modal_layer.visible and is_instance_valid(app.active_modal_dialog), "Archive settings open the script editor")
+        app._dismiss_modal()
+        await _settle()
+    app.text_runtime = ""
+    app._show_detail(original)
+    controller.view.refresh_content(true)
+    await _settle()
+
 func _check_detail_geometry() -> void:
     var scroll: ScrollContainer = controller.view.scroll
     scroll.scroll_vertical = 0
@@ -1104,6 +1127,7 @@ func _run() -> void:
     app._show_detail(app.known_games[0])
     await _settle()
     await _check_game_information_actions()
+    await _check_archive_startup_actions()
     await _check_detail_geometry()
     _expect(_button("AstryxClearGameCache") != null, "Game details expose cache cleanup")
     var game_cache := preload("res://scripts/game_cache.gd").directory(app.cache_base, app._game_cache_identity(String(app.selected_game.path)))

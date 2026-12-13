@@ -562,6 +562,14 @@ if(AETHERKIRI_ENABLE_EXHIBIT AND (BUILD_GODOT_EXTENSION OR ENABLE_TESTS))
         message(STATUS "ExHIBIT package unavailable in this checkout")
     endif()
 endif()
+# Resolve Luca's packaged SDL3 before EntisGLS defines its private SDL3 aliases.
+# Linking that embedded copy twice registers duplicate Cocoa classes on macOS.
+if(AETHERKIRI_ENABLE_LUCA)
+    if(NOT TARGET engine_api OR NOT EXISTS "${AETHERKIRI_LUCA_DIR}/CMakeLists.txt")
+        message(FATAL_ERROR "Luca requires engine_api and packages/AetherLuca or AETHERKIRI_LUCA_DIR")
+    endif()
+    add_subdirectory("${AETHERKIRI_LUCA_DIR}" "${CMAKE_BINARY_DIR}/luca")
+endif()
 if(AETHERKIRI_ENABLE_ENTISGLS AND (BUILD_GODOT_EXTENSION OR ENABLE_TESTS) AND
    NOT (WEB OR EMSCRIPTEN))
     option(AETHERKIRI_BUILD_ENTISGLS_TESTS "Build asset-free EntisGLS regression tests" ${ENABLE_TESTS})
@@ -611,12 +619,6 @@ if(BUILD_GODOT_EXTENSION AND
     TARGET aether_systemnnn_runtime OR TARGET aether_shiinario_runtime) AND
    CMAKE_SYSTEM_NAME MATCHES "^(Darwin|iOS|Android|Linux)$")
     set(AETHERKIRI_NATIVE_HOST_FOR_GODOT ON)
-endif()
-if(AETHERKIRI_ENABLE_LUCA)
-    if(NOT TARGET engine_api OR NOT EXISTS "${AETHERKIRI_LUCA_DIR}/CMakeLists.txt")
-        message(FATAL_ERROR "Luca requires engine_api and packages/AetherLuca or AETHERKIRI_LUCA_DIR")
-    endif()
-    add_subdirectory("${AETHERKIRI_LUCA_DIR}" "${CMAKE_BINARY_DIR}/luca")
 endif()
 if(TARGET aether_game_detection)
     add_subdirectory(bridge/native_host)

@@ -2,6 +2,7 @@ extends SceneTree
 
 const Main = preload("res://scripts/main.gd")
 const Metadata = preload("res://scripts/game_metadata.gd")
+const UnityGame = preload("res://scripts/unity_game.gd")
 const FileLibrary = preload("res://scripts/video_library.gd")
 
 class ScoredProvider extends RefCounted:
@@ -124,6 +125,16 @@ func _initialize() -> void:
         _compare(app, selection, "unity", "Unity loose player data")
         var info := Metadata.inspect(selection)
         _expect(info.title == "Fixture Title" and info.unityVersion == "2017.4.8f1" and info.unityBackend == "Mono", "Unity metadata")
+    var players := PackedStringArray(["2021.3.15f1", "2021.3.45f1"])
+    for revision in ["2021.3.20f1", "2021.3.21f1", "2021.3.28f1"]:
+        _expect(UnityGame.mono_player_version(revision, players) == "2021.3.45f1", "Unity LTS conversion " + revision)
+    for revision in ["2021.3.19f1", "2021.3.29f1", "2021.3.21f2", "2021.3.21f1c1", ""]:
+        _expect(UnityGame.mono_player_version(revision, players).is_empty(), "Unverified Unity version " + revision)
+    players.remove_at(1)
+    _expect(UnityGame.mono_player_version("2021.3.21f1", players).is_empty(), "Older TextCore is incompatible")
+    players.append("2021.3.45f1")
+    players.append("2021.3.21f1")
+    _expect(UnityGame.mono_player_version("2021.3.21f1", players) == "2021.3.21f1", "Prefer native Unity version")
     var bundle := "UnityFS".to_ascii_buffer()
     bundle.append_array(PackedByteArray([0, 0, 0, 0, 6]))
     bundle.append_array("5.x.x".to_ascii_buffer())

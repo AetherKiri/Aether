@@ -93,6 +93,18 @@ static func version(data: String) -> String:
     return ""
 
 
+# These format-22 releases share the layout handled by the native 2021.3
+# converter. Keep the on-disk revision for metadata and prefer an exact SDK.
+static func mono_player_version(revision: String, available: PackedStringArray) -> String:
+    if available.has(revision):
+        return revision
+    if revision in ["2021.3.20f1", "2021.3.21f1", "2021.3.22f1", "2021.3.23f1",
+            "2021.3.24f1", "2021.3.25f1", "2021.3.26f1", "2021.3.27f1", "2021.3.28f1"]:
+        if available.has("2021.3.45f1"):
+            return "2021.3.45f1"
+    return ""
+
+
 static func title(data: String) -> String:
     var info_path := data.path_join("app.info")
     if FileAccess.file_exists(info_path):

@@ -112,10 +112,11 @@ func open_entry(game_entry: Dictionary, route: Dictionary) -> String:
     var versions: PackedStringArray = native.get_versions()
     if versions.is_empty():
         return host._t("unity.unavailable")
-    if not versions.has(revision):
+    var player_version := UnityGame.mono_player_version(revision, versions)
+    if player_version.is_empty():
         return host._t("unity.version", [revision if not revision.is_empty() else "?", ", ".join(versions)])
-    if not native.can_load_mono(revision):
-        return host._t("unity.interpreter", [revision])
+    if not native.can_load_mono(player_version):
+        return host._t("unity.interpreter", [player_version])
     var cache: Dictionary = host._prepare_game_cache(entry, "unity")
     if cache.error != OK:
         return error_string(cache.error)
@@ -140,7 +141,7 @@ func open_entry(game_entry: Dictionary, route: Dictionary) -> String:
         surface.first_frame.connect(_poll)
         surface.failed.connect(_failed)
         surface.exit_requested.connect(close)
-    native.open(data, revision, import_cache, String(save_bank.path))
+    native.open(data, player_version, import_cache, String(save_bank.path))
     if native.get_state() == "error":
         return native.get_error()
     status.text = host._t("unity.preparing")

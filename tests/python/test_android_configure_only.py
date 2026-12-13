@@ -41,7 +41,7 @@ class AndroidConfigureOnlyTests(unittest.TestCase):
                         AETHERKIRI_ENABLE_INTERNAL="OFF", AETHERKIRI_ENABLE_SOFTPAL_RUNTIME="OFF")
         for name in ("SKIP_ANDROID_VCPKG_INSTALL", "CMAKE_MAKE_PROGRAM",
                      "AETHERKIRI_WITH_INTERNAL", "AETHERKIRI_ENABLE_WA2",
-                     "AETHERKIRI_LEAFTTT_DIR"):
+                     "AETHERKIRI_LEAFTTT_DIR", "AETHERKIRI_LUCA_DIR", "AETHERKIRI_ENABLE_LUCA"):
             self.env.pop(name, None)
 
     def tool(self, name, body):
@@ -181,6 +181,29 @@ class AndroidConfigureOnlyTests(unittest.TestCase):
         result = self.run_configure("release")
         self.assertEqual(result.returncode, 17)
         self.assertNotIn("dependencies are ready", result.stdout)
+
+    def test_luca_checkout_is_optional_and_respects_public_builds(self):
+        def expect_luca(expected):
+            result = self.run_configure("debug")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(f"AETHERKIRI_ENABLE_LUCA={expected}", self.log.read_text())
+            self.log.unlink()
+
+        package = self.root / "packages/AetherLuca"
+        package.mkdir(parents=True)
+        expect_luca("OFF")
+        (package / "CMakeLists.txt").touch()
+        expect_luca("ON")
+        self.env["AETHERKIRI_WITH_INTERNAL"] = "false"
+        expect_luca("OFF")
+        self.env["AETHERKIRI_WITH_INTERNAL"] = "true"
+        external = self.root / "other Luca checkout"
+        package.rename(external)
+        expect_luca("OFF")
+        self.env["AETHERKIRI_LUCA_DIR"] = str(external)
+        expect_luca("ON")
+        self.env["AETHERKIRI_ENABLE_LUCA"] = "off"
+        expect_luca("OFF")
 
     def test_public_build_disables_wa2_even_with_a_local_provider(self):
         package = self.root / "packages/AetherLeafTtt/cmake"

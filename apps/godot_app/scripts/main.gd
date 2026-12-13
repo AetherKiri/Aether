@@ -10180,8 +10180,9 @@ func _detail_information_panel(game: Dictionary) -> PanelContainer:
     info.add_child(_detail_separator())
     info.add_child(_detail_line(ICON_LIBRARY, _game_type_label(String(game.get("type", "Directory")))))
     info.add_child(_detail_separator())
-    info.add_child(_detail_line(ICON_PLAY, _t("detail.launch_entry", [_game_launch_entry_label(game)])))
-    if _game_runtime_kind(String(game.get("path", ""))) == "rfvp":
+    var runtime := _game_runtime_kind(String(game.get("path", "")))
+    info.add_child(_detail_line(ICON_PLAY, _t("detail.launch_entry", [_game_launch_entry_label(game, runtime)])))
+    if runtime == "rfvp":
         info.add_child(_detail_separator())
         info.add_child(_detail_line(ICON_SETTINGS, _t("detail.rfvp_encoding_value", [GameLaunchEntry.rfvp_encoding(game).to_upper()])))
     return info_panel

@@ -86,10 +86,25 @@ env:
   AETHER_APP_BUNDLE_ID: ${{ secrets.AETHERID || 'com.liuyu.aether.aether' }}
 
 jobs:
+  release-version-gate:
+    if: >-
+      ${{ github.event_name == 'pull_request' &&
+          github.event.pull_request.user.id == 367451977 &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.base.ref == 'main' &&
+          startsWith(github.head_ref, 'automation/release-version-') }}
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/release-version-pr-gate.yml
   android:
+    needs: release-version-gate
     # Upstream bot candidates run only the secretless RFVP provider checks.
     if: >-
-      ${{ !startsWith(github.head_ref, 'rfvp-update/') &&
+      ${{ !cancelled() &&
+          !(needs.release-version-gate.result == 'success' && needs.release-version-gate.outputs.skip_build == 'true') &&
+          !startsWith(github.head_ref, 'rfvp-update/') &&
           !startsWith(github.ref_name, 'rfvp-update/') &&
           github.event.pull_request.user.login != 'github-actions[bot]' }}
     name: Build Android App

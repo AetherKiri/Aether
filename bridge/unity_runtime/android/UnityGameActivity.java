@@ -143,7 +143,11 @@ public final class UnityGameActivity extends Activity {
         else gameAssets = getPackageManager().getResourcesForApplication(info).getAssets();
         Os.setenv("HOME", saves.getPath(),true);
         Os.setenv("LANG", Locale.getDefault().toLanguageTag(),true);
-        Os.setenv("XDG_CONFIG_HOME", new File(saves,"config").getPath(),true);
+        File config = new File(saves,"config");
+        if (new File(root,"CatSystem").isDirectory()) {
+            GameImport.prepareCatSystemConfig(config, new File(root,"Game_Data"));
+        }
+        Os.setenv("XDG_CONFIG_HOME", config.getPath(),true);
         Os.setenv("XDG_DATA_HOME", new File(saves,"data").getPath(),true);
         playerLoader = new DexClassLoader(dex.getPath(), dex.getParent(), libraries.getPath(), super.getClassLoader()) {
             @Override public String findLibrary(String name) {

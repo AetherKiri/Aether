@@ -584,6 +584,14 @@ func _exercise_game_text_settings() -> void:
     await _click("AstryxEdit_game_encoding")
     await _select_value("AstryxSetting_game_encoding", "")
     await _click("AstryxSaveDetail_encoding")
+    app.text_runtime = "exhibit"
+    controller.view.refresh_content(true)
+    await _settle()
+    for value in ["GBK", "CP932", ""]:
+        await _click("AstryxEdit_game_encoding")
+        await _select_value("AstryxSetting_game_encoding", value)
+        await _click("AstryxSaveDetail_encoding")
+        _expect(app._read_game_text_config(game).text.encoding == value, "ExHIBIT saves and resets its dialogue encoding")
     app.text_runtime = "entisgls"
     controller.view.refresh_content(true)
     await _settle()

@@ -10,6 +10,7 @@
 #include <string>
 
 extern "C" int EmuImportLegacyAndroid(const char *, char *, size_t);
+extern "C" int EmuPrepareVersionResource(const char *, const char *, char *, size_t);
 namespace {
 std::string Text(JNIEnv *env, jstring value) {
     if (!value) return {};
@@ -37,6 +38,18 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_aether_unity_GameImport_convert(
         }
         char error[768]{};
         if (EmuImportLegacyAndroid(path.c_str(), error, sizeof(error))) return env->NewStringUTF(error);
+        return nullptr;
+    } catch (const std::exception &error) { return env->NewStringUTF(error.what()); }
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_org_aether_unity_GameImport_versionResource(
+        JNIEnv *env, jclass, jstring source, jstring destination) {
+    try {
+        auto src = Text(env, source);
+        auto dst = Text(env, destination);
+        char error[768]{};
+        if (EmuPrepareVersionResource(src.c_str(), dst.c_str(), error, sizeof(error)))
+            return env->NewStringUTF(error[0] ? error : "Could not prepare the game version resource.");
         return nullptr;
     } catch (const std::exception &error) { return env->NewStringUTF(error.what()); }
 }

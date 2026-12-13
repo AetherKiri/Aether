@@ -11,7 +11,7 @@
 | 游戏仍能操作，想立即看帧耗时、日志、输入或插件状态 | 设置 → 诊断 → `Baseline`，进入游戏后点右上角 `DBG` | 应用内调试抽屉，不需要连接电脑 |
 | 问题难描述，需要把完整证据交给别人 | `python3 tools/diagnose.py run <platform>` | `out/diagnostics/...zip` |
 | UI 已卡死，无法点“标记问题” | 回到采集终端按 Enter | 带 `ui_marker_missing=true` 的 host marker 和平台证据 |
-| 已拿到 ZIP，需要分析 | 把 ZIP 交给 Codex 并使用 `unpack-investigate-artifacts` skill | 静态、可追溯的证据报告；不会重新运行应用 |
+| 已拿到 ZIP，需要分析 | 查看 `metadata.json`、`events.jsonl` 和原始平台日志 | 静态、可追溯的证据报告；不会重新运行应用 |
 
 ## 应用内调试
 
@@ -119,7 +119,7 @@ Android 会在采集前运行设备预检。请先用 `adb devices` 确认设备
 
 ## 调查现有诊断包
 
-`unpack-investigate-artifacts` skill 只消费已有 ZIP 或目录，不会构建、安装、启动应用，也不会运行 `tools/diagnose.py`。它先校验哈希、成员路径和解包安全，再核对 session、sequence、clock、queue drops、marker 窗口、快照/截图/自检，最后报告“最深的已确认成功边界”和“第一个没有证据支持的边界”。时间相邻不会被自动宣称为根因。
+先分析已有的 ZIP 或目录。解包前检查成员路径，并核对已有的哈希值。确认会话 ID 和时钟来源后，对照标记前后的事件序号、队列丢弃数、快照和平台日志。报告最后一个有证据确认的步骤，以及最早缺少证据的环节。仅凭时间相邻无法判定因果关系。
 
 ## 验证
 

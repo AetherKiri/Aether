@@ -31,7 +31,7 @@ Do not treat a deliberately missing or modified save, an unrelated popup, or a s
 4. Distinguish startup success from gameplay success. A title page proves only the startup path; it does not verify save/load, prolonged play, galleries, movies, character rendering, or plugin-driven RPG scenes.
 5. Prefer narrow tracing that exposes names, types, arguments, transitions, and failure codes. Avoid permanent high-volume logging unless it is independently useful and appropriately gated.
 
-For an existing diagnostic ZIP, use `$unpack-investigate-artifacts` rather than recollecting evidence.
+For an existing diagnostic ZIP, follow the [diagnostic guide](../../../doc/diagnostics.md#common-failures-and-artifact-investigation). Identify missing evidence before requesting another capture.
 
 ## Determine implementation ownership
 

@@ -2,7 +2,6 @@
 	path = packages/AetherInternal
 	url = git@github.com:AetherKiri/AetherInternal.git
 	branch = main
-	ignore = dirty
 [submodule "packages/AetherArtemis"]
 	path = packages/AetherArtemis
 	url = https://github.com/AetherKiri/AetherArtemis.git
@@ -14,35 +13,27 @@
 	path = packages/AetherONScripterYuri
 	url = https://github.com/AetherKiri/AetherONScripterYuri.git
 	branch = aether-main
-	ignore = dirty
 [submodule "packages/psdfile"]
 	path = packages/psdfile
 	url = https://github.com/AetherKiri/psdfile.git
-	ignore = dirty
 [submodule "packages/tjs2Decompiler"]
 	path = packages/tjs2Decompiler
 	url = https://github.com/AetherKiri/tjs2Decompiler.git
-	ignore = dirty
 [submodule "packages/rfvp"]
 	path = packages/rfvp
 	url = https://github.com/xmoezzz/rfvp.git
-	ignore = dirty
 [submodule "packages/AetherSiglus"]
 	path = packages/AetherSiglus
 	url = https://github.com/AetherKiri/AetherSiglus.git
-	ignore = dirty
 [submodule "packages/AetherMinori"]
 	path = packages/AetherMinori
 	url = https://github.com/AetherKiri/AetherMinori.git
-	ignore = dirty
 [submodule "packages/AetherKrkr"]
 	path = packages/AetherKrkr
 	url = https://github.com/AetherKiri/AetherKrkr.git
-	ignore = dirty
 [submodule "packages/AetherSoftPal"]
 	path = packages/AetherSoftPal
 	url = git@github.com:AetherKiri/AetherSoftPal.git
-	ignore = dirty
 [submodule "packages/ruffle"]
 	path = packages/ruffle
 	url = https://github.com/ruffle-rs/ruffle.git
@@ -101,4 +92,3 @@
 	path = packages/AetherNeXAS
 	url = git@github.com:AetherKiri/AetherNeXAS.git
 	branch = main
-	ignore = dirty

@@ -11,7 +11,7 @@ Diagnostic sessions replace manual correlation of Godot output, native logs, pla
 | Inspect live frame, log, input, or plugin state | Settings → Diagnostics → Baseline, then open `DBG` in game | In-app debug drawer; no computer required |
 | Capture a hard-to-describe issue for another maintainer | `python3 tools/diagnose.py run <platform>` | `out/diagnostics/...zip` |
 | UI is frozen and cannot mark | Press Enter in the capture terminal | Host marker with `ui_marker_missing=true` plus platform evidence |
-| Investigate an existing ZIP | Give it to Codex with `unpack-investigate-artifacts` | Static evidence report; no launch or collection |
+| Investigate an existing ZIP | Inspect `metadata.json`, `events.jsonl` and the raw platform logs | Static evidence report; no launch or collection |
 
 ## In-app debugging
 
@@ -80,4 +80,4 @@ Raw paths, game names, and log text are retained by default. Screenshots remain 
 - Keep a bundle without an app marker; its host marker still anchors platform evidence, while clearly identifying the missing app-side boundary.
 - With queue drops, shorten the capture before increasing the profile. Use `full` and per-call traces only for narrow windows.
 
-The `unpack-investigate-artifacts` skill consumes an existing ZIP or directory only. It does not run `tools/diagnose.py`. It validates archive safety and provenance, then aligns sessions, clocks, sequences, queue drops, markers, snapshots, screenshots, self-checks, and raw platform evidence before naming the deepest confirmed boundary.
+For an existing ZIP or directory, start with the supplied evidence. Check archive paths and available hashes before extraction. Match session IDs and clock sources, then compare event sequences and queue drops around the marker with snapshots and platform logs. Report the last confirmed step and the first gap in evidence. Timing alone cannot establish the cause.

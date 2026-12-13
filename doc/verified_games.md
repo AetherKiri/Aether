@@ -128,6 +128,11 @@ All four titles stopped redrawing on the title screen and after dialogue finishe
 
 ## How To Add A Game
 
+For LucaSystem, keep probe scores, startup resource checks and explicit script
+runs out of the verified list. Record the exact build and the tested scope of
+any [paired comparison](runtime_regression.md#lucasystem). Only a normal launch
+with working initial UI and input qualifies for smoke verification.
+
 Add one row per game and list the verified platforms/builds in that row. Include
 the verifier's GitHub handle. Keep machine-local game paths out of the
 repository.

@@ -234,6 +234,7 @@ N2System submodule 固定到其 `aether` 接入分支上的提交。N2System 在
 
 - **NeXAS 运行时** 随正式原生发行版构建。导入游戏数据目录后，Aether 会用运行时识别游戏。维护者可用 `git submodule update --init packages/AetherNeXAS` 检出指定版本，或用 `AETHERKIRI_NEXAS_DIR` 指定本地仓库。影片依赖 KiriKiri 的共享播放器。公开源码构建可设 `AETHERKIRI_ENABLE_NEXAS=OFF`。可信 CI 使用只读的 `AETHER_NEXAS_DEPLOY_KEY`，并在上传前检查安装包内的原生程序。
 
+- **Luca 运行时**——在 `packages/AetherLuca` 或 `AETHERKIRI_LUCA_DIR` 指定的目录检出后，配置 CMake 时用 `-DAETHERKIRI_ENABLE_LUCA=ON` 启用，用 `OFF` 关闭。请保留完整安装目录，包括 `files` 或 `base/files`、带编号的脚本包和参数包以及原版 EXE。实验性运行时只读 EXE 中的包名及成对图像声明，不执行 EXE。仅有一个明确候选入口时才允许留空。指定脚本会绕过原生启动，仅用于诊断。多入口、原生窗口或尚未支持的任务可能导致停止。诊断检查点保留音乐的待播时间，已在播放的音乐会从头开始。待播音效或生效中的音效时限可能阻止存档。Harmonia Full HD 和 LOOPERS 需要 v17 诊断检查点。迁移前请查看[存档限制](doc/game_save_transfer.md)。目前没有 Luca 游戏通过[同版本差分验收](doc/runtime_regression.md#lucasystem)。
 - **QLIE 运行时**——有私仓读取权限的维护者可用
   `git submodule update --init packages/AetherELIQ` 初始化固定版本。启用默认运行时时，
   CMake 在原生目标上检测到该包后会自动启用 QLIE。用 `AETHERKIRI_ELIQ_DIR`

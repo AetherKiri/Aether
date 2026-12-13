@@ -13,6 +13,84 @@ of the process launch arguments. Every run gets a new writable directory beneath
 `--seed` optionally copies an existing writable-state tree into the isolated
 directory; it never passes the original save directory to the engine.
 
+## LucaSystem
+
+A Godot regression can check provider routing and frame delivery. LucaSystem
+compatibility also requires an independent recording from the same executable,
+assets, patch set, language and initial state. Compare instruction dispatch,
+state changes, input handling, exact RGBA pixels and transition timing at the
+same logic steps. A missing recording leaves the scenario unverified.
+
+With the optional `packages/AetherLuca` checkout, use its standalone CMake
+build with `BUILD_TESTING=ON`. `luca-diff-harness` exercises the comparator on
+generated inputs. `luca-original-resources` checks the subset of resource
+lookups recorded in original startup logs. It reports missing packages, ID
+ranges, and names shared by the native log and the script task table. Incomplete
+coverage produces a CTest skip. Use `-V` to see the per-installation results.
+Pair the original EXE and startup log beside the selected `files` or
+`base/files` directory. For images, the checker derives packed ID owners from
+logged mount order and local nonempty rows. It compares those owners with the
+runtime index. A short name pairs only with the next matching full request on
+the immediately following line. Separate bank-local probes report unpaired
+hits and misses. Bare numbers can be checked against native color registrations.
+Unpaired short names, unknown numbers and `DATA/number` records leave coverage
+incomplete. None of these results establishes a displayed frame.
+
+For a candidate-only trace, run `python3 tools/differential.py diagnose
+out/luca-replay GAME ARCHIVE_KEY` from the Luca checkout. Use `--script ENTRY`
+for a VM trace and `--acknowledge` to advance ordinary diagnostic messages.
+Choices stop the trace. The report separates successful steps from the failing
+tick and checks wait re-entry against the script. `initialization_dispatches`
+counts opening instructions. `initialization_complete` requires a successful
+open and a complete match to the named table programs in dispatch order.
+A failed open checks only the observed prefix. Independent recordings retain
+their own event order, including any differences from this diagnostic model.
+
+`luca-original` requires a private `luca-observations-7` recording. Capture the
+original program's actual `script_archive` and `script_sha256` alongside the
+installation hash. The `script_archives` map from `fingerprint` lists the
+available editions. The original run must identify which one it loaded.
+Before replay, the checker pairs instruction offsets, raw opcodes, message
+fields and recorded operands with that archive. The candidate reports its own
+selection on open and restart, before resolving the entry.
+
+Capture initialization programs even before the first frame. Keep their
+original archive IDs, offsets and execution order. The candidate marks a fresh
+open and restart with `restoring=0`. It marks private load and rollback table
+reconstruction with `restoring=1`. Do not infer those events for the original
+engine. Versions through 6 lack the extended wait and opacity observations.
+Never fill missing fields from the candidate or from a later frame.
+
+Include fixed-step PCM cursors with the source channel count. Follow every dispatch
+of opcode 36 or 43 with its `message` fields and every raw 32–35, 61, 62,
+111, 113, 122, 124, 134 or 135 with its `operands` bytes, including retries.
+Omit header words and padding. Include the original task index in the task
+body and the `op` event.
+Preserve absent fields separately from zero. Keep overlapping audio objects
+in start order within each channel, including repeated IDs. Record
+`release_after`, `se_after` and `bgm_after` at scheduling and the effective
+`release` or `audio` write when it occurs. Timed effect cutoffs write zero.
+
+Distinguish `image_wait` from `timer_wait`, `draw_wait` and `audio_wait`.
+For a paired image request record both layer writes, each gallery or guard
+write and the first draw separately. Test both preloaded and cold images.
+For the relative timer record `timer_age` during messages and every `timer`
+write, including a bypass followed by a reset. Capture visible `opacity`
+tracks and RGBA on the frames before, at and after the delay expires. Include
+an interrupted fade, pause and restore. Do not assume a one-step load or use
+script duration as a substitute for the original clock.
+
+Keep the original opcode and byte offset on every wait retry. Pause freezes the
+60 Hz logic clock. Restart resets it. A diagnostic restore can change the
+fractional phase. See **Original recordings** in the package README. The direct
+check exits 1 for the first comparable difference, 2 for unverified evidence
+and 3 for a failed candidate launch or stop. Without input, matching frames
+and instructions still leave input response unverified. Record device latency
+and real-time movie scheduling separately.
+Keep captures and profiles outside the repository. For native host checks,
+use `luca-host-test` with an isolated root and separate writable storage.
+Never point a host that writes logs at the original installation.
+
 ## Run a case
 
 macOS, with a built native extension in the project:

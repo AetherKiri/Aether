@@ -8,14 +8,45 @@ endif()
 if(NOT EXISTS "${AETHERKIRI_RFVP_DIR}/crates/rfvp/Cargo.toml")
     message(FATAL_ERROR "Initialize packages/rfvp with git submodule update --init packages/rfvp")
 endif()
-if(ANDROID OR EMSCRIPTEN OR WEB)
-    message(FATAL_ERROR "The embedded rfvp provider currently targets native Apple and desktop builds only")
+if(EMSCRIPTEN OR WEB)
+    message(FATAL_ERROR "The embedded rfvp provider requires a native target")
 endif()
 find_program(RFVP_CARGO cargo REQUIRED)
 find_program(RFVP_RUSTC rustc REQUIRED)
-execute_process(COMMAND "${RFVP_RUSTC}" -vV OUTPUT_VARIABLE rust_version COMMAND_ERROR_IS_FATAL ANY)
-string(REGEX MATCH "host: ([^\n]+)" unused "${rust_version}")
-set(AETHERKIRI_RFVP_RUST_TARGET "${CMAKE_MATCH_1}" CACHE STRING "Rust target triple for rfvp")
+set(rfvp_env "RUSTC=${RFVP_RUSTC}")
+if(ANDROID)
+    if(NOT CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
+        message(FATAL_ERROR "The RFVP Android host requires arm64-v8a")
+    endif()
+    set(AETHERKIRI_RFVP_RUST_TARGET "aarch64-linux-android")
+    # Oboe builds C++ from Cargo. Use the same NDK and API as the extension.
+    get_filename_component(ndk_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    set(rfvp_android_api "${ANDROID_PLATFORM_LEVEL}")
+    if(NOT rfvp_android_api)
+        set(rfvp_android_api "${CMAKE_SYSTEM_VERSION}")
+    endif()
+    set(ndk_clang "${ndk_bin}/${AETHERKIRI_RFVP_RUST_TARGET}${rfvp_android_api}-clang")
+    set(ndk_clangxx "${ndk_clang}++")
+    if(CMAKE_HOST_WIN32)
+        string(APPEND ndk_clang ".cmd")
+        string(APPEND ndk_clangxx ".cmd")
+    endif()
+    if(NOT EXISTS "${ndk_clang}" OR NOT EXISTS "${ndk_clangxx}")
+        message(FATAL_ERROR "Missing Android NDK compiler wrappers for RFVP: ${ndk_clang}")
+    endif()
+    # Each statically linked Rust host owns its own ndk-context singleton.
+    # Give RFVP's crates distinct symbols even when Cargo profiles match CMVS.
+    list(APPEND rfvp_env
+        "CC_aarch64_linux_android=${ndk_clang}"
+        "CXX_aarch64_linux_android=${ndk_clangxx}"
+        "AR_aarch64_linux_android=${CMAKE_AR}"
+        "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=${ndk_clang}"
+        "RUSTFLAGS=$ENV{RUSTFLAGS} -Cmetadata=aether_rfvp")
+else()
+    execute_process(COMMAND "${RFVP_RUSTC}" -vV OUTPUT_VARIABLE rust_version COMMAND_ERROR_IS_FATAL ANY)
+    string(REGEX MATCH "host: ([^\n]+)" unused "${rust_version}")
+    set(AETHERKIRI_RFVP_RUST_TARGET "${CMAKE_MATCH_1}" CACHE STRING "Rust target triple for rfvp")
+endif()
 if(APPLE AND CMAKE_OSX_ARCHITECTURES)
     list(LENGTH CMAKE_OSX_ARCHITECTURES arch_count)
     if(NOT arch_count EQUAL 1)
@@ -64,7 +95,7 @@ list(APPEND rfvp_inputs "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.lock"
     "${AETHERKIRI_RFVP_PROJECT_ROOT}/apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${rfvp_inputs})
 add_custom_command(OUTPUT "${rfvp_library}"
-    COMMAND "${CMAKE_COMMAND}" -E env "RUSTC=${RFVP_RUSTC}"
+    COMMAND "${CMAKE_COMMAND}" -E env ${rfvp_env}
         "${RFVP_CARGO}" build --locked --manifest-path "${rfvp_prepared}/Cargo.toml"
         -p rfvp --lib --no-default-features --features "${rfvp_features}"
         --target "${AETHERKIRI_RFVP_RUST_TARGET}" ${rfvp_profile_args}
@@ -89,6 +120,8 @@ if(APPLE)
         "-framework Foundation" "-framework Security" "-framework SystemConfiguration")
 elseif(WIN32)
     target_link_libraries(aether_rfvp_runtime PUBLIC ws2_32 userenv bcrypt ntdll ole32 avrt)
+elseif(ANDROID)
+    target_link_libraries(aether_rfvp_runtime PUBLIC android log OpenSLES ${CMAKE_DL_LIBS} m)
 else()
     target_link_libraries(aether_rfvp_runtime PUBLIC pthread dl m asound)
 endif()
@@ -97,6 +130,14 @@ if(PROJECT_IS_TOP_LEVEL OR ENABLE_TESTS)
     add_executable(rfvp-decoder-link-test tests/decoder_link.cpp)
     target_link_libraries(rfvp-decoder-link-test PRIVATE aether_rfvp_runtime)
     add_test(NAME rfvp-decoder-link COMMAND rfvp-decoder-link-test)
+    if(ANDROID)
+        # A shell test has no Java VM. Exercise the guard here and run the
+        # actual game lifecycle in the Android app.
+        add_executable(rfvp-android-context-test tests/android_context.cpp)
+        target_link_libraries(rfvp-android-context-test PRIVATE aether_rfvp_runtime)
+        add_test(NAME rfvp-android-context COMMAND rfvp-android-context-test)
+        return()
+    endif()
     add_executable(rfvp-provider-test tests/provider.cpp)
     target_link_libraries(rfvp-provider-test PRIVATE aether_rfvp_runtime)
     target_compile_definitions(rfvp-provider-test PRIVATE

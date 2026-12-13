@@ -82,6 +82,12 @@ function(aetherkiri_prepare_rfvp root rfvp_dir output)
     rfvp_replace("${src}/subsystem/resources/input_manager.rs" "            current_event: PressItem::default(),\n" "")
     rfvp_replace("${output}/crates/rfvp/Cargo.toml"
         "crate-type = [\"rlib\", \"cdylib\"]" "crate-type = [\"rlib\", \"staticlib\"]")
+    if(ANDROID)
+        # CPAL needs the Android context even without upstream's GPU/activity host.
+        rfvp_replace("${output}/crates/rfvp/Cargo.toml"
+            "audio = [\"runtime-core-deps\", \"dep:kira\", \"dep:symphonia-core\"]"
+            "audio = [\"runtime-core-deps\", \"dep:kira\", \"dep:symphonia-core\", \"dep:ndk-context\"]")
+    endif()
     # The generated workspace defines the build profiles for its member crates.
     rfvp_replace("${output}/crates/rfvp/Cargo.toml"
         "[profile.test]\ninherits = \"release\"\n" "")

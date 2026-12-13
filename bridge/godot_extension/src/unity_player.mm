@@ -553,6 +553,18 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
         using SetQuit = void (*)(void (*)(void));
         auto setQuit = reinterpret_cast<SetQuit>(dlsym(handle, "AetherUnitySetQuitCallback"));
         if (setQuit) setQuit(OnUnityApplicationQuit);
+        // The player links both frameworks. Use the UIKit observer to validate
+        // Unity's simulated mouse buttons when it batches several taps.
+        using ChordSize = int (*)(void);
+        using SetChordSource = void (*)(ChordSize);
+        auto setChordSource = reinterpret_cast<SetChordSource>(dlsym(handle, "AetherUnitySetTouchChordSource"));
+        if (setChordSource) {
+            void *windowAPI = dlopen(compat.fileSystemRepresentation, RTLD_NOW | RTLD_NOLOAD);
+            if (windowAPI) {
+                setChordSource(reinterpret_cast<ChordSize>(dlsym(windowAPI, "AetherUnityTouchChordSize")));
+                dlclose(windowAPI);
+            }
+        }
         unityInjectKey = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnityInjectKey"));
         unityInjectMouseButton = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnityInjectMouseButton"));
         unityInjectMousePosition = reinterpret_cast<void (*)(float, float, int)>(dlsym(handle, "AetherUnityInjectMousePosition"));

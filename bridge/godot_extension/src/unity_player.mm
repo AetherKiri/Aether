@@ -280,6 +280,7 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
 @property(atomic) BOOL cancelled;
 #if TARGET_OS_IPHONE
 @property(nonatomic,copy) NSString *legacyFramework;
+@property(nonatomic,copy) NSString *source;
 #else
 @property(nonatomic,strong) NSTask *player;
 #endif
@@ -307,9 +308,12 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
 @optional
 - (void)setHostWindow:(UIWindow *)window;
 @end
-// This HybridCLR pack keeps one managed domain for the lifetime of the process.
+// Both the Mono interpreter and HybridCLR retain the game's assemblies when
+// paused. A matching SDK alone does not make a different import resumable.
 static id<AURuntime> runtime;
 static NSString *loadedImport;
+static NSString *loadedSource;
+static NSString *loadedSaves;
 static NSString *savedWorkingDirectory;
 static UIWindow *libraryWindow;
 static AetherUnitySession *visibleSession;
@@ -737,6 +741,11 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
             [NSString stringWithContentsOfFile:Child(Resources(), @"pack-id") encoding:NSUTF8StringEncoding error:nil] ?: @""];
     }
     NSString *host = Child(Resources(), @"Data");
+    self.source = source;
+    if (runtime && (![loadedSource isEqual:source] || ![loadedSaves isEqual:saves])) {
+        self.state = @"restart_required";
+        return;
+    }
 #else
     NSString *hostApp = legacy ? Child(Helpers(), legacy[@"player"]) : Child(Helpers(), @"EmuHost.app");
     NSString *host = Child(hostApp, @"Contents/Resources/Data");
@@ -852,8 +861,11 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
 #if TARGET_OS_IPHONE
 - (void)play:(NSString *)directory landscapeAttempts:(int)attempts {
     if (self.cancelled) return;
-    if (runtime && ![directory isEqual:loadedImport]) {
-        [self fail:@"This Unity pack can resume its current game. Reopen Aether to start a different Unity game."];
+    // Importing is asynchronous. Recheck the binding, including changes to
+    // files in the same game directory, before touching any runtime state.
+    if (runtime && (![directory isEqual:loadedImport] || ![self.source isEqual:loadedSource] ||
+                    ![self.saves isEqual:loadedSaves])) {
+        self.state = @"restart_required";
         return;
     }
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
@@ -883,7 +895,8 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
             if (problem) { [self fail:problem]; return; }
         } else if (!InstallUnityPluginResolver(bundle)) { [self fail:@"The Unity native plugin adapter could not be loaded."]; return; }
         Class<AURuntime> cls = (Class<AURuntime>)bundle.principalClass;
-        if (![cls respondsToSelector:@selector(getInstance)] || !(runtime = [cls getInstance])) {
+        id<AURuntime> instance = [cls respondsToSelector:@selector(getInstance)] ? [cls getInstance] : nil;
+        if (!instance) {
             [self fail:@"The bundled Unity framework has no runtime entry point."]; return;
         }
         if (Exists(Child(directory, @"CatSystem"))) {
@@ -892,7 +905,10 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
             if (problem) { [self fail:problem]; return; }
             setenv("XDG_CONFIG_HOME", config.fileSystemRepresentation, 1);
         }
+        runtime = instance;
         loadedImport = directory;
+        loadedSource = self.source;
+        loadedSaves = self.saves;
         if (!savedWorkingDirectory) savedWorkingDirectory = Files().currentDirectoryPath;
         chdir(directory.fileSystemRepresentation);
         setenv("AETHER_UNITY_IMPORT_ROOT", directory.fileSystemRepresentation, 1);
@@ -1047,6 +1063,9 @@ protected:
         ClassDB::bind_method(D_METHOD("can_load_mono", "version"), &AetherUnityPlayer::can_load_mono);
         ClassDB::bind_method(D_METHOD("get_versions"), &AetherUnityPlayer::get_versions);
         ClassDB::bind_method(D_METHOD("get_state"), &AetherUnityPlayer::get_state);
+#if TARGET_OS_IPHONE
+        ClassDB::bind_static_method("AetherUnityPlayer", D_METHOD("switch_request_path"), &AetherUnityPlayer::switch_request_path);
+#endif
         ClassDB::bind_method(D_METHOD("get_error"), &AetherUnityPlayer::get_error);
         ClassDB::bind_method(D_METHOD("present_controls", "image", "regions"), &AetherUnityPlayer::present_controls);
         ClassDB::bind_method(D_METHOD("set_controls_visible", "visible"), &AetherUnityPlayer::set_controls_visible);
@@ -1079,8 +1098,26 @@ public:
     void open(const String &source, const String &version, const String &cache, const String &saves) {
         close();
         session = [AetherUnitySession new];
+#if TARGET_OS_IPHONE
+        // Read the binding on the same queue that publishes it in play:.
+        AetherUnitySession *pending = session;
+        NSString *data = @(source.utf8().get_data()), *sdk = @(version.utf8().get_data());
+        NSString *imports = @(cache.utf8().get_data()), *bank = @(saves.utf8().get_data());
+        pending.state = @"preparing";
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!pending.cancelled) [pending start:data version:sdk cache:imports saves:bank];
+        });
+#else
         [session start:@(source.utf8().get_data()) version:@(version.utf8().get_data()) cache:@(cache.utf8().get_data()) saves:@(saves.utf8().get_data())];
+#endif
     }
+#if TARGET_OS_IPHONE
+    static String switch_request_path() {
+        // Keep one-shot launch requests out of the shared Documents directory.
+        NSURL *cache = [Files() URLForDirectory:NSCachesDirectory inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:nil];
+        return cache ? String::utf8(Child(cache.path, @"aether-unity-switch").UTF8String) : String();
+    }
+#endif
     String get_state() const { return String::utf8(session.state.UTF8String ?: "closed"); }
     String get_error() const { return String::utf8(session.failure.UTF8String ?: ""); }
     void present_controls(const Ref<Image> &image, const Array &regions) {

@@ -4,6 +4,7 @@ signal closed
 signal game_ready
 
 const UnityGame = preload("res://scripts/unity_game.gd")
+const IOSSwitch = preload("res://scripts/unity_ios_switch.gd")
 const SaveLocations = preload("res://scripts/game_save_locations.gd")
 const EmbeddedSurface = preload("res://scripts/unity_embedded_surface.gd")
 const NativeControls = preload("res://scripts/native_game_controls.gd")
@@ -14,6 +15,8 @@ var surface_background: ColorRect
 var controls_viewport
 var controls
 var entry: Dictionary = {}
+var game_data := ""
+var switch_request := ""
 var scrim: ColorRect
 var center: CenterContainer
 var status: Label
@@ -141,6 +144,7 @@ func open_entry(game_entry: Dictionary, route: Dictionary) -> String:
         surface.first_frame.connect(_poll)
         surface.failed.connect(_failed)
         surface.exit_requested.connect(close)
+    game_data = data
     native.open(data, player_version, import_cache, String(save_bank.path))
     if native.get_state() == "error":
         return native.get_error()
@@ -177,6 +181,25 @@ func _poll() -> void:
                 if controls_viewport != null:
                     _sync_ios_overlay_metrics()
                 game_ready.emit()
+        "restart_required":
+            timer.stop()
+            host._game_save_sync().stop()
+            host._set_game_runtime_orientation(false)
+            switch_request = IOSSwitch.request_path()
+            var error := IOSSwitch.queue(switch_request, host.launcher_data_dir, entry, game_data)
+            if error != OK:
+                _failed(error_string(error))
+                return
+            progress.indeterminate = false
+            progress.hide()
+            var title: String = host._game_display_title(entry)
+            status.text = host._t("unity.switch_game", [title.left(45) + "…" if title.length() > 46 else title])
+            # The existing Cancel button disarms the request. Returning from
+            # the background without terminating Aether must not launch it.
+            timer.timeout.disconnect(_poll)
+            timer.one_shot = true
+            timer.timeout.connect(close)
+            timer.start(IOSSwitch.MAX_AGE_SECONDS)
         "closed":
             close()
         "error":
@@ -342,11 +365,13 @@ func _failed(message: String) -> void:
     host._show_message(message)
 
 
-func close() -> void:
+func close(app_terminating := false) -> void:
     if closing:
         return
     closing = true
     timer.stop()
+    if not app_terminating:
+        IOSSwitch.cancel(switch_request)
     _overlay_touch_positions.clear()
     _virtual_mouse_synced_active = false
     if controls_viewport != null:

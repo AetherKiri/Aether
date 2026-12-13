@@ -1,0 +1,32 @@
+name: Verify release-version PR
+
+on:
+  workflow_call:
+    outputs:
+      skip_build:
+        description: True only for verified metadata from a successful Release
+        value: ${{ jobs.verify.outputs.skip_build }}
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    outputs:
+      skip_build: ${{ steps.verify.outputs.skip_build }}
+    steps:
+      # Only run code from the trusted base, never from the PR checkout.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Verify release provenance and exact metadata
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/verify-release-version-pr.py

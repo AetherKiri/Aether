@@ -1,0 +1,63 @@
+name: Select runtime App credentials
+description: Issue a read-only installation token scoped to authorized submodules
+inputs:
+  client-id:
+    description: Runtime reader App client ID
+    required: true
+  private-key:
+    description: Runtime reader App private key
+    required: true
+  mode:
+    description: updater excludes manually pinned modules; build selects checkout paths
+    required: true
+outputs:
+  token:
+    description: Scoped read-only Contents token, empty if no repositories match
+    value: ${{ steps.reader.outputs.token }}
+  plan:
+    description: Path to the selected remote plan
+    value: ${{ steps.plan.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - name: List repositories visible to the runtime reader
+      id: inventory
+      uses: actions/create-github-app-token@v3
+      with:
+        client-id: ${{ inputs.client-id }}
+        private-key: ${{ inputs.private-key }}
+        owner: ${{ github.repository_owner }}
+        permission-metadata: read
+    - name: Select authorized submodule remotes
+      id: plan
+      shell: bash
+      env:
+        GH_TOKEN: ${{ steps.inventory.outputs.token }}
+        MODE: ${{ inputs.mode }}
+      run: |
+        set -euo pipefail
+        plan="$(mktemp "$RUNNER_TEMP/aether-app-remotes.XXXXXX")"
+        flags=()
+        case "$MODE" in
+          updater) flags=(--exclude packages/rfvp --exclude packages/AetherNeXAS) ;;
+          build) flags=(--checkout-paths) ;;
+          *) echo "Unknown runtime reader mode" >&2; exit 1 ;;
+        esac
+        gh api --hostname github.com --paginate 'installation/repositories?per_page=100' \
+          --jq '.repositories[].full_name' |
+          python3 .github/scripts/select-submodule-app-remotes.py \
+            --owner "$GITHUB_REPOSITORY_OWNER" "${flags[@]}" > "$plan"
+        {
+          printf 'path=%s\n' "$plan"
+          printf 'repositories=%s\n' "$(cut -f1 "$plan" | sort -u | paste -sd, -)"
+        } >> "$GITHUB_OUTPUT"
+    - name: Mint a Contents read token for selected repositories
+      if: steps.plan.outputs.repositories != ''
+      id: reader
+      uses: actions/create-github-app-token@v3
+      with:
+        client-id: ${{ inputs.client-id }}
+        private-key: ${{ inputs.private-key }}
+        owner: ${{ github.repository_owner }}
+        repositories: ${{ steps.plan.outputs.repositories }}
+        permission-contents: read

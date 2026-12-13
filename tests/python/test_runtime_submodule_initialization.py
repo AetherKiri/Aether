@@ -37,12 +37,14 @@ class RuntimeSubmoduleInitializationTests(unittest.TestCase):
                 "#!/usr/bin/env python3\n"
                 "import json, os, shlex, sys\n"
                 "from pathlib import Path\n"
-                "command = shlex.split(os.environ['GIT_SSH_COMMAND'])\n"
-                "key = Path(command[command.index('-i') + 1])\n"
-                "data = key.read_bytes()\n"
-                "assert b'\\r' not in data and not data.startswith(b'\\xef\\xbb\\xbf')\n"
-                "assert data.endswith(b'\\n')\n"
-                "assert os.name == 'nt' or key.stat().st_mode & 0o777 == 0o600\n"
+                "command = shlex.split(os.environ.get('GIT_SSH_COMMAND', ''))\n"
+                "if '-i' in command:\n"
+                "    key = Path(command[command.index('-i') + 1])\n"
+                "    data = key.read_bytes()\n"
+                "    assert b'\\r' not in data and not data.startswith(b'\\xef\\xbb\\xbf')\n"
+                "    assert data.endswith(b'\\n')\n"
+                "    assert os.name == 'nt' or key.stat().st_mode & 0o777 == 0o600\n"
+                "assert 'SUBMODULE_APP_TOKEN' not in os.environ\n"
                 "with open(os.environ['GIT_CALL_LOG'], 'a') as output:\n"
                 "    output.write(json.dumps(sys.argv[1:]) + '\\n')\n"
                 "if 'rev-parse' in sys.argv: print('12' * 20)\n",
@@ -68,7 +70,7 @@ class RuntimeSubmoduleInitializationTests(unittest.TestCase):
             calls = [json.loads(line) for line in log.read_text().splitlines()]
             self.assertFalse(any(temporary.glob("aether-submodules.*")))
 
-        initialized = {argument for call in calls if call[:2] == ["submodule", "update"]
+        initialized = {argument for call in calls if "submodule" in call and "update" in call
                        for argument in call if argument.startswith("packages/")}
         self.assertEqual(initialized, expected)
         self.assertIn(["-C", "packages/AetherExHIBIT", "rev-parse", "HEAD"], calls)
@@ -77,7 +79,7 @@ class RuntimeSubmoduleInitializationTests(unittest.TestCase):
         for runtime in expected - {"packages/AetherSoftPal", "packages/AetherNeXAS"}:
             with self.subTest(runtime=runtime):
                 self.assertTrue(any(
-                    call[:2] == ["submodule", "update"]
+                    "submodule" in call and "update" in call
                     and "--init" in call and "--recursive" in call and runtime in call
                     for call in calls
                 ))

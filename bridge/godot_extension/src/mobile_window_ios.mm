@@ -448,6 +448,11 @@ void *aether_mobile_window_open(uint64_t native_view) {
     });
     return handle;
 }
+bool aether_mobile_window_is_ipad() {
+    __block BOOL isPad = NO;
+    MobileOnUI(^{ isPad = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad; });
+    return isPad;
+}
 void aether_mobile_window_configure(void *handle, bool active, bool enabled, bool dark) {
     MobileOnUI(^{ [(__bridge AetherMobileWindowHost *)handle configureGame:active enabled:enabled darkBackground:dark]; });
 }

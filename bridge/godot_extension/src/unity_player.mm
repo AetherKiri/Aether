@@ -311,6 +311,7 @@ static id<AURuntime> runtime;
 static NSString *loadedImport;
 static NSString *savedWorkingDirectory;
 static UIWindow *libraryWindow;
+static BOOL unityLocksLandscape = YES;
 static AetherUnitySession *visibleSession;
 static UIButton *returnButton;
 static NSLayoutConstraint *returnButtonWidthConstraint;
@@ -559,18 +560,22 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
 }
 
 static UIInterfaceOrientationMask AetherUnitySupportedOrientations(id, SEL) {
-    return UIInterfaceOrientationMaskLandscape;
+    return unityLocksLandscape ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskAll;
 }
 
 static UIInterfaceOrientation AetherUnityPreferredOrientation(id self, SEL) {
     UIViewController *vc = [self isKindOfClass:UIViewController.class] ? (UIViewController *)self : nil;
     UIWindowScene *scene = vc.viewIfLoaded.window.windowScene ?: runtime.appController.window.windowScene;
+    if (!unityLocksLandscape) {
+        UIInterfaceOrientation current = (scene ?: libraryWindow.windowScene).interfaceOrientation;
+        return current == UIInterfaceOrientationUnknown ? UIInterfaceOrientationPortrait : current;
+    }
     if (scene && scene.interfaceOrientation == UIInterfaceOrientationLandscapeLeft)
         return UIInterfaceOrientationLandscapeLeft;
     return UIInterfaceOrientationLandscapeRight;
 }
 
-static void LockUnityViewControllersToLandscape(void) {
+static void ConfigureUnityViewControllerOrientations(void) {
     static const char *const kUnityViewControllerClasses[] = {
         "UnityViewControllerBase",
         "UnityDefaultViewController",
@@ -594,11 +599,12 @@ static void LockUnityViewControllersToLandscape(void) {
     }
 }
 
-static void EnforceLandscapeOrientation(UIWindow *window) {
+static void UpdateUnityOrientation(UIWindow *window) {
     if (!window) return;
     if (@available(iOS 16.0, *)) {
         UIViewController *root = window.rootViewController;
         if (root) [root setNeedsUpdateOfSupportedInterfaceOrientations];
+        if (!unityLocksLandscape) return;
         UIWindowScene *scene = window.windowScene;
         if (scene && UIInterfaceOrientationIsPortrait(scene.interfaceOrientation)) {
             UIWindowSceneGeometryPreferencesIOS *prefs =
@@ -620,13 +626,13 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
             if (visibleSession && isBecomeActive) {
                 UIWindow *window = runtime.appController.window;
                 if (window && !window.isKeyWindow) [window makeKeyAndVisible];
-                EnforceLandscapeOrientation(window);
+                UpdateUnityOrientation(window);
                 EnsureOverlayOrdering(window);
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (!visibleSession) return;
                     UIWindow *activeWindow = runtime.appController.window;
                     if (activeWindow && !activeWindow.isKeyWindow) [activeWindow makeKeyAndVisible];
-                    EnforceLandscapeOrientation(activeWindow);
+                    UpdateUnityOrientation(activeWindow);
                     EnsureOverlayOrdering(activeWindow);
                 });
             }
@@ -788,10 +794,13 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     }
     if (!libraryWindow) libraryWindow = UIApplication.sharedApplication.keyWindow;
     if (!libraryWindow) { [self fail:@"Aether has no active window for the Unity player."]; return; }
+    // Capture Godot's policy before Unity takes over the scene, including on resume.
+    unityLocksLandscape = UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad ||
+        !(libraryWindow.rootViewController.supportedInterfaceOrientations & UIInterfaceOrientationMaskPortrait);
     if (!runtime) {
         UIWindowScene *hostScene = libraryWindow.windowScene;
-        if (hostScene && UIInterfaceOrientationIsPortrait(hostScene.interfaceOrientation) && attempts < 8) {
-            EnforceLandscapeOrientation(libraryWindow);
+        if (unityLocksLandscape && hostScene && UIInterfaceOrientationIsPortrait(hostScene.interfaceOrientation) && attempts < 8) {
+            UpdateUnityOrientation(libraryWindow);
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(50 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
                 if (!self.cancelled) [self play:directory landscapeAttempts:attempts + 1];
             });
@@ -802,7 +811,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
             [frameworkName stringByAppendingPathExtension:@"framework"])];
         NSError *error = nil;
         if (![bundle loadAndReturnError:&error]) { [self fail:error.localizedDescription]; return; }
-        LockUnityViewControllersToLandscape();
+        ConfigureUnityViewControllerOrientations();
         if (self.legacyFramework) {
             NSString *problem = MountPortableSaves(directory, self.saves, self.legacySource);
             if (!problem) problem = ConfigureLegacyInterpreter(directory);
@@ -849,7 +858,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     [runtime showUnityWindow];
     UIWindow *window = runtime.appController.window;
     if (!window) { [self close]; [self fail:@"Unity could not present its player window."]; return; }
-    EnforceLandscapeOrientation(window);
+    UpdateUnityOrientation(window);
     [controlsOverlay removeFromSuperview];
     controlsOverlay = [[AetherUnityControlsOverlay alloc] initWithFrame:window.bounds];
     [window addSubview:controlsOverlay];

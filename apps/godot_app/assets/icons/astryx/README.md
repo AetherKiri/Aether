@@ -10,6 +10,8 @@ To regenerate these assets, run `python3 tools/generate_app_icons.py ../Aether-B
 from the repository root with Pillow 9.1 or later installed. The build uses the
 checked-in exports and the Icon Composer package under `tools/branding/`.
 
+- The Godot boot splash uses the unmodified 256 px transparent light mark
+  (`assets/boot_splash.png`) on the project's dark background.
 - iOS and iPadOS use the layered branding package with Xcode 26 or later. Xcode
   generates the older-system icons from the same layers. The saved `Classic`
   and `AstryxDark` alternate icon names are supported on iPhone and iPad. Older

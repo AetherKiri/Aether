@@ -58,6 +58,7 @@ def generate(branding):
     package(icons / "astryx", ASTRYX_SIZES, square, rounded, mark_dark, light_background)
     package(icons / "astryx/dark", ASTRYX_SIZES, dark_square, dark_rounded, mark_light, DARK_BACKGROUND)
 
+    shutil.copyfile(source / "png/mark-light/aether-icon-mark-light-256.png", ASSETS / "boot_splash.png")
     shutil.copyfile(source / "svg/aether-icon-app-rounded.svg", ASSETS / "icon.svg")
     shutil.copytree(source / "iOS/AetherAppIcon.icon", COMPOSER, dirs_exist_ok=True)
 

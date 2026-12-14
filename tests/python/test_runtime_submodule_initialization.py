@@ -1,8 +1,11 @@
-import json
+"""Verify App-only private submodule checkout without any live credentials."""
+
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import textwrap
 import unittest
 
 REPO = Path(__file__).resolve().parents[2]
@@ -15,86 +18,84 @@ def initializer_command(test_git_dir=None):
                 "bash", str(test_git_dir), SCRIPT.as_posix()]
     return [BASH, SCRIPT.as_posix()]
 
+PRIVATE = ("AetherInternal", "AetherSoftPal", "AetherLeafTtt", "AetherExHIBIT",
+           "AetherNeXAS", "AetherELIQ", "AetherUnity")
+SELECTOR = REPO / ".github/scripts/select-submodule-app-remotes.py"
 
-class RuntimeSubmoduleInitializationTests(unittest.TestCase):
-    def test_private_build_initializes_every_pinned_runtime_recursively(self):
-        configured = subprocess.check_output(
-            ["git", "config", "-f", str(REPO / ".gitmodules"), "--get-regexp",
-             r"submodule..*.path"], text=True,
-        )
-        expected = {line.split(None, 1)[1] for line in configured.splitlines()}
-        with tempfile.TemporaryDirectory() as directory:
-            temporary = Path(directory)
-            key = temporary / "test-key"
-            subprocess.run(
-                ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)],
-                check=True, capture_output=True,
-            )
-            original = key.read_bytes().replace(b"\r\n", b"\n")
-            log = temporary / "git-calls.jsonl"
-            git = temporary / "git"
-            git.write_text(
-                "#!/usr/bin/env python3\n"
-                "import json, os, shlex, sys\n"
-                "from pathlib import Path\n"
-                "command = shlex.split(os.environ['GIT_SSH_COMMAND'])\n"
-                "key = Path(command[command.index('-i') + 1])\n"
-                "data = key.read_bytes()\n"
-                "assert b'\\r' not in data and not data.startswith(b'\\xef\\xbb\\xbf')\n"
-                "assert data.endswith(b'\\n')\n"
-                "assert os.name == 'nt' or key.stat().st_mode & 0o777 == 0o600\n"
-                "with open(os.environ['GIT_CALL_LOG'], 'a') as output:\n"
-                "    output.write(json.dumps(sys.argv[1:]) + '\\n')\n"
-                "if 'rev-parse' in sys.argv: print('12' * 20)\n",
-                encoding="utf-8",
-            )
-            git.chmod(0o755)
-            environment = dict(
-                os.environ,
-                PATH=str(temporary) + os.pathsep + os.environ["PATH"],
-                RUNNER_TEMP=temporary.as_posix(),
-                GIT_CALL_LOG=str(log),
-                AETHER_INTERNAL_DEPLOY_KEY=original.decode(),
-                AETHER_ELIQ_DEPLOY_KEY=original.decode(),
-                AETHER_NEXAS_DEPLOY_KEY=original.decode(),
-                AETHER_SOFTPAL_DEPLOY_KEY=original.decode().replace("\n", "\r\n"),
-                AETHER_EXHIBIT_DEPLOY_KEY=original.decode(),
-                AETHER_LEAFTTT_DEPLOY_KEY="\ufeff" + original.decode().replace("\n", "\r\n").rstrip("\r\n"),
-            )
-            provider = temporary / "packages/AetherExHIBIT/integrations/aether"
-            provider.mkdir(parents=True)
-            (provider / "CMakeLists.txt").touch()
-            subprocess.run(initializer_command(temporary), env=environment, cwd=temporary, check=True)
-            calls = [json.loads(line) for line in log.read_text().splitlines()]
-            self.assertFalse(any(temporary.glob("aether-submodules.*")))
 
-        initialized = {argument for call in calls if call[:2] == ["submodule", "update"]
-                       for argument in call if argument.startswith("packages/")}
-        self.assertEqual(initialized, expected)
-        self.assertIn(["-C", "packages/AetherExHIBIT", "rev-parse", "HEAD"], calls)
-        self.assertIn(["rev-parse", "HEAD:packages/AetherExHIBIT"], calls)
-        self.assertIn(["rev-parse", "HEAD:packages/AetherNeXAS"], calls)
-        for runtime in expected - {"packages/AetherSoftPal", "packages/AetherNeXAS"}:
-            with self.subTest(runtime=runtime):
-                self.assertTrue(any(
-                    call[:2] == ["submodule", "update"]
-                    and "--init" in call and "--recursive" in call and runtime in call
-                    for call in calls
+class RuntimeAppCheckoutTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "App checkout is used on macOS and Linux runners")
+    def test_checkouts_and_fail_closed(self):
+        for mode in ("ready", "fetch failure", "missing grant", "missing token"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                temp = Path(directory)
+                names = PRIVATE[:-1] if mode == "missing grant" else PRIVATE
+                installed = "".join(f"AetherKiri/{name}\n" for name in names)
+                plan = temp / "plan"
+                plan.write_text(subprocess.check_output(
+                    [sys.executable, str(SELECTOR), "--owner", "AetherKiri", "--checkout-paths"],
+                    input=installed, text=True, cwd=REPO,
                 ))
-
-    def test_malformed_key_fails_before_any_fetch(self):
-        with tempfile.TemporaryDirectory() as directory:
-            environment = dict(os.environ, RUNNER_TEMP=Path(directory).as_posix(),
-                               AETHER_INTERNAL_DEPLOY_KEY="invalid-test-key",
-                               AETHER_NEXAS_DEPLOY_KEY="invalid-test-key",
-                               AETHER_SOFTPAL_DEPLOY_KEY="invalid-test-key",
-                               AETHER_EXHIBIT_DEPLOY_KEY="invalid-test-key",
-                               AETHER_LEAFTTT_DEPLOY_KEY="invalid-test-key",
-                               AETHER_ELIQ_DEPLOY_KEY="invalid-test-key")
-            result = subprocess.run([BASH, SCRIPT.as_posix()], env=environment, capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("Invalid private deploy key: internal", result.stderr)
-            self.assertFalse(any(Path(directory).glob("aether-submodules.*")))
+                self.assertEqual(len(plan.read_text().splitlines()), len(names))
+                provider = temp / "packages/AetherExHIBIT/integrations/aether"
+                provider.mkdir(parents=True)
+                (provider / "CMakeLists.txt").touch()
+                git = temp / "git"
+                git.write_text("#!/usr/bin/env python3\n" + textwrap.dedent("""
+                    import os, sys
+                    args = sys.argv[1:]
+                    if 'submodule' in args and 'update' in args:
+                        from pathlib import Path
+                        with Path(os.environ['TEST_CHECKOUTS']).open('a') as log:
+                            print(args[-1], file=log)
+                    assert 'SUBMODULE_APP_TOKEN' not in os.environ
+                    if 'rev-parse' in args:
+                        print('12' * 20)
+                    if 'submodule' in args and 'update' in args:
+                        package = args[-1].split('/')[-1]
+                        config = {os.environ[f'GIT_CONFIG_KEY_{i}']: os.environ[f'GIT_CONFIG_VALUE_{i}']
+                                  for i in range(int(os.environ.get('GIT_CONFIG_COUNT', '0')))}
+                        if package in os.environ['TEST_PRIVATE'].split(','):
+                            url = f'https://github.com/AetherKiri/{package}.git'
+                            assert config[f'http.{url}.extraheader'].startswith('Authorization: Basic ')
+                            assert config[f'http.{url}.followRedirects'] == 'false'
+                            assert config[f'url.{url}.insteadOf'] == f'git@github.com:AetherKiri/{package}.git'
+                            assert 'IdentityFile=none' in os.environ['GIT_SSH_COMMAND']
+                            assert '--remote' not in args
+                            assert '--depth' in args and args[args.index('--depth') + 1] == '1'
+                            assert ('--recursive' in args) == (package not in ('AetherNeXAS', 'AetherSoftPal'))
+                            if os.environ['TEST_FAIL'] == '1':
+                                sys.exit(18)
+                        else:
+                            assert not any('Authorization:' in value for value in config.values())
+                    """))
+                git.chmod(0o755)
+                env = {key: val for key, val in os.environ.items()
+                       if not key.endswith('_DEPLOY_KEY') and not key.startswith('GIT_CONFIG_')}
+                env.update(PATH=str(temp) + os.pathsep + os.environ["PATH"], RUNNER_TEMP=str(temp),
+                           SUBMODULE_APP_TOKEN="" if mode == "missing token" else "fake-token",
+                           SUBMODULE_APP_PLAN=str(plan), TEST_CHECKOUTS=str(temp / "checkouts"),
+                           TEST_PRIVATE=",".join(PRIVATE), TEST_FAIL=str(int(mode == "fetch failure")))
+                proc = subprocess.run(initializer_command(temp), env=env, cwd=temp,
+                                      capture_output=True, text=True)
+                self.assertNotIn("using legacy SSH", proc.stdout)
+                self.assertNotIn("fake-token", proc.stdout + proc.stderr)
+                if mode == "fetch failure":
+                    self.assertEqual(proc.returncode, 18, proc.stderr)
+                elif mode in ("missing grant", "missing token"):
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertFalse((temp / "checkouts").exists())
+                    self.assertIn("App has no access" if mode == "missing grant" else "Missing runtime reader App Contents token",
+                                  proc.stderr)
+                else:
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    self.assertEqual(proc.stdout.count("Runtime checkout verified (App):"), len(PRIVATE))
+                    configured = subprocess.check_output(
+                        ["git", "config", "-f", str(REPO / ".gitmodules"), "--get-regexp",
+                         r"submodule..*.path"], text=True,
+                    )
+                    self.assertEqual(set((temp / "checkouts").read_text().splitlines()),
+                                     {line.split(None, 1)[1] for line in configured.splitlines()})
 
 
 if __name__ == "__main__":

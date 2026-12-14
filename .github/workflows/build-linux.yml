@@ -197,7 +197,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             build-essential gobjc gobjc++ cmake ninja-build pkg-config autoconf autoconf-archive \
-            automake libtool gettext bison flex curl unzip zip zstd nasm yasm patchelf 7zip \
+            automake libtool gettext bison flex curl libcurl4-openssl-dev openssl unzip zip zstd nasm yasm patchelf 7zip \
             ccache clang libclang-dev zlib1g-dev libgl1-mesa-dev libglu1-mesa-dev libegl-dev libgles-dev \
             libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             libxext-dev libxfixes-dev libxrender-dev libxss-dev libxtst-dev \
@@ -321,6 +321,9 @@ jobs:
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/announcement-state.log"; then
             exit 1
           fi
+
+      - name: Test WebDAV transfers against a local HTTPS server
+        run: python3 tests/webdav/test_webdav.py -v
 
       - name: Run game save migration, archive, and transfer tests
         env:

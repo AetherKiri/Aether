@@ -1,9 +1,55 @@
-# Game save export and iCloud Drive
+# Game save export, WebDAV and iCloud Drive
 
 Astryx game details contains a **Saves** section. **Export saves** packages the
 selected game's save files and thumbnails as a ZIP, then opens the native share
 chooser on Android, iOS and macOS. Other desktop platforms use a save-file dialog.
 The browser preview only demonstrates the controls; native actions run in Godot.
+
+## Manual WebDAV backups
+
+1. On each device, open **Settings → Storage → Configure WebDAV** in Astryx.
+   Enter the HTTPS URL of an existing WebDAV collection, a relative folder
+   such as `Aether/Saves`, and a username and password. Use the final URL
+   with a trusted certificate. Redirects and credentials in the URL are rejected.
+2. Choose **Test connection**. This creates any missing folders, writes and
+   reads a temporary file, moves it and deletes it. Choose **Save** to keep
+   the configuration on this device. Testing alone does not save it.
+3. Close the game and choose **Saves → Back up to WebDAV** in its details.
+   On the other device, open the same game and choose **Restore from WebDAV**.
+   Confirm before replacing matching files. On iOS, first turn off automatic
+   iCloud sync for the game to prevent a later launch overwriting the restore.
+
+Use the same folder name for the game on both devices. A standalone file
+also needs the same filename. Give unrelated games different folder names.
+The resolved engine and this name identify one backup per game, regardless
+of its editable library title or the device's absolute path. The remote file
+is `<sha256>.zip`, where the hash covers the UTF-8 JSON array of engine and
+name. The ZIP itself records that name and engine for verification. The
+details page shows the last operation on this device and the creation time
+of the last backup it successfully uploaded or restored. Opening details
+does not contact the server. WebDAV transfers are manual.
+
+The app uses HTTP Basic authentication over HTTPS. Choose a server you trust
+with the ZIP contents and preferably a dedicated account or app password.
+Configuration is stored in Apple Keychain, Android Keystore-backed encrypted
+storage, Windows Credential Manager or Linux Secret Service (requires
+`libsecret-1.so.0` and an unlocked keyring). No plaintext fallback is used.
+Changing the server or username requires entering the password again.
+Clearing settings forgets this device's credentials and transfer history
+and leaves the remote archives in place.
+
+The server must support `MKCOL` for nested folders, `PUT`, `GET`, `MOVE` with
+replacement in the same collection, and `DELETE` for temporary files. Aether
+validates the ZIP locally, uploads a uniquely named staging file, and checks
+the entire file by reading it back before publishing with `MOVE`. This
+costs one extra download per backup. A failed transfer or verification
+before the move leaves the previous ZIP in place. Final replacement depends
+on the server's move semantics. If the reply to a move is lost, the new
+backup may already be present. Unreachable servers can retain orphaned
+`.partial` files. Restores use the same validation, local backup and rollback
+as other ZIP imports. Aether validates the local backup before replacing files.
+
+## iCloud Drive
 
 On iOS, **Automatic iCloud sync** is a per-game switch, off by default. It is
 stored as `saves.icloud_auto_sync` in that game's `aether_config.json`. Enabling
@@ -102,9 +148,18 @@ Run with the repository's Godot binary and `--headless --path apps/godot_app`:
 - `--script res://tests/game_save_sync_test.gd`: defaults, config persistence,
   launch gating and runtime lifecycle.
 - `--script res://tests/game_save_transfer_test.gd`: delayed callbacks after
-  navigation, concurrent-operation rejection, cancellation and backup retention.
+  navigation, concurrent-operation rejection, WebDAV restore across two
+  separate game roots, display-name changes, corruption and backup retention.
 - `--script res://tests/astryx_shell_test.gd`: save controls, sync confirmation,
   iOS deletion wording and equal confirmation-button sizes, default UI choice.
+
+From the repository root, run `python3 tests/webdav/test_webdav.py -v` with
+a C++17 compiler, pkg-config, libcurl development files and OpenSSL. A local
+HTTPS fixture exercises certificate and password failures, interrupted
+requests, cancellation, byte verification and failure to publish. For device
+checks use two installations with different library titles, verify a restored
+slot in the game, and check that wrong credentials and cancelled transfers
+preserve the previous local and server copies.
 
 Native share UI and iCloud account/network behavior additionally require device
 checks. Local tests do not prove cross-device iCloud delivery.

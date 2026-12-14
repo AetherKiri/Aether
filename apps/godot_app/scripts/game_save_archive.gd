@@ -214,7 +214,9 @@ static func _bounded_zip(path: String) -> bool:
             return false
     return file.get_position() == offset + tail.decode_u32(eocd + 12) and names.has(MANIFEST)
 
-static func import_zip(name: String, engine: String, locations: Dictionary, archive: String, backup: String) -> Dictionary:
+# A remote upload must be restorable before it can replace a good backup.
+# Only an import needs the verified bytes staged for installation.
+static func validate_zip(name: String, engine: String, locations: Dictionary, archive: String, stage: DirAccess = null) -> Dictionary:
     if not _bounded_zip(archive):
         return _error("invalid_archive")
     var zip := ZIPReader.new()
@@ -232,15 +234,12 @@ static func import_zip(name: String, engine: String, locations: Dictionary, arch
             archive_files += 1
     if not entries is Array or entries.is_empty() or entries.size() + 1 != archive_files:
         return _error("invalid_archive")
-    var stage := DirAccess.create_temp("aether-save-restore")
-    if stage == null:
-        return _error("write_failed")
     var writes: Array = []
     var seen := {}
     for entry in entries:
-        if not entry is Dictionary:
+        if not entry is Dictionary or not entry.get("path") is String:
             return _error("invalid_archive")
-        var path := String(entry.get("path", ""))
+        var path := String(entry.path)
         var key := path.get_slice("/", 0)
         var relative := path.substr(key.length() + 1)
         if not safe_relative(path) or seen.has(path.to_lower()) or not locations.has(key) or not zip.file_exists(path):
@@ -255,6 +254,8 @@ static func import_zip(name: String, engine: String, locations: Dictionary, arch
         hash.update(bytes)
         if bytes.size() != entry.get("size", -1) or hash.finish().hex_encode() != entry.get("sha256", ""):
             return _error("invalid_archive")
+        if stage == null:
+            continue
         var staged := stage.get_current_dir().path_join(str(writes.size()))
         var output := FileAccess.open(staged, FileAccess.WRITE)
         if output == null:
@@ -266,9 +267,28 @@ static func import_zip(name: String, engine: String, locations: Dictionary, arch
         output.close()
         writes.append({"source": staged, "target": String(location.path).path_join(relative), "root": location.path, "relative": relative})
     zip.close()
-    # Validate everything before touching local saves. Retain a portable backup.
+    return {"ok": true, "writes": writes, "created_at": manifest.get("created_at", "")}
+
+static func import_zip(name: String, engine: String, locations: Dictionary, archive: String, backup: String, prepare: Callable = Callable()) -> Dictionary:
+    var stage := DirAccess.create_temp("aether-save-restore")
+    if stage == null:
+        return _error("write_failed")
+    var verified := validate_zip(name, engine, locations, archive, stage)
+    if not verified.ok:
+        return verified
+    # Wait for a verified download before migrating a legacy bank or writing a backup.
+    if prepare.is_valid():
+        var failure: String = prepare.call()
+        if not failure.is_empty():
+            return _error("launch_required" if failure == "launch_required" else "write_failed")
+    var writes: Array = verified.writes
     var saved := export_zip(name, engine, locations, backup)
-    if not saved.ok and saved.error != "no_saves":
+    if saved.ok:
+        # A valid ZIP can still violate our portable import limits (for
+        # example, case-only duplicates from a case-sensitive filesystem).
+        if not validate_zip(name, engine, locations, backup).ok:
+            return _error("write_failed")
+    elif saved.error != "no_saves":
         return saved
     var changed: Array = []
     var failure := ""
@@ -308,4 +328,4 @@ static func import_zip(name: String, engine: String, locations: Dictionary, arch
     for entry: Dictionary in changed:
         if entry.existed:
             DirAccess.remove_absolute(entry.previous)
-    return {"ok": true, "count": writes.size(), "backup": backup if saved.ok else ""}
+    return {"ok": true, "count": writes.size(), "backup": backup if saved.ok else "", "created_at": verified.created_at}

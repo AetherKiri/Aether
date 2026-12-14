@@ -33,6 +33,7 @@ protected:
     static void _bind_methods() {
         ClassDB::bind_method(D_METHOD("configure", "game_active", "pip_enabled", "player", "shell_background"), &AetherMobileWindow::configure, DEFVAL(Variant()), DEFVAL(Color(1, 1, 1)));
         ClassDB::bind_method(D_METHOD("handles_game_lifecycle"), &AetherMobileWindow::handles_game_lifecycle);
+        ClassDB::bind_method(D_METHOD("is_ipad"), &AetherMobileWindow::is_ipad);
         ClassDB::bind_method(D_METHOD("is_supported"), &AetherMobileWindow::is_supported);
         ClassDB::bind_method(D_METHOD("is_in_picture_in_picture"), &AetherMobileWindow::is_in_picture_in_picture);
         ClassDB::bind_method(D_METHOD("take_import_event"), &AetherMobileWindow::take_import_event);
@@ -83,6 +84,13 @@ public:
     bool handles_game_lifecycle() const {
 #if defined(__APPLE__) && TARGET_OS_IPHONE
         return handle_ && aether_mobile_window_handles_lifecycle(handle_);
+#else
+        return false;
+#endif
+    }
+    bool is_ipad() const {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+        return aether_mobile_window_is_ipad();
 #else
         return false;
 #endif

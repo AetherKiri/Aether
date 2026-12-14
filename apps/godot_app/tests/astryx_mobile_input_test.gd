@@ -455,6 +455,9 @@ func _run() -> void:
     await _exercise("iPhone landscape", Vector2i(852, 393), Vector4(59, 0, 59, 21))
     await _exercise("iPad landscape", Vector2i(1194, 834), Vector4(0, 24, 0, 20))
     await _check_settings_release()
+    # Stage Manager can resize the same scene across the navigation breakpoint.
+    await _rotate_active(Vector2i(834, 1194), Vector4(0, 24, 0, 20))
+    await _rotate_active(Vector2i(375, 969), Vector4.ZERO)
     await _rotate_active(Vector2i(1194, 393), Vector4.ZERO)
     await _tap("AstryxNav_settings")
     var section_before_scroll: String = controller.view.section

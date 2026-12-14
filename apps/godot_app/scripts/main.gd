@@ -6002,6 +6002,10 @@ func _set_game_runtime_frame_pacing(active: bool) -> void:
         DisplayServer.window_set_vsync_mode(policy.vsync)
         Engine.max_fps = policy.max_fps
 
+func _should_request_game_landscape() -> bool:
+    # Stage Manager can give the app a portrait window even on a landscape iPad.
+    return lock_landscape or mobile_window == null or not mobile_window.is_ipad()
+
 func _set_game_runtime_orientation(active: bool) -> void:
     mobile_window_game_active = active
     _configure_mobile_window()
@@ -6016,7 +6020,8 @@ func _set_game_runtime_orientation(active: bool) -> void:
             game_runtime_shell_orientation = DisplayServer.screen_get_orientation()
             game_runtime_shell_screen_size = DisplayServer.screen_get_size()
             game_runtime_shell_orientation_captured = true
-        DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR_LANDSCAPE)
+        if _should_request_game_landscape():
+            DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR_LANDSCAPE)
     else:
         if OS.get_name() != "Android" or not game_runtime_shell_orientation_captured:
             _apply_shell_runtime_settings()
@@ -6310,8 +6315,9 @@ func _layout_game_viewport(window_size: Vector2) -> void:
             floor(tex_size.y * scale)
         )
     viewport.position = ((window_size - draw_size) * 0.5).floor()
-    viewport.size = draw_size
+    # Drop the old minimum before shrinking, or Godot clamps to the previous window.
     viewport.custom_minimum_size = draw_size
+    viewport.size = draw_size
 
 func _max_game_view_scale() -> float:
     var value := OS.get_environment("AETHERKIRI_GAME_VIEW_MAX_SCALE").strip_edges()
@@ -20727,7 +20733,7 @@ func _sync_runtime_cursor() -> void:
         runtime_cursor_state.reset()
 
 func _begin_virtual_button_orientation() -> int:
-    if not _mobile_runtime():
+    if not _mobile_runtime() or not _should_request_game_landscape():
         return -1
     var previous := DisplayServer.screen_get_orientation()
     DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR_LANDSCAPE)

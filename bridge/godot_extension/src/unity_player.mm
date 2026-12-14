@@ -591,12 +591,9 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
 @implementation AetherUnityViewport
 - (void)willRemoveSubview:(UIView *)subview {
     [super willRemoveSubview:subview];
-    if (subview != self.game) return;
-    // Some Unity trampolines add the Metal view directly to the window
-    // after setView:. Wait for UIKit to finish moving it before relayout.
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (self.window) [self setNeedsLayout];
-    });
+    // UIKit defers layout until after the move. Never enqueue a block
+    // capturing this viewport: Unity also removes views during teardown.
+    if (subview == _game && self.superview) [self setNeedsLayout];
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
@@ -608,10 +605,13 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
         if (!window || window.rootViewController.viewIfLoaded != self || game.superview != window) return;
         [self addSubview:game];
     }
-    CGRect area = UIEdgeInsetsInsetRect(self.bounds, self.safeAreaInsets);
+    // Unity 2018 creates its first render surface before presenting the
+    // controller. A detached viewport has no insets or screen scale yet.
+    UIWindow *host = self.window ?: libraryWindow;
+    CGRect area = UIEdgeInsetsInsetRect(self.bounds, self.window ? self.safeAreaInsets : host.safeAreaInsets);
     if (CGRectIsEmpty(area)) return;
     const aether::unity::Viewport available{area.origin.x, area.origin.y, area.size.width, area.size.height};
-    const auto fit = available.fit(self.aspect, self.window.screen.scale ?: self.contentScaleFactor);
+    const auto fit = available.fit(self.aspect, host.screen.scale ?: self.contentScaleFactor);
     CGRect frame = CGRectMake(fit.x, fit.y, fit.width, fit.height);
     if (!CGRectEqualToRect(game.frame, frame)) game.frame = frame;
 }
@@ -632,7 +632,9 @@ static void FitLegacyUnityView(CGFloat aspect) {
     auto original = reinterpret_cast<SetView>(method_getImplementation(setter));
     IMP install = imp_implementationWithBlock(^(UIViewController *owner, UIView *view) {
         if ([view isKindOfClass:gameClass]) {
-            AetherUnityViewport *container = [[AetherUnityViewport alloc] initWithFrame:view.frame];
+            CGRect bounds = libraryWindow.bounds;
+            if (CGRectIsEmpty(bounds)) bounds = view.frame;
+            AetherUnityViewport *container = [[AetherUnityViewport alloc] initWithFrame:bounds];
             container.backgroundColor = UIColor.blackColor;
             container.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
             container.aspect = aspect;
@@ -641,6 +643,10 @@ static void FitLegacyUnityView(CGFloat aspect) {
             [container addSubview:view];
             [container setNeedsLayout];
             [container layoutIfNeeded];
+            // Report the fitted drawable before scripts cache Screen.currentResolution.
+            // A detached child's layout is not guaranteed to run with its parent.
+            [view setNeedsLayout];
+            [view layoutIfNeeded];
             view = container;
         }
         original(owner, @selector(setView:), view);

@@ -253,6 +253,26 @@ def rename_sdk_member_symbol(archive, member, build, old_symbol, new_symbol):
     return output
 
 
+def embedded_splash_patches(source):
+    # Some trampolines require the standalone app's launch storyboard. Aether
+    # uses UILaunchScreen and is already running. Keep Unity's own temporary
+    # controller for orientation and safe-area reporting, without loading a nib.
+    guard = re.search(r'assert\(launchScreen != nil && @?"UILaunchStoryboardName key is missing from info\.plist"\);', source)
+    if not guard:
+        return []
+    return [
+        (guard.group(), '// An embedded host may have no launch storyboard.'),
+        ('const bool hasXIB =', 'if (!launchScreen.length) {\n'
+         '        self.backgroundColor = UIColor.blackColor;\n'
+         '        return;\n'
+         '    }\n'
+         '    const bool hasXIB ='),
+        ('window.rootViewController = self;\n    self.view = _splash;\n\n'
+         '    [window addSubview: _splash];\n    [window bringSubviewToFront: _splash];',
+         'self.view = _splash;\n    window.rootViewController = self;'),
+    ]
+
+
 def compile_player(version, sdk, build, managed):
     name = ios_framework_name(version)
     clang = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--find", "clang++"], text=True).strip()
@@ -342,6 +362,11 @@ def compile_player(version, sdk, build, managed):
                 ('RETURN_SPECIAL_DIR(NSDocumentDirectory);', 'return getenv("EMU_APPLE_SAVE_ROOT");'),
             ],
         }
+        splash = root / "Classes/UI/SplashScreen.mm"
+        if splash.is_file():
+            splash_patches = embedded_splash_patches(splash.read_text(encoding="utf-8-sig"))
+            if splash_patches:
+                patches[splash.name] = splash_patches
     else:
         metal_helper = (root / "Classes/Unity/MetalHelper.mm").read_text(encoding="utf-8-sig")
         metal_guard = "#if PLATFORM_OSX || PLATFORM_TVOS" if "#if PLATFORM_OSX || PLATFORM_TVOS\n    MTLPixelFormat pixelFormat = MTLPixelFormatDepth32Float_Stencil8;" in metal_helper else "#if PLATFORM_OSX"

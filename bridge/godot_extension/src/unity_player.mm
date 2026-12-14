@@ -228,6 +228,11 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
     if (![Files() createDirectoryAtPath:temporary withIntermediateDirectories:YES attributes:nil error:&error] ||
         !(move ? [Files() moveItemAtPath:source toPath:data error:&error]
                : CopyImport(source, data, &error))) return error.localizedDescription;
+    // The importer compares the game's font fields with the installed SDK.
+    NSString *font = Child(data, @"Managed/UnityEngine.TextCoreFontEngineModule.dll");
+    if ([version isEqual:@"2021.3.45f1"] && Exists(font) &&
+        ![Files() moveItemAtPath:font toPath:Child(temporary, @"textcore-source") error:&error])
+        return error.localizedDescription;
 #if TARGET_OS_IPHONE
     // The device player opens its platform shaders at Data/unity default resources.
     NSString *kit = Child(Child(Resources(), @"legacy"), version);
@@ -584,14 +589,31 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
 @end
 
 @implementation AetherUnityViewport
+- (void)willRemoveSubview:(UIView *)subview {
+    [super willRemoveSubview:subview];
+    if (subview != self.game) return;
+    // Some Unity trampolines add the Metal view directly to the window
+    // after setView:. Wait for UIKit to finish moving it before relayout.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.window) [self setNeedsLayout];
+    });
+}
 - (void)layoutSubviews {
     [super layoutSubviews];
+    UIView *game = self.game;
+    if (game.superview != self) {
+        // The opaque viewport otherwise covers the drawable. Only reclaim a
+        // direct child of this window, never a replacement controller's view.
+        UIWindow *window = self.window;
+        if (!window || window.rootViewController.viewIfLoaded != self || game.superview != window) return;
+        [self addSubview:game];
+    }
     CGRect area = UIEdgeInsetsInsetRect(self.bounds, self.safeAreaInsets);
     if (CGRectIsEmpty(area)) return;
     const aether::unity::Viewport available{area.origin.x, area.origin.y, area.size.width, area.size.height};
     const auto fit = available.fit(self.aspect, self.window.screen.scale ?: self.contentScaleFactor);
     CGRect frame = CGRectMake(fit.x, fit.y, fit.width, fit.height);
-    if (!CGRectEqualToRect(self.game.frame, frame)) self.game.frame = frame;
+    if (!CGRectEqualToRect(game.frame, frame)) game.frame = frame;
 }
 - (void)safeAreaInsetsDidChange {
     [super safeAreaInsetsDidChange];

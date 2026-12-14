@@ -161,6 +161,9 @@ namespace {
                 throw std::runtime_error("Conflicting UnityFS member " +
                                          rel.string());
         }
+        const auto font = data / "Managed/UnityEngine.TextCoreFontEngineModule.dll";
+        if(kit.filename() == "2021.3.45f1" && fs::is_regular_file(font))
+            fs::rename(font, data.parent_path() / "textcore-source");
         fs::copy(kit / "Data", data,
                  fs::copy_options::recursive |
                      fs::copy_options::overwrite_existing);

@@ -125,16 +125,20 @@ func _initialize() -> void:
         _compare(app, selection, "unity", "Unity loose player data")
         var info := Metadata.inspect(selection)
         _expect(info.title == "Fixture Title" and info.unityVersion == "2017.4.8f1" and info.unityBackend == "Mono", "Unity metadata")
-    var players := PackedStringArray(["2021.3.15f1", "2021.3.45f1"])
-    for revision in ["2021.3.20f1", "2021.3.21f1", "2021.3.28f1"]:
+    var players := PackedStringArray(["2020.3.48f1", "2021.3.45f1", "2018.3.10f1"])
+    for patch in range(20, 49):
+        var revision := "2020.3.%df1" % patch
+        _expect(UnityGame.mono_player_version(revision, players) == "2020.3.48f1", "Unity LTS conversion " + revision)
+    for patch in range(15, 46):
+        var revision := "2021.3.%df1" % patch
         _expect(UnityGame.mono_player_version(revision, players) == "2021.3.45f1", "Unity LTS conversion " + revision)
-    for revision in ["2021.3.19f1", "2021.3.29f1", "2021.3.21f2", "2021.3.21f1c1", ""]:
+    for revision in ["2020.3.19f1", "2020.3.49f1", "2021.3.14f1", "2021.3.46f1", "2021.3.21f2",
+            "2021.3.21f1c1", "2021.3.2xf1", "2021.3.021f1", "2021.2.21f1", ""]:
         _expect(UnityGame.mono_player_version(revision, players).is_empty(), "Unverified Unity version " + revision)
     players.remove_at(1)
+    players.append("2021.3.15f1")
     _expect(UnityGame.mono_player_version("2021.3.21f1", players).is_empty(), "Older TextCore is incompatible")
-    players.append("2021.3.45f1")
-    players.append("2021.3.21f1")
-    _expect(UnityGame.mono_player_version("2021.3.21f1", players) == "2021.3.21f1", "Prefer native Unity version")
+    _expect(UnityGame.mono_player_version("2018.3.10f1", players) == "2018.3.10f1", "Exact Unity player")
     var bundle := "UnityFS".to_ascii_buffer()
     bundle.append_array(PackedByteArray([0, 0, 0, 0, 6]))
     bundle.append_array("5.x.x".to_ascii_buffer())

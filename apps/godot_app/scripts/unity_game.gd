@@ -93,16 +93,19 @@ static func version(data: String) -> String:
     return ""
 
 
-# These format-22 releases share the layout handled by the native 2021.3
-# converter. Keep the on-disk revision for metadata and prefer an exact SDK.
+# Keep the source revision in library metadata. These two patch windows
+# match the native importer's generated release layouts, including TextCore.
 static func mono_player_version(revision: String, available: PackedStringArray) -> String:
-    if available.has(revision):
-        return revision
-    if revision in ["2021.3.20f1", "2021.3.21f1", "2021.3.22f1", "2021.3.23f1",
-            "2021.3.24f1", "2021.3.25f1", "2021.3.26f1", "2021.3.27f1", "2021.3.28f1"]:
-        if available.has("2021.3.45f1"):
-            return "2021.3.45f1"
-    return ""
+    var player := revision
+    if revision.length() == 11 and revision.ends_with("f1"):
+        var patch := revision.substr(7, 2)
+        if patch.is_valid_int():
+            var number := patch.to_int()
+            if revision.begins_with("2020.3.") and number >= 20 and number <= 48:
+                player = "2020.3.48f1"
+            elif revision.begins_with("2021.3.") and number >= 15 and number <= 45:
+                player = "2021.3.45f1"
+    return player if available.has(player) else ""
 
 
 static func title(data: String) -> String:

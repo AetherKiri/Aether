@@ -73,6 +73,27 @@ class TestHost:
         selected_game[GAME_AUTO_COVER_SCANNED_FIELD] = true
         _show_detail(selected_game)
 
+class TestSaveTransfer:
+    extends "res://scripts/game_save_transfer.gd"
+    var saved := {}
+    var tested := {}
+    func webdav_config() -> Dictionary:
+        return saved.duplicate()
+    func save_webdav_config(config: Dictionary) -> bool:
+        saved = config.duplicate()
+        if not saved.is_empty():
+            saved.password = ""
+            saved.has_password = true
+        webdav_feedback.emit("Saved")
+        return true
+    func test_webdav(config: Dictionary) -> void:
+        tested = config
+    func webdav_status(_game: Dictionary) -> String:
+        return "Last backup: 2026-01-01"
+    func start(action: String, game: Dictionary) -> void:
+        operation = action
+        snapshot = game
+
 class TestController:
     extends "res://scripts/ui/astryx/shell_interface.gd"
     var preference_path := ""
@@ -690,9 +711,57 @@ func _check_game_information_actions() -> void:
         _expect(app.modal_layer.visible and _button("AstryxCancelSaveSync").has_focus(), "Cloud restore requires confirmation with Cancel focused")
         await _click("AstryxCancelSaveSync")
         _expect(not app.get_node("GameSaveTransfer").busy, "Cancelling cloud restore never starts a transfer")
+    var transfer: TestSaveTransfer = app.get_node("GameSaveTransfer")
+    _expect(controller.view.find_child("AstryxWebDAVStatus", true, false).text == transfer.webdav_status(app.selected_game), "Saves show the selected game's WebDAV status")
+    await _click("AstryxWebDAVRestore")
+    _expect(app.modal_layer.visible and _button("AstryxCancelWebDAVRestore").has_focus(), "WebDAV restore requires confirmation with Cancel focused")
+    await _click("AstryxCancelWebDAVRestore")
+    _expect(transfer.operation.is_empty(), "Cancelling WebDAV restore does not start a download")
+    await _click("AstryxWebDAVBackup")
+    _expect(transfer.operation == "webdav_upload" and transfer.snapshot.path == game_path, "WebDAV backup uses the selected game")
+    await _click("AstryxWebDAVRestore")
+    await _click("AstryxConfirmWebDAVRestore")
+    _expect(transfer.operation == "webdav_download" and transfer.snapshot.path == game_path, "Confirmed WebDAV restore uses the selected game")
     app._update_game(game_path, {"title": original_title})
     app._show_detail(app.selected_game)
     await _settle()
+
+func _exercise_webdav_settings() -> void:
+    var transfer: TestSaveTransfer = app.get_node("GameSaveTransfer")
+    var original := app.settings_draft.duplicate(true)
+    await _click("AstryxConfigureWebDAV")
+    var dialog := app.active_modal_dialog
+    _expect(app.get_global_rect().encloses(dialog.get_global_rect()), "WebDAV form fits the phone viewport")
+    var password: LineEdit = dialog.find_child("AstryxWebDAVPassword", true, false)
+    _expect(password.secret and password.virtual_keyboard_type == LineEdit.KEYBOARD_TYPE_PASSWORD, "WebDAV password uses masked input")
+    dialog.find_child("AstryxWebDAVServer", true, false).text = "https://example.com/dav/"
+    dialog.find_child("AstryxWebDAVUsername", true, false).text = "test"
+    dialog.find_child("AstryxWebDAVDirectory", true, false).text = "Nested/Saves"
+    password.text = "fixture"
+    await _click("AstryxWebDAVTest")
+    _expect(transfer.saved.is_empty() and transfer.tested.password == "fixture", "Connection test uses the form without saving it")
+    _expect(_button("AstryxWebDAVSave").disabled and not password.editable, "Connection test locks the active request fields")
+    transfer.webdav_feedback.emit("OK")
+    _expect(dialog.find_child("AstryxWebDAVFeedback", true, false).text == "OK" and password.editable, "Test feedback keeps the draft editable")
+    await _click("AstryxWebDAVSave")
+    _expect(transfer.saved.directory == "Nested/Saves" and app.settings_draft == original, "WebDAV saves independently of ordinary settings")
+    _expect(not is_instance_valid(password), "Dismissed settings release the password editor")
+    await _click("AstryxConfigureWebDAV")
+    dialog = app.active_modal_dialog
+    password = dialog.find_child("AstryxWebDAVPassword", true, false)
+    _expect(password.text.is_empty() and not password.placeholder_text.is_empty(), "Saved passwords are never prefilled")
+    dialog.find_child("AstryxWebDAVDirectory", true, false).text = "New/Folder"
+    await _click("AstryxWebDAVTest")
+    _expect(transfer.tested.password.is_empty() and transfer.tested.has_password, "Editing the folder alone reuses the saved password without exposing it")
+    transfer.webdav_feedback.emit("OK")
+    var server: LineEdit = dialog.find_child("AstryxWebDAVServer", true, false)
+    server.text = "https://other.example.com/dav/"
+    server.text_changed.emit(server.text)
+    transfer.tested = {}
+    await _click("AstryxWebDAVTest")
+    _expect(transfer.tested.is_empty() and password.placeholder_text.is_empty(), "Changing server requires a new password")
+    await _click("AstryxWebDAVForget")
+    _expect(transfer.saved.is_empty() and not app.modal_layer.visible, "Clearing WebDAV removes the device configuration")
 
 func _check_detail_scroll() -> void:
     _check_scrollbar()
@@ -811,6 +880,9 @@ func _run() -> void:
     _write(base.path_join("Opening Movie.mp4"))
     DirAccess.make_dir_recursive_absolute(base.path_join("动画收藏/待整理"))
     app = TestHost.new()
+    var transfer := TestSaveTransfer.new()
+    transfer.name = "GameSaveTransfer"
+    app.add_child(transfer)
     app.cache_base = base.path_join("host-data")
     app.active_language = app.LANG_ZH_HANS
     app.language_mode = app.LANG_ZH_HANS
@@ -1170,6 +1242,7 @@ func _run() -> void:
             _expect(clear_all != null and global_usage != null and clear_all.get_global_rect().position.x > global_usage.get_global_rect().position.x, "Storage shows usage on the left and cleanup on the right")
             await _click("AstryxClearAllCache")
             _expect(not FileAccess.file_exists(app.cache_base.path_join("cache/abandoned-engine/audio.bin")), "Global cleanup removes orphaned engine caches")
+            await _exercise_webdav_settings()
         if category == "about":
             _check_about_rows()
             await _capture("astryx-godot-iphone-about-dark")

@@ -2405,6 +2405,17 @@ func _detail_cache_actions(section: Control, game: Dictionary, runtime: String) 
 func _storage_settings() -> void:
     var fields := _section(_t("cache.title"), _t("cache.description"))
     _cache_actions(fields, host._all_cache_paths(), host._clear_all_cache, true)
+    if OS.get_name() != "Web":
+        var webdav := _section("WebDAV", _text("手动备份和恢复游戏存档。访问凭据保存在本机的系统安全存储中。", "Back up and restore game saves manually. Credentials are kept in this device’s secure storage.", "セーブデータを手動でバックアップ・復元します。認証情報は端末の安全な領域に保存されます。", "手動備份和還原遊戲存檔。存取憑證保存在本機的系統安全儲存空間中。", "Haz copias y restaura partidas manualmente. Las credenciales se guardan en el almacén seguro del dispositivo."))
+        webdav.add_child(_button(_text("配置 WebDAV", "Configure WebDAV", "WebDAV 設定", "設定 WebDAV", "Configurar WebDAV"), _configure_webdav, "secondary", "AstryxConfigureWebDAV"))
+
+func _configure_webdav() -> void:
+    var transfer = _save_transfer()
+    if transfer.busy:
+        show_notice(_text("请等待当前操作完成。", "Wait for the current operation to finish.", "現在の処理が終わるまでお待ちください。", "請等待目前操作完成。", "Espera a que termine la operación en curso."))
+        return
+    var config: Dictionary = transfer.webdav_config()
+    preload("res://scripts/ui/astryx/webdav_dialog.gd").new().open(self, transfer, config)
 
 func _cache_actions(section: Control, locations: PackedStringArray, clear_action: Callable, all_games: bool) -> void:
     var pad := _margin(0, 16, 0, 16)
@@ -2447,13 +2458,15 @@ func _detail_save_actions(section: Control, game: Dictionary, runtime: String) -
     export_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     export_button.disabled = transfer.busy
     section.add_child(export_button)
+    var automatic_sync := false
     if OS.get_name() == "iOS":
         var sync = host._game_save_sync()
         export_button.disabled = transfer.busy or sync.busy or host.game_storage_busy
         var toggle = SWITCH.new()
         toggle.name = "AstryxAutomaticSaveSync"
-        toggle.configure(sync.enabled(snapshot), design, _reduced_motion())
-        toggle.disabled = sync.busy or host.game_running
+        automatic_sync = sync.enabled(snapshot)
+        toggle.configure(automatic_sync, design, _reduced_motion())
+        toggle.disabled = export_button.disabled or host.game_running
         toggle.toggled.connect(func(value: bool): sync.set_enabled(snapshot, value))
         _switch_row(section, _text("iCloud 自动同步", "Automatic iCloud sync", "iCloud 自動同期", "iCloud 自動同步", "Sincronización automática con iCloud"),
             _text("开启时用 iCloud 中此游戏的存档替换本地存档。游戏运行时每秒检查变化，退出时再次同步。", "Enabling replaces local saves with this game's iCloud saves. Changes are checked every second while playing and again on exit.", "有効にすると、このゲームの iCloud セーブでローカルを置き換えます。プレイ中は毎秒、終了時にも同期します。", "開啟時以 iCloud 中此遊戲的存檔取代本機存檔。遊戲執行時每秒檢查變更，離開時再次同步。", "Al activarla, las partidas guardadas locales se sustituyen por las de este juego en iCloud. Los cambios se comprueban cada segundo durante el juego y de nuevo al salir."), toggle)
@@ -2469,8 +2482,35 @@ func _detail_save_actions(section: Control, game: Dictionary, runtime: String) -
         download.disabled = transfer.busy
         section.add_child(download)
         section.add_child(_label(_text("首次使用时，选择 iCloud Drive 中的同一个存档文件夹。不同游戏按名字分开保存。", "On each device, select the same iCloud Drive saves folder on first use. Games are stored separately by name.", "初回に各端末で同じ iCloud Drive フォルダーを選びます。ゲーム名ごとに保存します。", "首次使用時，選擇 iCloud Drive 中的同一個存檔資料夾。不同遊戲依名稱分開儲存。", "En cada dispositivo, elige la misma carpeta de partidas guardadas de iCloud Drive la primera vez. Los juegos se guardan por separado según su nombre."), 12, true))
+    if OS.get_name() != "Web":
+        var backup := _button(_text("备份到 WebDAV", "Back up to WebDAV", "WebDAV にバックアップ", "備份至 WebDAV", "Crear copia en WebDAV"), func(): transfer.start("webdav_upload", snapshot), "secondary", "AstryxWebDAVBackup")
+        var restore := _button(_text("从 WebDAV 恢复", "Restore from WebDAV", "WebDAV から復元", "從 WebDAV 還原", "Restaurar desde WebDAV"), func(): _confirm_webdav_restore(snapshot), "secondary", "AstryxWebDAVRestore")
+        for button in [backup, restore]:
+            button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+            button.disabled = export_button.disabled or host.game_storage_busy
+            section.add_child(button)
+        if automatic_sync:
+            restore.disabled = true
+            section.add_child(_label(_text("请先关闭 iCloud 自动同步，以免下次启动时覆盖恢复的存档。", "Turn off automatic iCloud sync before restoring so the next launch won’t overwrite the restored saves.", "次の起動時に復元データが上書きされないよう、先に iCloud 自動同期をオフにしてください。", "請先關閉 iCloud 自動同步，以免下次啟動時覆寫還原的存檔。", "Desactiva la sincronización automática de iCloud para que no sobrescriba las partidas restauradas al iniciar el juego."), 12, true))
+        var status: String = transfer.webdav_status(snapshot)
+        if not status.is_empty():
+            var label := _label(status, 14, true)
+            label.name = "AstryxWebDAVStatus"
+            section.add_child(label)
     if transfer.busy:
         section.add_child(_label(_text("正在处理存档…", "Working on saves…", "セーブデータを処理しています…", "正在處理存檔…", "Procesando partidas guardadas…"), 14, true))
+
+func _confirm_webdav_restore(game: Dictionary) -> void:
+    var stack := _dialog(_text("从 WebDAV 恢复存档？", "Restore saves from WebDAV?", "WebDAV から復元しますか？", "從 WebDAV 還原存檔？", "¿Restaurar partidas desde WebDAV?"),
+        _text("将恢复「%s」的存档。游戏文件夹名和引擎须一致，单文件游戏还需匹配文件名。覆盖同名文件前会自动备份本地存档。", "Restore saves for “%s”? The folder name and engine must match. Single-file games also need the same filename. Local saves will be backed up before replacing matching files.", "「%s」のセーブを復元します。フォルダー名とエンジン、単一ファイルの場合はファイル名の一致も必要です。同名ファイルの上書き前に端末のセーブをバックアップします。", "將還原「%s」的存檔。遊戲資料夾名稱和引擎須一致，單一檔案遊戲還需符合檔名。覆寫同名檔案前會自動備份本機存檔。", "Se restaurarán las partidas de «%s». La carpeta y el motor deben coincidir. Para un solo archivo, también debe coincidir el nombre de archivo. Se hará una copia local antes de reemplazar los archivos del mismo nombre.") % host._game_display_title(game))
+    var actions := _hbox(12)
+    stack.add_child(actions)
+    var cancel := _button(_t("dialog.cancel"), func(): host._dismiss_modal(), "secondary", "AstryxCancelWebDAVRestore")
+    var confirm := _button(_text("恢复", "Restore", "復元", "還原", "Restaurar"), func(): _dismiss_then(func(): _save_transfer().start("webdav_download", game)), "primary", "AstryxConfirmWebDAVRestore")
+    for button in [cancel, confirm]:
+        button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        actions.add_child(button)
+    cancel.grab_focus()
 
 func _confirm_minori_recovery(game: Dictionary) -> void:
     var stack := _dialog(_text("恢复旧版存档？", "Recover legacy saves?", "旧セーブを復元しますか？", "復原舊版存檔？", "¿Recuperar partidas antiguas?"),

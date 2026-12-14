@@ -21,19 +21,7 @@ on:
         type: string
         default: ''
     secrets:
-      AETHERSECRET:
-        required: false
-      AETHER_NEXAS_DEPLOY_KEY:
-        required: false
-      AETHER_SOFTPAL_DEPLOY_KEY:
-        required: false
-      AETHER_LEAFTTT_DEPLOY_KEY:
-        required: false
-      AETHER_UNITY_DEPLOY_KEY:
-        required: false
-      AETHER_ELIQ_DEPLOY_KEY:
-        required: false
-      AETHER_EXHIBIT_DEPLOY_KEY:
+      AETHER_RUNTIME_APP_PRIVATE_KEY:
         required: false
       AETHERID:
         required: false
@@ -72,10 +60,10 @@ env:
   # GitHub does not expose repository secrets to fork or Dependabot pull
   # requests. Trusted runs build the complete internal product; untrusted
   # pull requests retain the public fallback without exposing the SSH key.
-  AETHERKIRI_WITH_INTERNAL: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+  AETHERKIRI_WITH_INTERNAL: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]') }}
   # Forward the checkout decision to build.sh so a stale or partial package
   # checkout cannot accidentally enable private extensions in public builds.
-  AETHERKIRI_ENABLE_INTERNAL: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+  AETHERKIRI_ENABLE_INTERNAL: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]') }}
   # Only main publishes shared caches. Branches, PRs and release tags restore
   # main's snapshots without uploading copies scoped to their own ref.
   AETHERKIRI_VCPKG_CACHE_WRITE: ${{ github.ref == 'refs/heads/main' && github.actor != 'dependabot[bot]' }}
@@ -131,18 +119,33 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: Check runtime reader configuration
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        env:
+          APP_CLIENT_ID: ${{ vars.AETHER_RUNTIME_APP_CLIENT_ID }}
+          APP_KEY_CONFIGURED: ${{ secrets.AETHER_RUNTIME_APP_PRIVATE_KEY != '' }}
+        run: |
+          if [[ -z "$APP_CLIENT_ID" || "$APP_KEY_CONFIGURED" != true ]]; then
+            echo "::error::Configure AETHER_RUNTIME_APP_CLIENT_ID and AETHER_RUNTIME_APP_PRIVATE_KEY for private builds."
+            exit 1
+          fi
+
+      - name: Select runtime App credentials
+        if: env.AETHERKIRI_WITH_INTERNAL == 'true'
+        id: runtime-reader
+        uses: ./.github/actions/runtime-app-token
+        with:
+          client-id: ${{ vars.AETHER_RUNTIME_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AETHER_RUNTIME_APP_PRIVATE_KEY }}
+          mode: build
+
       - name: Initialize private runtime submodules
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'
         env:
+          SUBMODULE_APP_TOKEN: ${{ steps.runtime-reader.outputs.token }}
+          SUBMODULE_APP_PLAN: ${{ steps.runtime-reader.outputs.plan }}
           GH_TOKEN: ${{ github.token }}
-          AETHER_INTERNAL_DEPLOY_KEY: ${{ secrets.AETHERSECRET }}
-          AETHER_NEXAS_DEPLOY_KEY: ${{ secrets.AETHER_NEXAS_DEPLOY_KEY }}
-          AETHER_SOFTPAL_DEPLOY_KEY: ${{ secrets.AETHER_SOFTPAL_DEPLOY_KEY }}
-          AETHER_LEAFTTT_DEPLOY_KEY: ${{ secrets.AETHER_LEAFTTT_DEPLOY_KEY }}
           AETHER_INIT_UNITY: '1'
-          AETHER_UNITY_DEPLOY_KEY: ${{ secrets.AETHER_UNITY_DEPLOY_KEY }}
-          AETHER_ELIQ_DEPLOY_KEY: ${{ secrets.AETHER_ELIQ_DEPLOY_KEY }}
-          AETHER_EXHIBIT_DEPLOY_KEY: ${{ secrets.AETHER_EXHIBIT_DEPLOY_KEY }}
         run: .github/scripts/initialize-private-runtime-submodules.sh
 
       - name: Set up Rust for native runtimes

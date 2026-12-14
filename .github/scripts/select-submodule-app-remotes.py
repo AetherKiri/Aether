@@ -31,7 +31,7 @@ def submodules():
     return config
 
 
-def select_remotes(config, installation_names, owner, excluded):
+def select_remotes(config, installation_names, owner, excluded, checkout_paths=False):
     installed = {}
     for full_name in installation_names:
         match = FULL_NAME.fullmatch(full_name.strip())
@@ -51,6 +51,12 @@ def select_remotes(config, installation_names, owner, excluded):
         # Preserve URL case and the .git suffix exactly for path-scoped Git credentials.
         suffix = ".git" if original.lower().endswith(".git") else ""
         https = f"https://github.com/{match[1]}/{match[2]}{suffix}"
+        if checkout_paths:
+            path = fields["path"]
+            if not re.fullmatch(r"packages/[A-Za-z0-9_.-]+", path) or path.split("/")[-1] in (".", ".."):
+                raise ValueError("Invalid submodule checkout path")
+            rows.add((repo, original, https, path))
+            continue
         branch = fields.get("branch")
         ref = f"refs/heads/{branch}" if branch else "HEAD"
         if branch:
@@ -64,8 +70,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--owner", required=True)
     parser.add_argument("--exclude", action="append", default=[])
+    parser.add_argument("--checkout-paths", action="store_true",
+                        help="emit checkout paths instead of tracking refs")
     args = parser.parse_args()
-    for row in select_remotes(submodules(), sys.stdin, args.owner, set(args.exclude)):
+    for row in select_remotes(submodules(), sys.stdin, args.owner, set(args.exclude),
+                              checkout_paths=args.checkout_paths):
         print("\t".join(row))
 
 

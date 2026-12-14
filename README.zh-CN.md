@@ -219,6 +219,8 @@ N2System submodule 固定到其 `aether` 接入分支上的提交。N2System 在
 
 ### 可选组件
 
+- **Android 版 RFVP** 已纳入 arm64-v8a 的 CI 构建。运行 `./build.sh android release` 前，先用 `git submodule update --init packages/rfvp` 检出源码，构建脚本会自动启用该运行时。可设置 `AETHERKIRI_ENABLE_RFVP=OFF` 关闭。详见 [RFVP 构建说明](bridge/rfvp_runtime/README.md#build)。
+
 - **私有 package**——拥有完整 E-mote 与原生 Live2D 实现权限的维护者，可在
   构建前启用：
 

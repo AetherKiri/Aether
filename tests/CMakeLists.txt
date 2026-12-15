@@ -33,6 +33,15 @@ endif()
 add_subdirectory(unit-tests/engine_api)
 add_subdirectory(unit-tests/game_detection)
 
+if(AETHERKIRI_BUILD_KRKR_AGENT_HOST AND TARGET aether_native_host)
+    add_executable(krkr2-native-host-contract
+        krkr2_native/native_host_contract.cpp)
+    target_compile_features(krkr2-native-host-contract PRIVATE cxx_std_17)
+    target_link_libraries(krkr2-native-host-contract PRIVATE aether_native_host)
+    add_test(NAME krkr2-native-host-contract
+        COMMAND krkr2-native-host-contract)
+endif()
+
 if(APPLE)
     find_package(lz4 CONFIG REQUIRED)
     find_package(LibLZMA REQUIRED)

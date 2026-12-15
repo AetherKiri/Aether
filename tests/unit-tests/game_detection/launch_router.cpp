@@ -213,6 +213,26 @@ TEST_CASE("Direct and probe routing preserve virtual and Windows paths") {
     CHECK(fixture.Resolve().reason == LaunchReason::NativeUnavailable);
 }
 
+TEST_CASE("KiriKiri can route through the standalone native host") {
+    RouteFixture fixture;
+    fixture.detected = "kirikiri";
+    fixture.files.files = {"user://a game /Game.XP3"};
+    fixture.request.path = fixture.files.files.front();
+    fixture.request.host = HostPreference::Native;
+    fixture.capabilities.providers = {"kirikiri"};
+    fixture.capabilities.native_sessions = {"kirikiri"};
+
+    const auto native_route = fixture.Resolve();
+    CHECK(native_route.engine_option == "auto");
+    CHECK(native_route.provider == ProviderStatus::Deferred);
+    CHECK(native_route.host == LaunchHost::Native);
+
+    fixture.request.host = HostPreference::Legacy;
+    const auto legacy_route = fixture.Resolve();
+    CHECK(legacy_route.host == LaunchHost::Legacy);
+    CHECK(legacy_route.reason == LaunchReason::LegacyRequested);
+}
+
 TEST_CASE("SystemNNN routes to its native provider and preserves Godot fallback") {
     RouteFixture fixture;
     fixture.detected = "systemnnn";

@@ -24,6 +24,9 @@ extern "C" engine_result_t aetherkiri_minori_register_runtime_provider();
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEMNNN)
 #include "systemnnn_runtime.h"
 #endif
+#if defined(AETHER_NATIVE_HOST_WITH_KRKR2)
+extern "C" engine_result_t aether_krkr2_install_legacy_services(void);
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -38,6 +41,10 @@ std::atomic<bool> session_active{false};
 
 const std::vector<std::string> &RegisterProviders() {
     static const auto ids = [] {
+#if defined(AETHER_NATIVE_HOST_WITH_KRKR2)
+        const bool has_krkr2 =
+            aether_krkr2_install_legacy_services() == ENGINE_RESULT_OK;
+#endif
         const auto registered = RegisteredLaunchProviders();
         std::vector<std::string> ids;
         // Godot registers Providers in its existing dispatch order. Standalone
@@ -56,6 +63,9 @@ const std::vector<std::string> &RegisterProviders() {
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEMNNN)
         add("systemnnn", aether::systemnnn::RegisterProvider);
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_KRKR2)
+        if (has_krkr2) ids.emplace_back("kirikiri");
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEM3)
         add("system3", aetherkiri_system3_register_runtime_provider);

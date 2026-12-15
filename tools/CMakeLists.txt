@@ -32,3 +32,33 @@ if(AETHERKIRI_INTERNAL_ENABLED AND TARGET engine_api AND
    COMMAND aetherinternal_add_catsystem2_probe)
     aetherinternal_add_catsystem2_probe()
 endif()
+
+if(AETHERKIRI_BUILD_KRKR_AGENT_HOST)
+    find_package(nlohmann_json CONFIG REQUIRED)
+    find_package(ZLIB REQUIRED)
+    add_executable(krkr-agent-host krkr_agent_host.cpp krkr_dap_server.cpp)
+    target_compile_features(krkr-agent-host PRIVATE cxx_std_17)
+    target_include_directories(krkr-agent-host PRIVATE
+        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/common"
+        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/base"
+        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/tjs2"
+        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/visual"
+        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/visual/impl"
+        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/utils"
+        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/environ"
+        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/environ/win32")
+    target_link_libraries(krkr-agent-host PRIVATE
+        aether_native_host nlohmann_json::nlohmann_json ZLIB::ZLIB)
+    set_target_properties(krkr-agent-host PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tools"
+        RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/tools"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/tools")
+
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_test(NAME krkr-agent-protocol-contract
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/tests/krkr2_native/agent_protocol_contract.py"
+            "$<TARGET_FILE:krkr-agent-host>"
+            "${CMAKE_SOURCE_DIR}/tests/fixtures/krkr_agent_kag")
+    set_tests_properties(krkr-agent-protocol-contract PROPERTIES TIMEOUT 120)
+endif()

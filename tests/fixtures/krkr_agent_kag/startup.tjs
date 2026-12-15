@@ -1,0 +1,29 @@
+var scenarioParser = new KAGParser();
+scenarioParser.loadScenario("scenario.ks");
+var currentPage = 0;
+
+function advanceKAGPage() {
+    while (true) {
+        var tag = scenarioParser.getNextTag();
+        if (typeof tag == "undefined") return false;
+        if (tag.tagname == "p") {
+            currentPage++;
+            return true;
+        }
+    }
+}
+
+advanceKAGPage();
+
+class KAGAgentWindow extends Window {
+    function KAGAgentWindow() {
+        super.Window();
+        this.visible = true;
+    }
+
+    function onMouseDown(x, y, button, modifiers) {
+        global.advanceKAGPage();
+    }
+}
+
+var mainWindow = new KAGAgentWindow();

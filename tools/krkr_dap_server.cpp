@@ -34,6 +34,16 @@ static constexpr socket_t kInvalidSocket = -1;
 static void close_socket(socket_t s) { if (s != kInvalidSocket) ::close(s); }
 #endif
 
+namespace {
+thread_local bool g_dap_evaluation_active = false;
+
+class DapEvaluationGuard final {
+public:
+    DapEvaluationGuard() { g_dap_evaluation_active = true; }
+    ~DapEvaluationGuard() { g_dap_evaluation_active = false; }
+};
+} // namespace
+
 class KrkrDapServer::Impl {
     using Json = nlohmann::json;
     struct Evaluation {
@@ -96,7 +106,15 @@ public:
             stateCv_.notify_all();
         }
         TJS::TJSClearHostDebugLineHook();
-        close_socket(listener_); listener_ = kInvalidSocket;
+        if (listener_ != kInvalidSocket) {
+#ifdef _WIN32
+            shutdown(listener_, SD_BOTH);
+#else
+            shutdown(listener_, SHUT_RDWR);
+#endif
+            close_socket(listener_);
+            listener_ = kInvalidSocket;
+        }
         socket_t client = client_.exchange(kInvalidSocket);
         if (client != kInvalidSocket) {
 #ifdef _WIN32
@@ -120,6 +138,7 @@ public:
 private:
     static void lineHook(const char* source, int line, const char* context,
                          unsigned depth, void* data) {
+        if (g_dap_evaluation_active) return;
         auto* self = static_cast<Impl*>(data);
         {
             std::lock_guard<std::mutex> lock(self->stateMutex_);
@@ -145,6 +164,7 @@ private:
             currentDepth_ = depth;
             if (stopping_ || clientGone_) return;
             if (!configured_) {
+                if (client_.load() == kInvalidSocket) return;
                 stateCv_.wait(lock, [this] { return configured_ || stopping_ || clientGone_; });
                 if (stopping_ || clientGone_) return;
             }
@@ -172,9 +192,14 @@ private:
                     auto evaluation = evaluations_.front();
                     evaluations_.pop_front();
                     lock.unlock();
-                    try { evaluation->result = evaluator_ ? evaluator_(evaluation->expression) : ""; }
-                    catch (const std::exception& e) { evaluation->result = e.what(); }
-                    catch (...) { evaluation->result = "evaluation failed"; }
+                    try {
+                        DapEvaluationGuard guard;
+                        evaluation->result = evaluator_ ? evaluator_(evaluation->expression) : "";
+                    } catch (const std::exception& e) {
+                        evaluation->result = e.what();
+                    } catch (...) {
+                        evaluation->result = "evaluation failed";
+                    }
                     lock.lock();
                     evaluation->done = true;
                     stateCv_.notify_all();
@@ -316,9 +341,10 @@ private:
             if (!source.empty()) frame["source"] = {{"name",basename(source)},{"path",source}};
             respond(seq, command, {{"stackFrames",Json::array({frame})},{"totalFrames",1}});
         } else if (command == "scopes") {
-            respond(seq, command, {{"scopes",Json::array({{{"name","Locals"},{"variablesReference",1},{"expensive",false}}})}});
+            respond(seq, command, {{"scopes", Json::array()}});
         } else if (command == "variables") {
-            respond(seq, command, {{"variables",Json::array()}});
+            respond(seq, command, {}, false,
+                    "TJS variable scopes are unavailable; use evaluate for expressions");
         } else if (command == "evaluate") {
             auto evaluation=std::make_shared<Evaluation>(); evaluation->expression=args.value("expression",std::string());
             std::unique_lock<std::mutex> lock(stateMutex_);

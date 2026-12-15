@@ -53,11 +53,10 @@ and iOS links the NativeAOT archive using the existing platform build rules.
 ## Standalone KiriKiri Agent host
 
 The optional `krkr-agent-host` drives the KiriKiri legacy runtime through
-`engine_api` without loading the Godot extension. It exposes a line-delimited
-JSON protocol on stdin/stdout for deterministic `observe`, `tick`, `click`,
-`press_key`, `text`, and `scroll` actions. Each successful action returns a
-PNG frame path, plugin diagnostics, structured events, and drained startup
-logs. Unknown actions return an error. The tool does not evaluate TJS.
+`engine_api` without loading the Godot extension. It exposes a line-delimited JSON protocol on stdin/stdout for deterministic
+`observe`, `tick`, `click`, `press_key`, `text`, `scroll`, and `a11y_tree`
+actions. Each successful action returns a PNG frame path, plugin diagnostics,
+structured events, and drained startup logs. Unknown actions return an error.
 
 Build on desktop with the installed vcpkg dependencies:
 
@@ -68,23 +67,32 @@ cmake -S . -B out/krkr-agent -G Ninja \
   -DAETHERKIRI_RUNTIMES_DEFAULT=OFF -DAETHERKIRI_ENABLE_INTERNAL=OFF \
   -DBUILD_GODOT_EXTENSION=OFF -DAETHERKIRI_BUILD_KRKR_AGENT_HOST=ON
 cmake --build out/krkr-agent --target krkr-agent-host krkr2-native-host-contract
-ctest --test-dir out/krkr-agent -R '^krkr2-native-host-contract$' --output-on-failure
+ctest --test-dir out/krkr-agent -R '^(krkr2-native-host-contract|krkr-agent-protocol-contract)$' --output-on-failure
 ```
 
 Run it with `krkr-agent-host <game-root> <state-directory> <capture-directory>
-[<startup-script>]`. The process sends one `ready` JSON object after startup,
-then accepts one action object per line. For example:
+[<startup-script>] [--enable-repl] [--dap-port <port>]`. The process sends one
+`ready` JSON object after startup, then accepts one action object per line.
+For example:
 
 TJS expressions and scripts run on the engine owner thread through the `repl`
 action. Enable it explicitly with `--enable-repl`; without that flag, requests
-are rejected. For example, `{"id":5,"action":"repl","code":"currentPage"}`
-returns the expression value. Use `"mode":"script"` for statement blocks.
+are rejected. The `a11y_tree` action snapshots live window layers with role,
+label, bounds, visibility, enabled state, and action ownership.
+
+`--dap-port` starts a loopback-only DAP server. Port `0` asks the OS to choose a
+port; `ready.dap_port` reports the result. The server supports line breakpoints,
+continue, step-in/over/out, pause, stack trace, and TJS expression evaluation.
+It reports one TJS thread and one frame; local-variable inspection is not yet
+available. Evaluation runs on the paused TJS thread.
 
 ```json
 {"id":1,"action":"observe"}
 {"id":2,"action":"click","x":640,"y":360}
 {"id":3,"action":"tick","frames":30,"delta_ms":16}
-{"id":4,"action":"quit"}
+{"id":4,"action":"a11y_tree"}
+{"id":5,"action":"repl","code":"currentPage"}
+{"id":6,"action":"quit"}
 ```
 
 `click` coordinates use the engine surface space. `press_key` accepts a

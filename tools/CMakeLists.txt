@@ -39,10 +39,14 @@ if(AETHERKIRI_BUILD_KRKR_AGENT_HOST)
     add_executable(krkr-agent-host krkr_agent_host.cpp krkr_dap_server.cpp)
     target_compile_features(krkr-agent-host PRIVATE cxx_std_17)
     target_include_directories(krkr-agent-host PRIVATE
+        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/common"
         "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/base"
         "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/tjs2"
         "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/visual"
-        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/visual/impl")
+        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/visual/impl"
+        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/utils"
+        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/environ"
+        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/environ/win32")
     target_link_libraries(krkr-agent-host PRIVATE
         aether_native_host nlohmann_json::nlohmann_json ZLIB::ZLIB)
     set_target_properties(krkr-agent-host PROPERTIES

@@ -1,6 +1,7 @@
 import json
 import os
 import select
+import shutil
 import socket
 import subprocess
 import sys
@@ -88,8 +89,10 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="krkr-agent-contract-") as temp:
         temp = Path(temp)
+        game_root = temp / "game"
+        shutil.copytree(fixture, game_root)
         process = subprocess.Popen(
-            [str(executable), str(fixture), str(temp / "state"),
+            [str(executable), str(game_root), str(temp / "state"),
              str(temp / "captures"), "--enable-repl", "--dap-port", "0"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -106,11 +109,11 @@ def main():
             initialize = dap.send("initialize", {"adapterID": "aether-krkr"})
             dap.response(initialize)
             dap.event("initialized")
-            attach = dap.send("attach", {"program": str(fixture)})
+            attach = dap.send("attach", {"program": str(game_root)})
             dap.response(attach)
             set_breakpoints = dap.send("setBreakpoints", {
                 "source": {"name": "startup.tjs",
-                           "path": str(fixture / "startup.tjs")},
+                           "path": str(game_root / "startup.tjs")},
                 "breakpoints": [{"line": breakpoint_line}],
             })
             breakpoint_result = dap.response(set_breakpoints)
@@ -149,7 +152,7 @@ def main():
             process.stdin.flush()
             tree_result = read_jsonline(process.stdout, process)
             windows = tree_result["accessibility_tree"]["windows"]
-            assert windows and windows[0]["tree"]["root"]
+            assert windows and windows[0]["tree"]["root"], tree_result
 
             process.stdin.write('{"id":4,"action":"quit"}\n')
             process.stdin.flush()

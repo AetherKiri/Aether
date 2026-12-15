@@ -8,6 +8,7 @@
 #include "krkr_dap_server.h"
 #include "AccessibilityTree.h"
 #include "DrawDevice.h"
+#include "HostWindow.h"
 #include "LayerIntf.h"
 #include "WindowIntf.h"
 #include "WindowImpl.h"
@@ -350,18 +351,57 @@ public:
 
     Json AccessibilityTree() {
         Json windows = Json::array();
-        const tjs_int count = TVPGetWindowCount();
-        for (tjs_int index = 0; index < count; ++index) {
-            tTJSNI_Window *window = TVPGetWindowListAt(index);
-            if (window == nullptr || window->GetDrawDevice() == nullptr) continue;
-            tTJSNI_BaseLayer *primary = window->GetDrawDevice()->GetPrimaryLayer();
-            tTVPLayerManager *manager = primary != nullptr ? primary->GetManager() : nullptr;
-            if (manager == nullptr) continue;
-            windows.push_back(Json{
-                {"window_index", index},
-                {"tree", Json::parse(TVPBuildLayerAccessibilityTreeJson(manager))},
-            });
+        tTJSNI_Window *window = TVPGetHostWindow();
+        if (window == nullptr) return Json{{"windows", std::move(windows)}};
+
+        tTJSNI_BaseLayer *primary = window->GetDrawDevice() != nullptr
+            ? window->GetDrawDevice()->GetPrimaryLayer() : nullptr;
+        tTVPLayerManager *manager = primary != nullptr ? primary->GetManager() : nullptr;
+        Json tree;
+        if (manager != nullptr) {
+            tree = Json::parse(TVPBuildLayerAccessibilityTreeJson(manager));
+        } else {
+            std::string label = "KiriKiri window";
+            uint32_t width = kSurfaceWidth;
+            uint32_t height = kSurfaceHeight;
+            bool visible = true;
+            iTJSDispatch2 *dispatch = window->GetWindowDispatch();
+            if (dispatch != nullptr) {
+                tTJSVariant value;
+                if (TJS_SUCCEEDED(dispatch->PropGet(0, TJS_W("caption"), nullptr,
+                                                    &value, dispatch)) &&
+                    value.Type() != tvtVoid) {
+                    const std::string caption = ttstr(value).AsStdString();
+                    if (!caption.empty()) label = caption;
+                }
+                if (TJS_SUCCEEDED(dispatch->PropGet(0, TJS_W("width"), nullptr,
+                                                    &value, dispatch)) &&
+                    value.Type() != tvtVoid && static_cast<tjs_int>(value) > 0)
+                    width = static_cast<uint32_t>(static_cast<tjs_int>(value));
+                if (TJS_SUCCEEDED(dispatch->PropGet(0, TJS_W("height"), nullptr,
+                                                    &value, dispatch)) &&
+                    value.Type() != tvtVoid && static_cast<tjs_int>(value) > 0)
+                    height = static_cast<uint32_t>(static_cast<tjs_int>(value));
+                if (TJS_SUCCEEDED(dispatch->PropGet(0, TJS_W("visible"), nullptr,
+                                                    &value, dispatch)) &&
+                    value.Type() != tvtVoid)
+                    visible = static_cast<bool>(value);
+                dispatch->Release();
+            }
+            tree = Json{
+                {"root", "window-0"},
+                {"nodes", Json::array({Json{
+                    {"id", "window-0"}, {"parent", nullptr},
+                    {"children", Json::array()}, {"role", "window"},
+                    {"label", label}, {"name", label},
+                    {"bounds", {{"x", 0}, {"y", 0},
+                                 {"width", width}, {"height", height}}},
+                    {"visible", visible}, {"enabled", true},
+                    {"actionOwner", false},
+                }})},
+            };
         }
+        windows.push_back(Json{{"window_index", 0}, {"tree", std::move(tree)}});
         return Json{{"windows", std::move(windows)}};
     }
 
@@ -476,7 +516,6 @@ private:
         if (truncated) value.resize(65536);
         return Json{
             {"mode", mode},
-            {"type_code", static_cast<int>(result.Type())},
             {"value", std::move(value)},
             {"truncated", truncated},
         };

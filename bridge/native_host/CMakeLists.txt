@@ -35,8 +35,20 @@ aether_native_host_use_provider(aether_system3_runtime SYSTEM3)
 aether_native_host_use_provider(aether_xsystem35_runtime XSYSTEM35)
 aether_native_host_use_provider(aetherkiri_wa2_runtime WA2)
 aether_native_host_use_provider(aether_minori_runtime MINORI)
-aether_native_host_use_provider(aether_n2system_runtime N2SYSTEM)
+ aether_native_host_use_provider(aether_n2system_runtime N2SYSTEM)
 aether_native_host_use_provider(aether_systemnnn_runtime SYSTEMNNN)
+
+if(AETHERKIRI_BUILD_KRKR_AGENT_HOST)
+    if(NOT TARGET aether_krkr2_runtime)
+        message(FATAL_ERROR
+            "The KiriKiri Agent host requires the AetherKrkr runtime target")
+    endif()
+    target_compile_definitions(aether_native_host PRIVATE
+        AETHER_NATIVE_HOST_WITH_KRKR2)
+    target_include_directories(aether_native_host PRIVATE
+        "${CMAKE_SOURCE_DIR}/abi/src")
+    target_link_libraries(aether_native_host PRIVATE aether_krkr2_runtime)
+endif()
 
 if(TARGET aether_systemnnn_runtime AND NOT (IOS OR ANDROID))
     find_package(nlohmann_json CONFIG REQUIRED)

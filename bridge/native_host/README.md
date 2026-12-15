@@ -50,6 +50,50 @@ the Provider. Standalone desktop hosts can stage the bundle with
 `n2system-runtime-publish.txt` manifest. Android packages the JNI libraries
 and iOS links the NativeAOT archive using the existing platform build rules.
 
+## Standalone KiriKiri Agent host
+
+The optional `krkr-agent-host` drives the KiriKiri legacy runtime through
+`engine_api` without loading the Godot extension. It exposes a line-delimited
+JSON protocol on stdin/stdout for deterministic `observe`, `tick`, `click`,
+`press_key`, `text`, and `scroll` actions. Each successful action returns a
+PNG frame path, plugin diagnostics, structured events, and drained startup
+logs. Unknown actions return an error. The tool does not evaluate TJS.
+
+Build on desktop with the installed vcpkg dependencies:
+
+```sh
+cmake -S . -B out/krkr-agent -G Ninja \
+  -DCMAKE_BUILD_TYPE=Debug -DMACOS=ON -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DVCPKG_TARGET_TRIPLET=arm64-osx \
+  -DAETHERKIRI_RUNTIMES_DEFAULT=OFF -DAETHERKIRI_ENABLE_INTERNAL=OFF \
+  -DBUILD_GODOT_EXTENSION=OFF -DAETHERKIRI_BUILD_KRKR_AGENT_HOST=ON
+cmake --build out/krkr-agent --target krkr-agent-host krkr2-native-host-contract
+ctest --test-dir out/krkr-agent -R '^krkr2-native-host-contract$' --output-on-failure
+```
+
+Run it with `krkr-agent-host <game-root> <state-directory> <capture-directory>
+[<startup-script>]`. The process sends one `ready` JSON object after startup,
+then accepts one action object per line. For example:
+
+TJS expressions and scripts run on the engine owner thread through the `repl`
+action. Enable it explicitly with `--enable-repl`; without that flag, requests
+are rejected. For example, `{"id":5,"action":"repl","code":"currentPage"}`
+returns the expression value. Use `"mode":"script"` for statement blocks.
+
+```json
+{"id":1,"action":"observe"}
+{"id":2,"action":"click","x":640,"y":360}
+{"id":3,"action":"tick","frames":30,"delta_ms":16}
+{"id":4,"action":"quit"}
+```
+
+`click` coordinates use the engine surface space. `press_key` accepts a
+Windows virtual key code and optional modifier flags. `text` sends Unicode
+scalar input through the host text-input event. Every non-quit response
+includes a saved PNG path and the diagnostics produced since the previous
+response. This is a development control surface; external Agent code should
+use the typed actions and inspect the returned frame and events.
+
 ## macOS arm64 contract test
 
 From the repository root, set `VCPKG_ROOT` to a vcpkg checkout and run:

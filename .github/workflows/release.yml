@@ -25,6 +25,7 @@ jobs:
       actions: read
       contents: read
       packages: write
+      pull-requests: read
     secrets: inherit
 
   build-ios:
@@ -37,6 +38,7 @@ jobs:
       actions: read
       contents: read
       packages: write
+      pull-requests: read
     secrets: inherit
 
   build-macos:
@@ -49,6 +51,7 @@ jobs:
       actions: read
       contents: read
       packages: write
+      pull-requests: read
     secrets: inherit
 
   build-linux:
@@ -61,6 +64,7 @@ jobs:
       actions: read
       contents: read
       packages: write
+      pull-requests: read
     secrets: inherit
 
   upload-apple:

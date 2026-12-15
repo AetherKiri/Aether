@@ -690,7 +690,7 @@ def verify_package(app=None, ipa=None):
     if app:
         helpers = app / "Contents/Helpers/AetherUnity"
         resources = app / "Contents/Resources/aether-unity"
-        verify_architectures(helpers / "EffekseerUnity", "x86_64")
+        verify_architectures(helpers / "EffekseerUnity", "x86_64", "arm64")
         if not (resources / "Effekseer-LICENSE.txt").is_file():
             raise ValueError("Missing Effekseer license")
         catalog = plistlib.loads((resources / "legacy-players.plist").read_bytes())

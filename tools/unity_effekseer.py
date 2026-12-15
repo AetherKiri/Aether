@@ -21,7 +21,8 @@ def extract(cache, resources, guid, destination):
     if not archive.exists():
         with tempfile.TemporaryDirectory(dir=cache) as work:
             tmp = Path(work) / archive.name
-            subprocess.run(["curl", "-fsSL", "--retry", "3", "--proto", "=https", "--proto-redir", "=https",
+            subprocess.run(["curl", "-fsSL", "--retry", "3", "--retry-all-errors",
+                            "--proto", "=https", "--proto-redir", "=https",
                             "-o", tmp, "https://effekseer.sakura.ne.jp/Releases/" + archive.name], check=True)
             if hashlib.sha256(tmp.read_bytes()).hexdigest() != SHA256:
                 raise ValueError("Unexpected Effekseer Unity archive")
@@ -41,12 +42,10 @@ def extract(cache, resources, guid, destination):
 
 
 def stage_mac(cache, helpers, resources):
-    # The SDKs run as x86_64. Keep one shared copy outside the player templates.
+    # Keep the universal plug-in intact for Intel players and the arm64 store bundle.
     binary = helpers / "EffekseerUnity"
-    with tempfile.TemporaryDirectory(dir=cache) as work:
-        plugin = Path(work) / "EffekseerUnity"
-        extract(cache, resources, MAC, plugin)
-        subprocess.run(["lipo", plugin, "-thin", "x86_64", "-output", binary], check=True)
+    binary.unlink(missing_ok=True)
+    extract(cache, resources, MAC, binary)
     binary.chmod(0o755)
     subprocess.run(["codesign", "--force", "--sign", "-", binary], check=True)
 

@@ -126,13 +126,13 @@ func _initialize() -> void:
         var info := Metadata.inspect(selection)
         _expect(info.title == "Fixture Title" and info.unityVersion == "2017.4.8f1" and info.unityBackend == "Mono", "Unity metadata")
     var players := PackedStringArray(["2020.3.48f1", "2021.3.45f1", "2018.3.10f1"])
-    for patch in range(20, 49):
+    for patch in range(5, 49):
         var revision := "2020.3.%df1" % patch
         _expect(UnityGame.mono_player_version(revision, players) == "2020.3.48f1", "Unity LTS conversion " + revision)
     for patch in range(15, 46):
         var revision := "2021.3.%df1" % patch
         _expect(UnityGame.mono_player_version(revision, players) == "2021.3.45f1", "Unity LTS conversion " + revision)
-    for revision in ["2020.3.19f1", "2020.3.49f1", "2021.3.14f1", "2021.3.46f1", "2021.3.21f2",
+    for revision in ["2020.3.4f1", "2020.3.05f1", "2020.3.+5f1", "2020.3.8f2", "2020.3.49f1", "2021.3.14f1", "2021.3.46f1", "2021.3.21f2",
             "2021.3.21f1c1", "2021.3.2xf1", "2021.3.021f1", "2021.2.21f1", ""]:
         _expect(UnityGame.mono_player_version(revision, players).is_empty(), "Unverified Unity version " + revision)
     players.remove_at(1)
@@ -150,7 +150,13 @@ func _initialize() -> void:
     _expect(Metadata.inspect(packed).unityVersion == "2018.2.19f1", "UnityFS editor version")
     _compare(app, _make_case("not-unity", {"Game_Data/data.unity3d": "invalid", "Game_Data/Managed/UnityEngine.dll": ""}), "kirikiri", "Unrelated data directory")
     _compare(app, _make_case("unity-no-backend", {"Game_Data/globalgamemanagers": header}), "kirikiri", "Missing script runtime")
-    var collection := _make_case("unity-multiple", {"One.exe": "", "One_Data/globalgamemanagers": header,
+    var localized := _make_case("unity-localized", {"Translated.EXE": "", "Uninstall.exe": "",
+        "Original_Data/globalgamemanagers": header, "Original_Data/Managed/UnityEngine.dll": "",
+        "translated_Data/globalgamemanagers": header, "translated_Data/Managed/UnityEngine.dll": ""})
+    _compare(app, localized, "unity", "Unique executable and data pair")
+    _expect(UnityGame.directory(localized) == "translated_Data", "Use the matching data for a localized player")
+    _expect(UnityGame.directory(localized, localized.path_join("Uninstall.exe")).is_empty(), "Respect explicit executable")
+    var collection := _make_case("unity-multiple", {"One.exe": "", "Two.exe": "", "One_Data/globalgamemanagers": header,
         "One_Data/Managed/UnityEngine.CoreModule.dll": "", "Two_Data/globalgamemanagers": header,
         "Two_Data/il2cpp_data/Metadata/global-metadata.dat": ""})
     _compare(app, collection, "kirikiri", "Ambiguous Unity collection")

@@ -16,6 +16,13 @@ struct Viewport {
         return {snap(x + (width - w) / 2), snap(y + (height - h) / 2), snap(w), snap(h)};
     }
 
+    Viewport fitGame(Viewport safe, double aspect, double scale, bool phone) const {
+        // In landscape the home indicator overlays the game. Keep the
+        // horizontal cutout insets and the normal safe area for controls.
+        if (phone && width > height && safe.y == y) safe.height = height;
+        return safe.fit(aspect, scale);
+    }
+
     bool normalize(double &px, double &py) const {
         if (width <= 0 || height <= 0) return false;
         px = (px - x) / width;

@@ -34,6 +34,19 @@ static NSString *Child(NSString *base, NSString *child) { return [base stringByA
 static BOOL Exists(NSString *path) { return [Files() fileExistsAtPath:path]; }
 static NSString *Resources() { return Child(NSBundle.mainBundle.resourcePath, @"aether-unity"); }
 
+// Effekseer passes version-specific structures across P/Invoke. Use the
+// matching native package only for the official 1.60b x86 and x64 plug-ins.
+static bool IsEffekseer160b(NSString *name, NSData *bytes) {
+    if ([name caseInsensitiveCompare:@"EffekseerUnity.dll"] != NSOrderedSame || bytes.length > UINT32_MAX)
+        return false;
+    unsigned char hash[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(bytes.bytes, (CC_LONG)bytes.length, hash);
+    NSMutableString *digest = [NSMutableString stringWithCapacity:64];
+    for (unsigned char value : hash) [digest appendFormat:@"%02x", value];
+    return [digest isEqual:@"54efa0af01bfc394d4c607576c02464e89b6ba15efa17cd6b440ac91b21f017b"] ||
+           [digest isEqual:@"9b901f6024a613fe1fab9f350b0150642de4f7fda046ec8224739714010320d4"];
+}
+
 static BOOL CopyImport(NSString *source, NSString *destination, NSError **error) {
     if (clonefile(source.fileSystemRepresentation, destination.fileSystemRepresentation, CLONE_NOFOLLOW) == 0) return YES;
     return [Files() copyItemAtPath:source toPath:destination error:error];
@@ -415,6 +428,7 @@ static void (*unityInjectMouseButton)(int, int);
 static void (*unityInjectMousePosition)(float, float, int);
 static void (*unityInjectScroll)(float);
 static void (*unityClearInjectedInput)(void);
+static void (*unitySetViewportSize)(int, int);
 
 static void OnUnityApplicationQuit(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -549,7 +563,12 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
             NSError *error = nil;
             NSData *bytes = [NSData dataWithContentsOfFile:Child(plugins, relative) options:NSDataReadingMappedIfSafe error:&error];
             if (!bytes) { failure = error.localizedDescription; break; }
-            if (aether::unity::HasMediaAdapterABI({static_cast<const char *>(bytes.bytes), bytes.length})) {
+            if (IsEffekseer160b(relative.lastPathComponent, bytes)) {
+                NSString *plugin = Child(frameworks, @"AetherUnityEffekseer.framework/AetherUnityEffekseer");
+                if (!Exists(plugin)) { failure = @"The Effekseer Unity plug-in is missing."; break; }
+                map("EffekseerUnity", plugin.fileSystemRepresentation);
+                map("EffekseerUnity.dll", plugin.fileSystemRepresentation);
+            } else if (aether::unity::HasMediaAdapterABI({static_cast<const char *>(bytes.bytes), bytes.length})) {
                 NSString *file = relative.lastPathComponent;
                 map(file.UTF8String, compat.fileSystemRepresentation);
                 map(file.stringByDeletingPathExtension.UTF8String, compat.fileSystemRepresentation);
@@ -575,6 +594,7 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
         unityInjectMousePosition = reinterpret_cast<void (*)(float, float, int)>(dlsym(handle, "AetherUnityInjectMousePosition"));
         unityInjectScroll = reinterpret_cast<void (*)(float)>(dlsym(handle, "AetherUnityInjectScroll"));
         unityClearInjectedInput = reinterpret_cast<void (*)(void)>(dlsym(handle, "AetherUnityClearInjectedInput"));
+        unitySetViewportSize = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnitySetViewportSize"));
     }
     dlclose(handle);
     return failure;
@@ -611,9 +631,14 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
     CGRect area = UIEdgeInsetsInsetRect(self.bounds, self.window ? self.safeAreaInsets : host.safeAreaInsets);
     if (CGRectIsEmpty(area)) return;
     const aether::unity::Viewport available{area.origin.x, area.origin.y, area.size.width, area.size.height};
-    const auto fit = available.fit(self.aspect, host.screen.scale ?: self.contentScaleFactor);
+    const CGRect bounds = self.bounds;
+    const aether::unity::Viewport window{bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height};
+    const CGFloat scale = host.screen.scale ?: self.contentScaleFactor;
+    const bool phone = host.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
+    const auto fit = window.fitGame(available, self.aspect, scale, phone);
     CGRect frame = CGRectMake(fit.x, fit.y, fit.width, fit.height);
     if (!CGRectEqualToRect(game.frame, frame)) game.frame = frame;
+    if (unitySetViewportSize) unitySetViewportSize(std::lround(fit.width * scale), std::lround(fit.height * scale));
 }
 - (void)safeAreaInsetsDidChange {
     [super safeAreaInsetsDidChange];
@@ -868,7 +893,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
                 NSString *data = Child(app, @"Contents/Resources/Data");
                 if (!problem && Exists(data) && ![Files() removeItemAtPath:data error:&error]) problem = error.localizedDescription;
                 if (!problem && ![Files() moveItemAtPath:Child(temporary, @"Data") toPath:data error:&error]) problem = error.localizedDescription;
-                if (!problem && legacy) problem = ConfigureLegacyMacApp(app);
+                if (!problem && legacy) problem = ConfigureLegacyMacApp(app, Child(Helpers(), @"EffekseerUnity"));
                 for (NSString *sidecar in sidecars) {
                     if (problem) break;
                     NSString *dest = Child(temporary,sidecar.lastPathComponent);

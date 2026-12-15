@@ -690,6 +690,9 @@ def verify_package(app=None, ipa=None):
     if app:
         helpers = app / "Contents/Helpers/AetherUnity"
         resources = app / "Contents/Resources/aether-unity"
+        verify_architectures(helpers / "EffekseerUnity", "x86_64")
+        if not (resources / "Effekseer-LICENSE.txt").is_file():
+            raise ValueError("Missing Effekseer license")
         catalog = plistlib.loads((resources / "legacy-players.plist").read_bytes())
         expected = set()
         modern = modern_mac_packs()
@@ -737,7 +740,10 @@ def verify_package(app=None, ipa=None):
         verify_managed_host(archive.read(data + "ScriptingAssemblies.json"))
         if base + "aether-unity/pack-id" not in paths:
             raise ValueError("Missing iOS managed player manifest")
-        for component in ("UnityFramework", "AetherUnityImport", "AetherUnitySteam", "AetherUnityManaged", "AetherUnityCompatibility"):
+        if base + "aether-unity/Effekseer-LICENSE.txt" not in paths:
+            raise ValueError("Missing Effekseer license")
+        for component in ("UnityFramework", "AetherUnityImport", "AetherUnitySteam", "AetherUnityManaged",
+                          "AetherUnityCompatibility", "AetherUnityEffekseer"):
             if prefix + f"{component}.framework/{component}" not in paths:
                 raise ValueError(f"Missing iOS runtime component {component}")
         if any(p.startswith((data + "Raw/", data + "StreamingAssets/")) and p.lower().endswith(".dll") for p in paths):

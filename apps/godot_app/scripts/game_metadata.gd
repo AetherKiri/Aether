@@ -284,7 +284,9 @@ static func _has_renpy_scripts(root: String, depth: int) -> bool:
         if file == null:
             continue
         var signature := file.get_buffer(10).get_string_from_ascii()
-        if (extension == "rpyc" and signature.begins_with("RENPY RPC2")) or (extension == "rpa" and (signature.begins_with("RPA-3.0 ") or signature.begins_with("RPA-2.0 "))):
+        if extension == "rpyc" and signature.begins_with("RENPY RPC2"):
+            return true
+        if extension == "rpa" and signature.left(8) in ["RPA-3.0 ", "RPA-2.0 ", "RPA-R.A "]:
             return true
     if depth > 0:
         for name in directory.get_directories():

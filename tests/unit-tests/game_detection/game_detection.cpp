@@ -195,6 +195,26 @@ TEST_CASE("Godot uses the selected game pack and ignores unrelated PCK formats")
     CHECK(ResolveLaunch(environment, request).entry == "Game.PCK");
 }
 
+TEST_CASE("RPA-R.A routes to Ren'Py even with a previously selected executable") {
+    using namespace aether::native_host;
+    TestDirectory directory;
+    const auto root = directory.root.u8string();
+    REQUIRE(fs::create_directory(directory.root / "game"));
+    std::ofstream(directory.root / "Game.exe") << "MZ";
+    const auto archive = directory.root / "game" / "story.rpa";
+    std::ofstream(archive) << "RPA-R.AX";
+    CHECK(detection::DetectGame(root).engine == "kirikiri");
+    std::ofstream(archive) << "RPA-R.A ";
+    CHECK(detection::DetectGame(root).renpy_directory == "game");
+    LaunchCapabilities capabilities;
+    capabilities.dedicated_players.emplace_back("renpy");
+    const LaunchEnvironment environment{detection::DiskFiles(), capabilities, {}, {}, {}};
+    const auto route = ResolveLaunch(environment, {LaunchSource::Library, root, "Game.exe"});
+    CHECK(route.host == LaunchHost::Dedicated);
+    CHECK(route.player == "renpy");
+    CHECK(route.entry == "game");
+}
+
 TEST_CASE("Launch routing requires evidence before falling back to KiriKiri") {
     using namespace aether::native_host;
     TestDirectory directory;

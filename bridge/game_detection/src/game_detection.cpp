@@ -255,7 +255,8 @@ bool HasRenpyScripts(const Files &files, const std::string &root, int depth) {
             const auto signature = file ? file->Read(0, 10) : std::string();
             if ((extension == "rpyc" && StartsWith(signature, "RENPY RPC2")) ||
                 (extension == "rpa" && (StartsWith(signature, "RPA-3.0 ") ||
-                                        StartsWith(signature, "RPA-2.0 ")))) {
+                                        StartsWith(signature, "RPA-2.0 ") ||
+                                        StartsWith(signature, "RPA-R.A ")))) {
                 return true;
             }
         }

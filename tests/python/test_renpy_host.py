@@ -34,6 +34,23 @@ def rpa_fixture(resources, reversed_index=False):
     return stream, index
 
 
+def ra_fixture(resources, mask):
+    """Build marker-delimited payloads and simulate the SDK's first XOR pass."""
+    stream = io.BytesIO()
+    stream.seek(34)
+    index = {}
+    for name, payload in resources.items():
+        stream.write(b"Made with Ren'Py.")
+        index[name] = [(stream.tell() ^ mask, len(payload) ^ mask, b"")]
+        stream.write(payload)
+    end = stream.tell()
+    stream.write(b"index")
+    stream.seek(0)
+    stream.write(f"RPA-R.A {end:016x} 00000000\n".encode("ascii"))
+    stream.seek(0, 2)
+    return stream, dict(reversed(index.items()))
+
+
 class RenpyArchiveTests(unittest.TestCase):
     def setUp(self):
         self.resources = {
@@ -64,6 +81,38 @@ class RenpyArchiveTests(unittest.TestCase):
         position = stream.tell()
         self.assertIs(HOST.normalize_rpa3_index(stream, index), index)
         self.assertEqual(stream.tell(), position)
+
+    def test_ra_resolves_each_archive_independently_of_record_order(self):
+        for resources, mask in [(self.resources, 0xABC01234), ({"one.bin": b"data"}, 17), (self.resources, 0)]:
+            with self.subTest(mask=mask):
+                stream, index = ra_fixture(resources, mask)
+                position = stream.tell()
+                normalized = HOST.normalize_rpa3_index(stream, index)
+                self.assertEqual(stream.tell(), position)
+                for name, payload in resources.items():
+                    offset, length, prefix = normalized[name][0]
+                    stream.seek(offset)
+                    self.assertEqual(prefix + stream.read(length), payload)
+                    self.assertEqual(index[name][0], (offset ^ mask, length ^ mask, b""))
+
+    def test_ra_rejects_invalid_records_or_boundaries_and_restores_position(self):
+        for records in [[], [(51, 5)], [(51, 3)], [(-52, -5)], [(51, 4, b"prefix")], [(51, 2), (53, 2)]]:
+            stream, _ = ra_fixture({"file": b"data"}, 0)
+            position = stream.tell()
+            with self.subTest(records=records), self.assertRaises(ValueError):
+                HOST.normalize_rpa3_index(stream, {"file": records})
+            self.assertEqual(stream.tell(), position)
+        stream, index = ra_fixture(self.resources, 7)
+        stream.seek(34)
+        stream.write(b"?")
+        with self.assertRaises(ValueError):
+            HOST.normalize_rpa3_index(stream, index)
+
+    def test_ra_rejects_two_masks_that_swap_the_payloads(self):
+        # The offsets are 51 and 73. XOR with (51 ^ 73) also swaps the sizes.
+        stream, index = ra_fixture({"a": b"a" * 5, "b": b"b" * (5 ^ 51 ^ 73)}, 23)
+        with self.assertRaisesRegex(ValueError, "Ambiguous"):
+            HOST.normalize_rpa3_index(stream, index)
 
     def test_reversed_archive_reads_the_original_resources(self):
         stream, index = rpa_fixture(self.resources, reversed_index=True)
@@ -145,6 +194,7 @@ class RenpyArchiveTests(unittest.TestCase):
     import renpy
     renpy.import_all()
     renpy.seen = renpy.loader.RPAv3ArchiveHandler.read_index(renpy.archive)
+    renpy.handlers_seen = list(renpy.loader.archive_handlers.spec(".rpa")[1])
     renpy.loads_seen = renpy.loader.loads
     renpy.callbacks_seen = list(renpy.loader.file_open_callbacks)
     renpy.config_seen = vars(renpy.config).copy()
@@ -159,9 +209,11 @@ class RenpyArchiveTests(unittest.TestCase):
                     original_open = lambda name: None
                     class Handler:
                         read_index = staticmethod(original_reader)
+                    handlers = [(b"RPA-3.0 ", Handler)]
                     def imported():
                         self.assertIs(renpy.import_all, imported, "The engine backup must see the original import function")
                     renpy = SimpleNamespace(import_all=imported, loader=SimpleNamespace(RPAv3ArchiveHandler=Handler, loads=original_loads,
+                                            archive_handlers=SimpleNamespace(spec=lambda ext: (8, handlers)),
                                             load_from_archive=original_open, file_open_callbacks=[original_open]),
                                             config=SimpleNamespace(), archive=stream, fail=fail)
                     previous_main = sys.modules["__main__"]
@@ -172,6 +224,8 @@ class RenpyArchiveTests(unittest.TestCase):
                         else:
                             HOST.run_engine(sdk)
                     self.assertIsNot(renpy.seen, index)
+                    self.assertEqual(renpy.handlers_seen, [(b"RPA-3.0 ", Handler), (b"RPA-R.A ", Handler)])
+                    self.assertEqual(handlers, [(b"RPA-3.0 ", Handler)])
                     self.assertIs(Handler.read_index, original_reader)
                     self.assertIs(renpy.loads_seen, HOST.load_archive_index)
                     self.assertIs(renpy.loader.loads, original_loads)
@@ -184,6 +238,14 @@ class RenpyArchiveTests(unittest.TestCase):
 
 
 class RenpyHostTests(unittest.TestCase):
+    def test_install_restores_only_a_cleared_save_directory(self):
+        for savedir, expected in [(None, "session/saves"), ("explicit", "explicit")]:
+            config = SimpleNamespace(savedir=savedir, periodic_callbacks=[], display_start_callbacks=[], always_shown_screens=[])
+            with patch.dict(sys.modules, {"renpy": SimpleNamespace(config=config)}), \
+                    patch.object(HOST, "_manifest", {"saves": "session/saves"}):
+                HOST.install()
+            self.assertEqual(config.savedir, expected)
+
     def test_declared_patch_paths_are_literal_ordered_and_game_local(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -257,6 +319,7 @@ def main():
                         loader.archives[:] = stock
                     original_open = lambda name: None
                     loader = SimpleNamespace(RPAv3ArchiveHandler=Handler, archives=[], index_archives=index_archives, loads=pickle.loads,
+                                             archive_handlers=SimpleNamespace(spec=lambda ext: (8, [])),
                                              load_from_archive=original_open, file_open_callbacks=[original_open])
                     renpy = SimpleNamespace(import_all=lambda: None, loader=loader, config=SimpleNamespace(), fail=fail)
                     with patch.dict(sys.modules, {"renpy": renpy}), patch.object(HOST, "_manifest", {"saves": directory}):

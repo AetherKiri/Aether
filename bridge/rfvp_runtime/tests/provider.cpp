@@ -1,6 +1,7 @@
 #include "engine_runtime_provider.h"
 #include "rfvp_runtime_provider.h"
 #include <chrono>
+#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -57,7 +58,8 @@ struct Instance {
         ok(provider->get_frame_desc(value, &d)); return d;
     }
     std::vector<uint8_t> pixels() {
-        auto d = frame(); std::vector<uint8_t> bytes(d.stride_bytes * d.height);
+        auto d = frame();
+        std::vector<uint8_t> bytes(static_cast<std::size_t>(d.stride_bytes) * d.height);
         ok(provider->read_frame_rgba(value, bytes.data(), bytes.size())); return bytes;
     }
     void pointer(uint32_t type, int button = 0, uint32_t modifiers = 0) {

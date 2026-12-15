@@ -345,12 +345,6 @@ extern "C" UIWindow *AetherUnityCreatePlayerWindow(void) {
     AetherUnitySetGameWindow(_controller.window);
 #ifdef AETHER_UNITY_MODERN_TRAMPOLINE
     [_controller applicationWillEnterForeground:app];
-    // Unity 2020.3+ initializes g_PlayerIsFocused = true, making startUnity:'s
-    // UnitySetPlayerFocus(1) a no-op so MonoBehaviours gating input on
-    // OnApplicationFocus(true) never receive initial focus until a background/
-    // foreground cycle. Clear focus before applicationDidBecomeActive: so Unity
-    // transitions false -> true and dispatches OnApplicationFocus(true).
-    if (_unityAppReady) UnitySetPlayerFocus(0);
 #endif
     [_controller applicationDidBecomeActive:app];
 #if defined(AETHER_UNITY_MODERN_TRAMPOLINE) && defined(UNITY_VERSION_VER) && UNITY_VERSION_VER >= 2021

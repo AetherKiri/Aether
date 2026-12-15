@@ -32,8 +32,7 @@ IOS_RELEASES = {
     "2017.4.8f1": ("5ab7f4878ef1", "d75f13736bf15db19d1f64ea4d4ddef552be6ef17c1cbf048fc6e975baece0d2"),
     "2018.2.19f1": ("06990f28ba00", "a6b244bb6ef0a67f208323838a78f172294f346b32f5cc915198532e8d1ffd9e"),
     "2018.3.10f1": ("f88de2c96e63", "md5-5OKRlnIe1rd8RtEzcG6P0Q=="),
-    "2020.3.20f1": ("41c4e627c95f", "md5-vT/RpzxxH5+3QYbz98Xb6Q=="),
-    "2021.3.15f1": ("e8e88683f834", "md5-DlmKfzY7NgFuP6nJ9acPlw=="),
+    "2020.3.48f1": ("b805b124c6b7", "md5-N0wnH19LozWi4XTG8296QQ=="),
     "2021.3.45f1": ("0da89fac8e79", "md5-xfReds8k+ck6+P8/kWYtKg=="),
     "2022.3.26f1": ("ec6cd8118806", "md5-sMuv9+OpzU+5BB3kaDsg7A=="),
 }
@@ -228,11 +227,12 @@ def install_mono_window_api(player, build, drawing):
     shutil.copy2(drawing / "Mono-Licenses.rtf", player / "Contents/Resources/Mono-Licenses.rtf")
     apis = {
         "user32": ("GetActiveWindow", "GetForegroundWindow", "FindWindow", "FindWindowA", "FindWindowW",
+                   "EnumThreadWindows", "GetClassName", "GetClassNameA", "GetClassNameW",
                    "SetWindowText", "SetWindowTextA", "SetWindowTextW", "IsIconic", "GetWindowRect",
                    "GetClientRect", "GetCursorPos", "SetCursorPos", "ClientToScreen", "SetWindowPos", "MoveWindow",
                    "ShowWindow", "GetTopWindow", "GetWindow", "GetWindowThreadProcessId", "GetWindowLong", "GetWindowLongPtr", "SetWindowLong", "SetWindowLongPtr",
                    "CallWindowProc", "DefWindowProc", "MessageBox", "MessageBoxA", "MessageBoxW"),
-        "kernel32": ("GetUserDefaultUILanguage", "GetWindowsDirectory", "GetWindowsDirectoryA", "GetWindowsDirectoryW",
+        "kernel32": ("GetCurrentThreadId", "GetUserDefaultUILanguage", "GetWindowsDirectory", "GetWindowsDirectoryA", "GetWindowsDirectoryW",
                      "GetVolumeInformation", "GetVolumeInformationA", "GetVolumeInformationW"),
     }
     for runtime in ("Mono", "MonoBleedingEdge"):
@@ -348,13 +348,18 @@ def stage_mono_player(source, helpers, version, checksum, importer, build, drawi
                         "drawing": drawing_fingerprint(dest), "compat": mac_compatibility_fingerprint(dest), "importer": importer}
 
 
+# Historical archives are still pinned in dist for regression comparisons.
+# The importer migrates these player data layouts to the newer LTS packs.
+SUPERSEDED_MAC_PLAYERS = ("2020.3.20f1", "2021.3.15f1")
+
+
 def modern_mac_packs():
     dist = Path(__file__).resolve().parents[1] / "packages/AetherUnity/dist"
     packs = {}
     for line in (dist / "SHA256SUMS").read_text().splitlines():
         checksum, name = line.split()
         match = re.fullmatch(r"mac-mono-(\d+\.\d+\.\d+f\d+)\.zip", name)
-        if match:
+        if match and match.group(1) not in SUPERSEDED_MAC_PLAYERS:
             packs[match.group(1)] = (dist / name, checksum)
     return packs
 
@@ -410,6 +415,11 @@ def install_mac_players(helpers, resources, cache, presentation):
             entry = stage_mono_player(source, helpers, version, checksum, importer, build, drawing, presentation)
             entry["managed"] = version
             catalog[version] = entry
+    # Incremental exports can still contain players from the previous catalog.
+    for version in SUPERSEDED_MAC_PLAYERS:
+        for old in (helpers / ("Unity" + version.replace(".", "_") + ".app"), resources / "managed" / version):
+            if old.is_dir():
+                shutil.rmtree(old)
     resources.mkdir(parents=True, exist_ok=True)
     (resources / "legacy-players.plist").write_bytes(plistlib.dumps(catalog))
 
@@ -680,6 +690,9 @@ def verify_package(app=None, ipa=None):
     if app:
         helpers = app / "Contents/Helpers/AetherUnity"
         resources = app / "Contents/Resources/aether-unity"
+        verify_architectures(helpers / "EffekseerUnity", "x86_64")
+        if not (resources / "Effekseer-LICENSE.txt").is_file():
+            raise ValueError("Missing Effekseer license")
         catalog = plistlib.loads((resources / "legacy-players.plist").read_bytes())
         expected = set()
         modern = modern_mac_packs()
@@ -727,7 +740,10 @@ def verify_package(app=None, ipa=None):
         verify_managed_host(archive.read(data + "ScriptingAssemblies.json"))
         if base + "aether-unity/pack-id" not in paths:
             raise ValueError("Missing iOS managed player manifest")
-        for component in ("UnityFramework", "AetherUnityImport", "AetherUnitySteam", "AetherUnityManaged", "AetherUnityCompatibility"):
+        if base + "aether-unity/Effekseer-LICENSE.txt" not in paths:
+            raise ValueError("Missing Effekseer license")
+        for component in ("UnityFramework", "AetherUnityImport", "AetherUnitySteam", "AetherUnityManaged",
+                          "AetherUnityCompatibility", "AetherUnityEffekseer"):
             if prefix + f"{component}.framework/{component}" not in paths:
                 raise ValueError(f"Missing iOS runtime component {component}")
         if any(p.startswith((data + "Raw/", data + "StreamingAssets/")) and p.lower().endswith(".dll") for p in paths):

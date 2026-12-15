@@ -20,8 +20,7 @@ LINUX_MODULES = {
     "2018.2.19f1": ("06990f28ba00", "exe", "linux64_withgfx_nondevelopment_mono",
                     "97f807a20867eaca57cbb66b0cc320758167d60defd4aa2030df4d22036a7621"),
     "2018.3.10f1": ("f88de2c96e63", "pkg", "linux64_withgfx_nondevelopment_mono", "md5-G+mL7udtA5qskfXeHCdmLA=="),
-    "2020.3.20f1": ("41c4e627c95f", "pkg", "linux64_withgfx_nondevelopment_mono", "md5-47chJNv1UwA0KAar2qlrpA=="),
-    "2021.3.15f1": ("e8e88683f834", "pkg", "linux64_player_nondevelopment_mono", "md5-6cxxonYct3JItXY79w/qgQ=="),
+    "2020.3.48f1": ("b805b124c6b7", "pkg", "linux64_withgfx_nondevelopment_mono", "md5-yvpYCTkBUIGMJd/PpDIZXQ=="),
     "2021.3.45f1": ("0da89fac8e79", "pkg", "linux64_player_nondevelopment_mono", "md5-xtf81SjTGpwIo97IZt0Ivg=="),
     "2022.3.26f1": ("ec6cd8118806", "pkg", "linux64_player_nondevelopment_mono", "md5-KuC8AxFgfIYN0TjwqutfaA=="),
 }
@@ -32,12 +31,13 @@ def configure_mono(config, drawing_soname, has_cubism=False):
     library = "libAetherUnityCompatibility.so"
     apis = {
         "user32": ("GetActiveWindow", "GetForegroundWindow", "FindWindow", "FindWindowA", "FindWindowW",
+                   "EnumThreadWindows", "GetClassName", "GetClassNameA", "GetClassNameW",
                    "GetClientRect", "GetWindowRect", "GetCursorPos", "SetCursorPos", "ClientToScreen",
                    "MoveWindow", "SetWindowPos", "ShowWindow", "IsIconic", "SetWindowText", "SetWindowTextA",
                    "SetWindowTextW", "GetTopWindow", "GetWindow", "GetWindowThreadProcessId",
                    "GetWindowLong", "GetWindowLongPtr", "SetWindowLong", "SetWindowLongPtr",
                    "CallWindowProc", "DefWindowProc", "MessageBox", "MessageBoxA", "MessageBoxW"),
-        "kernel32": ("GetUserDefaultUILanguage", "GetWindowsDirectory", "GetWindowsDirectoryA", "GetWindowsDirectoryW",
+        "kernel32": ("GetCurrentThreadId", "GetUserDefaultUILanguage", "GetWindowsDirectory", "GetWindowsDirectoryA", "GetWindowsDirectoryW",
                      "GetVolumeInformation", "GetVolumeInformationA", "GetVolumeInformationW"),
     }
     for module, symbols in apis.items():

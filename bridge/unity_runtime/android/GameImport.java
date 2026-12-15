@@ -254,6 +254,9 @@ final class GameImport {
             File data = new File(stage, "Game_Data");
             if (!new File(source, "globalgamemanagers").isFile()) check(unpack(new File(source,"data.unity3d").getPath(), data.getPath()));
             tree(source, source, data, true);
+            File font = new File(data, "Managed/UnityEngine.TextCoreFontEngineModule.dll");
+            if ("2021.3.45f1".equals(version) && font.isFile())
+                Files.move(font.toPath(), new File(stage, "textcore-source").toPath());
             expand(assets, pack + "/data.zip", data, version);
             expand(assets, "aether-unity/profile.zip", new File(stage,"profile"));
             for (File sidecar : sidecars) {

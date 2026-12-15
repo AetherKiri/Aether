@@ -501,12 +501,33 @@ std::string UnityDirectory(const Files &files, const std::string &root, const st
     std::vector<std::string> candidates;
     const auto collect = [&](const std::string &relative) {
         const auto parent = relative.empty() ? root : Join(root, relative);
-        for (const auto &entry : files.List(parent, false)) {
+        const auto first = candidates.size();
+        const auto entries = files.List(parent, false);
+        for (const auto &entry : entries) {
             const auto name = files.Lower(entry.name);
             if (entry.directory && EndsWith(name, "_data") && (selected.empty() || selected == name) &&
                 IsUnityData(files, Join(parent, entry.name))) {
                 candidates.push_back(relative.empty() ? entry.name : Join(relative, entry.name));
             }
+        }
+        // A translation may leave the original data beside the installed
+        // player. Resolve only a unique pair within this directory.
+        if (candidates.size() - first <= 1 || !selected.empty()) return;
+        Names players;
+        for (const auto &entry : entries) {
+            if (!entry.directory && files.Lower(Extension(entry.name)) == "exe")
+                players.push_back(files.Lower(entry.name.substr(0, entry.name.size() - 4)) + "_data");
+        }
+        std::optional<std::string> paired;
+        for (size_t i = first; i < candidates.size(); ++i) {
+            const auto name = files.Lower(FileName(candidates[i]));
+            if (std::find(players.begin(), players.end(), name) == players.end()) continue;
+            if (paired) return;
+            paired = candidates[i];
+        }
+        if (paired) {
+            candidates.resize(first);
+            candidates.push_back(*paired);
         }
     };
     collect({});

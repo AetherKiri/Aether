@@ -25,7 +25,7 @@ static BOOL SaveMonoConfig(NSXMLElement *root, NSString *file, NSError **error) 
 
 // The Cocoa player exposes Contents as Application.dataPath. Keep user data
 // in Resources/Data and make the same relative archive paths visible to scripts.
-static NSString *ConfigureLegacyMacApp(NSString *app) {
+static NSString *ConfigureLegacyMacApp(NSString *app, NSString *effekseer) {
     NSError *error = nil;
     NSString *contents = Child(app, @"Contents");
     NSString *data = Child(contents, @"Resources/Data");
@@ -37,6 +37,7 @@ static NSString *ConfigureLegacyMacApp(NSString *app) {
         if (![Files() createSymbolicLinkAtPath:alias withDestinationPath:Child(@"Resources/Data",name) error:&error])
             return error.localizedDescription;
     }
+    bool needsEffekseer = false;
     NSMutableSet<NSString *> *media = [NSMutableSet set];
     NSString *plugins = Child(data,@"Plugins");
     NSDirectoryEnumerator *iterator = [Files() enumeratorAtPath:plugins];
@@ -46,15 +47,26 @@ static NSString *ConfigureLegacyMacApp(NSString *app) {
         if (IsSteamModule(name)) continue;
         NSData *bytes = [NSData dataWithContentsOfFile:Child(plugins,relative) options:NSDataReadingMappedIfSafe error:&error];
         if (!bytes) return error.localizedDescription;
-        if (aether::unity::HasMediaAdapterABI({static_cast<const char *>(bytes.bytes), bytes.length}))
+        if (IsEffekseer160b(name, bytes)) needsEffekseer = true;
+        else if (aether::unity::HasMediaAdapterABI({static_cast<const char *>(bytes.bytes), bytes.length}))
             [media addObject:name.stringByDeletingPathExtension];
     }
+    if (needsEffekseer && ![Files() copyItemAtPath:effekseer toPath:Child(contents, @"Frameworks/EffekseerUnity") error:&error])
+        return error.localizedDescription;
     NSString *compat = @"@executable_path/../Frameworks/libAetherUnityCompatibility.dylib";
     for (NSString *runtimeDir in @[@"Mono", @"MonoBleedingEdge"]) {
         NSString *file = Child(Child(contents,runtimeDir),@"etc/mono/config");
         if (!Exists(file)) continue;
         NSXMLDocument *xml = [[NSXMLDocument alloc] initWithContentsOfURL:[NSURL fileURLWithPath:file] options:0 error:&error];
         if (!xml) return error.localizedDescription;
+        if (needsEffekseer) {
+            for (NSString *alias in @[@"i:EffekseerUnity", @"i:EffekseerUnity.dll"]) {
+                NSXMLElement *map = [NSXMLElement elementWithName:@"dllmap"];
+                [map addAttribute:[NSXMLNode attributeWithName:@"dll" stringValue:alias]];
+                [map addAttribute:[NSXMLNode attributeWithName:@"target" stringValue:@"@executable_path/../Frameworks/EffekseerUnity"]];
+                [xml.rootElement addChild:map];
+            }
+        }
         for (NSString *module in media) {
             for (NSString *dll in @[module, [module stringByAppendingPathExtension:@"dll"]]) {
                 NSXMLElement *map = [NSXMLElement elementWithName:@"dllmap"];

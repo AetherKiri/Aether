@@ -76,6 +76,19 @@ static func _data_directories(root: String, selected: String) -> PackedStringArr
         var lower := name.to_lower()
         if lower.ends_with("_data") and (selected.is_empty() or selected == lower) and _is_data(root.path_join(name)):
             matches.append(name)
+    # Localized releases can leave a second copy of the original data
+    # directory behind. Only disambiguate when one player has a matching exe.
+    if matches.size() > 1 and selected.is_empty():
+        var players := {}
+        for entry in DirAccess.get_files_at(root):
+            if entry.get_extension().to_lower() == "exe":
+                players[entry.get_basename().to_lower() + "_data"] = true
+        var paired := PackedStringArray()
+        for candidate in matches:
+            if players.has(candidate.to_lower()):
+                paired.append(candidate)
+        if paired.size() == 1:
+            return paired
     return matches
 
 
@@ -91,6 +104,21 @@ static func version(data: String) -> String:
         if end >= 12:
             return _c_string(header, end + 1)
     return ""
+
+
+# Keep the source revision in library metadata. These two patch windows
+# match the native importer's generated release layouts, including TextCore.
+static func mono_player_version(revision: String, available: PackedStringArray) -> String:
+    var player := revision
+    if revision.length() in [10, 11] and revision.ends_with("f1"):
+        var patch := revision.substr(7, revision.length() - 9)
+        var number := patch.to_int()
+        if str(number) == patch:
+            if revision.begins_with("2020.3.") and number >= 5 and number <= 48:
+                player = "2020.3.48f1"
+            elif revision.begins_with("2021.3.") and number >= 15 and number <= 45:
+                player = "2021.3.45f1"
+    return player if available.has(player) else ""
 
 
 static func title(data: String) -> String:

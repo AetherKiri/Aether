@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import zipfile
 
+import unity_effekseer
 from build_legacy_unity_ios import stage_players
 from unity_legacy_sdk import (build_mac_presentation, install_mac_players, install_mac_presentation,
                               verify_managed_host)
@@ -116,6 +117,8 @@ def stage_mac(app, cache, arch):
     importer = helpers / "emuimport"
     if not (PACKAGE / "runtime/CMakeLists.txt").is_file():
         importer.unlink(missing_ok=True)
+        (helpers / "EffekseerUnity").unlink(missing_ok=True)
+        (resources / "Effekseer-LICENSE.txt").unlink(missing_ok=True)
         (resources / "legacy-players.plist").unlink(missing_ok=True)
         if (resources / "managed").is_dir():
             shutil.rmtree(resources / "managed")
@@ -129,6 +132,7 @@ def stage_mac(app, cache, arch):
     shutil.copy2(build / "emuimport", importer)
     run("codesign", "--force", "--sign", "-", importer)
     presentation = build_mac_presentation(cache)
+    unity_effekseer.stage_mac(cache, helpers, resources)
     install_mac_players(helpers, resources, cache, presentation)
     host = mac_host(cache)
     if host is None:
@@ -328,8 +332,9 @@ def stage_ios(project, cache):
             offline = offline_steam_framework(frameworks)
             compatibility = ios_compatibility_framework(cache, frameworks)
             cubism = ios_cubism_framework(frameworks)
+            effekseer = unity_effekseer.stage_ios(cache, frameworks, resources)
             stamp(resources, fingerprint + digest(binary) + digest(offline) + digest(compatibility)
-                  + (digest(cubism) if cubism else ""))
+                  + (digest(cubism) if cubism else "") + digest(effekseer))
             stage_players(cache, frameworks, resources)
         for directory in (resources, frameworks):
             target = project.parent / "Aether" / directory.name

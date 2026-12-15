@@ -16,6 +16,7 @@
 #import <mach-o/ldsyms.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#include "../../unity_runtime/viewport.h"
 #else
 #import <AppKit/AppKit.h>
 #endif
@@ -32,6 +33,19 @@ static NSFileManager *Files() { return NSFileManager.defaultManager; }
 static NSString *Child(NSString *base, NSString *child) { return [base stringByAppendingPathComponent:child]; }
 static BOOL Exists(NSString *path) { return [Files() fileExistsAtPath:path]; }
 static NSString *Resources() { return Child(NSBundle.mainBundle.resourcePath, @"aether-unity"); }
+
+// Effekseer passes version-specific structures across P/Invoke. Use the
+// matching native package only for the official 1.60b x86 and x64 plug-ins.
+static bool IsEffekseer160b(NSString *name, NSData *bytes) {
+    if ([name caseInsensitiveCompare:@"EffekseerUnity.dll"] != NSOrderedSame || bytes.length > UINT32_MAX)
+        return false;
+    unsigned char hash[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(bytes.bytes, (CC_LONG)bytes.length, hash);
+    NSMutableString *digest = [NSMutableString stringWithCapacity:64];
+    for (unsigned char value : hash) [digest appendFormat:@"%02x", value];
+    return [digest isEqual:@"54efa0af01bfc394d4c607576c02464e89b6ba15efa17cd6b440ac91b21f017b"] ||
+           [digest isEqual:@"9b901f6024a613fe1fab9f350b0150642de4f7fda046ec8224739714010320d4"];
+}
 
 static BOOL CopyImport(NSString *source, NSString *destination, NSError **error) {
     if (clonefile(source.fileSystemRepresentation, destination.fileSystemRepresentation, CLONE_NOFOLLOW) == 0) return YES;
@@ -227,6 +241,11 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
     if (![Files() createDirectoryAtPath:temporary withIntermediateDirectories:YES attributes:nil error:&error] ||
         !(move ? [Files() moveItemAtPath:source toPath:data error:&error]
                : CopyImport(source, data, &error))) return error.localizedDescription;
+    // The importer compares the game's font fields with the installed SDK.
+    NSString *font = Child(data, @"Managed/UnityEngine.TextCoreFontEngineModule.dll");
+    if ([version isEqual:@"2021.3.45f1"] && Exists(font) &&
+        ![Files() moveItemAtPath:font toPath:Child(temporary, @"textcore-source") error:&error])
+        return error.localizedDescription;
 #if TARGET_OS_IPHONE
     // The device player opens its platform shaders at Data/unity default resources.
     NSString *kit = Child(Child(Resources(), @"legacy"), version);
@@ -279,6 +298,7 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
 @property(atomic) BOOL cancelled;
 #if TARGET_OS_IPHONE
 @property(nonatomic,copy) NSString *legacyFramework;
+@property(nonatomic,copy) NSString *source;
 #else
 @property(nonatomic,strong) NSTask *player;
 #endif
@@ -306,9 +326,12 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
 @optional
 - (void)setHostWindow:(UIWindow *)window;
 @end
-// This HybridCLR pack keeps one managed domain for the lifetime of the process.
+// Both the Mono interpreter and HybridCLR retain the game's assemblies when
+// paused. A matching SDK alone does not make a different import resumable.
 static id<AURuntime> runtime;
 static NSString *loadedImport;
+static NSString *loadedSource;
+static NSString *loadedSaves;
 static NSString *savedWorkingDirectory;
 static UIWindow *libraryWindow;
 static BOOL unityLocksLandscape = YES;
@@ -406,6 +429,7 @@ static void (*unityInjectMouseButton)(int, int);
 static void (*unityInjectMousePosition)(float, float, int);
 static void (*unityInjectScroll)(float);
 static void (*unityClearInjectedInput)(void);
+static void (*unitySetViewportSize)(int, int);
 
 static void OnUnityApplicationQuit(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -540,7 +564,12 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
             NSError *error = nil;
             NSData *bytes = [NSData dataWithContentsOfFile:Child(plugins, relative) options:NSDataReadingMappedIfSafe error:&error];
             if (!bytes) { failure = error.localizedDescription; break; }
-            if (aether::unity::HasMediaAdapterABI({static_cast<const char *>(bytes.bytes), bytes.length})) {
+            if (IsEffekseer160b(relative.lastPathComponent, bytes)) {
+                NSString *plugin = Child(frameworks, @"AetherUnityEffekseer.framework/AetherUnityEffekseer");
+                if (!Exists(plugin)) { failure = @"The Effekseer Unity plug-in is missing."; break; }
+                map("EffekseerUnity", plugin.fileSystemRepresentation);
+                map("EffekseerUnity.dll", plugin.fileSystemRepresentation);
+            } else if (aether::unity::HasMediaAdapterABI({static_cast<const char *>(bytes.bytes), bytes.length})) {
                 NSString *file = relative.lastPathComponent;
                 map(file.UTF8String, compat.fileSystemRepresentation);
                 map(file.stringByDeletingPathExtension.UTF8String, compat.fileSystemRepresentation);
@@ -549,14 +578,128 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
         using SetQuit = void (*)(void (*)(void));
         auto setQuit = reinterpret_cast<SetQuit>(dlsym(handle, "AetherUnitySetQuitCallback"));
         if (setQuit) setQuit(OnUnityApplicationQuit);
+        // The player links both frameworks. Use the UIKit observer to validate
+        // Unity's simulated mouse buttons when it batches several taps.
+        using ChordSize = int (*)(void);
+        using SetChordSource = void (*)(ChordSize);
+        auto setChordSource = reinterpret_cast<SetChordSource>(dlsym(handle, "AetherUnitySetTouchChordSource"));
+        if (setChordSource) {
+            void *windowAPI = dlopen(compat.fileSystemRepresentation, RTLD_NOW | RTLD_NOLOAD);
+            if (windowAPI) {
+                setChordSource(reinterpret_cast<ChordSize>(dlsym(windowAPI, "AetherUnityTouchChordSize")));
+                dlclose(windowAPI);
+            }
+        }
         unityInjectKey = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnityInjectKey"));
         unityInjectMouseButton = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnityInjectMouseButton"));
         unityInjectMousePosition = reinterpret_cast<void (*)(float, float, int)>(dlsym(handle, "AetherUnityInjectMousePosition"));
         unityInjectScroll = reinterpret_cast<void (*)(float)>(dlsym(handle, "AetherUnityInjectScroll"));
         unityClearInjectedInput = reinterpret_cast<void (*)(void)>(dlsym(handle, "AetherUnityClearInjectedInput"));
+        unitySetViewportSize = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnitySetViewportSize"));
     }
     dlclose(handle);
     return failure;
+}
+
+// UIKit sizes the controller's root view to the whole window. Keep the real
+// UnityView as a child, so Unity reports the fitted drawable size to scripts
+// and UIKit delivers touches in exactly that same coordinate system.
+@interface AetherUnityViewport : UIView
+@property(nonatomic, strong) UIView *game;
+@property(nonatomic) CGFloat aspect;
+@end
+
+@implementation AetherUnityViewport
+- (void)willRemoveSubview:(UIView *)subview {
+    [super willRemoveSubview:subview];
+    // UIKit defers layout until after the move. Never enqueue a block
+    // capturing this viewport: Unity also removes views during teardown.
+    if (subview == _game && self.superview) [self setNeedsLayout];
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    UIView *game = self.game;
+    if (game.superview != self) {
+        // The opaque viewport otherwise covers the drawable. Only reclaim a
+        // direct child of this window, never a replacement controller's view.
+        UIWindow *window = self.window;
+        if (!window || window.rootViewController.viewIfLoaded != self || game.superview != window) return;
+        [self addSubview:game];
+    }
+    // Unity 2018 creates its first render surface before presenting the
+    // controller. A detached viewport has no insets or screen scale yet.
+    UIWindow *host = self.window ?: libraryWindow;
+    CGRect area = UIEdgeInsetsInsetRect(self.bounds, self.window ? self.safeAreaInsets : host.safeAreaInsets);
+    if (CGRectIsEmpty(area)) return;
+    const aether::unity::Viewport available{area.origin.x, area.origin.y, area.size.width, area.size.height};
+    const CGRect bounds = self.bounds;
+    const aether::unity::Viewport window{bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height};
+    const CGFloat scale = host.screen.scale ?: self.contentScaleFactor;
+    const bool phone = host.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
+    const auto fit = window.fitGame(available, self.aspect, scale, phone);
+    CGRect frame = CGRectMake(fit.x, fit.y, fit.width, fit.height);
+    if (!CGRectEqualToRect(game.frame, frame)) game.frame = frame;
+    if (unitySetViewportSize) unitySetViewportSize(std::lround(fit.width * scale), std::lround(fit.height * scale));
+}
+- (void)safeAreaInsetsDidChange {
+    [super safeAreaInsetsDidChange];
+    [self setNeedsLayout];
+}
+@end
+
+static void FitLegacyUnityView(CGFloat aspect) {
+    Class controller = objc_getClass("UnityViewControllerBase");
+    Class gameClass = objc_getClass("UnityView");
+    if (!controller || !gameClass) return;
+    // A player can replace its controller on rotation. Override only the
+    // Unity controller's setter, before the SDK installs its initial view.
+    Method setter = class_getInstanceMethod(controller, @selector(setView:));
+    using SetView = void (*)(UIViewController *, SEL, UIView *);
+    auto original = reinterpret_cast<SetView>(method_getImplementation(setter));
+    IMP install = imp_implementationWithBlock(^(UIViewController *owner, UIView *view) {
+        if ([view isKindOfClass:gameClass]) {
+            CGRect bounds = libraryWindow.bounds;
+            if (CGRectIsEmpty(bounds)) bounds = view.frame;
+            AetherUnityViewport *container = [[AetherUnityViewport alloc] initWithFrame:bounds];
+            container.backgroundColor = UIColor.blackColor;
+            container.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            container.aspect = aspect;
+            container.game = view;
+            view.autoresizingMask = UIViewAutoresizingNone;
+            [container addSubview:view];
+            [container setNeedsLayout];
+            [container layoutIfNeeded];
+            // Report the fitted drawable before scripts cache Screen.currentResolution.
+            // A detached child's layout is not guaranteed to run with its parent.
+            [view setNeedsLayout];
+            [view layoutIfNeeded];
+            view = container;
+        }
+        original(owner, @selector(setView:), view);
+    });
+    class_replaceMethod(controller, @selector(setView:), install, method_getTypeEncoding(setter));
+}
+
+// The Aether controls remain full-window. Only their virtual mouse positions
+// need the inverse viewport transform; real touches already land in UnityView.
+static bool UnityGamePoint(double &nx, double &ny) {
+    __block double x = nx, y = ny;
+    __block bool inside = true;
+    void (^convert)(void) = ^{
+        UIWindow *window = runtime.appController.window;
+        UIView *root = window.rootViewController.viewIfLoaded;
+        if (![root isKindOfClass:AetherUnityViewport.class]) return;
+        UIView *game = ((AetherUnityViewport *)root).game;
+        const CGRect rect = [game convertRect:game.bounds toView:window];
+        x = CGRectGetMinX(window.bounds) + x * CGRectGetWidth(window.bounds);
+        y = CGRectGetMinY(window.bounds) + y * CGRectGetHeight(window.bounds);
+        inside = aether::unity::Viewport{rect.origin.x, rect.origin.y, rect.size.width, rect.size.height}.normalize(x, y);
+    };
+    if (NSThread.isMainThread) convert();
+    else dispatch_sync(dispatch_get_main_queue(), convert);
+    nx = x;
+    ny = y;
+    return inside;
 }
 
 static UIInterfaceOrientationMask AetherUnitySupportedOrientations(id, SEL) {
@@ -669,6 +812,11 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
             [NSString stringWithContentsOfFile:Child(Resources(), @"pack-id") encoding:NSUTF8StringEncoding error:nil] ?: @""];
     }
     NSString *host = Child(Resources(), @"Data");
+    self.source = source;
+    if (runtime && (![loadedSource isEqual:source] || ![loadedSaves isEqual:saves])) {
+        self.state = @"restart_required";
+        return;
+    }
 #else
     NSString *hostApp = legacy ? Child(Helpers(), legacy[@"player"]) : Child(Helpers(), @"EmuHost.app");
     NSString *host = Child(hostApp, @"Contents/Resources/Data");
@@ -751,7 +899,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
                 NSString *data = Child(app, @"Contents/Resources/Data");
                 if (!problem && Exists(data) && ![Files() removeItemAtPath:data error:&error]) problem = error.localizedDescription;
                 if (!problem && ![Files() moveItemAtPath:Child(temporary, @"Data") toPath:data error:&error]) problem = error.localizedDescription;
-                if (!problem && legacy) problem = ConfigureLegacyMacApp(app);
+                if (!problem && legacy) problem = ConfigureLegacyMacApp(app, Child(Helpers(), @"EffekseerUnity"));
                 for (NSString *sidecar in sidecars) {
                     if (problem) break;
                     NSString *dest = Child(temporary,sidecar.lastPathComponent);
@@ -784,8 +932,11 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
 #if TARGET_OS_IPHONE
 - (void)play:(NSString *)directory landscapeAttempts:(int)attempts {
     if (self.cancelled) return;
-    if (runtime && ![directory isEqual:loadedImport]) {
-        [self fail:@"This Unity pack can resume its current game. Reopen Aether to start a different Unity game."];
+    // Importing is asynchronous. Recheck the binding, including changes to
+    // files in the same game directory, before touching any runtime state.
+    if (runtime && (![directory isEqual:loadedImport] || ![self.source isEqual:loadedSource] ||
+                    ![self.saves isEqual:loadedSaves])) {
+        self.state = @"restart_required";
         return;
     }
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
@@ -818,7 +969,8 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
             if (problem) { [self fail:problem]; return; }
         } else if (!InstallUnityPluginResolver(bundle)) { [self fail:@"The Unity native plugin adapter could not be loaded."]; return; }
         Class<AURuntime> cls = (Class<AURuntime>)bundle.principalClass;
-        if (![cls respondsToSelector:@selector(getInstance)] || !(runtime = [cls getInstance])) {
+        id<AURuntime> instance = [cls respondsToSelector:@selector(getInstance)] ? [cls getInstance] : nil;
+        if (!instance) {
             [self fail:@"The bundled Unity framework has no runtime entry point."]; return;
         }
         if (Exists(Child(directory, @"CatSystem"))) {
@@ -827,7 +979,10 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
             if (problem) { [self fail:problem]; return; }
             setenv("XDG_CONFIG_HOME", config.fileSystemRepresentation, 1);
         }
+        runtime = instance;
         loadedImport = directory;
+        loadedSource = self.source;
+        loadedSaves = self.saves;
         if (!savedWorkingDirectory) savedWorkingDirectory = Files().currentDirectoryPath;
         chdir(directory.fileSystemRepresentation);
         setenv("AETHER_UNITY_IMPORT_ROOT", directory.fileSystemRepresentation, 1);
@@ -840,6 +995,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         NSNumber *aspect = display[@"aspect"];
         if (aspect.doubleValue < .2 || aspect.doubleValue > 5) aspect = @(16.0/9.0);
         setenv("EMU_APPLE_ASPECT", aspect.stringValue.UTF8String, 1);
+        if (self.legacyFramework) FitLegacyUnityView(aspect.doubleValue);
         [runtime setExecuteHeader:&_mh_execute_header];
         if ([runtime respondsToSelector:@selector(setHostWindow:)]) [runtime setHostWindow:libraryWindow];
         static char name[] = "Aether";
@@ -981,6 +1137,9 @@ protected:
         ClassDB::bind_method(D_METHOD("can_load_mono", "version"), &AetherUnityPlayer::can_load_mono);
         ClassDB::bind_method(D_METHOD("get_versions"), &AetherUnityPlayer::get_versions);
         ClassDB::bind_method(D_METHOD("get_state"), &AetherUnityPlayer::get_state);
+#if TARGET_OS_IPHONE
+        ClassDB::bind_static_method("AetherUnityPlayer", D_METHOD("switch_request_path"), &AetherUnityPlayer::switch_request_path);
+#endif
         ClassDB::bind_method(D_METHOD("get_error"), &AetherUnityPlayer::get_error);
         ClassDB::bind_method(D_METHOD("present_controls", "image", "regions"), &AetherUnityPlayer::present_controls);
         ClassDB::bind_method(D_METHOD("set_controls_visible", "visible"), &AetherUnityPlayer::set_controls_visible);
@@ -1013,8 +1172,26 @@ public:
     void open(const String &source, const String &version, const String &cache, const String &saves) {
         close();
         session = [AetherUnitySession new];
+#if TARGET_OS_IPHONE
+        // Read the binding on the same queue that publishes it in play:.
+        AetherUnitySession *pending = session;
+        NSString *data = @(source.utf8().get_data()), *sdk = @(version.utf8().get_data());
+        NSString *imports = @(cache.utf8().get_data()), *bank = @(saves.utf8().get_data());
+        pending.state = @"preparing";
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!pending.cancelled) [pending start:data version:sdk cache:imports saves:bank];
+        });
+#else
         [session start:@(source.utf8().get_data()) version:@(version.utf8().get_data()) cache:@(cache.utf8().get_data()) saves:@(saves.utf8().get_data())];
+#endif
     }
+#if TARGET_OS_IPHONE
+    static String switch_request_path() {
+        // Keep one-shot launch requests out of the shared Documents directory.
+        NSURL *cache = [Files() URLForDirectory:NSCachesDirectory inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:nil];
+        return cache ? String::utf8(Child(cache.path, @"aether-unity-switch").UTF8String) : String();
+    }
+#endif
     String get_state() const { return String::utf8(session.state.UTF8String ?: "closed"); }
     String get_error() const { return String::utf8(session.failure.UTF8String ?: ""); }
     void present_controls(const Ref<Image> &image, const Array &regions) {
@@ -1133,6 +1310,14 @@ public:
     void send_pointer_event(int kind, double nx, double ny, double dx, double dy, int button, bool pressed) {
 #if TARGET_OS_IPHONE
         (void)dx;
+        // Negative coordinates on button events mean "use current position".
+        // Always forward a release, even when a drag ends in the letterbox.
+        if (kind == 0 || (kind == 1 && nx >= 0 && ny >= 0) || (kind == 3 && pressed)) {
+            if (!UnityGamePoint(nx, ny) && kind == 1) {
+                if (pressed) return;
+                nx = ny = -1;
+            }
+        }
         if (kind == 0) {
             if (unityInjectMousePosition) unityInjectMousePosition((float)nx, (float)ny, 1);
         } else if (kind == 1) {

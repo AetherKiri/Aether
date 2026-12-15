@@ -650,6 +650,7 @@ const UI_TEXT := {
         "unity.unavailable": "此平台尚未安装 AetherUnity 播放器。",
         "unity.preparing": "正在为本机准备 Unity 游戏资源…",
         "unity.running": "Unity 游戏正在运行",
+        "unity.switch_game": "切换到《%s》需要重开 Aether。\n\n请在多任务界面上划关闭 Aether，10 分钟内重新打开就会自动进入。上一款游戏未保存的进度会丢失，需要存档请先取消。",
         "unity.window_unavailable": "无法连接 Aether 游戏窗口。",
         "message.launch_file_missing": "启动文件不存在：%s",
         "message.launch_provider_missing": "当前构建未包含运行时：%s",
@@ -1149,6 +1150,7 @@ const UI_TEXT := {
         "unity.unavailable": "此平台尚未安裝 AetherUnity 播放器。",
         "unity.preparing": "正在為本機準備 Unity 遊戲資源…",
         "unity.running": "Unity 遊戲正在執行",
+        "unity.switch_game": "切換至《%s》需要重新開啟 Aether。\n\n請在 App 切換器向上滑動關閉 Aether，10 分鐘內重新開啟即可自動進入。上一款遊戲未儲存的進度會遺失，需要存檔請先取消。",
         "unity.window_unavailable": "無法連接 Aether 遊戲視窗。",
         "message.launch_file_missing": "啟動檔案不存在：%s",
         "message.launch_provider_missing": "目前版本未包含執行階段：%s",
@@ -1650,6 +1652,7 @@ You can find it any time under Settings → QQ Group.",
         "unity.unavailable": "The AetherUnity player is unavailable on this platform.",
         "unity.preparing": "Preparing Unity game data for this device…",
         "unity.running": "Unity game running",
+        "unity.switch_game": "To switch to %s, swipe Aether up in the app switcher and reopen it within 10 minutes. The game will start automatically.\n\nUnsaved progress in the previous game will be lost. Cancel to go back and save first.",
         "unity.window_unavailable": "Could not connect to the Aether game window.",
         "message.launch_file_missing": "Launch file does not exist: %s",
         "message.launch_provider_missing": "This build does not include the %s runtime.",
@@ -2116,6 +2119,7 @@ You can find it any time under Settings → QQ Group.",
         "unity.unavailable": "この環境では AetherUnity プレイヤーを利用できません。",
         "unity.preparing": "この端末用に Unity ゲームデータを準備中…",
         "unity.running": "Unity ゲームを実行中",
+        "unity.switch_game": "「%s」に切り替えるには、App スイッチャーで Aether を上にスワイプして終了し、10 分以内に開き直してください。自動的に起動します。\n\n前のゲームの未保存の進行状況は失われます。保存する場合は先にキャンセルしてください。",
         "unity.window_unavailable": "Aether のゲームウィンドウに接続できませんでした。",
         "message.launch_file_missing": "起動ファイルが存在しません：%s",
         "message.launch_provider_missing": "このビルドには %s ランタイムが含まれていません。",
@@ -2582,6 +2586,7 @@ You can find it any time under Settings → QQ Group.",
         "unity.unavailable": "이 플랫폼에서 AetherUnity 플레이어를 사용할 수 없습니다.",
         "unity.preparing": "이 기기에서 사용할 Unity 게임 데이터를 준비하고 있습니다…",
         "unity.running": "Unity 게임 실행 중",
+        "unity.switch_game": "%s 게임으로 전환하려면 앱 전환기에서 Aether를 위로 쓸어올려 닫고 10분 안에 다시 여세요. 게임이 자동으로 시작됩니다.\n\n이전 게임에서 저장하지 않은 진행 상황은 사라집니다. 먼저 저장하려면 취소하세요.",
         "unity.window_unavailable": "Aether 게임 창에 연결할 수 없습니다.",
         "message.launch_file_missing": "실행 파일이 존재하지 않습니다: %s",
         "message.launch_provider_missing": "이 빌드에는 %s 런타임이 포함되어 있지 않습니다.",
@@ -3078,6 +3083,7 @@ You can find it any time under Settings → QQ Group.",
         "unity.unavailable": "El reproductor AetherUnity no está disponible en esta plataforma.",
         "unity.preparing": "Preparando los datos del juego Unity para este dispositivo…",
         "unity.running": "Juego Unity en ejecución",
+        "unity.switch_game": "Para cambiar a %s, desliza Aether hacia arriba en el selector de apps. Vuelve a abrirlo en 10 minutos y el juego se iniciará automáticamente.\n\nSe perderá el progreso sin guardar del juego anterior. Cancela para guardarlo primero.",
         "unity.window_unavailable": "No se pudo conectar con la ventana de juego de Aether.",
         "message.launch_file_missing": "El archivo de inicio no existe: %s",
         "message.launch_provider_missing": "Esta compilación no incluye el runtime %s.",
@@ -16337,6 +16343,13 @@ func _continue_ready_after_legal_gate() -> void:
     if _show_next_required_legal_document():
         return
     legal_gate_completed = true
+    if OS.get_name() == "iOS":
+        var handoff := UnityPlayerView.IOSSwitch.take(UnityPlayerView.IOSSwitch.request_path(),
+            launcher_data_dir, known_games, _resolve_launch)
+        if not handoff.is_empty() and not _native_auto_start_enabled():
+            selected_game = handoff
+            call_deferred("_start_selected_game")
+            return
     call_deferred("_maybe_show_notice")
     call_deferred("_refresh_games_after_web_local_restore")
     call_deferred("_auto_start_web_dev_game")
@@ -18878,7 +18891,7 @@ func _notification(what: int) -> void:
         _handle_go_back_request()
         return
     if what == NOTIFICATION_WM_CLOSE_REQUEST and _is_unity_active():
-        unity_view.close()
+        unity_view.close(true)
     if what == NOTIFICATION_WM_CLOSE_REQUEST and _is_renpy_active():
         renpy_view.close()
     if what == NOTIFICATION_WM_CLOSE_REQUEST and _is_flash_active():

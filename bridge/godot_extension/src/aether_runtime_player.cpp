@@ -1,6 +1,9 @@
 #if defined(AETHERKIRI_WITH_ARCHIVE_IMPORT)
 void register_aether_archive_reader();
 #endif
+#if defined(AETHERKIRI_WITH_WEBDAV)
+namespace godot { void RegisterAetherWebDAVRequest(); }
+#endif
 #include "engine_api.h"
 #ifdef AETHERKIRI_WITH_XSYSTEM_TOOLS
 #include "mod_manager.h"
@@ -30,6 +33,7 @@ namespace godot { void RegisterAetherUnityPlayer(); }
 #endif
 #include "mobile_window.h"
 #include "app_icon.h"
+#include "webdav_config.h"
 #if defined(AETHERKIRI_HOST_RENPY)
 #include "renpy_native.h"
 #endif
@@ -10223,6 +10227,45 @@ void ReleaseRemainingGodotGpuTextures() {
 
 } // namespace
 
+#if defined(__ANDROID__)
+// Keep the plaintext bridge private to JNI. Public Java methods are also
+// callable by GDScript through JavaClassWrapper. Use UTF-8 bytes (not JNI's
+// modified UTF-8) so non-BMP credentials round-trip unchanged.
+std::string android_webdav_config(const char *json) {
+    JNIEnv *env = krkr_GetJNIEnv();
+    if (!env || env->PushLocalFrame(8) != JNI_OK) {
+        AndroidClearJniException(env);
+        return "error";
+    }
+    auto access = [&]() -> std::string {
+        jobject context = AndroidGetApplicationContextLocal(env);
+        if (!context) return "error";
+        jclass store = AndroidFindClassWithAppClassLoader(env, "org/aether/mobile/WebDavConfig");
+        if (!store) return "error";
+        jmethodID method = env->GetStaticMethodID(store, "access", "(Landroid/content/Context;[B)[B");
+        if (!method) return "error";
+        jbyteArray input = nullptr;
+        if (json) {
+            const jsize size = static_cast<jsize>(std::strlen(json));
+            input = env->NewByteArray(size);
+            if (!input) return "error";
+            env->SetByteArrayRegion(input, 0, size, reinterpret_cast<const jbyte *>(json));
+            if (env->ExceptionCheck()) return "error";
+        }
+        auto data = static_cast<jbyteArray>(env->CallStaticObjectMethod(store, method, context, input));
+        if (env->ExceptionCheck() || !data) return "error";
+        const jsize length = env->GetArrayLength(data);
+        std::string result(length, 0);
+        env->GetByteArrayRegion(data, 0, length, reinterpret_cast<jbyte *>(result.data()));
+        return env->ExceptionCheck() ? "error" : result;
+    };
+    std::string result = access();
+    AndroidClearJniException(env);
+    env->PopLocalFrame(nullptr);
+    return result;
+}
+#endif
+
 class AetherRuntimePlayer final : public Node {
     GDCLASS(AetherRuntimePlayer, Node)
 
@@ -12955,6 +12998,14 @@ void main() {
 #endif
     }
 
+    String native_webdav_config_read() const {
+        return read_webdav_config();
+    }
+
+    bool native_webdav_config_write(const String &json) const {
+        return write_webdav_config(json);
+    }
+
     bool native_cloud_save_sync_begin(const String &action, const String &path, const String &game) const {
 #if defined(__APPLE__)
         return aether_cloud_save_sync_begin(action.utf8().get_data(), path.utf8().get_data(), game.utf8().get_data()) != 0;
@@ -13333,6 +13384,10 @@ protected:
                              &AetherRuntimePlayer::iap_get_state_json);
         ClassDB::bind_method(D_METHOD("verify_unlock_secret", "candidate"),
                              &AetherRuntimePlayer::verify_unlock_secret);
+        ClassDB::bind_method(D_METHOD("native_webdav_config_read"),
+                             &AetherRuntimePlayer::native_webdav_config_read);
+        ClassDB::bind_method(D_METHOD("native_webdav_config_write", "json"),
+                             &AetherRuntimePlayer::native_webdav_config_write);
         ClassDB::bind_method(D_METHOD("native_cloud_save_sync_begin", "action", "path", "game"), &AetherRuntimePlayer::native_cloud_save_sync_begin);
         ClassDB::bind_method(D_METHOD("native_cloud_save_sync_take_result"), &AetherRuntimePlayer::native_cloud_save_sync_take_result);
         ClassDB::bind_method(D_METHOD("native_save_transfer_begin", "action", "path", "folder", "title"),
@@ -14739,6 +14794,9 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
             ResultToString(shader_result));
     }
     ClassDB::register_class<AetherRuntimePlayer>();
+#if defined(AETHERKIRI_WITH_WEBDAV)
+    RegisterAetherWebDAVRequest();
+#endif
 #if defined(AETHERKIRI_WITH_ARCHIVE_IMPORT)
     ::register_aether_archive_reader();
 #endif

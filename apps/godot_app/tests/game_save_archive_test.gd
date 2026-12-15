@@ -62,6 +62,13 @@ func _initialize() -> void:
     check(not rejected.ok and rejected.error == "different_game", "A different game name is rejected")
     check(FileAccess.get_file_as_bytes(first) == "new local save".to_utf8_buffer() and not FileAccess.file_exists(backup), "Rejected import never writes or backs up unrelated saves")
     check(not Archive.import_zip("游戏甲", "bgi", banks, archive, backup).ok, "A different engine is rejected")
+    # Simulate a case-sensitive local bank on every test platform. A valid
+    # download must not replace a slot if the backup cannot be imported.
+    var ambiguous := banks.duplicate()
+    ambiguous["MAIN"] = banks.main
+    var unsafe_backup := root.path_join("ambiguous.zip")
+    check(not Archive.import_zip("游戏甲", "catsystem2", ambiguous, archive, unsafe_backup).ok and
+        FileAccess.get_file_as_bytes(first) == "new local save".to_utf8_buffer(), "Local backup must itself pass portable validation before overwrite")
     var restored := Archive.import_zip("游戏甲", "catsystem2", banks, archive, backup)
     check(restored.ok and FileAccess.get_file_as_bytes(first) == bytes, "Matching archive restores the selected game")
     check(zip.open(backup) == OK and zip.read_file("main/slot.aecs2") == "new local save".to_utf8_buffer(), "Previous local saves are retained in a ZIP backup")

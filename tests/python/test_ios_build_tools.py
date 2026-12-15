@@ -1,8 +1,10 @@
 import io
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -85,6 +87,31 @@ shutil.copyfile(pathlib.Path(os.environ['GODOT_TEST_FIXTURES']) / source,
         result = self.install()
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse((self.root / "github-env").exists())
+
+
+class IOSExportPlistTests(unittest.TestCase):
+    def test_ipad_supports_resizing_without_changing_phone_or_scene_policy(self):
+        # Run the exporter's plist patch without requiring Xcode or PlistBuddy.
+        script = (REPO / "scripts/build_ios.sh").read_text()
+        patch = script.split("""python3 - "$info_plist" <<'PY'\n""", 1)[1].split("\nPY\n", 1)[0]
+        landscape = ["UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"]
+        scene = {"UIApplicationSupportsMultipleScenes": False}
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "Aether-Info.plist"
+            path.write_bytes(plistlib.dumps({
+                "UIRequiresFullScreen": True,
+                "UISupportedInterfaceOrientations": landscape,
+                "UISupportedInterfaceOrientations~ipad": landscape,
+                "UIApplicationSceneManifest": scene,
+            }))
+            subprocess.run([sys.executable, "-", str(path)], input=patch, text=True, check=True)
+            info = plistlib.loads(path.read_bytes())
+        self.assertNotIn("UIRequiresFullScreen", info)
+        self.assertCountEqual(info["UISupportedInterfaceOrientations~ipad"], landscape + [
+            "UIInterfaceOrientationPortrait", "UIInterfaceOrientationPortraitUpsideDown",
+        ])
+        self.assertEqual(info["UISupportedInterfaceOrientations"], landscape)
+        self.assertEqual(info["UIApplicationSceneManifest"], scene)
 
 
 @unittest.skipUnless(shutil.which("bash"), "requires bash")

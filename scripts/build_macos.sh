@@ -254,6 +254,9 @@ else
         "$GODOT_EXPORT_MODE" "$GODOT_EXPORT_PRESET" "$GODOT_EXPORT_APP"
     if [[ -d "$GODOT_EXPORT_APP/Contents/Frameworks" ]]; then
         stage_macos_runtime_fonts "$GODOT_EXPORT_APP"
+        plutil -replace NSLocalNetworkUsageDescription -string \
+            "Aether connects to your WebDAV server on the local network to back up and restore game saves." \
+            "$GODOT_EXPORT_APP/Contents/Info.plist"
         /usr/libexec/PlistBuddy \
             -c 'Set :SKIncludeConsumableInAppPurchaseHistory true' \
             "$GODOT_EXPORT_APP/Contents/Info.plist" 2>/dev/null || \

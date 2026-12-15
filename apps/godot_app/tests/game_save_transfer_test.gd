@@ -1,11 +1,21 @@
 extends SceneTree
 ## Native callbacks may arrive after the user has navigated to another game.
+const DAV := preload("res://scripts/game_save_webdav.gd")
 const Archive := preload("res://scripts/game_save_archive.gd")
 
 class FakePlayer extends Node:
     var result := ""
     var path := ""
     var action := ""
+    var credentials := ""
+    var secure_storage := true
+    func native_webdav_config_read() -> String:
+        return credentials if secure_storage else "error"
+    func native_webdav_config_write(json: String) -> bool:
+        if not secure_storage:
+            return false
+        credentials = json
+        return true
     func native_save_transfer_begin(value: String, archive: String, _folder: String, _title: String) -> bool:
         action = value
         path = archive
@@ -15,8 +25,27 @@ class FakePlayer extends Node:
         result = ""
         return value
 
+# Replace the network only. Both devices still package and install real ZIPs.
+class FakeWebDAV extends RefCounted:
+    var remote := ""
+    var fault := ""
+    func configure(_config: Dictionary) -> bool:
+        return true
+    func transfer(action: String, key: String, path: String) -> String:
+        var zip := remote.path_join(key + ".zip")
+        if not fault.is_empty():
+            if action == "download":
+                DirAccess.copy_absolute(zip, path)
+            return fault
+        if action == "test":
+            return ""
+        if action == "upload":
+            return "" if DirAccess.copy_absolute(path, zip) == OK else "write_failed"
+        return "" if DirAccess.copy_absolute(zip, path) == OK else "webdav_missing"
+
 class Host extends Node:
     var game_running := false
+    var game_storage_busy := false
     var player := FakePlayer.new()
     var selected_game := {}
     var detected_engines := {}
@@ -38,6 +67,9 @@ class Host extends Node:
 
 class Service extends "res://scripts/game_save_transfer.gd":
     var storage := ""
+    var dav := FakeWebDAV.new()
+    func _new_webdav_request() -> RefCounted:
+        return dav
     var platform := "macOS"
     var file_dialog_opened := false
     var notices: Array[String] = []
@@ -210,4 +242,81 @@ func run() -> void:
             override_zip.close()
         host.player.result = '{"status":"presented"}'
         await settle("")
+    await check_webdav(path)
     await finish()
+
+func check_webdav(path: String) -> void:
+    var config := {"server": "https://dav.example.org/files/", "directory": "Aether/存档",
+        "username": "fixture-user", "password": "fixture-password"}
+    var archive_a := {"path": path.path_join("One/data.xp3")}
+    var archive_b := {"path": path.path_join("Two/data.xp3")}
+    put(archive_a.path, "one")
+    put(archive_b.path, "two")
+    check(DAV.game_name(archive_a) == "One/data.xp3" and DAV.game_name(archive_a) != DAV.game_name(archive_b), "Standalone files with common names use their game folders")
+    service.platform = "macOS"
+    service.dav.remote = path.path_join("remote")
+    DirAccess.make_dir_recursive_absolute(service.dav.remote)
+    for bad in [{"server": "http://dav.example.org"}, {"server": "https://name:password@host/"},
+            {"directory": "saves/../other"}, {"directory": "/other"}, {"password": ""}]:
+        check(not service.save_webdav_config(config.merged(bad, true)), "Invalid WebDAV settings are rejected")
+    host.player.secure_storage = false
+    check(not service.save_webdav_config(config) and host.player.credentials.is_empty(), "Secure storage has no plaintext fallback")
+    host.player.secure_storage = true
+    service.test_webdav(config)
+    await settle("")
+    check(host.player.credentials.is_empty() and "passed" in service.notices.back(), "Test connection does not save credentials")
+    check(service.save_webdav_config(config), "Save WebDAV settings through system storage")
+    var first := {"name": "My title", "engine": "siglus", "path": path.path_join("Apple/物語")}
+    var second := {"name": "Another title", "engine": "siglus", "path": path.path_join("Android/物語")}
+    var slot := "game-files/savedata_rs/slot.sav"
+    put(first.path.path_join(slot), "chapter 4")
+    put(second.path.path_join(slot), "chapter 1")
+    service.start("webdav_upload", first)
+    host.selected_game = second
+    check(not service.save_webdav_config({}), "Active WebDAV settings cannot be cleared mid-transfer")
+    await settle("")
+    var remote := service.dav.remote.path_join(DAV.key("物語", "reallive") + ".zip")
+    var digest := FileAccess.get_sha256(remote)
+    check(not digest.is_empty() and not FileAccess.file_exists(service.archive_path), "Verified backup uses resolved runtime and library folder")
+    check("Last backup" in service.webdav_status(first), "Successful backup records its creation time")
+    var history := FileAccess.get_file_as_string(service.storage.path_join("webdav_history.json"))
+    for field in config.values():
+        check(not history.contains(field), "Transfer history contains no WebDAV configuration")
+    service.dav.fault = "webdav_auth"
+    service.start("webdav_upload", first)
+    await settle("")
+    var status := service.webdav_status(first)
+    check("denied" in status and "Last backup" in status and FileAccess.get_sha256(remote) == digest, "Authentication failure keeps the previous backup and timestamp")
+
+    service.platform = "Android"
+    service.storage = path.path_join("second-device")
+    service.dav.fault = "webdav_network"
+    service.start("webdav_download", second)
+    await settle("")
+    var save := String(second.path).path_join(slot)
+    check(FileAccess.get_file_as_string(save) == "chapter 1" and not FileAccess.file_exists(service.archive_path), "Network errors discard staged downloads before import")
+    service.dav.fault = ""
+    service.start("webdav_download", second)
+    host.selected_game = first
+    second.name = "Changed again"
+    await settle("")
+    check(FileAccess.get_file_as_string(save) == "chapter 4", "Another platform restores despite display-name changes and navigation")
+    check("Last backup" in service.webdav_status(second), "Another device learns the backup time from the manifest")
+    var folder := service.storage.path_join("save_backups").path_join(Archive.folder_name("物語"))
+    var files := DirAccess.get_files_at(folder)
+    var zip := ZIPReader.new()
+    check(files.size() == 1 and zip.open(folder.path_join(files[0])) == OK and zip.read_file("main/slot.sav").get_string_from_utf8() == "chapter 1", "Restore backs up local progress before replacing it")
+    zip.close()
+
+    var other := {"name": second.name, "engine": "siglus", "path": path.path_join("Android/Other")}
+    var wrong := service.dav.remote.path_join(DAV.key("Other", "reallive") + ".zip")
+    DirAccess.copy_absolute(remote, wrong)
+    put(other.path.path_join(slot), "unrelated")
+    service.start("webdav_download", other)
+    await settle("")
+    check("does not match" in service.notices.back() and FileAccess.get_file_as_string(other.path.path_join(slot)) == "unrelated", "Mislabeled backup of a different game is rejected")
+    put(remote, "corrupt zip")
+    service.start("webdav_download", second)
+    await settle("")
+    check(FileAccess.get_file_as_string(save) == "chapter 4" and DirAccess.get_files_at(folder).size() == 1, "Invalid ZIP never replaces or backs up local files")
+    check(service.save_webdav_config({}) and service.webdav_status(second).is_empty() and host.player.credentials.is_empty(), "Clearing settings forgets credentials and local history")

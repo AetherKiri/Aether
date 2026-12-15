@@ -99,6 +99,7 @@ set(AETHERKIRI_GODOT_SOURCES
     src/native_controls_overlay.cpp
     src/mobile_window.cpp
     src/app_icon.cpp
+    src/webdav_config.cpp
     src/aether_runtime_player.cpp
     src/game_detection_adapter.cpp
     src/frame_effect_host.cpp
@@ -124,6 +125,11 @@ else()
 endif()
 
 if(NOT (WEB OR EMSCRIPTEN))
+    find_package(CURL REQUIRED)
+    target_sources(aether_kiri_godot PRIVATE src/webdav_client.cpp src/webdav_request.cpp)
+    target_link_libraries(aether_kiri_godot PRIVATE CURL::libcurl)
+    target_compile_definitions(aether_kiri_godot PRIVATE AETHERKIRI_WITH_WEBDAV=1)
+
     add_subdirectory("${CMAKE_SOURCE_DIR}/bridge/xsystem_tools" "${CMAKE_BINARY_DIR}/bridge/xsystem_tools")
     target_link_libraries(aether_kiri_godot PRIVATE aether_xsystem_tools)
     target_compile_definitions(aether_kiri_godot PRIVATE AETHERKIRI_WITH_XSYSTEM_TOOLS=1)
@@ -201,6 +207,7 @@ if(APPLE)
         # the Swift objects into the archive consumed by the Godot exporter.
         add_library(aether_kiri_godot_swift STATIC
             src/apple_app_icon.swift
+            src/apple_webdav_config.swift
             src/apple_native_file_picker.swift
             src/apple_save_transfer.swift
             src/apple_save_sync_store.swift
@@ -222,6 +229,7 @@ if(APPLE)
         # them without the Swift driver.
         add_library(aether_kiri_godot_swift STATIC
             src/apple_app_icon.swift
+            src/apple_webdav_config.swift
             src/apple_native_file_picker.swift
             src/apple_save_transfer.swift
             src/apple_save_sync_store.swift
@@ -269,6 +277,12 @@ if(ANDROID)
         src/android_external_texture.cpp)
     target_link_libraries(aether_kiri_godot PRIVATE
         android vulkan ${CMAKE_DL_LIBS})
+endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(aether_kiri_godot PRIVATE ${CMAKE_DL_LIBS})
+elseif(WIN32)
+    target_link_libraries(aether_kiri_godot PRIVATE advapi32)
 endif()
 
 if(ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Linux")

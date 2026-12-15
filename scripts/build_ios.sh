@@ -645,7 +645,6 @@ EOF
             /usr/libexec/PlistBuddy -c 'Add :UIStatusBarHidden bool false' "$info_plist"
         /usr/libexec/PlistBuddy -c 'Set :UIViewControllerBasedStatusBarAppearance true' "$info_plist" 2>/dev/null || \
             /usr/libexec/PlistBuddy -c 'Add :UIViewControllerBasedStatusBarAppearance bool true' "$info_plist"
-        # AVKit retains the paused game's preview in system Picture in Picture.
         python3 - "$info_plist" <<'PY'
 import plistlib
 import sys
@@ -653,9 +652,19 @@ from pathlib import Path
 path = Path(sys.argv[1])
 with path.open('rb') as stream:
     plist = plistlib.load(stream)
+# Godot's full-screen default makes Stage Manager scale a fixed-size scene.
+plist.pop('UIRequiresFullScreen', None)
+plist['UISupportedInterfaceOrientations~ipad'] = [
+    'UIInterfaceOrientationPortrait',
+    'UIInterfaceOrientationPortraitUpsideDown',
+    'UIInterfaceOrientationLandscapeLeft',
+    'UIInterfaceOrientationLandscapeRight',
+]
 # Godot emits an empty camera purpose even when its camera module is disabled.
 if plist.get('NSCameraUsageDescription') == '':
     del plist['NSCameraUsageDescription']
+plist['NSLocalNetworkUsageDescription'] = 'Aether connects to your WebDAV server on the local network to back up and restore game saves.'
+# AVKit retains the paused game's preview in system Picture in Picture.
 modes = plist.setdefault('UIBackgroundModes', [])
 if 'audio' not in modes:
     modes.append('audio')

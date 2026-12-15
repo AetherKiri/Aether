@@ -35,6 +35,19 @@ func _run() -> void:
     for icon in [classic, astryx, dark]:
         _expect(icon.get_pixel(0, 0).a == 0.0 and icon.get_pixelv(tile).a == 1.0, "Rounded icons retain transparent corners and a solid tile")
 
+    _expect(ProjectSettings.get_setting("application/boot_splash/show_image"), "Show the Aether boot splash")
+    _expect(ProjectSettings.get_setting("application/boot_splash/minimum_display_time") == 0, "The splash adds no startup delay")
+    var splash_path: String = ProjectSettings.get_setting("application/boot_splash/image")
+    var splash := Image.new()
+    var valid_splash := not splash_path.is_empty() \
+        and splash.load_png_from_buffer(FileAccess.get_file_as_bytes(splash_path)) == OK \
+        and splash.get_size() == Vector2i(256, 256)
+    _expect(valid_splash, "The boot splash uses a 256 px PNG")
+    if valid_splash:
+        var mark := splash.get_pixelv(subject / 4)
+        _expect(mark.a > 0.95 and mark.get_luminance() > 0.95, "The light mark is visible on the dark splash")
+        _expect(splash.get_pixel(0, 0).a == 0.0, "The splash background is transparent")
+
     var host := Suite.TestHost.new()
     var controller := IconController.new()
     controller.name = "ShellInterface"

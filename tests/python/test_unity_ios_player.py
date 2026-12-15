@@ -3,7 +3,25 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
-from build_legacy_unity_ios import embedded_splash_patches
+from build_legacy_unity_ios import embedded_splash_patches, initial_focus_patch
+
+
+class InitialFocusTests(unittest.TestCase):
+    def test_only_initial_focus_after_scene_load_is_forced(self):
+        resume = "- (void)applicationDidBecomeActive:(id)app\n{\n    UnitySetPlayerFocus(1);\n}\n"
+        resign = "- (void)applicationWillResignActive:(id)app\n{\n    UnitySetPlayerFocus(0);\n}\n"
+        start = ("- (void)startUnity:(id)app\n{\n    UnityLoadApplication();\n"
+                 "    [self showGameUI];\n    UnitySetPlayerFocus(1);\n}\n")
+        source = resume + start + resign
+        patched = source.replace(*initial_focus_patch(source))
+        self.assertEqual(patched, resume + start.replace("UnitySetPlayerFocus(1)", "SetPlayerFocus(true, true)") + resign)
+
+    def test_unrecognized_startup_sequence_fails_build(self):
+        focus = "    UnitySetPlayerFocus(1);\n"
+        load = "    UnityLoadApplication();\n"
+        for body in (load, focus + load, load + focus + focus):
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                initial_focus_patch("- (void)startUnity:(id)app\n{\n" + body + "}\n")
 
 
 class EmbeddedSplashTests(unittest.TestCase):

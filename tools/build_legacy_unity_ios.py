@@ -273,6 +273,22 @@ def embedded_splash_patches(source):
     ]
 
 
+def initial_focus_patch(source):
+    # The embedded app is already active when Unity schedules startUnity:.
+    # The 2020-22 players initialize their focus flag to true. The normal
+    # setter skips the notification in that case, leaving newly loaded
+    # behaviours waiting for a foreground transition. Force just this first
+    # notification, after scene load, without resigning or pausing the app.
+    startup = re.search(r"^-\s*\(void\)\s*startUnity\s*:.*?^}", source, re.MULTILINE | re.DOTALL)
+    if not startup:
+        raise ValueError("Missing UnityAppController startUnity: implementation")
+    body = startup.group()
+    focus = list(re.finditer(r"(?m)^[ \t]*UnitySetPlayerFocus\s*\(\s*(?:1|true|YES)\s*\)\s*;", body))
+    if len(focus) != 1 or "UnityLoadApplication(" not in body[:focus[0].start()]:
+        raise ValueError("Unexpected Unity startup focus sequence")
+    return body, body.replace(focus[0].group().strip(), "SetPlayerFocus(true, true);")
+
+
 def compile_player(version, sdk, build, managed):
     name = ios_framework_name(version)
     clang = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--find", "clang++"], text=True).strip()
@@ -337,13 +353,17 @@ def compile_player(version, sdk, build, managed):
     # A legacy standalone player normally resolves both game data and saves relative
     # to the main application. Change those lookups in the SDK build copy only.
     if modern:
+        controller = (root / "Classes/UnityAppController.mm").read_text(encoding="utf-8-sig")
         view_handling = (root / "Classes/UI/UnityAppController+ViewHandling.mm").read_text(encoding="utf-8-sig")
         vh_with_subview = '[_window addSubview: _rootView];\n    _window.rootViewController = _rootController;\n    [_window bringSubviewToFront: _rootView];'
         old_vh = (vh_with_subview if vh_with_subview in view_handling
                   else '_window.rootViewController = _rootController;\n    [_window bringSubviewToFront: _rootView];')
         patches = {
             "UnityAppController.mm": [
-                ('#import "UnityAppController.h"', '#import "UnityAppController.h"\nextern "C" UIWindow *AetherUnityCreatePlayerWindow(void);'),
+                ('#import "UnityAppController.h"', '#import "UnityAppController.h"\n'
+                 'extern "C" UIWindow *AetherUnityCreatePlayerWindow(void);\n'
+                 'extern void SetPlayerFocus(bool focused, bool forceNotify);'),
+                initial_focus_patch(controller),
                 ('[[UIWindow alloc] initWithFrame: [UIScreen mainScreen].bounds]', 'AetherUnityCreatePlayerWindow()'),
             ],
             "UnityAppController+ViewHandling.mm": [

@@ -2,6 +2,7 @@
 #include "embedded_symbols.h"
 #include "fileio.h"
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -129,7 +130,8 @@ int main() {
             Require(frame.width == 640 && frame.height == 400 &&
                         frame.stride_bytes == 2560,
                     "native frame dimensions");
-            std::vector<uint8_t> pixels(frame.stride_bytes * frame.height);
+            std::vector<uint8_t> pixels(static_cast<std::size_t>(frame.stride_bytes) *
+                                        frame.height);
             Require(provider->read_frame_rgba(runtime, pixels.data(),
                                               pixels.size() - 1) ==
                         ENGINE_RESULT_INVALID_ARGUMENT,

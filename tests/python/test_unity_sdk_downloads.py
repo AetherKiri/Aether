@@ -34,7 +34,7 @@ class UnitySDKDownloadTests(unittest.TestCase):
             self.assertEqual({v for v in catalog if v.startswith(("2020.3.", "2021.3."))},
                              {"2020.3.48f1", "2021.3.45f1"})
 
-    def test_cached_download_rejects_unitychina_redirect(self):
+    def test_cached_download_rejects_unitychina_payload_with_wrong_digest(self):
         with tempfile.TemporaryDirectory() as tmp:
             cache = Path(tmp)
             payload = b"china-edition-binary"
@@ -49,12 +49,32 @@ class UnitySDKDownloadTests(unittest.TestCase):
                 )
 
             with mock.patch.object(unity_legacy_sdk.subprocess, "run", side_effect=fake_curl):
-                with self.assertRaisesRegex(ValueError, "unitychina.cn"):
+                with self.assertRaisesRegex(ValueError, "checksum mismatch"):
                     unity_legacy_sdk.cached_download(
                         cache,
                         "https://download.unity3d.com/download_unity/0da89fac8e79/MacEditorTargetInstaller/UnitySetup-iOS-Support-for-Editor-2021.3.45f1.pkg",
                         expected,
                     )
+
+    def test_cached_download_accepts_unitychina_redirect_with_matching_digest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            payload = b"official-package-with-matching-digest"
+            expected = "md5-" + base64.b64encode(hashlib.md5(payload).digest()).decode("ascii")
+            url = "https://download.unity3d.com/download_unity/0da89fac8e79/MacEditorTargetInstaller/UnitySetup-iOS-Support-for-Editor-2021.3.45f1.pkg"
+
+            def fake_curl(cmd, check, capture_output, text):
+                Path(cmd[cmd.index("-o") + 1]).write_bytes(payload)
+                return mock.Mock(
+                    returncode=0,
+                    stdout="https://download.unitychina.cn/download_unity/0da89fac8e79/MacEditorTargetInstaller/UnitySetup-iOS-Support-for-Editor-2021.3.45f1.pkg",
+                    stderr="",
+                )
+
+            with mock.patch.object(unity_legacy_sdk.subprocess, "run", side_effect=fake_curl):
+                downloaded = unity_legacy_sdk.cached_download(cache, url, expected)
+            self.assertTrue(downloaded.is_file())
+            self.assertEqual(downloaded.read_bytes(), payload)
 
     def test_cached_download_accepts_matching_global_sri(self):
         with tempfile.TemporaryDirectory() as tmp:

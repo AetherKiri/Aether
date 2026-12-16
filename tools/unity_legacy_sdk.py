@@ -113,9 +113,10 @@ def cached_download(cache, url, checksum):
         )
         effective = result.stdout.strip()
         if "unitychina.cn" in effective:
-            raise ValueError(
-                f"Unity download redirected to regional China mirror ({effective}), "
-                "which ships incompatible f1c* binaries. Route download.unity3d.com through a global network."
+            print(
+                f"Unity download redirected to regional China mirror ({effective}); "
+                "checking the pinned package digest before using it.",
+                file=sys.stderr,
             )
         if not matches_checksum(tmp, checksum):
             raise ValueError(

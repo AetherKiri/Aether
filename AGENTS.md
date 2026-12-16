@@ -74,6 +74,14 @@ Report the commands run, observed result and gaps in coverage. Use the
 [verification levels](doc/verified_games.md#verification-levels) when recording
 game support. A successful launch covers only the tested startup path.
 
+## Open a pull request
+
+When opening an Aether PR, follow the [PR template](.github/pull_request_template.md),
+including when supplying the body through `gh` or the API. List related PRs in
+submodule repositories at the top, one full PR URL per line as a Markdown bullet.
+If there are none, write `N/A`. Keep the `---` separator and put the description
+and verification notes below it.
+
 ## Load specialized workflows only for matching tasks
 
 - [Runtime development](.agents/skills/runtime-development/SKILL.md) for new

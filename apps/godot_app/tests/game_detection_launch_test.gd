@@ -158,13 +158,25 @@ func _run() -> void:
     _expect(selection.get("launchFile") == "data.xp3", "Store the automatic XP3 hint at import")
     if not selection.is_empty():
         var hand_picked := archive_root.path_join("chapter.xp3")
+        var previous_backend: String = app.selected_backend
+        app.selected_backend = app.PlaybackBackend.AUTOMATIC
         app.selected_game = selection
         app._apply_selected_launch_file(archive_root, hand_picked)
         app._start_selected_game_after_iap()
         _expect(await _started_and_presented(app, "kirikiri"), "The existing KiriKiri player starts and presents a frame")
         _expect(app.captured_path == hand_picked, "Honor the user's chosen file at the existing player handoff")
+        _expect(app.player.get_engine_host() == "native", "Automatic KiriKiri playback uses the native session")
         app._exit_game_for_go_back()
         await process_frame
+        app.selected_backend = app.PlaybackBackend.GODOT
+        app.selected_game = _game_record(app, archive_root)
+        app._start_selected_game_after_iap()
+        _expect(await _started_and_presented(app, "kirikiri"), "Reopen KiriKiri on the Godot host")
+        _expect(app.player.get_engine_host() == "legacy", "Honor the explicit Godot host choice")
+        _expect(app.captured_path == hand_picked, "Keep the selected XP3 across host changes")
+        app._exit_game_for_go_back()
+        await process_frame
+        app.selected_backend = previous_backend
 
     if OS.get_environment("AETHERKIRI_EXPECT_SYSTEM3") == "1":
         await _check_system3_route(app, args[1])

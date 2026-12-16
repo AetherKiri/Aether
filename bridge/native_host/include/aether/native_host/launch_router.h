@@ -2,6 +2,8 @@
 
 #include "aether/game_detection.h"
 
+#include <string_view>
+
 namespace aether::native_host {
 
 enum class LaunchSource { Library, Direct, Probe, Flash };
@@ -65,6 +67,10 @@ struct LaunchRoute {
     LaunchReason reason = LaunchReason::None;
     std::string error_entry;
 };
+
+inline bool PreferNativeSession(std::string_view runtime, bool prerelease) {
+    return runtime == "kirikiri" || prerelease;
+}
 
 std::vector<std::string> RegisteredLaunchProviders();
 LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequest &request);

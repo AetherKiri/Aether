@@ -14909,7 +14909,13 @@ GDExtensionBool GDE_EXPORT aether_kiri_library_init(
     // extension instead of engine_api, so its engine_legacy_* surface must be
     // installed as the dispatch services table before any engine_create call.
     extern engine_result_t aether_krkr2_install_legacy_services(void);
+#if defined(AETHERKIRI_WITH_NATIVE_HOST)
+    if (aether_krkr2_install_legacy_services() == ENGINE_RESULT_OK) {
+        aether::native_host::EnableKirikiriSession();
+    }
+#else
     aether_krkr2_install_legacy_services();
+#endif
 #endif
     godot::GDExtensionBinding::InitObject init_obj(
         get_proc_address, library, initialization);

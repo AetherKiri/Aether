@@ -22,7 +22,8 @@ CMAKE_BUILD_DIR="$PROJECT_ROOT/out/web/$BUILD_TYPE_LOWER"
 GODOT_BIN_DIR="$GODOT_APP_DIR/bin/web/$BUILD_TYPE_LOWER"
 GODOT_EXPORT_PRESET="Web ${BUILD_TYPE_CAP}"
 GODOT_EXPORT_MODE="--export-debug"
-PARALLEL_JOBS="${JOBS:-8}"
+source "$SCRIPT_DIR/build_jobs.sh"
+PARALLEL_JOBS="$(aether_build_jobs)"
 
 if [[ "$BUILD_TYPE_LOWER" == "release" ]]; then
     GODOT_EXPORT_MODE="--export-release"

@@ -15,7 +15,7 @@
 #   --configure-only    Android only: prepare native dependencies without building
 #   --simulator         iOS only: build for iOS Simulator
 #   --package-ipa       iOS only: build unsigned .ipa package for sideloading
-#   --jobs=<N>          Parallel build jobs (default: 8)
+#   --jobs=<N>          Parallel native build jobs (overrides JOBS; default: auto)
 #   --clean             Clean build artifacts before building
 #   --help, -h          Show this help message
 #
@@ -31,6 +31,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_SCRIPTS_DIR="$SCRIPT_DIR/scripts"
+source "$BUILD_SCRIPTS_DIR/build_jobs.sh"
 
 # Keep the private package opt-in at the build boundary. CI sets
 # AETHERKIRI_WITH_INTERNAL; local builds auto-detect the checked-out package.
@@ -153,9 +154,12 @@ show_help() {
   --configure-only    Android only: prepare native dependencies without building
   --simulator         iOS only: build for iOS Simulator
   --package-ipa       iOS only: build unsigned .ipa package for sideloading
-  --jobs=<N>          Parallel build jobs (default: 8)
+  --jobs=<N>          Parallel native build jobs (overrides JOBS; default: auto)
   --clean             Clean build artifacts before building
-  --help, -h          Show this help message"
+  --help, -h          Show this help message
+
+Auto uses available logical CPUs, capped for memory when known.
+Set JOBS to a positive integer to override auto for any platform script."
     echo ""
     echo "Examples:"
     echo "  ./build.sh android debug --abi=arm64-v8a"
@@ -184,6 +188,10 @@ for arg in "$@"; do
             CLEAN=true
             ;;
         --jobs=*)
+            if ! aether_positive_job_count "${arg#*=}"; then
+                printf 'Error: --jobs requires a positive integer.\n' >&2
+                exit 1
+            fi
             export JOBS="${arg#*=}"
             ;;
         android|ios|macos|linux|web)
@@ -280,6 +288,10 @@ fi
 # ============================================================
 # Clean (optional)
 # ============================================================
+# Resolve once before cleaning or dispatching. Direct platform calls also
+# use the helper; when dispatched here they inherit the resolved count.
+JOBS="$(aether_build_jobs)"
+export JOBS
 if [[ "$CLEAN" == true ]]; then
     echo -e "${CYAN}Cleaning build artifacts for $PLATFORM...${NC}"
     case "$PLATFORM" in

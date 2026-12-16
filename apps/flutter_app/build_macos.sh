@@ -3,6 +3,8 @@ set -euo pipefail
 
 app_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$app_dir/../.." && pwd)"
+source "$root/scripts/build_jobs.sh"
+parallel_jobs="$(aether_build_jobs)"
 flutter_bin="${FLUTTER_BIN:-flutter}"
 build_dir="$root/out/flutter-native/macos/debug"
 stage_dir="$app_dir/build/aether_native"
@@ -21,7 +23,7 @@ cmake -S "$root" -B "$build_dir" -G Ninja \
     -DAETHERKIRI_ENABLE_INTERNAL=OFF -DBUILD_GODOT_EXTENSION=OFF \
     -DBUILD_NATIVE_HOST=ON -DBUILD_NATIVE_HOST_SHARED=ON \
     ${cmake_args[@]+"${cmake_args[@]}"}
-cmake --build "$build_dir" --target aether_native_host --parallel "${JOBS:-4}"
+cmake --build "$build_dir" --target aether_native_host --parallel "$parallel_jobs"
 
 mkdir -p "$stage_dir"
 cp "$build_dir/bridge/native_host/libaether_native_host.dylib" "$stage_dir/"

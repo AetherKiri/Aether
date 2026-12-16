@@ -20,6 +20,7 @@ class AndroidConfigureOnlyTests(unittest.TestCase):
         (self.root / "scripts").mkdir()
         shutil.copy(ROOT / "build.sh", self.root / "build.sh")
         shutil.copy(ROOT / "scripts/build_android.sh", self.root / "scripts/build_android.sh")
+        shutil.copy(ROOT / "scripts/build_jobs.sh", self.root / "scripts/build_jobs.sh")
         self.tools = self.root / "tools"
         self.tools.mkdir()
         self.log = self.root / "tool-commands"

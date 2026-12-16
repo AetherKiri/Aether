@@ -30,7 +30,8 @@ if [[ "$AETHERKIRI_LINUX_ARCH" == "arm64" ]]; then
     GODOT_EXPORT_PRESET="Linux arm64 ${BUILD_TYPE_CAP}"
 fi
 GODOT_EXPORT_MODE="--export-debug"
-PARALLEL_JOBS="${JOBS:-8}"
+source "$SCRIPT_DIR/build_jobs.sh"
+PARALLEL_JOBS="$(aether_build_jobs)"
 if [[ "$BUILD_TYPE_LOWER" == "release" ]]; then
     GODOT_EXPORT_MODE="--export-release"
 fi

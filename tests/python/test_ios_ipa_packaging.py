@@ -70,6 +70,7 @@ os.execv(os.environ['IPA_REAL_ZIP'], [os.environ['IPA_REAL_ZIP'], *sys.argv[1:]]
         scripts.mkdir()
         script = scripts / "build_ios.sh"
         shutil.copyfile(REPO / "scripts/build_ios.sh", script)
+        shutil.copyfile(REPO / "scripts/build_jobs.sh", scripts / "build_jobs.sh")
         godot = self.bin / "godot"
         env = dict(self.env, GODOT_BIN=str(godot),
                    GODOT_EXPORT_TEMPLATE=str(self.root / "missing-ios.zip"))

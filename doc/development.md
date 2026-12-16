@@ -155,7 +155,7 @@ Useful environment variables:
 | `AETHERKIRI_GAME_ROOT` / `AETHERKIRI_GAME_ROOTS` | Vite-only local Web game roots for read-only RangeFS testing. |
 | `AETHERKIRI_WEB_AUTO_START` | Vite-only local Web switch to mount and start the configured game automatically. |
 | `AETHERKIRI_ENABLE_AUTO_START` | Native desktop automation opt-in. Without it, stale `AETHERKIRI_AUTO_START_GAME` or `AETHERKIRI_AUTO_OPEN` values are ignored by normal debug/release apps. |
-| `JOBS` | Parallel native build jobs. |
+| `JOBS` | Override the automatic native build job count with a positive integer. |
 | `IOS_SIMULATOR_ARCH` | `arm64` or `x86_64` simulator build selection. |
 | `AETHERKIRI_TEST_CONFIG` | JSON probe profile path. |
 | `AETHERKIRI_SMOKE_GAME` | Local game path for probes; do not commit this into profiles. |
@@ -169,6 +169,15 @@ Useful environment variables:
 | `AETHERKIRI_LIVE_FPS_LOG` | Writes runtime FPS/performance diagnostics to the given file path. |
 | `AETHERKIRI_IOS_DIAGNOSTICS` | iOS convenience switch for device diagnostics; use it with `devicectl --console`. |
 | `AETHERKIRI_IOS_FILE_LOG` | With `AETHERKIRI_IOS_DIAGNOSTICS`, writes `user://aetherkiri-ios-live.log` when no explicit `AETHERKIRI_LIVE_FPS_LOG` is set. |
+
+The default uses the build host’s available logical CPUs, not the target
+architecture. When memory is known, it allows roughly one job per 2 GiB
+(minimum one job). Linux uses available RAM and visible cgroup v2 CPU and
+memory limits; macOS budgets from physical RAM minus 2 GiB for the host,
+not live memory pressure. On Windows the detector works in Git Bash/MSYS2
+and Cygwin; WSL uses the Linux path. This does not add a Windows build target.
+Use `./build.sh … --jobs=4` or `JOBS=4` for a lower limit if the machine is
+short of memory. `--jobs=N` takes precedence over `JOBS`; both bypass detection.
 
 ## Build Commands
 

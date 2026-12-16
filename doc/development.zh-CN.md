@@ -145,7 +145,7 @@ Web 还需要：
 | `AETHERKIRI_GAME_ROOT` / `AETHERKIRI_GAME_ROOTS` | 仅 Vite 本地 Web 调试使用，只读 RangeFS 游戏根目录。 |
 | `AETHERKIRI_WEB_AUTO_START` | 仅 Vite 本地 Web 调试使用，启动后自动挂载并进入配置的游戏。 |
 | `AETHERKIRI_ENABLE_AUTO_START` | 原生桌面自动化启动开关；未设置时，即使环境中残留 `AETHERKIRI_AUTO_START_GAME` 或 `AETHERKIRI_AUTO_OPEN`，普通 debug/release app 也不会自动进入游戏。 |
-| `JOBS` | native 并行构建任务数。 |
+| `JOBS` | 用正整数覆盖自动检测的原生编译并行数。 |
 | `IOS_SIMULATOR_ARCH` | iOS 模拟器架构，`arm64` 或 `x86_64`。 |
 | `AETHERKIRI_TEST_CONFIG` | JSON probe profile 路径。 |
 | `AETHERKIRI_SMOKE_GAME` | 本地游戏路径。不要写入提交的 profile。 |
@@ -159,6 +159,13 @@ Web 还需要：
 | `AETHERKIRI_LIVE_FPS_LOG` | 将运行期 FPS/性能诊断写入指定文件路径。 |
 | `AETHERKIRI_IOS_DIAGNOSTICS` | iOS 真机诊断便利开关，通常配合 `devicectl --console` 使用。 |
 | `AETHERKIRI_IOS_FILE_LOG` | 配合 `AETHERKIRI_IOS_DIAGNOSTICS` 使用；未设置 `AETHERKIRI_LIVE_FPS_LOG` 时写入 `user://aetherkiri-ios-live.log`。 |
+
+默认按构建宿主机可用的逻辑 CPU 核心数决定，而不是按目标架构。能读到内存时，
+每约 2 GiB 分配一个并行任务，至少一个。Linux 使用可用内存和可见的 cgroup v2
+CPU、内存限制；macOS 按物理内存减去 2 GiB 估算，不读取实时内存压力。
+Windows 可在 Git Bash、MSYS2 和 Cygwin 中使用这套检测；WSL 走 Linux 逻辑。
+这不代表新增 Windows 构建目标。内存吃紧时可用 `./build.sh … --jobs=4`
+或 `JOBS=4` 手动调低。`--jobs=N` 优先于 `JOBS`，两者都跳过自动检测。
 
 ## 构建命令
 

@@ -39,25 +39,17 @@ func _initialize() -> void:
     if second_game_path.is_empty():
         second_game_path = game_path
 
-    var first_plugin_mode := OS.get_environment("AETHERKIRI_SMOKE_PLUGIN_MODE").strip_edges()
-    if not first_plugin_mode in ["krkrsdl3", "aether_all"]:
-        first_plugin_mode = "krkrsdl3"
-
-    var second_plugin_mode := OS.get_environment("AETHERKIRI_SMOKE_PLUGIN_MODE_2").strip_edges()
-    if not second_plugin_mode in ["krkrsdl3", "aether_all"]:
-        second_plugin_mode = first_plugin_mode
-
-    if not await _run_session(game_path, first_plugin_mode, 1):
+    if not await _run_session(game_path, 1):
         quit(1)
         return
-    if not await _run_session(second_game_path, second_plugin_mode, 2):
+    if not await _run_session(second_game_path, 2):
         quit(1)
         return
 
     print("SESSION_RESTART_SMOKE_OK")
     quit(0)
 
-func _run_session(game_path: String, plugin_mode: String, index: int) -> bool:
+func _run_session(game_path: String, index: int) -> bool:
     var is_onscripter := _is_onscripter_game(game_path)
     var player_class_name := "AetherRuntimePlayer"
     if not ClassDB.class_exists(player_class_name):
@@ -93,7 +85,6 @@ func _run_session(game_path: String, plugin_mode: String, index: int) -> bool:
         printerr("session %d initialize failed: %s" % [index, player.get_last_error()])
         return false
 
-    player.set_engine_option("plugin_load_mode", plugin_mode)
     if is_onscripter:
         player.set_engine_option(
             "default_font",

@@ -43,7 +43,6 @@ func _run() -> void:
         _fail("initialization failed")
         return
     player.set_engine_option("mock_enabled", "0")
-    player.set_engine_option("plugin_load_mode", "krkrsdl3")
     if player.open_game(game, true) != 0:
         _fail("open failed")
         return

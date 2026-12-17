@@ -64,9 +64,6 @@ func _initialize() -> void:
         player.set_engine_option("plugin_trace", "1")
     if ProbeConfig.bool_value(test_config, "export_scripts", false):
         player.set_engine_option("export_scripts", "1")
-    var plugin_load_mode := ProbeConfig.string_value(test_config, "plugin_load_mode", "")
-    if plugin_load_mode in ["krkrsdl3", "aether_all"]:
-        player.set_engine_option("plugin_load_mode", plugin_load_mode)
     if test_config.has("engine_options") and test_config["engine_options"] is Dictionary:
         var engine_options: Dictionary = test_config["engine_options"]
         for key in engine_options.keys():

@@ -71,7 +71,6 @@ func _open_and_start(player: Object, game_path: String, phase: String) -> bool:
     if not player.initialize_engine(session_dir, session_dir.path_join("cache")):
         printerr("%s initialize failed: %s" % [phase, player.get_last_error()])
         return false
-    player.set_engine_option("plugin_load_mode", "krkrsdl3")
     player.set_engine_option(
         "default_font",
         ProjectSettings.globalize_path("res://assets/fonts/aetherkiri-runtime-cjk.otf"))

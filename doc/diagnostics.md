@@ -15,13 +15,12 @@ Diagnostic sessions replace manual correlation of Godot output, native logs, pla
 
 ## In-app debugging
 
-Settings separate **Diagnostics**, **Compatibility**, and folded **Advanced Developer Tools**. Diagnostics chooses one collection profile, the off/summary/detailed performance overlay, and error-context attachment. Compatibility controls plugin load scope and missing-plugin compatibility objects. Advanced plugin/full traces, legacy console-file logging, and TJS export apply to the current run only; high-overhead traces time out after 30 seconds.
+Settings separate **Diagnostics**, **Compatibility**, and folded **Advanced Developer Tools**. Diagnostics chooses one collection profile, the off/summary/detailed performance overlay, and error-context attachment. Compatibility controls whether missing plugins return compatibility objects. Advanced plugin/full traces, legacy console-file logging, and TJS export apply to the current run only; high-overhead traces time out after 30 seconds.
 
 The old developer switches now have explicit boundaries:
 
 | Previous switch | New location | Purpose and overlap |
 | --- | --- | --- |
-| Plugin Load Mode | Compatibility → Plugin Scope | Runtime compatibility policy, not a logging level; `core` is the default and `full` retains legacy registration. |
 | Mock Bypass | Compatibility → Missing Plugin Compatibility | Returns compatibility objects for absent plugins. Keep it on for normal play; turn it off only to expose the true compatibility boundary. |
 | Plugin Call Trace | Advanced Developer Tools | Per-call `plugin_trace.log`; finer and more expensive than the `plugin` profile, so use only for a narrow window. |
 | Trace Log | Advanced Developer Tools | Native spdlog trace detail; partially overlaps `full`, but remains useful when structured events stop at a native boundary. |

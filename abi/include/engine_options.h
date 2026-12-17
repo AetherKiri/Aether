@@ -78,7 +78,7 @@
  *  ("0"/"1", default "0"). */
 #define ENGINE_OPTION_ERROR_DIALOG_LOGS "error_dialog_logs"
 
-/** Internal plugin startup policy ("krkrsdl3" / "aether_all"). */
+/** Deprecated KiriKiri option. Accepted and ignored. */
 #define ENGINE_OPTION_PLUGIN_LOAD_MODE "plugin_load_mode"
 
 /** External GGUF-backed text translation.  These generic options are handled
@@ -111,6 +111,7 @@
 #define ENGINE_MEMORY_PROFILE_BALANCED    "balanced"
 #define ENGINE_MEMORY_PROFILE_AGGRESSIVE  "aggressive"
 
+/* Legacy values retained for source compatibility. */
 #define ENGINE_PLUGIN_LOAD_MODE_KRKRSDL3  "krkrsdl3"
 #define ENGINE_PLUGIN_LOAD_MODE_AETHER_ALL "aether_all"
 

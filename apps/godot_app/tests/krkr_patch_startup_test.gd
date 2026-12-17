@@ -3,13 +3,11 @@ extends SceneTree
 # Run each case in a separate process, for example:
 # Godot --headless --path apps/godot_app --script \
 #   res://tests/krkr_patch_startup_test.gd -- --case=encoding
-# Repeat with --plugin-mode=krkrsdl3 to exercise the default core mode.
-const CASES := ["order", "encoding", "helpers", "autopath", "error", "late", "explicit_late", "late_error", "partial_retry", "singleton_retry", "singleton_explicit_retry", "compiled", "preprocessor", "preprocessor_retry", "preprocessor_explicit_retry"]
+const CASES := ["order", "encoding", "helpers", "core_plugins", "autopath", "error", "late", "explicit_late", "late_error", "partial_retry", "singleton_retry", "singleton_explicit_retry", "compiled", "preprocessor", "preprocessor_retry", "preprocessor_explicit_retry"]
 const PREAMBLE := "if(typeof global.__patchTrace==\"undefined\") global.__patchTrace=[]; global.kag=%[]; global.KAGWindow=void;\n"
 const SAVE_TRACE := "global.__patchTrace.save(System.exePath+\"trace.txt\");\n"
 
 var player
-var plugin_mode := "aether_all"
 
 func _initialize() -> void:
     OS.set_environment("AETHERKIRI_SUPPRESS_NATIVE_ALERTS", "1")
@@ -26,12 +24,6 @@ func _run() -> void:
     for argument in OS.get_cmdline_user_args():
         if argument.begins_with("--case="):
             test_case = argument.trim_prefix("--case=")
-        elif argument.begins_with("--plugin-mode="):
-            plugin_mode = argument.trim_prefix("--plugin-mode=")
-    if plugin_mode not in ["krkrsdl3", "aether_all"]:
-        printerr("Unknown plugin mode: ", plugin_mode)
-        quit(2)
-        return
     if test_case not in CASES:
         printerr("Unknown patch startup case: ", test_case)
         quit(2)
@@ -39,7 +31,6 @@ func _run() -> void:
     var base := OS.get_environment("AETHERKIRI_PATCH_TEST_ROOT")
     if base.is_empty():
         base = OS.get_user_data_dir().path_join("krkr-patch-startup-test")
-    base = base.path_join(plugin_mode)
     var game := base.path_join(test_case)
     DirAccess.make_dir_recursive_absolute(game)
     var trace_path := game.path_join("trace.txt")
@@ -90,6 +81,16 @@ func _run() -> void:
             patch = PREAMBLE + "global.__patchTrace.add(String.decode(String.encode(\"ok\"))); var buffer=new BinaryReader(<%07%>); global.__patchTrace.add(buffer.readUInt8());\n"
             startup += "global.__patchTrace.add(\"startup\");\n"
             expected.assign(["ok", "7", "startup"])
+        "core_plugins":
+            # Scanning a .tpm still links its built-in counterpart. A .dll
+            # in the same directory only links when the script requests it.
+            _write(game.path_join("plugin/DrawDeviceD2D.tpm"), "")
+            _write(game.path_join("plugin/version.dll"), "")
+            patch = PREAMBLE + "global.__patchTrace.add(String.decode(String.encode(\"core\")));\n"
+            startup += "if(DrawDeviceD2D instanceof \"Class\") global.__patchTrace.add(\"tpm\");\n"
+            startup += "if(typeof global.Version == \"undefined\") global.__patchTrace.add(\"dll skipped\");\n"
+            startup += "Plugins.link(\"version.dll\"); if(Version instanceof \"Class\") global.__patchTrace.add(\"dll linked\");\n"
+            expected.assign(["core", "tpm", "dll skipped", "dll linked"])
         "error":
             patch = PREAMBLE + "global.__patchTrace.add(\"patch-error\"); throw new Exception(\"PATCH_ERROR_EXPECTED\");\n"
             startup += "global.__patchTrace.add(\"startup\");\n"
@@ -146,7 +147,7 @@ func _run() -> void:
             printerr("Fixture compiler did not write TJS bytecode")
             quit(1)
             return
-    if not await _boot(game, base.path_join(test_case + "-user")):
+    if not await _boot(game, base.path_join(test_case + "-user"), test_case == "core_plugins"):
         quit(1)
         return
     var logs: String = player.drain_startup_logs()
@@ -161,10 +162,10 @@ func _run() -> void:
         printerr("Expected a patch diagnostic with message and script location: ", logs)
         quit(1)
         return
-    print("KRKR_PATCH_STARTUP_OK case=", test_case, " plugin_mode=", plugin_mode, " trace=", actual)
+    print("KRKR_PATCH_STARTUP_OK case=", test_case, " trace=", actual)
     quit(0)
 
-func _boot(game: String, user_path: String) -> bool:
+func _boot(game: String, user_path: String, use_legacy_option := false) -> bool:
     if player != null:
         player.queue_free()
         await process_frame
@@ -175,7 +176,9 @@ func _boot(game: String, user_path: String) -> bool:
         printerr("Patch probe initialize failed: ", player.get_last_error())
         return false
     player.set_engine_option("mock_enabled", "0")
-    player.set_engine_option("plugin_load_mode", plugin_mode)
+    if use_legacy_option and player.set_engine_option("plugin_load_mode", "aether_all") != 0:
+        printerr("Patch probe rejected the legacy plugin option: ", player.get_last_error())
+        return false
     player.set_engine_option("error_dialog_logs", "1")
     if player.open_game(game, true) != 0:
         printerr("Patch probe open failed: ", player.get_last_error())

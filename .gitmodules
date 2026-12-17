@@ -25,6 +25,7 @@
 [submodule "packages/AetherSiglus"]
 	path = packages/AetherSiglus
 	url = https://github.com/AetherKiri/AetherSiglus.git
+	branch = aetherkiri-overlay
 [submodule "packages/AetherMinori"]
 	path = packages/AetherMinori
 	url = https://github.com/AetherKiri/AetherMinori.git

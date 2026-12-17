@@ -159,7 +159,9 @@ def configure(build, enabled):
         ET.SubElement(node, "meta-data", {NS+"name":"unityplayer.UnityActivity", NS+"value":"true"})
         def quoted(path):
             return "'" + str(path).replace("\\", "\\\\").replace("'", "\\'") + "'"
-        script.write_text("android.sourceSets.main.java.srcDir " + quoted(HOST / "android") + "\n"
+        # UnityPlayer looks up this string by name when creating the game view.
+        script.write_text("android.defaultConfig.resValue 'string', 'game_view_content_description', 'Game view'\n"
+                          "android.sourceSets.main.java.srcDir " + quoted(HOST / "android") + "\n"
                           "android.sourceSets.main.assets.srcDir file('aether_unity/assets')\n"
                           "android.sourceSets.main.jniLibs.srcDir file('aether_unity/jni')\n"
                           "android.packagingOptions.jniLibs.useLegacyPackaging = true\n"

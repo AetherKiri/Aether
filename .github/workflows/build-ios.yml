@@ -57,6 +57,8 @@ concurrency:
   cancel-in-progress: ${{ github.run_attempt == 1 }}
 
 env:
+  # Keep tagged release builds on their established parallelism; ordinary CI auto-detects.
+  JOBS: ${{ inputs.release_version != '' && '4' || '' }}
   # GitHub does not expose repository secrets to fork or Dependabot pull
   # requests. Trusted runs build the complete internal product; untrusted
   # pull requests retain the public fallback without exposing the SSH key.
@@ -358,7 +360,8 @@ jobs:
           chmod +x ./build.sh
           export CMAKE_C_COMPILER_LAUNCHER=ccache
           export CMAKE_CXX_COMPILER_LAUNCHER=ccache
-          ./build.sh ios release --jobs=4 --package-ipa 2>&1 | tee "${RUNNER_TEMP}/ios-release-build.log"
+          printf 'Resolved build jobs: %s\n' "$(bash -c 'source scripts/build_jobs.sh; aether_build_jobs')"
+          ./build.sh ios release --package-ipa 2>&1 | tee "${RUNNER_TEMP}/ios-release-build.log"
           grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/ios/release/CMakeCache.txt
           test -s out/ios/release/bridge/rfvp_runtime/libaether_rfvp_runtime.a
           grep -Fq -- '-DAETHERKIRI_WITH_NATIVE_HOST=1' \
@@ -454,7 +457,8 @@ jobs:
           chmod +x ./build.sh
           export CMAKE_C_COMPILER_LAUNCHER=ccache
           export CMAKE_CXX_COMPILER_LAUNCHER=ccache
-          ./build.sh ios debug --jobs=4 --package-ipa 2>&1 | tee "${RUNNER_TEMP}/ios-debug-build.log"
+          printf 'Resolved build jobs: %s\n' "$(bash -c 'source scripts/build_jobs.sh; aether_build_jobs')"
+          ./build.sh ios debug --package-ipa 2>&1 | tee "${RUNNER_TEMP}/ios-debug-build.log"
           grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/ios/debug/CMakeCache.txt
           test -s out/ios/debug/bridge/rfvp_runtime/libaether_rfvp_runtime.a
           grep -Fq -- '-DAETHERKIRI_WITH_NATIVE_HOST=1' \

@@ -57,6 +57,8 @@ concurrency:
   cancel-in-progress: ${{ github.run_attempt == 1 }}
 
 env:
+  # Keep tagged release builds on their established parallelism; ordinary CI auto-detects.
+  JOBS: ${{ inputs.release_version != '' && '4' || '' }}
   # GitHub does not expose repository secrets to fork or Dependabot pull
   # requests. Trusted runs build the complete internal product; untrusted
   # pull requests retain the public fallback without exposing the SSH key.
@@ -394,8 +396,10 @@ jobs:
 
       - name: Prepare Android native dependencies
         run: |
-          ./build.sh android release --configure-only --jobs=4
-          ./build.sh android debug --configure-only --jobs=4
+          printf 'Resolved build jobs: %s\n' "$(bash -c 'source scripts/build_jobs.sh; aether_build_jobs')"
+          ./build.sh android release --configure-only
+          printf 'Resolved build jobs: %s\n' "$(bash -c 'source scripts/build_jobs.sh; aether_build_jobs')"
+          ./build.sh android debug --configure-only
 
       - name: Save Android dependency downloads
         if: success() && env.AETHERKIRI_VCPKG_CACHE_WRITE == 'true' && steps.restore-android-vcpkg-downloads.outputs.cache-hit != 'true'
@@ -468,7 +472,8 @@ jobs:
           export CMAKE_C_COMPILER_LAUNCHER=ccache
           export CMAKE_CXX_COMPILER_LAUNCHER=ccache
           export NDK_CCACHE=ccache
-          ./build.sh android release --jobs=4
+          printf 'Resolved build jobs: %s\n' "$(bash -c 'source scripts/build_jobs.sh; aether_build_jobs')"
+          ./build.sh android release
           if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
             grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
               out/android/arm64-v8a/release/CMakeCache.txt
@@ -485,7 +490,8 @@ jobs:
           export CMAKE_C_COMPILER_LAUNCHER=ccache
           export CMAKE_CXX_COMPILER_LAUNCHER=ccache
           export NDK_CCACHE=ccache
-          ./build.sh android debug --jobs=4
+          printf 'Resolved build jobs: %s\n' "$(bash -c 'source scripts/build_jobs.sh; aether_build_jobs')"
+          ./build.sh android debug
 
       - name: Verify exported APKs
         run: |

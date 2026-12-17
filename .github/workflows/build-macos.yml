@@ -57,6 +57,8 @@ concurrency:
   cancel-in-progress: ${{ github.run_attempt == 1 }}
 
 env:
+  # Keep tagged release builds on their established parallelism; ordinary CI auto-detects.
+  JOBS: ${{ inputs.release_version != '' && '4' || '' }}
   # GitHub does not expose repository secrets to fork or Dependabot pull
   # requests. Trusted runs build the complete internal product; untrusted
   # pull requests retain the public fallback without exposing the SSH key.
@@ -369,7 +371,8 @@ jobs:
           chmod +x ./build.sh
           export CMAKE_C_COMPILER_LAUNCHER=ccache
           export CMAKE_CXX_COMPILER_LAUNCHER=ccache
-          ./build.sh macos release --jobs=4
+          printf 'Resolved build jobs: %s\n' "$(bash -c 'source scripts/build_jobs.sh; aether_build_jobs')"
+          ./build.sh macos release
           grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/macos/release/CMakeCache.txt
           test -s out/macos/release/bridge/rfvp_runtime/libaether_rfvp_runtime.a
           if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
@@ -399,7 +402,8 @@ jobs:
           chmod +x ./build.sh
           export CMAKE_C_COMPILER_LAUNCHER=ccache
           export CMAKE_CXX_COMPILER_LAUNCHER=ccache
-          ./build.sh macos debug --jobs=4
+          printf 'Resolved build jobs: %s\n' "$(bash -c 'source scripts/build_jobs.sh; aether_build_jobs')"
+          ./build.sh macos debug
           grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/macos/debug/CMakeCache.txt
           test -s out/macos/debug/bridge/rfvp_runtime/libaether_rfvp_runtime.a
 

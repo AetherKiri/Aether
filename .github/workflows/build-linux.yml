@@ -57,6 +57,8 @@ concurrency:
   cancel-in-progress: ${{ github.run_attempt == 1 }}
 
 env:
+  # Keep tagged release builds on their established parallelism; ordinary CI auto-detects.
+  JOBS: ${{ inputs.release_version != '' && '2' || '' }}
   # GitHub does not expose repository secrets to fork or Dependabot pull
   # requests. Trusted runs build the complete internal product; untrusted
   # pull requests retain the public fallback without exposing the SSH key.
@@ -282,7 +284,8 @@ jobs:
 
       - name: Build Linux Release
         run: |
-          ./build.sh linux release --jobs=2
+          printf 'Resolved build jobs: %s\n' "$(bash -c 'source scripts/build_jobs.sh; aether_build_jobs')"
+          ./build.sh linux release
           if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
             grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
               out/linux/release/CMakeCache.txt
@@ -293,7 +296,9 @@ jobs:
           fi
 
       - name: Build Linux Debug
-        run: ./build.sh linux debug --jobs=2
+        run: |
+          printf 'Resolved build jobs: %s\n' "$(bash -c 'source scripts/build_jobs.sh; aether_build_jobs')"
+          ./build.sh linux debug
 
       - name: Verify native Godot project switching
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'

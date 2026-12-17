@@ -108,7 +108,7 @@ unsupported renderer. A headless run checks the source-texture fallback.
 | `abi/src/engine_api_stub.cpp` | Standalone stub of the legacy engine surface used when no KiriKiri runtime is linked (unit tests, provider-only configs). |
 | `bridge/onscripter_runtime/src/onscripter_runtime_provider.cpp` | ONScripterYuri adapter for the shared runtime-provider ABI. |
 | `bridge/siglus_runtime/src/siglus_runtime_provider.cpp` | SiglusEngine (siglus_rs) adapter for the shared runtime-provider ABI. |
-| `bridge/siglus_runtime/cmake/PrepareSiglusRsWorkspace.cmake` | Build-time overlay: copies pristine `packages/AetherSiglus` into the build tree and applies `bridge/siglus_runtime/overlay/` patches there, keeping the submodule untouched. |
+| `bridge/siglus_runtime/cmake/PrepareSiglusRsWorkspace.cmake` | Copies the selected Siglus checkout into the build tree and applies Aether's integration patches to the copy. |
 | `packages/AetherKrkr/core/environ/EngineLoop.*` | Main runtime lifecycle, tick loop, and host input conversion into TVP events. |
 | `packages/AetherKrkr/core/visual/LayerManager.*` | Layer hit testing, focus/capture, mouse/touch/key dispatch, and compatibility input behavior. |
 | `packages/AetherKrkr/core/visual/impl/DrawDevice.*` | Draw device bridge between window/layer updates and render managers. |

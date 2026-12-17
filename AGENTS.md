@@ -32,7 +32,7 @@ save locations stable when switching hosts.
   before initializing packages. Start with the public build set and add the
   providers needed for the task. Use the documented [checkout overrides](README.md#optional-components)
   for local iteration. Verify which source path CMake actually selected.
-- Keep upstream snapshots such as Siglus and Ruffle pristine. Check the
+- Keep the upstream Ruffle snapshot pristine. Check the
   integration under `bridge/` for overlays and build hooks. For a maintained
   submodule, verify that the intended commit is available to consumers before updating
   its pin.
@@ -80,7 +80,8 @@ When opening an Aether PR, follow the [PR template](.github/pull_request_templat
 including when supplying the body through `gh` or the API. List related PRs in
 submodule repositories at the top, one full PR URL per line as a Markdown bullet.
 If there are none, write `N/A`. Keep the `---` separator and put the description
-and verification notes below it.
+and verification notes below it. In each related submodule PR body, reference
+the Aether PR with `Refs AetherKiri/Aether#<number>`.
 
 ## Load specialized workflows only for matching tasks
 

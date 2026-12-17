@@ -41,7 +41,9 @@ you get a local build going with the public submodules. Please follow the
 
 Use the [pull request template](.github/pull_request_template.md). At the top,
 list related submodule PRs by full URL, one per line, or write `N/A` if there
-are none. Keep the `---` separator and write the PR description below it.
+are none. Keep the `---` separator and write the PR description below it. In
+each related submodule PR body, reference the Aether PR with
+`Refs AetherKiri/Aether#<number>`.
 
 If your change touches a private implementation, you're welcome to
 [join the Aether organization](#joining-the-aether-organization) and work on
@@ -84,7 +86,7 @@ You'll find our other community channels under **Join Community** on the
 [README 的构建说明](README.zh-CN.md#构建)用公开子模块构建。参与时请遵守[行为准则](CODE_OF_CONDUCT.md)。
 
 请使用 [PR 模板](.github/pull_request_template.md)。在顶部每行填写一个关联的子模块 PR 完整链接；
-没有关联 PR 时写 `N/A`。保留 `---` 分隔线，正文写在下面。
+没有关联 PR 时写 `N/A`。保留 `---` 分隔线，正文写在下面。每个关联的子模块 PR 都应在正文中用 `Refs AetherKiri/Aether#<编号>` 引用主仓库的 PR。
 
 想改的地方在私有实现里？也欢迎[加入 Aether 组织](#加入-aether-组织)，和我们一起做。
 

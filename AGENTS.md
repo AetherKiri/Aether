@@ -32,7 +32,7 @@ save locations stable when switching hosts.
   before initializing packages. Start with the public build set and add the
   providers needed for the task. Use the documented [checkout overrides](README.md#optional-components)
   for local iteration. Verify which source path CMake actually selected.
-- Keep upstream snapshots such as Siglus and Ruffle pristine. Check the
+- Keep the upstream Ruffle snapshot pristine. Check the
   integration under `bridge/` for overlays and build hooks. For a maintained
   submodule, verify that the intended commit is available to consumers before updating
   its pin.

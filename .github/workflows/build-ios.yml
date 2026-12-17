@@ -1,13 +1,9 @@
-name: Build iOS
+name: Auto jobs trial - iOS
 
 on:
   push:
     branches:
-      - main
-  pull_request:
-    paths-ignore:
-      - 'doc/**'
-  workflow_dispatch:
+      - test/auto-jobs-800
   workflow_call:
     inputs:
       release_version:
@@ -358,7 +354,9 @@ jobs:
           chmod +x ./build.sh
           export CMAKE_C_COMPILER_LAUNCHER=ccache
           export CMAKE_CXX_COMPILER_LAUNCHER=ccache
-          ./build.sh ios release --jobs=4 --package-ipa 2>&1 | tee "${RUNNER_TEMP}/ios-release-build.log"
+          unset JOBS
+          printf 'Auto jobs: %s\n' "$(bash -c 'source scripts/build_jobs.sh; aether_build_jobs')"
+          time ./build.sh ios release --package-ipa 2>&1 | tee "${RUNNER_TEMP}/ios-release-build.log"
           grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/ios/release/CMakeCache.txt
           test -s out/ios/release/bridge/rfvp_runtime/libaether_rfvp_runtime.a
           grep -Fq -- '-DAETHERKIRI_WITH_NATIVE_HOST=1' \
@@ -454,7 +452,9 @@ jobs:
           chmod +x ./build.sh
           export CMAKE_C_COMPILER_LAUNCHER=ccache
           export CMAKE_CXX_COMPILER_LAUNCHER=ccache
-          ./build.sh ios debug --jobs=4 --package-ipa 2>&1 | tee "${RUNNER_TEMP}/ios-debug-build.log"
+          unset JOBS
+          printf 'Auto jobs: %s\n' "$(bash -c 'source scripts/build_jobs.sh; aether_build_jobs')"
+          time ./build.sh ios debug --package-ipa 2>&1 | tee "${RUNNER_TEMP}/ios-debug-build.log"
           grep -Fx 'AETHERKIRI_ENABLE_RFVP:BOOL=ON' out/ios/debug/CMakeCache.txt
           test -s out/ios/debug/bridge/rfvp_runtime/libaether_rfvp_runtime.a
           grep -Fq -- '-DAETHERKIRI_WITH_NATIVE_HOST=1' \
@@ -491,7 +491,7 @@ jobs:
         run: python3 .github/scripts/verify-nexas-release.py out/godot/ios/release/Aether-Release-Unsigned.ipa
 
       - name: Upload Release Unsigned IPA
-        if: success()
+        if: ${{ false }}
         uses: actions/upload-artifact@v7
         with:
           name: ios-release-unsigned-ipa
@@ -503,7 +503,7 @@ jobs:
         run: python3 .github/scripts/verify-nexas-release.py out/godot/ios/release/Aether-App-Store.ipa
 
       - name: Upload App Store IPA
-        if: success() && env.IOS_APP_STORE_SIGNING == '1'
+        if: ${{ false }}
         uses: actions/upload-artifact@v7
         with:
           name: ios-release-app-store-ipa

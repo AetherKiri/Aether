@@ -1,13 +1,9 @@
-name: Build Linux
+name: Auto jobs trial - Linux
 
 on:
   push:
     branches:
-      - main
-  pull_request:
-    paths-ignore:
-      - 'doc/**'
-  workflow_dispatch:
+      - test/auto-jobs-800
   workflow_call:
     inputs:
       release_version:
@@ -282,7 +278,9 @@ jobs:
 
       - name: Build Linux Release
         run: |
-          ./build.sh linux release --jobs=2
+          unset JOBS
+          printf 'Auto jobs: %s\n' "$(bash -c 'source scripts/build_jobs.sh; aether_build_jobs')"
+          time ./build.sh linux release
           if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
             grep -Fx 'AETHERKIRI_ENABLE_NEXAS:BOOL=ON' \
               out/linux/release/CMakeCache.txt
@@ -293,7 +291,10 @@ jobs:
           fi
 
       - name: Build Linux Debug
-        run: ./build.sh linux debug --jobs=2
+        run: |
+          unset JOBS
+          printf 'Auto jobs: %s\n' "$(bash -c 'source scripts/build_jobs.sh; aether_build_jobs')"
+          time ./build.sh linux debug
 
       - name: Verify native Godot project switching
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'
@@ -487,6 +488,7 @@ jobs:
         run: python3 .github/scripts/verify-nexas-release.py out/godot/linux/Aether-linux-x86_64-release.tar.gz
 
       - name: Upload Release App
+        if: ${{ false }}
         uses: actions/upload-artifact@v7
         with:
           name: linux-release-x86_64-app

@@ -186,13 +186,13 @@ host export binary during packaging. Source launches need this host as well.
 | Glue | `bridge/godot_extension/` | GDExtension host entry points. |
 | | `bridge/krkr2_runtime/` | KiriKiri2 integration glue (legacy engine implementation, host hooks). |
 | | `bridge/onscripter_runtime/` | Headless OnscripterYuri host, frame capture, input bridge. |
-| | `bridge/siglus_runtime/` | Siglus provider plus the build-time overlay applied to pristine `siglus_rs`. |
+| | `bridge/siglus_runtime/` | Siglus provider and build-time integration patches. |
 | | `bridge/flash_runtime/` | Ruffle static library and native playback/input/audio bridge. |
 | | `bridge/entisgls_runtime/` | Build integration for the public EntisGLS / Cotopha provider. |
 | | `bridge/n2system_runtime/` | Experimental N2System provider and desktop/mobile NativeAOT host bridge. |
 | Engines | `packages/AetherKrkr/` | KiriKiri2 engine runtime submodule. |
 | | `packages/AetherONScripterYuri/` | Public OnscripterYuri submodule. |
-| | `packages/AetherSiglus/` | Public siglus_rs submodule (kept pristine). |
+| | `packages/AetherSiglus/` | Public Siglus runtime submodule. |
 | | `packages/ruffle/` | Pinned upstream Flash runtime submodule (kept pristine). |
 | | `packages/AetherInternal/` | Optional private runtimes, including Escude and SystemC, plus E-mote/Live2D support; public builds work without it. |
 | | `packages/AetherNeXAS/` | Optional private native NeXAS runtime submodule. |

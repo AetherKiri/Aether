@@ -66,6 +66,11 @@ public final class UnityGameActivity extends Activity {
         String version = intent.getStringExtra("version");
         if (!UnityLauncher.supported(this, version) || intent.getStringExtra("state") == null) { finish(); return; }
         state = new File(intent.getStringExtra("state"));
+        Thread.UncaughtExceptionHandler previousHandler = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
+            write("error\n" + android.util.Log.getStackTraceString(error));
+            if (previousHandler != null) previousHandler.uncaughtException(thread, error);
+        });
         closeReceiver = new BroadcastReceiver() {
             @Override public void onReceive(Context context, Intent intent) {
                 if (state.getPath().equals(intent.getStringExtra("state"))) finish();

@@ -456,13 +456,11 @@ const UI_TEXT := {
         "settings.landscape_desc": "游戏运行时强制横屏显示（手机推荐开启）",
         "settings.target_fps": "目标帧率",
         "settings.target_fps_desc": "限制 C++ 引擎 tick/render 频率；可选 60–144 FPS",
-        "settings.plugin_load_mode": "插件加载模式",
         "settings.game_detection": "游戏识别方式",
         "settings.game_detection_desc": "自动模式在预发布版使用原生识别，在正式版使用旧版 Godot。下次识别时生效。",
         "settings.game_detection_auto": "自动",
         "settings.game_detection_native": "原生",
         "settings.game_detection_legacy": "旧版 Godot",
-        "settings.plugin_load_mode_desc": "核心模式只加载常用兼容插件；完整模式保留旧版全量注册",
         "settings.plugin_trace": "插件调用追踪",
         "settings.plugin_trace_desc": "将所有插件原生调用记录到 plugin_trace.log 用于调试",
         "settings.mock": "Mock 绕过",
@@ -958,13 +956,11 @@ const UI_TEXT := {
         "settings.landscape_desc": "遊戲執行時強制橫向顯示（手機建議開啟）",
         "settings.target_fps": "目標幀率",
         "settings.target_fps_desc": "限制 C++ 引擎 tick/render 頻率；可選 60–144 FPS",
-        "settings.plugin_load_mode": "外掛載入模式",
         "settings.game_detection": "遊戲識別方式",
         "settings.game_detection_desc": "自動模式在預發行版使用原生識別，在正式版使用舊版 Godot。下次識別時生效。",
         "settings.game_detection_auto": "自動",
         "settings.game_detection_native": "原生",
         "settings.game_detection_legacy": "舊版 Godot",
-        "settings.plugin_load_mode_desc": "核心模式只載入常用相容外掛；完整模式保留舊版全量註冊",
         "settings.plugin_trace": "外掛呼叫追蹤",
         "settings.plugin_trace_desc": "將所有外掛原生呼叫記錄到 plugin_trace.log 以便除錯",
         "settings.mock": "Mock 繞過",
@@ -1458,13 +1454,11 @@ You can find it any time under Settings → QQ Group.",
         "settings.landscape_desc": "Force landscape while a game is running (recommended on phones)",
         "settings.target_fps": "Target FPS",
         "settings.target_fps_desc": "Limit the C++ engine tick/render rate; choose 60–144 FPS",
-        "settings.plugin_load_mode": "Plugin Load Mode",
         "settings.game_detection": "Game Detection",
         "settings.game_detection_desc": "Automatic uses native detection in prerelease builds and legacy Godot detection in stable builds. Applies on the next game detection.",
         "settings.game_detection_auto": "Automatic",
         "settings.game_detection_native": "Native",
         "settings.game_detection_legacy": "Legacy Godot",
-        "settings.plugin_load_mode_desc": "Core mode loads common compatibility plugins only; Full mode keeps the legacy registration path",
         "settings.plugin_trace": "Plugin Call Trace",
         "settings.plugin_trace_desc": "Write all native plugin calls to plugin_trace.log for debugging",
         "settings.mock": "Mock Bypass",
@@ -1927,13 +1921,11 @@ You can find it any time under Settings → QQ Group.",
         "settings.landscape_desc": "ゲーム実行中に横向き表示を強制します（スマートフォン推奨）",
         "settings.target_fps": "目標 FPS",
         "settings.target_fps_desc": "C++ エンジンの tick/render 頻度を 60～144 FPS から選択します",
-        "settings.plugin_load_mode": "プラグイン読み込みモード",
         "settings.game_detection": "ゲームの識別方法",
         "settings.game_detection_desc": "自動モードではプレリリース版でネイティブ識別、正式版で従来の Godot 識別を使います。次回の識別時から適用されます。",
         "settings.game_detection_auto": "自動",
         "settings.game_detection_native": "ネイティブ",
         "settings.game_detection_legacy": "従来の Godot",
-        "settings.plugin_load_mode_desc": "コアモードは一般的な互換プラグインのみ、完全モードは従来の全登録経路を使用します",
         "settings.plugin_trace": "プラグイン呼び出し追跡",
         "settings.plugin_trace_desc": "すべてのネイティブプラグイン呼び出しを plugin_trace.log に記録します",
         "settings.mock": "Mock バイパス",
@@ -2394,13 +2386,11 @@ You can find it any time under Settings → QQ Group.",
         "settings.landscape_desc": "게임 실행 중 가로 표시를 강제합니다(휴대폰 권장)",
         "settings.target_fps": "목표 FPS",
         "settings.target_fps_desc": "C++ 엔진 tick/render 빈도를 60–144 FPS에서 선택합니다",
-        "settings.plugin_load_mode": "플러그인 로드 모드",
         "settings.game_detection": "게임 인식 방식",
         "settings.game_detection_desc": "자동 모드는 시험판에서 네이티브 감지를, 정식판에서 기존 Godot 감지를 사용합니다. 다음 게임 감지부터 적용됩니다.",
         "settings.game_detection_auto": "자동",
         "settings.game_detection_native": "네이티브",
         "settings.game_detection_legacy": "기존 Godot",
-        "settings.plugin_load_mode_desc": "핵심 모드는 일반 호환 플러그인만 로드하고 전체 모드는 기존 전체 등록 방식을 유지합니다",
         "settings.plugin_trace": "플러그인 호출 추적",
         "settings.plugin_trace_desc": "모든 네이티브 플러그인 호출을 plugin_trace.log에 기록합니다",
         "settings.mock": "Mock 우회",
@@ -2892,13 +2882,11 @@ You can find it any time under Settings → QQ Group.",
         "settings.landscape_desc": "Fuerza la orientación horizontal mientras se ejecuta un juego (recomendado en móviles)",
         "settings.target_fps": "FPS objetivo",
         "settings.target_fps_desc": "Limita la frecuencia de tick y renderizado del motor C++; elige entre 60 y 144 FPS",
-        "settings.plugin_load_mode": "Modo de carga de plugins",
         "settings.game_detection": "Detección de juegos",
         "settings.game_detection_desc": "El modo automático usa la detección nativa en versiones preliminares y la de Godot anterior en versiones estables. Se aplica en la próxima detección.",
         "settings.game_detection_auto": "Automático",
         "settings.game_detection_native": "Nativa",
         "settings.game_detection_legacy": "Godot anterior",
-        "settings.plugin_load_mode_desc": "El modo básico solo carga los plugins de compatibilidad habituales; el modo completo mantiene la ruta de registro heredada",
         "settings.plugin_trace": "Traza de llamadas a plugins",
         "settings.plugin_trace_desc": "Escribe todas las llamadas a plugins nativos en plugin_trace.log para depurar",
         "settings.mock": "Sustitución por objetos simulados",
@@ -3218,7 +3206,6 @@ const SETTINGS_DRAFT_KEYS := [
     "fps_limit_enabled",
     "target_fps",
     "force_landscape",
-    "plugin_load_mode",
     "game_detection_override",
     "mock_enabled",
     "error_dialog_logs",
@@ -3381,7 +3368,6 @@ var game_runtime_shell_orientation_captured := false
 var frame_limit_enabled := false
 var target_fps := 80
 var plugin_trace := false
-var plugin_load_mode := "krkrsdl3"
 var game_detection_override := "auto"
 var mock_enabled := true
 var console_log_file := false
@@ -5259,9 +5245,6 @@ func _load_shell_settings() -> void:
             game_virtual_keyboard_opacity
         ))
     )
-    plugin_load_mode = String(cfg.get_value("developer", "plugin_load_mode", plugin_load_mode))
-    if not plugin_load_mode in ["krkrsdl3", "aether_all"]:
-        plugin_load_mode = "krkrsdl3"
     mock_enabled = bool(cfg.get_value("developer", "mock_enabled", mock_enabled))
     # The old draft saved resolved defaults alongside explicit choices.
     var saved_detection_override := String(cfg.get_value("compatibility", "game_detection_override", "auto"))
@@ -5354,7 +5337,6 @@ func _save_shell_settings() -> void:
         "virtual_control_keyboard_opacity",
         game_virtual_keyboard_opacity
     )
-    cfg.set_value("developer", "plugin_load_mode", plugin_load_mode)
     if game_detection_override != "auto":
         cfg.set_value("compatibility", "game_detection_override", game_detection_override)
     cfg.set_value("developer", "mock_enabled", mock_enabled)
@@ -5408,7 +5390,6 @@ func _current_settings_snapshot() -> Dictionary:
         "fps_limit_enabled": frame_limit_enabled,
         "target_fps": target_fps,
         "force_landscape": lock_landscape,
-        "plugin_load_mode": plugin_load_mode,
         "game_detection_override": game_detection_override,
         "mock_enabled": mock_enabled,
         "error_dialog_logs": error_dialog_logs,
@@ -5601,9 +5582,6 @@ func _apply_settings_snapshot(snapshot: Dictionary) -> void:
     frame_limit_enabled = bool(snapshot.get("fps_limit_enabled", frame_limit_enabled))
     target_fps = int(snapshot.get("target_fps", target_fps))
     lock_landscape = bool(snapshot.get("force_landscape", lock_landscape))
-    plugin_load_mode = String(snapshot.get("plugin_load_mode", plugin_load_mode))
-    if not plugin_load_mode in ["krkrsdl3", "aether_all"]:
-        plugin_load_mode = "krkrsdl3"
     mock_enabled = bool(snapshot.get("mock_enabled", mock_enabled))
     game_detection_override = String(snapshot.get("game_detection_override", game_detection_override))
     error_dialog_logs = bool(snapshot.get("error_dialog_logs", error_dialog_logs))
@@ -5668,9 +5646,6 @@ func _apply_engine_options() -> void:
         return
     if not player.is_initialized():
         return
-    var effective_plugin_load_mode := _runtime_string("AETHERKIRI_PLUGIN_LOAD_MODE", plugin_load_mode)
-    if not effective_plugin_load_mode in ["krkrsdl3", "aether_all"]:
-        effective_plugin_load_mode = "krkrsdl3"
     var effective_diagnostic_profile := DiagnosticSession.effective_profile(diagnostic_profile)
     _apply_diagnostic_profile_environment(effective_diagnostic_profile)
     var effective_plugin_trace := plugin_trace or effective_diagnostic_profile in ["plugin", "full"] or _runtime_flag("AETHERKIRI_PLUGIN_TRACE", false)
@@ -5681,7 +5656,6 @@ func _apply_engine_options() -> void:
     if active_runtime_kind == "advhd" and not game_frame_pacing.saved.is_empty():
         Engine.max_fps = game_frame_pacing.frame_limit(active_runtime_kind,
             DisplayServer.screen_get_refresh_rate(), runtime_limit)
-    player.set_engine_option("plugin_load_mode", effective_plugin_load_mode)
     player.set_engine_option("plugin_trace", "1" if effective_plugin_trace else "0")
     player.set_engine_option("mock_enabled", "1" if mock_enabled else "0")
     # Preserve the VM's complete effect pass on normal GUI launches. An
@@ -7041,7 +7015,6 @@ func _rebuild_settings_view() -> void:
         _add_settings_row(compatibility_rows, _settings_row(
             _t("settings.game_detection"), _t("settings.game_detection_desc"), _game_detection_segment(), stack_settings_controls
         ))
-    _add_settings_row(compatibility_rows, _settings_row(_t("settings.plugin_load_mode"), _t("settings.plugin_load_mode_desc"), _plugin_load_mode_select(), stack_settings_controls))
     if player != null and player.has_method("is_text_translation_available") and player.is_text_translation_available():
         _add_settings_row(compatibility_rows, _settings_action_row(
             _t("settings.translation_model"),
@@ -9252,25 +9225,6 @@ func _surface_mode_select() -> Control:
     )
     return select
 
-func _plugin_load_mode_select() -> Control:
-    var select = _apple_select()
-    var options := [
-        {"label": _t("settings.plugin_load.core"), "value": "krkrsdl3"},
-        {"label": _t("settings.plugin_load.all"), "value": "aether_all"},
-    ]
-    var selected_index := 0
-    var draft_plugin_load_mode := _settings_draft_string("plugin_load_mode", plugin_load_mode)
-    for i in range(options.size()):
-        select.add_item(String(options[i]["label"]))
-        select.set_item_metadata(i, String(options[i]["value"]))
-        if String(options[i]["value"]) == draft_plugin_load_mode:
-            selected_index = i
-    select.select(selected_index)
-    select.item_selected.connect(func(index: int):
-        _select_plugin_load_mode(String(select.get_item_metadata(index)))
-    )
-    return select
-
 func _diagnostic_profile_select() -> Control:
     var select = _apple_select()
     var selected_index := 0
@@ -9468,11 +9422,6 @@ func _select_surface_mode(value: String) -> void:
     if not value in [RENDER_SURFACE_MODE_GAME, RENDER_SURFACE_MODE_DISPLAY]:
         return
     _set_settings_draft_value("surface_mode", value)
-
-func _select_plugin_load_mode(value: String) -> void:
-    if not value in ["krkrsdl3", "aether_all"]:
-        return
-    _set_settings_draft_value("plugin_load_mode", value)
 
 func _select_language_mode(value: String) -> void:
     var next_language := _normalize_language_mode(value)

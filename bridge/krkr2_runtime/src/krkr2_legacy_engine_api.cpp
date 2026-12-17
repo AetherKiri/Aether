@@ -3094,13 +3094,7 @@ engine_result_t engine_set_option(engine_handle_t handle,
   }
 
   if (key == ENGINE_OPTION_PLUGIN_LOAD_MODE) {
-    const std::string v(option->value_utf8);
-    const char* mode = (v == ENGINE_PLUGIN_LOAD_MODE_AETHER_ALL)
-                           ? ENGINE_PLUGIN_LOAD_MODE_AETHER_ALL
-                           : ENGINE_PLUGIN_LOAD_MODE_KRKRSDL3;
-    TVPSetPluginLoadMode(ttstr(mode));
-    TVPSetCommandLine(ttstr(option->key_utf8).c_str(), ttstr(mode));
-    spdlog::info("engine_set_option: plugin_load_mode={}", mode);
+    // Older callers can still submit this option. Startup always loads core plugins.
     ClearHandleErrorLocked(impl);
     SetThreadError(nullptr);
     return ENGINE_RESULT_OK;

@@ -71,12 +71,16 @@ jobs:
     env:
       VCPKG_ROOT: ${{ github.workspace }}/.devtools/vcpkg
       VCPKG_INSTALLED_DIR: ${{ github.workspace }}/out/flutter-dependencies
-      VCPKG_MAX_CONCURRENCY: '3'
       SDL_AUDIODRIVER: dummy
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Resolve build parallelism
+        uses: ./.github/actions/resolve-build-parallelism
+        with:
+          vcpkg: 'true'
 
       - name: Check out Flutter 3.41.6
         uses: actions/checkout@v7
@@ -114,7 +118,7 @@ jobs:
 
       - name: Package the Flutter preview
         run: |
-          JOBS=3 apps/flutter_app/build_macos.sh --no-pub
+          apps/flutter_app/build_macos.sh --no-pub
           test -x 'apps/flutter_app/build/macos/Build/Products/Debug/Aether Flutter Preview.app/Contents/MacOS/Aether Flutter Preview'
 
       - name: Archive the macOS preview

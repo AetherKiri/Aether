@@ -1,0 +1,27 @@
+name: Resolve build parallelism
+description: Size native build parallelism for the current runner.
+inputs:
+  cargo:
+    description: Apply the same limit to Cargo.
+    default: 'false'
+  vcpkg:
+    description: Apply the same limit to vcpkg.
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        LIMIT_CARGO: ${{ inputs.cargo }}
+        LIMIT_VCPKG: ${{ inputs.vcpkg }}
+      run: |
+        source "$GITHUB_WORKSPACE/scripts/build_jobs.sh"
+        jobs="$(aether_build_jobs)"
+        printf 'Resolved build jobs: %s\n' "$jobs"
+        printf 'JOBS=%s\n' "$jobs" >> "$GITHUB_ENV"
+        if [[ "$LIMIT_CARGO" == true ]]; then
+          printf 'CARGO_BUILD_JOBS=%s\n' "$jobs" >> "$GITHUB_ENV"
+        fi
+        if [[ "$LIMIT_VCPKG" == true ]]; then
+          printf 'VCPKG_MAX_CONCURRENCY=%s\n' "$jobs" >> "$GITHUB_ENV"
+        fi

@@ -80,7 +80,8 @@ When opening an Aether PR, follow the [PR template](.github/pull_request_templat
 including when supplying the body through `gh` or the API. List related PRs in
 submodule repositories at the top, one full PR URL per line as a Markdown bullet.
 If there are none, write `N/A`. Keep the `---` separator and put the description
-and verification notes below it.
+and verification notes below it. In each related submodule PR body, reference
+the Aether PR with `Refs AetherKiri/Aether#<number>`.
 
 ## Load specialized workflows only for matching tasks
 

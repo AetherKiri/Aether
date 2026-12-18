@@ -98,6 +98,8 @@ func _initialize() -> void:
         ["renpy-compiled", "renpy", {"Contents/Resources/autorun/game/sub/scenario.RPYC": "RENPY RPC2"}],
         ["renpy-packed", "renpy", {"game/story.rpa": "RPA-3.0 " }],
         ["renpy-packed-rpa2", "renpy", {"story.rpa": "RPA-2.0 " }],
+        ["renpy-packed-ra", "renpy", {"game/story.RPA": "RPA-R.A ", "Game.exe": "MZ"}],
+        ["renpy-invalid-ra", "kirikiri", {"game/story.rpa": "RPA-R.AX", "Game.exe": "MZ"}],
         ["renpy-invalid", "kirikiri", {"game/fake.rpyc": "bad", "game/cache/ignored.rpy": "", "game/a/b/c/d/too-deep.rpy": ""}],
         ["renpy-game-root", "renpy", {"game/tree/inside.rpy": ""}, "game"],
         ["tyrano-html", "tyranoscript", _tyrano_files("")],
@@ -186,6 +188,9 @@ func _initialize() -> void:
         _expect(hidden_route.entry == hidden_hcb.path_join(".Story.hcb"), mode + " routes the hidden-only HCB")
         var dedicated: Dictionary = app._resolve_launch({"path": _make_case("route-renpy-" + mode, {"game/test.rpy": ""})})
         _expect(dedicated.player == "renpy" and dedicated.entry == "game", mode + " resolves the Ren'Py player entry")
+        var ra_root := _make_case("route-ra-" + mode, {"game/story.rpa": "RPA-R.A ", "Game.exe": "MZ"})
+        var existing: Dictionary = app._resolve_launch({"path": ra_root, "launchFile": "Game.exe"})
+        _expect(existing.player == "renpy" and existing.entry == "game", mode + " routes a previously imported RPA-R.A game")
     _compare(app, _make_case("invalid-hcb", {"script.hcb": "not bytecode"}), "kirikiri", "RFVP invalid header")
 
     var avg32 := _make_case("avg32", {"GAMEEXE.INI": "", "DaT/Seen002.TXT": "TPC32", "game.exe": ""})

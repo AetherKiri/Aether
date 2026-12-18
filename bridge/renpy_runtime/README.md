@@ -91,9 +91,10 @@ searches the bundled runtime or `user://RenPy/runtime`.
 
 ## Game data and controls
 
-Library scanning recognizes loose RPY, RPC2 compiled scripts and RPA-2/3 markers
-without executing Python or unpickling archives. Supported layouts include a
-normal `game/` directory, a directly imported game directory, and game data in
+Library scanning recognizes loose RPY, RPC2 compiled scripts and the RPA-2.0,
+RPA-3.0 and RPA-R.A headers without executing Python or unpickling archives.
+Supported layouts include a normal `game/` directory, a directly imported game
+directory, and game data in
 `Contents/Resources/autorun/game` inside a macOS application.
 
 Each game runs from a private writable mirror. macOS uses APFS copy-on-write
@@ -108,7 +109,9 @@ old slots and signing keys are never mixed into it. A completion marker prevents
 deleted saves from being reimported. If the local directory cannot be written or
 migration fails, the player keeps using the isolated application directory.
 Normal refresh and reopening can load those saves without writing compiled
-files into the game's script directory.
+files into the game's script directory. If an older script clears
+`config.savedir` during initialization, the host restores the selected save
+directory. Explicit paths are preserved.
 
 External translation patches can declare their directories in the game root's
 `environment.txt`, for example `LCHH_RENPY_PATCH_SEARCHPATH="00patch"`. Multiple
@@ -128,6 +131,13 @@ offset. It checks bounded resource-header samples for each archive and adjusts
 only the in-memory index when the reversed layout is confirmed. Standard or
 ambiguous archives retain the SDK interpretation; standard archives and reversed
 patch archives can coexist. Game-supplied engine Python files are not needed.
+
+For RPA-R.A, the host supports one contiguous payload per file with a fixed
+marker before each payload. It uses the SDK's RPA-3.0 reader, then checks
+candidate offsets against every record and the start of the index. A unique
+layout is required. Only the in-memory index changes, and the extra header
+registration lasts for the session.
+
 The fork-specific `config.fixed_resolution` and `fixed_resolution_filter`
 preferences are accepted during game initialization. The upstream renderer still
 uses the native viewport resolution; the fork's intermediate framebuffer and

@@ -116,6 +116,16 @@ static func configure_native_launch(player: Object, config: Dictionary, root: St
         return {"ok": false}
     return {"ok": true, "startup_script": GameLaunchEntry.resolve_startup_script(runtime, root, startup)}
 
+static func prefer_engine_frame(player: Object) -> bool:
+    if OS.get_environment("AETHERKIRI_PROBE_PREFER_ENGINE_FRAME") == "1":
+        return true
+    # The imported Metal texture is BGRA. Texture2D.get_image() reports
+    # those bytes as RGBA even though the viewport samples them correctly.
+    if OS.get_name() not in ["macOS", "iOS"] or player == null:
+        return false
+    var renderer := String(player.get_renderer_info())
+    return renderer.contains("runtime=siglus ") and renderer.contains("render=wgpu-iosurface-shared")
+
 static func backend(config: Dictionary, env_name: String = "AETHERKIRI_RENDER_BACKEND") -> String:
     var value := OS.get_environment(env_name)
     if value.is_empty():

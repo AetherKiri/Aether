@@ -101,8 +101,9 @@ func open_entry(game_entry: Dictionary, route: Dictionary) -> String:
     if relative.is_empty():
         return host._t("unity.data_missing")
     var data := ProjectSettings.globalize_path(root.path_join(relative).simplify_path())
-    if UnityGame.backend(data) != "Mono":
-        return host._t("unity.backend")
+    var backend := UnityGame.backend(data)
+    if backend.is_empty():
+        return host._t("unity.data_missing")
     var revision := UnityGame.version(data)
     if OS.get_name() == "Linux":
         native = preload("res://scripts/unity_linux_player.gd").new()
@@ -112,14 +113,19 @@ func open_entry(game_entry: Dictionary, route: Dictionary) -> String:
         native = ClassDB.instantiate("AetherUnityPlayer")
     else:
         return host._t("unity.unavailable")
-    var versions: PackedStringArray = native.get_versions()
-    if versions.is_empty():
-        return host._t("unity.unavailable")
-    var player_version := UnityGame.mono_player_version(revision, versions)
-    if player_version.is_empty():
-        return host._t("unity.version", [revision if not revision.is_empty() else "?", ", ".join(versions)])
-    if not native.can_load_mono(player_version):
-        return host._t("unity.interpreter", [player_version])
+    var player_version := revision
+    if backend == "IL2CPP":
+        if not native.has_method("get_il2cpp_versions") or not native.get_il2cpp_versions().has(revision):
+            return host._t("unity.il2cpp_pack", [revision])
+    else:
+        var versions: PackedStringArray = native.get_versions()
+        if versions.is_empty():
+            return host._t("unity.unavailable")
+        player_version = UnityGame.mono_player_version(revision, versions)
+        if player_version.is_empty():
+            return host._t("unity.version", [revision if not revision.is_empty() else "?", ", ".join(versions)])
+        if not native.can_load_mono(player_version):
+            return host._t("unity.interpreter", [player_version])
     var cache: Dictionary = host._prepare_game_cache(entry, "unity")
     if cache.error != OK:
         return error_string(cache.error)

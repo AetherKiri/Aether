@@ -8,7 +8,8 @@ func _init() -> void:
             ["yuris", "macOS", "opengl3"], ["yuris", "iOS", "metal"],
             ["bgi", "Windows", "vulkan"], ["bgi", "macOS", "opengl3"],
             ["bgi", "iOS", "metal"], ["kaguya", "iOS", "metal"],
-            ["kaguya", "macOS", "opengl3"]]:
+            ["kaguya", "macOS", "opengl3"], ["unity", "macOS", "opengl3"],
+            ["unity", "iOS", "metal"], ["unity", "Linux", "vulkan"]]:
         assert(policy.enter(context[0], context[1], context[2], 1, 0, 60.0).is_empty())
         assert(policy.leave().is_empty())
     assert(policy.enter("yuris", "macOS", "metal", 1, 0, 120.0) == {"vsync": 0, "max_fps": 60})
@@ -45,6 +46,12 @@ func _init() -> void:
     assert(policy.enter("advhd", "macOS", "metal", 1, 75, 120.0, 90).max_fps == 75)
     assert(policy.leave() == {"vsync": 1, "max_fps": 75})
     assert(policy.enter("advhd", "iOS", "metal", 1, 0, 120.0).is_empty())
+    # Embedded Unity already paces its own Metal queue. Avoid synchronizing
+    # the host's receive tick to a second drawable, then restore the library.
+    assert(policy.enter("unity", "macOS", "metal", 1, 0, 120.0) == {"vsync": 0, "max_fps": 60})
+    assert(policy.leave() == {"vsync": 1, "max_fps": 0})
+    assert(policy.enter("unity", "macOS", "metal", 1, 45, 60.0).max_fps == 45)
+    assert(policy.leave() == {"vsync": 1, "max_fps": 45})
     var active_usec := 6900
     for frame in [20, 21, 22, 22]:
         assert(policy.polling_delay_usec(frame, active_usec) == active_usec)

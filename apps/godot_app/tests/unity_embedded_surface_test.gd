@@ -9,6 +9,17 @@ func _expect(ok: bool, message: String) -> void:
         failures += 1
         push_error(message)
 
+func _take_requests(client: StreamPeerTCP) -> Array[int]:
+    client.poll()
+    var flags: Array[int] = []
+    while client.get_available_bytes() >= 32:
+        var event := client.get_data(32)
+        if event[0] != OK:
+            break
+        if event[1].decode_u32(0) == Surface.REQUEST_FRAME:
+            flags.append(event[1].decode_u32(4))
+    return flags
+
 func _initialize() -> void:
     call_deferred("_run")
 
@@ -46,12 +57,18 @@ func _run() -> void:
     for step in 4:
         await process_frame
     _expect(surface.image_texture == null, "A partial first frame replaced the library")
+    _expect(_take_requests(client) == [1, 0], "Only the initial request should ask for prefetch")
     client.put_data(frame.slice(21))
     for attempt in 120:
         await process_frame
         if surface.image_texture != null:
             break
     _expect(surface.image_texture != null, "The first complete frame was never presented")
+    _expect(_take_requests(client).is_empty(), "Completing the frame requested a duplicate")
+    client.put_data(frame)
+    for step in 4:
+        await process_frame
+    _expect(_take_requests(client) == [0], "The second frame did not replenish exactly one request")
     _expect(surface.frame_region.region == Rect2(0, 0, 2, 2), "Metal row padding was displayed as part of the game")
     surface.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
     surface.size = Vector2(100, 80)

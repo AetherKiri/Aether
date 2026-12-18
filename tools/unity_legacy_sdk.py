@@ -98,7 +98,7 @@ def verify_target_modules(directory, expected):
         raise ValueError(f"Unexpected Mac standalone engine modules in {directory}")
 
 
-def cached_download(cache, url, checksum):
+def cached_download(cache, url, checksum, *, release_fallback=False):
     directory = cache / "downloads"
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / url.rsplit("/", 1)[-1]
@@ -106,28 +106,48 @@ def cached_download(cache, url, checksum):
         return path
     with tempfile.TemporaryDirectory(dir=directory) as work:
         tmp = Path(work) / path.name
-        result = subprocess.run(
-            ["curl", "-fsSL", "--retry", "3", "--proto", "=https",
-             "--proto-redir", "=https", "-w", "%{url_effective}", "-o", tmp, url],
-            check=True, capture_output=True, text=True,
-        )
-        effective = result.stdout.strip()
-        if "unitychina.cn" in effective:
-            raise ValueError(
-                f"Unity download redirected to regional China mirror ({effective}), "
-                "which ships incompatible f1c* binaries. Route download.unity3d.com through a global network."
+        try:
+            result = subprocess.run(
+                ["curl", "-fsSL", "--retry", "3", "--proto", "=https",
+                 "--proto-redir", "=https", "-w", "%{url_effective}", "-o", tmp, url],
+                check=True, capture_output=True, text=True,
             )
-        if not matches_checksum(tmp, checksum):
-            raise ValueError(
-                f"Runtime download checksum mismatch: {path.name} "
-                f"(url={effective}, size={tmp.stat().st_size}, md5={md5_sri(tmp)}, sha256={sha256(tmp)})"
-            )
+            effective = result.stdout.strip()
+            if "unitychina.cn" in effective:
+                raise ValueError(
+                    f"Unity download redirected to regional China mirror ({effective}), "
+                    "which ships incompatible f1c* binaries. Route download.unity3d.com through a global network."
+                )
+            if not matches_checksum(tmp, checksum):
+                raise ValueError(
+                    f"Runtime download checksum mismatch: {path.name} "
+                    f"(url={effective}, size={tmp.stat().st_size}, md5={md5_sri(tmp)}, sha256={sha256(tmp)})"
+                )
+        except (OSError, subprocess.CalledProcessError, ValueError) as official_error:
+            if not release_fallback:
+                raise
+            # curl may have left a partial or incorrectly regionalized file.
+            tmp.unlink(missing_ok=True)
+            try:
+                subprocess.run(
+                    ["gh", "release", "download", "unity-sdk-cache", "--repo", "github.com/AetherKiri/AetherUnity",
+                     "--pattern", path.name, "--output", tmp],
+                    check=True, capture_output=True, text=True,
+                )
+            except (OSError, subprocess.CalledProcessError):
+                raise RuntimeError(
+                    f"Official Unity download failed and Release fallback could not fetch {path.name}. "
+                    "Check that gh is installed and authenticated, you can read AetherKiri/AetherUnity, and the asset exists."
+                ) from official_error
+            if not tmp.is_file() or not matches_checksum(tmp, checksum):
+                raise ValueError(f"Unity Release fallback checksum mismatch: {path.name}") from official_error
         os.replace(tmp, path)
     return path
 
 
 def download(cache, revision, relative, checksum):
-    return cached_download(cache, f"https://download.unity3d.com/download_unity/{revision}/{relative}", checksum)
+    return cached_download(cache, f"https://download.unity3d.com/download_unity/{revision}/{relative}",
+                           checksum, release_fallback=True)
 
 
 MONO_PACKAGE = "https://download.mono-project.com/archive/6.12.0/macos-10-universal/MonoFramework-MDK-6.12.0.206.macos10.xamarin.universal.pkg"

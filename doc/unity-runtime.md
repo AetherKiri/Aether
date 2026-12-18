@@ -50,3 +50,9 @@ iPad Air 模拟器已启动这两版播放器。《苍之彼方》的原版脚�
 Linux 的 Debug 和 Release 导出通过 `tools/stage_unity_linux.py` 校验并打包两版播放器。在 arm64 上构建时需要 Docker 来准备 Debian 的 x86-64 图形、音频依赖和许可证。这些文件随应用分发，玩家可以直接从游戏库启动。
 
 Android 的 Debug 和 Release 导出通过 `tools/stage_unity_android.py` 从校验过的 Unity SDK 提取播放器，使用 NDK 编译 Mono、导入器及兼容库。Gradle 将运行时加入 APK。使用 `python3 tools/stage_unity_android.py --verify 应用.apk` 可以检查导出结果中的播放器、DEX 与基础类库。
+
+### Unity 下载备用源
+
+构建优先使用已校验的本地缓存，其次访问 Unity 全球 CDN。如果下载失败、跳转到国区或摘要不符，构建会通过 GitHub CLI 尝试读取 `AetherKiri/AetherUnity` 私仓的 `unity-sdk-cache` Release。附件使用官方原始文件名。备用源仅用于 Unity 平台模块，不用于 Mono 等外部依赖；下载的包仍须通过固定摘要校验。
+
+备用源需要安装 `gh`、执行 `gh auth login`，并拥有该私仓的读取权限。官方源和有效本地缓存不需要 GitHub 认证；不要在不可信 PR 作业中配置跨仓库凭据。

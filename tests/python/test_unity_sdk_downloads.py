@@ -72,6 +72,46 @@ class UnitySDKDownloadTests(unittest.TestCase):
             self.assertTrue(downloaded.is_file())
             self.assertEqual(downloaded.read_bytes(), payload)
 
+    def test_download_uses_opt_in_release_after_official_failure(self):
+        self.check_release_fallback(b"global", True)
+
+    def test_download_rejects_wrong_digest_from_release(self):
+        self.check_release_fallback(b"invalid", False)
+
+    def check_release_fallback(self, release_payload, valid):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            asset = "UnitySetup-Test.pkg"
+            expected = hashlib.sha256(b"global").hexdigest()
+            commands = []
+
+            def fake_run(cmd, **kwargs):
+                commands.append(cmd)
+                if cmd[0] == "curl":
+                    Path(cmd[cmd.index("-o") + 1]).write_bytes(b"regional")
+                    return mock.Mock(stdout="https://download.unitychina.cn/" + asset)
+                out = Path(cmd[cmd.index("--output") + 1])
+                self.assertFalse(out.exists())
+                self.assertIn("github.com/owner/repo", cmd)
+                self.assertIn("unity-sdk-cache", cmd)
+                self.assertIn(asset, cmd)
+                out.write_bytes(release_payload)
+                return mock.Mock(stdout="")
+
+            with mock.patch.dict(os.environ, {"AETHER_UNITY_SDK_RELEASE_REPO": "owner/repo"}):
+                with mock.patch.object(unity_legacy_sdk.subprocess, "run", side_effect=fake_run):
+                    def download():
+                        return unity_legacy_sdk.download(cache, "revision", "Support/" + asset, expected)
+
+                    if valid:
+                        self.assertEqual(download().read_bytes(), release_payload)
+                        self.assertEqual(download().read_bytes(), release_payload)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "Release fallback checksum mismatch"):
+                            download()
+                        self.assertFalse((cache / "downloads" / asset).exists())
+            self.assertEqual([cmd[0] for cmd in commands], ["curl", "gh"])
+
 
 if __name__ == "__main__":
     unittest.main()

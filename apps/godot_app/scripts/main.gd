@@ -100,6 +100,7 @@ const VNDBCoverResolver = preload("res://scripts/vndb_cover_resolver.gd")
 const GameInputMapping = preload("res://scripts/game_input_mapping.gd")
 const VirtualButtonLayouts := preload("res://scripts/virtual_button_layout.gd")
 const GameVirtualControls = preload("res://scripts/game_virtual_controls.gd")
+const GodotGuestControls = preload("res://scripts/godot_guest_controls.gd")
 const DiagnosticSession = preload("res://scripts/diagnostic_session.gd")
 const DiagnosticLocalization = preload("res://scripts/diagnostic_localization.gd")
 const DebugConsole = preload("res://scripts/debug_console.gd")
@@ -12134,6 +12135,18 @@ func _open_godot_guest(game: Dictionary, route: Dictionary) -> void:
     godot_guest_view = load(script_path).new()
     add_child(godot_guest_view)
     godot_guest_view.setup(self)
+    if _is_touch_platform():
+        # Resolve shell resources and user:// layouts before entering the guest pack.
+        var controls := GodotGuestControls.new()
+        godot_guest_view.add_child(controls)
+        controls.prepare(self, _virtual_button_layouts(String(game.get("path", ""))))
+        godot_guest_view.game_ready.connect(controls.start)
+        godot_guest_view.closed.connect(func():
+            controls.stop()
+            # user:// belongs to the library again after the guest has left.
+            if controls.input_mode() != game_virtual_input_mode:
+                _on_game_virtual_input_mode_changed(controls.input_mode())
+        )
     godot_guest_view.game_ready.connect(func():
         if active_game_started_msec == 0:
             _begin_active_game_session(String(game.get("path", "")))

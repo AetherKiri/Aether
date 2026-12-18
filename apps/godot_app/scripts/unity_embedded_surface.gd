@@ -70,7 +70,9 @@ func _process(_delta: float) -> void:
             if received[0] == OK and received[1] == token:
                 authenticated = true
                 server.stop()
-                _request_frame()
+                # Allow one frame of GPU work to overlap the first receive.
+                # Earlier players ignore the prefetch flag and remain valid.
+                _request_frame(true)
                 return
         elif peer.get_status() == StreamPeerTCP.STATUS_CONNECTED and Time.get_ticks_msec() - accepted_at < 2000:
             return
@@ -96,8 +98,13 @@ func _process(_delta: float) -> void:
             set_process(false)
             failed.emit("Invalid embedded Unity frame.")
             return
+        # The player sends a header only once its GPU copy is complete.
+        # Only a new header replenishes one request, even on a partial read.
+        _request_frame()
     var length := stride * frame_size.y
-    var until := Time.get_ticks_usec() + 4000
+    # Leave time for texture upload and input in a 60 Hz tick. A 15 MB
+    # Retina frame can take about 11 ms to drain even on loopback.
+    var until := Time.get_ticks_usec() + (11000 if length > 8 * 1024 * 1024 else 4000)
     while pixels.size() < length:
         var available := mini(peer.get_available_bytes(), length - pixels.size())
         if available <= 0:
@@ -105,7 +112,10 @@ func _process(_delta: float) -> void:
         var part := peer.get_partial_data(available)
         if part[0] != OK or part[1].is_empty():
             return
-        pixels.append_array(part[1])
+        if pixels.is_empty():
+            pixels = part[1]
+        else:
+            pixels.append_array(part[1])
         if pixels.size() < length and Time.get_ticks_usec() >= until:
             return
     var frame := Image.create_from_data(stride >> 2, frame_size.y, false, Image.FORMAT_RGBA8, pixels)
@@ -124,13 +134,12 @@ func _process(_delta: float) -> void:
         material.set_shader_parameter("bgra", bgra)
     stride = 0
     pixels = PackedByteArray()
-    _request_frame()
     if first:
         first_frame.emit()
 
-func _request_frame() -> void:
+func _request_frame(prefetch: bool = false) -> void:
     var viewport_pixels := get_viewport().get_texture().get_size()
-    _event(REQUEST_FRAME, 0, 0, viewport_pixels)
+    _event(REQUEST_FRAME, int(prefetch), 0, viewport_pixels)
 
 func _notification(what: int) -> void:
     if what == NOTIFICATION_APPLICATION_FOCUS_OUT:

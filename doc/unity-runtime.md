@@ -53,6 +53,6 @@ Android 的 Debug 和 Release 导出通过 `tools/stage_unity_android.py` 从校
 
 ### Unity 下载备用源
 
-构建优先使用已校验的本地缓存，其次访问 Unity 全球 CDN。如果下载失败、跳转到国区或摘要不符，可在可信的构建环境中设置 `AETHER_UNITY_SDK_RELEASE_REPO=OWNER/REPO`，启用 GitHub Release 备用源。该仓库需要有 `unity-sdk-cache` Release，附件使用官方原始文件名。备用源仅用于 Unity 平台模块，不用于 Mono 等外部依赖；下载的包仍须通过源码中固定的摘要校验。
+构建优先使用已校验的本地缓存，其次访问 Unity 全球 CDN。如果下载失败、跳转到国区或摘要不符，构建会通过 GitHub CLI 尝试读取 `AetherKiri/AetherUnity` 私仓的 `unity-sdk-cache` Release。附件使用官方原始文件名。备用源仅用于 Unity 平台模块，不用于 Mono 等外部依赖；下载的包仍须通过固定摘要校验。
 
-本地运行 `gh auth login` 后再构建。仅使用你有权访问、且获准存放这些包的仓库；不要在不可信 PR 作业中配置跨仓库凭据。未设置变量时，构建行为不变。
+备用源需要安装 `gh`、执行 `gh auth login`，并拥有该私仓的读取权限。官方源和有效本地缓存不需要 GitHub 认证；不要在不可信 PR 作业中配置跨仓库凭据。

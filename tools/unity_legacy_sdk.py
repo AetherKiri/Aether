@@ -124,23 +124,20 @@ def cached_download(cache, url, checksum, *, release_fallback=False):
                     f"(url={effective}, size={tmp.stat().st_size}, md5={md5_sri(tmp)}, sha256={sha256(tmp)})"
                 )
         except (OSError, subprocess.CalledProcessError, ValueError) as official_error:
-            repo = os.environ.get("AETHER_UNITY_SDK_RELEASE_REPO") if release_fallback else None
-            if not repo:
+            if not release_fallback:
                 raise
-            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*", repo):
-                raise ValueError("AETHER_UNITY_SDK_RELEASE_REPO must be owner/repository") from official_error
             # curl may have left a partial or incorrectly regionalized file.
             tmp.unlink(missing_ok=True)
             try:
                 subprocess.run(
-                    ["gh", "release", "download", "unity-sdk-cache", "--repo", f"github.com/{repo}",
+                    ["gh", "release", "download", "unity-sdk-cache", "--repo", "github.com/AetherKiri/AetherUnity",
                      "--pattern", path.name, "--output", tmp],
                     check=True, capture_output=True, text=True,
                 )
             except (OSError, subprocess.CalledProcessError):
                 raise RuntimeError(
                     f"Official Unity download failed and Release fallback could not fetch {path.name}. "
-                    "Check gh authentication, repository access, and whether the asset exists."
+                    "Check that gh is installed and authenticated, you can read AetherKiri/AetherUnity, and the asset exists."
                 ) from official_error
             if not tmp.is_file() or not matches_checksum(tmp, checksum):
                 raise ValueError(f"Unity Release fallback checksum mismatch: {path.name}") from official_error

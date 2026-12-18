@@ -1,6 +1,5 @@
 import base64
 import hashlib
-import os
 from pathlib import Path
 import sys
 import tempfile
@@ -72,7 +71,7 @@ class UnitySDKDownloadTests(unittest.TestCase):
             self.assertTrue(downloaded.is_file())
             self.assertEqual(downloaded.read_bytes(), payload)
 
-    def test_download_uses_opt_in_release_after_official_failure(self):
+    def test_download_uses_release_after_official_failure(self):
         self.check_release_fallback(b"global", True)
 
     def test_download_rejects_wrong_digest_from_release(self):
@@ -92,25 +91,42 @@ class UnitySDKDownloadTests(unittest.TestCase):
                     return mock.Mock(stdout="https://download.unitychina.cn/" + asset)
                 out = Path(cmd[cmd.index("--output") + 1])
                 self.assertFalse(out.exists())
-                self.assertIn("github.com/owner/repo", cmd)
+                self.assertIn("github.com/AetherKiri/AetherUnity", cmd)
                 self.assertIn("unity-sdk-cache", cmd)
                 self.assertIn(asset, cmd)
                 out.write_bytes(release_payload)
                 return mock.Mock(stdout="")
 
-            with mock.patch.dict(os.environ, {"AETHER_UNITY_SDK_RELEASE_REPO": "owner/repo"}):
-                with mock.patch.object(unity_legacy_sdk.subprocess, "run", side_effect=fake_run):
-                    def download():
-                        return unity_legacy_sdk.download(cache, "revision", "Support/" + asset, expected)
+            with mock.patch.object(unity_legacy_sdk.subprocess, "run", side_effect=fake_run):
+                def download():
+                    return unity_legacy_sdk.download(cache, "revision", "Support/" + asset, expected)
 
-                    if valid:
-                        self.assertEqual(download().read_bytes(), release_payload)
-                        self.assertEqual(download().read_bytes(), release_payload)
-                    else:
-                        with self.assertRaisesRegex(ValueError, "Release fallback checksum mismatch"):
-                            download()
-                        self.assertFalse((cache / "downloads" / asset).exists())
+                if valid:
+                    self.assertEqual(download().read_bytes(), release_payload)
+                    self.assertEqual(download().read_bytes(), release_payload)
+                else:
+                    with self.assertRaisesRegex(ValueError, "Release fallback checksum mismatch"):
+                        download()
+                    self.assertFalse((cache / "downloads" / asset).exists())
             self.assertEqual([cmd[0] for cmd in commands], ["curl", "gh"])
+
+    def test_missing_gh_does_not_hide_official_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            official_error = unity_legacy_sdk.subprocess.CalledProcessError(22, ["curl"])
+            with mock.patch.object(unity_legacy_sdk.subprocess, "run",
+                                   side_effect=[official_error, FileNotFoundError("gh")]) as run:
+                with self.assertRaisesRegex(RuntimeError, "gh is installed and authenticated") as raised:
+                    unity_legacy_sdk.download(Path(tmp), "revision", "Support/SDK.pkg", "expected")
+                self.assertIs(raised.exception.__cause__, official_error)
+                self.assertEqual(run.call_count, 2)
+
+    def test_non_unity_download_does_not_try_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            official_error = unity_legacy_sdk.subprocess.CalledProcessError(22, ["curl"])
+            with mock.patch.object(unity_legacy_sdk.subprocess, "run", side_effect=official_error) as run:
+                with self.assertRaises(unity_legacy_sdk.subprocess.CalledProcessError):
+                    unity_legacy_sdk.cached_download(Path(tmp), "https://example.org/mono.pkg", "expected")
+                run.assert_called_once()
 
 
 if __name__ == "__main__":

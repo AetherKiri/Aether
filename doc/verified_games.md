@@ -2,7 +2,7 @@
 
 [简体中文](verified_games.zh-CN.md)
 
-Last updated: 2026-12-16
+Last updated: 2026-12-18
 
 This document tracks games that have been manually smoke-tested with
 AetherKiri. It is a compatibility notebook, not a guarantee that every route,
@@ -22,7 +22,7 @@ movie, plugin path, or save state in a title has been exhaustively validated.
 | --- | --- | --- | --- | --- | --- |
 | 悠久のカンパネラ (Unity Mono) | iOS Debug 10020, iPhone 15 Pro | Launch, start a new game and advance dialogue | Flow verified | @akitaSummer | The title menu responded immediately after launch without opening Control Center first. |
 | Summer Clover (Unity Mono) | iOS Debug 10015, iPhone 15 Pro | Launch from the library with an existing import | Smoke verified | @akitaSummer | The game displayed its opening screen with sound. The Unity 2020.3.48f1 player previously rendered behind a black view. |
-| カノジョの妹のあざと誘惑～純愛なんてゴミですよ先輩～ (SoftPal) | iPadOS on iPad mini (A17 Pro), standalone SoftPal QA | Start, save and load, history, character portrait and flowchart navigation | Flow verified | SoftPal QA device tests | Checked scrolling, cancellation, jumps to the start and a branch, and a repeat jump after loading. Only the selected choice was highlighted. |
+| カノジョの妹のあざと誘惑～純愛なんてゴミですよ先輩～ (SoftPal) | Standalone SoftPal QA on iPad mini (A17 Pro) for Japanese, macOS and iPad mini simulator for Simplified Chinese | Start, save and load, history, portrait and flowchart navigation | Flow verified | SoftPal QA device and simulator tests | Checked scrolling, cancellation, start and branch jumps, choice highlights and repeat jumps after loading. With the optional Kanoimo Lua loader, checked 418 distinct dialogue positions, Chinese choices and loading both Japanese and Chinese saves. |
 | 爆乳人妻メード～癒され乳母孕ませの館～ (SoftPal) | iPadOS on iPad mini (A17 Pro), standalone SoftPal QA | Start, save, advance, load and open history | Flow verified | SoftPal QA device tests | The dialogue window kept its color after loading. A 76-character line fit in three rows and appeared in history. |
 | さよならのチェックリスト (Godot) | macOS arm64 Debug / Metal | Launch the original game folder, dismiss the opening notice and investigate the door | Flow verified | Aether game library and native project isolation test | The unmodified Godot 4.5.1 pack read its adjacent translation table. Both the controls screen and the door dialogue appeared in Chinese. |
 | はつゆきさくら (Hatsuyuki Sakura, Siglus) | macOS arm64 Debug / Metal | Portrait transitions after loading a Chinese save | Flow verified | Game playback and offscreen GPU test | Advanced ten lines. The outgoing and incoming portraits stayed in the correct order during focus blurs and the striped wipe. All ten settled scene frames matched the reference. |

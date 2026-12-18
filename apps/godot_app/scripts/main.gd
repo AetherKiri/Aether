@@ -91,6 +91,8 @@ const RUNTIME_SYMBOL_FONT_FILE := "symbols.ttf"
 const ProbeConfig = preload("res://scripts/probe_config.gd")
 const ProbeFrameMetrics = preload("res://scripts/probe_frame_metrics.gd")
 const RuntimeRegressionProbe = preload("res://scripts/runtime_regression_probe.gd")
+const SiglusJoypadInput = preload("res://scripts/siglus_joypad_input.gd")
+const SiglusPlatformDialogs = preload("res://scripts/siglus_platform_dialogs.gd")
 const RuntimeFormDialog = preload("res://scripts/runtime_form_dialog.gd")
 const GameMetadata = preload("res://scripts/game_metadata.gd")
 const GameSaveLocations = preload("res://scripts/game_save_locations.gd")
@@ -3505,6 +3507,8 @@ var game_running := false
 var game_storage_busy := false
 var runtime_dialog_input: LineEdit = null
 var runtime_form_dialog: RefCounted = null
+var siglus_joypad := SiglusJoypadInput.new()
+var siglus_dialog: Window
 const MajiroWindowMenu = preload("res://scripts/majiro_window_menu.gd")
 var majiro_window_menu: MajiroWindowMenu
 var runtime_popup_menu: PopupMenu = null
@@ -14621,6 +14625,8 @@ func _return_to_library_after_runtime_exit() -> void:
     runtime_exit_cleanup_pending = false
 
 func _ready() -> void:
+    siglus_joypad.load_config()
+    Input.joy_connection_changed.connect(_siglus_joy_connection_changed)
     archive_import = ARCHIVE_IMPORT_SERVICE.new()
     add_child(archive_import)
     archive_import.extracted.connect(_on_archive_extracted)
@@ -15155,10 +15161,93 @@ func _finish_systemnnn_android(operation: String, ticket: String) -> void:
         if int(player.submit_platform_response(operation, ticket)) == ENGINE_RESULT_OK:
             _return_to_library_after_runtime_exit()
 
+func _siglus_joy_connection_changed(device: int, connected: bool) -> void:
+    if not connected:
+        _send_siglus_joypad_events(siglus_joypad.release_device(device))
+
+func _send_siglus_joypad_events(events: Array) -> void:
+    if player == null or active_runtime_kind != RUNTIME_SIGLUS:
+        return
+    for event in events:
+        player.send_key_event(bool(event[1]), int(event[0]), 0, 0)
+
+func _show_siglus_dialog(operation: String, fields: Dictionary) -> void:
+    # The VM suspends the calling script until it receives the matching ID.
+    # Only a live dialog in this session may resume it.
+    if is_instance_valid(siglus_dialog):
+        return
+    var request_id := String(fields.get("id", "")).uri_encode()
+    _send_siglus_joypad_events(siglus_joypad.release_all())
+    var done := func(values: Dictionary = {}) -> void:
+        if not is_instance_valid(siglus_dialog) or siglus_dialog.is_queued_for_deletion():
+            return
+        siglus_dialog = null
+        if player != null and active_runtime_kind == RUNTIME_SIGLUS:
+            var response := "id=" + request_id
+            for key in values:
+                response += "&%s=%s" % [key, str(values[key]).uri_encode()]
+            player.submit_platform_response(operation, response)
+    match operation:
+        "siglus_font_config", "siglus_movie_config":
+            siglus_dialog = SiglusPlatformDialogs.settings(self, operation, fields, done, _effective_language_code())
+        "siglus_joypad_config":
+            siglus_dialog = SiglusPlatformDialogs.joypad(self, siglus_joypad, done, _effective_language_code())
+        "siglus_tweet":
+            siglus_dialog = SiglusPlatformDialogs.tweet(self, fields, done, _game_frame_image())
+        "siglus_capture_file":
+            var save := String(fields.get("save", "0")) == "1"
+            var extension := String(fields.get("extension", "bmp"))
+            var dialog := _create_file_dialog(
+                String(fields.get("title", "Capture")),
+                FileDialog.FILE_MODE_SAVE_FILE if save else FileDialog.FILE_MODE_OPEN_FILE,
+                PackedStringArray(["*.%s ; %s" % [extension, extension.to_upper()]])
+            )
+            siglus_dialog = dialog
+            var path := String(fields.get("path", ""))
+            dialog.current_dir = path.get_base_dir()
+            dialog.current_file = path.get_file()
+            dialog.file_selected.connect(func(selected: String): done.call({"path": selected}))
+            dialog.canceled.connect(done.bind({"path": ""}))
+            add_child(dialog)
+            dialog.popup_centered_clamped(Vector2i(900, 640))
+
+func _can_apply_siglus_mouse_warp(focused: bool) -> bool:
+    # The VM has already moved its own pointer. On macOS warping the native
+    # cursor too can repeatedly pull it back into the game window.
+    return OS.get_name() != "macOS" and _siglus_pointer_session_active(focused)
+
+func _siglus_pointer_session_active(focused: bool) -> bool:
+    return focused and runtime_pointer_in_window and not app_lifecycle_paused \
+        and not _is_touch_platform() and active_runtime_kind == RUNTIME_SIGLUS \
+        and viewport != null and _can_forward_game_input()
+
 func _on_runtime_platform_request(operation: String, argument: String) -> void:
     if player == null:
         return
     _trace_runtime_platform_request("received", operation, argument)
+    if operation.begins_with("siglus_"):
+        if active_runtime_kind != RUNTIME_SIGLUS:
+            return
+        match operation:
+            "siglus_capture_file", "siglus_tweet", "siglus_joypad_config", "siglus_font_config", "siglus_movie_config":
+                _show_siglus_dialog(operation, _parse_platform_form(argument))
+                return
+            "siglus_window_state":
+                var mode := int(_parse_platform_form(argument).get("mode", "0"))
+                runtime_display_state.apply("runtime_window_mode", "fullscreen" if mode != 0 else "windowed",
+                    get_window(), not _is_touch_platform())
+                return
+            "siglus_cursor_visible":
+                if OS.get_name() == "macOS":
+                    return
+                operation = "runtime_cursor_visible"
+            "siglus_mouse_warp":
+                if not _can_apply_siglus_mouse_warp(get_window().has_focus()):
+                    return
+                operation = "runtime_cursor_warp"
+            "siglus_open_target":
+                argument = String(_parse_platform_form(argument).get("target", ""))
+                operation = "runtime_open_url"
     if operation == QLIE_FONT_CHOOSER_REQUEST:
         _show_qlie_font_chooser()
         return
@@ -15514,6 +15603,10 @@ func _discard_qlie_font_chooser() -> void:
     qlie_font_dialog = null
 
 func _cleanup_runtime_platform_ui() -> void:
+    if is_instance_valid(siglus_dialog):
+        siglus_dialog.queue_free()
+        siglus_dialog = null
+    _send_siglus_joypad_events(siglus_joypad.release_all())
     _discard_qlie_font_chooser()
     _release_softpal_name_editor()
     if not softpal_original_window_title.is_empty():
@@ -15780,9 +15873,7 @@ func _show_minori_select(argument: String) -> void:
     if first_button != null:
         first_button.grab_focus()
 
-func _save_requested_game_screenshot(requested_game: String) -> void:
-    if requested_game != active_game_path or player == null:
-        return
+func _game_frame_image() -> Image:
     var frame: Dictionary = player.read_frame_rgba()
     var width := int(frame.get("width", 0))
     var height := int(frame.get("height", 0))
@@ -15790,8 +15881,14 @@ func _save_requested_game_screenshot(requested_game: String) -> void:
     var image: Image
     if width > 0 and height > 0 and pixels.size() == width * height * 4:
         image = Image.create_from_data(width, height, false, Image.FORMAT_RGBA8, pixels)
-    elif viewport.texture != null:
+    elif viewport != null and viewport.texture != null:
         image = viewport.texture.get_image()
+    return image
+
+func _save_requested_game_screenshot(requested_game: String) -> void:
+    if requested_game != active_game_path or player == null:
+        return
+    var image := _game_frame_image()
     if image == null or image.is_empty():
         _append_log("Could not capture the game frame")
         return
@@ -17996,7 +18093,7 @@ func _probe_send_direct_click(pos: Vector2) -> void:
     player.send_pointer_event(POINTER_UP, 0, pos.x, pos.y, 0.0, 0.0, 0)
 
 func _probe_capture_image() -> Image:
-    var prefer_engine_frame := OS.get_environment("AETHERKIRI_PROBE_PREFER_ENGINE_FRAME") == "1"
+    var prefer_engine_frame := ProbeConfig.prefer_engine_frame(player)
     # In GPU-direct mode this is the texture the user actually sees. The CPU
     # compatibility frame can legitimately lag behind it, so consulting
     # read_frame_rgba() first would hide one-frame crop and layer corruption.
@@ -18837,6 +18934,8 @@ func _log_input_trace(delta: float, tick_ms: float, update_ms: float) -> void:
     input_trace_present_holds = 0
 
 func _notification(what: int) -> void:
+    if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+        _send_siglus_joypad_events(siglus_joypad.release_all())
     if what == NOTIFICATION_WM_MOUSE_ENTER or what == NOTIFICATION_WM_MOUSE_EXIT:
         runtime_pointer_in_window = what == NOTIFICATION_WM_MOUSE_ENTER
         _sync_runtime_cursor()
@@ -19626,6 +19725,7 @@ func _capture_main_view(frame_stats: Dictionary) -> void:
         get_tree().quit(0 if visible > 0 else 2)
 
 func _clear_game_input_capture() -> void:
+    _send_siglus_joypad_events(siglus_joypad.release_all())
     if game_virtual_controls != null:
         game_virtual_controls.set_enabled(false)
     _deactivate_game_text_input()
@@ -20426,6 +20526,15 @@ func _trace_ios_raw_pointer_event(event: InputEvent) -> void:
         perf_log_file.flush()
 
 func _input(event: InputEvent) -> void:
+    if is_instance_valid(siglus_dialog):
+        return
+    if active_runtime_kind == RUNTIME_SIGLUS and (event is InputEventJoypadButton or event is InputEventJoypadMotion):
+        if _can_forward_game_input() and not app_lifecycle_paused:
+            var events := siglus_joypad.translate(event)
+            if not events.is_empty():
+                _send_siglus_joypad_events(events)
+                get_viewport().set_input_as_handled()
+        return
     if _is_flash_active() or _is_tyrano_active() or _is_renpy_active() or _is_unity_active() or _is_godot_guest_active():
         return
     _trace_ios_raw_pointer_event(event)
@@ -20676,7 +20785,7 @@ func _can_forward_game_input() -> bool:
         and loading_panel != null
         and loading_panel.visible
     )
-    return game_running and viewport.visible and cached_startup_state == STARTUP_SUCCEEDED and not loading_blocks_input and (
+    return game_running and viewport.visible and cached_startup_state == STARTUP_SUCCEEDED and not loading_blocks_input and not is_instance_valid(siglus_dialog) and (
         modal_layer == null or not modal_layer.visible
     )
 

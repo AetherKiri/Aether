@@ -25,7 +25,7 @@ func _run() -> void:
     app.last_source_texture_size = Vector2i(1280, 720)
     app.cached_startup_state = app.STARTUP_SUCCEEDED
     app.game_running = true
-    app.siglus_pointer_inside_window = true
+    app.runtime_pointer_in_window = true
 
     # Aether presents an enhanced 1920x1080 texture but Siglus still consumes
     # coordinates in its native 1280x720 frame. The existing TextureRect
@@ -59,26 +59,20 @@ func _run() -> void:
 
     assert(app._siglus_pointer_session_active(true))
     assert(app._can_apply_siglus_mouse_warp(true) == (OS.get_name() != "macOS"))
-    app.siglus_native_cursor_visible = false
-    var active_cursor_mode := (
-        Input.MOUSE_MODE_VISIBLE
-        if OS.get_name() == "macOS"
-        else Input.MOUSE_MODE_HIDDEN
-    )
-    assert(app._siglus_cursor_mouse_mode(true) == active_cursor_mode)
-    assert(app._siglus_cursor_mouse_mode(false) == Input.MOUSE_MODE_VISIBLE)
-    app.siglus_pointer_inside_window = false
+    app.runtime_cursor_state.request(false)
+    assert(app.runtime_cursor_state.mouse_mode(false) == Input.MOUSE_MODE_VISIBLE)
+    app.runtime_pointer_in_window = false
     assert(not app._can_apply_siglus_mouse_warp(true))
-    assert(app._siglus_cursor_mouse_mode(true) == Input.MOUSE_MODE_VISIBLE)
-    app.siglus_pointer_inside_window = true
+    assert(not app._siglus_pointer_session_active(true))
+    app.runtime_pointer_in_window = true
     assert(not app._can_apply_siglus_mouse_warp(false))
     app.app_lifecycle_paused = true
     assert(not app._can_apply_siglus_mouse_warp(true))
-    assert(app._siglus_cursor_mouse_mode(true) == Input.MOUSE_MODE_VISIBLE)
+    assert(not app._siglus_pointer_session_active(true))
     app.app_lifecycle_paused = false
     app.modal_layer = Control.new()
     assert(not app._can_apply_siglus_mouse_warp(true))
-    assert(app._siglus_cursor_mouse_mode(true) == Input.MOUSE_MODE_VISIBLE)
+    assert(not app._siglus_pointer_session_active(true))
     app.modal_layer.hide()
     assert(app._siglus_pointer_session_active(true))
     assert(app._can_apply_siglus_mouse_warp(true) == (OS.get_name() != "macOS"))

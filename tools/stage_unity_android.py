@@ -85,20 +85,29 @@ def sdk_pack(cache, assets, libs, sdk, name, recipe):
         # Unity's outdated default-method bridge with the compatible implementation.
         patched_classes = work / "player-classes.jar"
         removed_bridge = False
+        removed_hfp = False
         with zipfile.ZipFile(classes) as source, zipfile.ZipFile(patched_classes, "w", zipfile.ZIP_DEFLATED) as target:
             for item in source.infolist():
                 if item.filename.startswith("bitter/jnibridge/JNIBridge") or item.filename == "bitter/jnibridge/a.class":
                     removed_bridge = True
                     continue
+                if name == "2020.3.48f1" and item.filename.startswith("com/unity3d/player/HFPStatus"):
+                    removed_hfp = True
+                    continue
                 target.writestr(item, source.read(item.filename))
         if not removed_bridge:
             raise ValueError(f"{version} has no Unity JNI bridge to replace")
+        if name == "2020.3.48f1" and not removed_hfp:
+            raise ValueError(f"{version} has no HFP status implementation to patch")
         bt, platform = android_tools(sdk)
         compiled = work / "classes"
         compiled.mkdir()
+        bridge_sources = [RUNTIME / "android/bridge/LegacyPlayerActivity.java",
+                          HOST / "android/bitter/jnibridge/JNIBridge.java"]
+        if name == "2020.3.48f1":
+            bridge_sources.append(RUNTIME / "android/bridge/HFPStatus.java")
         run("javac", "-encoding", "UTF-8", "-source", "8", "-target", "8", "-classpath", os.pathsep.join(map(str, (platform, patched_classes))),
-            "-d", compiled, RUNTIME / "android/bridge/LegacyPlayerActivity.java",
-            HOST / "android/bitter/jnibridge/JNIBridge.java")
+            "-d", compiled, *bridge_sources)
         # These SDK jars predate Java's mandatory stack-map frames. D8 rebuilds
         # them and otherwise repeats the same warning for every method in CI.
         dex = subprocess.run([bt / "d8", "--min-api", "26", "--lib", platform, "--output",
@@ -113,7 +122,8 @@ def sdk_pack(cache, assets, libs, sdk, name, recipe):
         with zipfile.ZipFile(output / "data.zip", "w", zipfile.ZIP_DEFLATED) as z:
             z.write(kit / "Data/unity default resources", "unity default resources")
             for file in managed: z.write(file, "Managed/" + file.name)
-        stamp = hashlib.sha256((checksum_id(checksum) + recipe + digest(output / "player.jar")).encode()).hexdigest()
+        hfp_compat = digest(RUNTIME / "android/bridge/HFPStatus.java") if name == "2020.3.48f1" else ""
+        stamp = hashlib.sha256((checksum_id(checksum) + recipe + hfp_compat + digest(output / "player.jar")).encode()).hexdigest()
         (output / "pack-id").write_text(stamp + "\n")
 
 

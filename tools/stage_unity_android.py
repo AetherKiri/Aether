@@ -81,15 +81,28 @@ def sdk_pack(cache, assets, libs, sdk, name, recipe):
         for lib in ("main", "unity"):
             shutil.copy2(player / f"Libs/arm64-v8a/lib{lib}.so", libs / f"libaetherunity{tag}{lib}.so")
         classes = player / "Classes/classes.jar"
+        # Android 16 QPR2 added a ServiceConnection default callback. Replace
+        # Unity's outdated default-method bridge with the compatible implementation.
+        patched_classes = work / "player-classes.jar"
+        removed_bridge = False
+        with zipfile.ZipFile(classes) as source, zipfile.ZipFile(patched_classes, "w", zipfile.ZIP_DEFLATED) as target:
+            for item in source.infolist():
+                if item.filename.startswith("bitter/jnibridge/JNIBridge") or item.filename == "bitter/jnibridge/a.class":
+                    removed_bridge = True
+                    continue
+                target.writestr(item, source.read(item.filename))
+        if not removed_bridge:
+            raise ValueError(f"{version} has no Unity JNI bridge to replace")
         bt, platform = android_tools(sdk)
         compiled = work / "classes"
         compiled.mkdir()
-        run("javac", "-encoding", "UTF-8", "-source", "8", "-target", "8", "-classpath", os.pathsep.join(map(str, (platform, classes))),
-            "-d", compiled, RUNTIME / "android/bridge/LegacyPlayerActivity.java")
+        run("javac", "-encoding", "UTF-8", "-source", "8", "-target", "8", "-classpath", os.pathsep.join(map(str, (platform, patched_classes))),
+            "-d", compiled, RUNTIME / "android/bridge/LegacyPlayerActivity.java",
+            HOST / "android/bitter/jnibridge/JNIBridge.java")
         # These SDK jars predate Java's mandatory stack-map frames. D8 rebuilds
         # them and otherwise repeats the same warning for every method in CI.
         dex = subprocess.run([bt / "d8", "--min-api", "26", "--lib", platform, "--output",
-                              output / "player.jar", classes, *sorted(compiled.rglob("*.class"))],
+                              output / "player.jar", patched_classes, *sorted(compiled.rglob("*.class"))],
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if dex.returncode:
             sys.stderr.write(dex.stdout)

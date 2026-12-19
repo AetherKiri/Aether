@@ -53,6 +53,15 @@ public final class UnityGameActivity extends Activity {
     private FileChannel lockChannel;
     private FileLock lock;
 
+    @Override public void setRequestedOrientation(int requestedOrientation) {
+        // Unity 2020 repeats the manifest's landscape request after creating the
+        // player. Android 17 can tear down the SurfaceView for this no-op request
+        // and race Unity's audio/window callbacks during startup.
+        if (requestedOrientation == android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE &&
+            getRequestedOrientation() == requestedOrientation) return;
+        super.setRequestedOrientation(requestedOrientation);
+    }
+
     @Override public String getPackageCodePath() { return assetPath != null ? assetPath : super.getPackageCodePath(); }
     @Override public ApplicationInfo getApplicationInfo() { return playerInfo != null ? playerInfo : super.getApplicationInfo(); }
     @Override public AssetManager getAssets() { return gameAssets != null ? gameAssets : super.getAssets(); }

@@ -140,10 +140,14 @@ public final class UnityGameActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     prepared = new Prepared(root, saves, dex, libraries, lockChannel, lock);
-                    // The stock player creates its UnityMain handler between onCreate and
-                    // window focus. Give it the same Android lifecycle after async import.
-                    handingOff = true;
-                    recreate();
+                    try {
+                        // The import completes after the initial status view is shown. Create
+                        // the player on this Activity's main thread instead of recreating the
+                        // Activity. Unity 2020 tears down its audio and SurfaceView state
+                        // during recreate(), which can race Android 17 startup callbacks.
+                        startGame(root, saves, dex, libraries);
+                        prepared = null;
+                    } catch (Throwable error) { fail(error); }
                 });
             } catch (Throwable e) { runOnUiThread(() -> fail(e)); }
         }, "Unity import").start();

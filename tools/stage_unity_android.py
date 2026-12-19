@@ -177,7 +177,8 @@ def configure(build, enabled):
     if enabled:
         node = ET.SubElement(app, "activity", {
             NS+"name": activity, NS+"process": ":aether_unity", NS+"exported": "false",
-            NS+"screenOrientation": "landscape", NS+"theme": "@android:style/Theme.Black.NoTitleBar.Fullscreen",
+            NS+"screenOrientation": "landscape", NS+"resizeableActivity": "false",
+            NS+"theme": "@android:style/Theme.Black.NoTitleBar.Fullscreen",
             NS+"configChanges": "density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"})
         ET.SubElement(node, "meta-data", {NS+"name":"unityplayer.UnityActivity", NS+"value":"true"})
         def quoted(path):

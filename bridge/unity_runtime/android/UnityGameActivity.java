@@ -29,7 +29,8 @@ public final class UnityGameActivity extends Activity {
     private ClassLoader playerLoader;
     private Method updatePointer, updateWindow;
     private View player;
-    private boolean started, resumed, failed, handingOff, firstWindowFocused;
+    private boolean started, resumed, playerResumed, failed, handingOff, firstWindowFocused;
+    private static final long RESUME_DELAY_MS = 750;
     private Prepared prepared;
 
     private static final class Prepared {
@@ -189,7 +190,7 @@ public final class UnityGameActivity extends Activity {
         // Import runs after the Activity lifecycle has usually reached RESUMED.
         // Replay the callbacks that the player missed while it was being prepared.
         if (started) callIfPresent("start");
-        if (resumed) call("resume");
+        scheduleResume();
         window();
         write("running");
     }
@@ -235,13 +236,22 @@ public final class UnityGameActivity extends Activity {
             fail(e);
         }
     }
+    private void scheduleResume() {
+        if (player == null || !resumed || playerResumed) return;
+        player.postDelayed(() -> {
+            if (player == null || !resumed || playerResumed || isFinishing() || isDestroyed()) return;
+            call("resume");
+            playerResumed = true;
+            window();
+        }, RESUME_DELAY_MS);
+    }
     private void window() {
         if (player == null) return;
         try { updateWindow.invoke(null,player.getWidth(),player.getHeight(),resumed,hasWindowFocus()); }
         catch (ReflectiveOperationException e) { fail(e); }
-        // Android can retain window focus while recreating the preparation
-        // Activity. Deliver it once the new Unity view has been laid out.
-        if (!firstWindowFocused && resumed && player.getWidth() > 0 && player.hasWindowFocus()) {
+        // Android can retain window focus while preparing the Activity. Deliver
+        // it after the delayed Unity resume and a real layout pass.
+        if (!firstWindowFocused && playerResumed && resumed && player.getWidth() > 0 && player.hasWindowFocus()) {
             firstWindowFocused = true;
             player.postOnAnimation(() -> {
                 if (resumed && player.hasWindowFocus()) call("windowFocusChanged", boolean.class, true);
@@ -251,9 +261,18 @@ public final class UnityGameActivity extends Activity {
     }
     @Override protected void onStart() { super.onStart(); started=true; callIfPresent("start"); }
     @Override protected void onStop() { started=false; callIfPresent("stop"); super.onStop(); }
-    @Override protected void onResume() { super.onResume(); resumed=true; call("resume"); window(); }
-    @Override protected void onPause() { resumed=false; window(); call("pause"); super.onPause(); }
-    @Override public void onWindowFocusChanged(boolean focus) { super.onWindowFocusChanged(focus); call("windowFocusChanged",boolean.class,focus); window(); }
+    @Override protected void onResume() { super.onResume(); resumed=true; scheduleResume(); window(); }
+    @Override protected void onPause() {
+        resumed=false;
+        if (playerResumed) { playerResumed=false; call("pause"); }
+        window();
+        super.onPause();
+    }
+    @Override public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (!focus || playerResumed) call("windowFocusChanged",boolean.class,focus);
+        window();
+    }
     @Override public void onConfigurationChanged(Configuration config) { super.onConfigurationChanged(config); call("configurationChanged",Configuration.class,config); }
     @Override public void onLowMemory() { super.onLowMemory(); call("lowMemory"); }
     @Override public void onTrimMemory(int level) { super.onTrimMemory(level); if (level==TRIM_MEMORY_RUNNING_CRITICAL) call("lowMemory"); }

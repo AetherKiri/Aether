@@ -29,7 +29,7 @@ public final class UnityGameActivity extends Activity {
     private ClassLoader playerLoader;
     private Method updatePointer, updateWindow;
     private View player;
-    private boolean resumed, failed, handingOff, firstWindowFocused;
+    private boolean started, resumed, failed, handingOff, firstWindowFocused;
     private Prepared prepared;
 
     private static final class Prepared {
@@ -186,6 +186,11 @@ public final class UnityGameActivity extends Activity {
                     new File(libraries,"libaetherunitycompat.so").getPath());
         setContentView(player); player.requestFocus();
         player.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or_,ob) -> window());
+        // Import runs after the Activity lifecycle has usually reached RESUMED.
+        // Replay the callbacks that the player missed while it was being prepared.
+        if (started) callIfPresent("start");
+        if (resumed) call("resume");
+        window();
         write("running");
     }
     @android.annotation.TargetApi(30) private void attachAssets() throws IOException {
@@ -244,8 +249,8 @@ public final class UnityGameActivity extends Activity {
             });
         }
     }
-    @Override protected void onStart() { super.onStart(); callIfPresent("start"); }
-    @Override protected void onStop() { callIfPresent("stop"); super.onStop(); }
+    @Override protected void onStart() { super.onStart(); started=true; callIfPresent("start"); }
+    @Override protected void onStop() { started=false; callIfPresent("stop"); super.onStop(); }
     @Override protected void onResume() { super.onResume(); resumed=true; call("resume"); window(); }
     @Override protected void onPause() { resumed=false; window(); call("pause"); super.onPause(); }
     @Override public void onWindowFocusChanged(boolean focus) { super.onWindowFocusChanged(focus); call("windowFocusChanged",boolean.class,focus); window(); }

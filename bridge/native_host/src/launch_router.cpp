@@ -222,8 +222,6 @@ std::vector<std::string> RegisteredLaunchProviders() {
 LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequest &request) {
     LaunchRoute route;
     route.requested_host = request.host;
-    route.native_requested = request.host == HostPreference::Native ||
-                             (request.host == HostPreference::Automatic && request.prerelease);
     const auto &files = environment.files;
     const auto path = Slashes(request.path);
     if (Trim(path).empty()) {
@@ -275,6 +273,8 @@ LaunchRoute ResolveLaunch(const LaunchEnvironment &environment, const LaunchRequ
     }
     if (DirectoryRuntime(route.runtime)) route.entry = route.root;
 
+    route.native_requested = request.host == HostPreference::Native ||
+        (request.host == HostPreference::Automatic && PreferNativeSession(route.runtime, request.prerelease));
     route.player = "runtime";
     route.engine_option = route.runtime == "kirikiri" || route.runtime == "artemis" ||
                           route.runtime == "renpy" || route.runtime == "tyranoscript" ? "auto" : route.runtime;

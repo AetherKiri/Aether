@@ -207,12 +207,67 @@ def persist_compiled(game, cache):
         os.replace(temporary, target)
 
 
-def normalize_rpa3_index(infile, index):
-    """Recognize reversed (length, offset) records without changing the archive.
+RPA_RA_HEADER = b"RPA-R.A "
 
-    Both orders can be in bounds, so require every sampled resource signature
-    at the swapped offsets and none at the standard offsets. Ambiguous archives
-    keep the SDK's interpretation. Read only a bounded number of small headers.
+
+def normalize_rpa_ra_index(infile, index, data_end):
+    """Resolve the remaining XOR mask in a marker-delimited RPA-R.A index."""
+    marker = b"Made with Ren'Py."
+    header_size = 34
+    first = header_size + len(marker)
+    if not first <= data_end < infile.seek(0, os.SEEK_END):
+        raise ValueError("Invalid RPA-R.A data section")
+    infile.seek(header_size)
+    if infile.read(len(marker)) != marker:
+        raise ValueError("Missing RPA-R.A marker")
+
+    # The SDK has applied the header key. Each file has a single contiguous
+    # payload, preceded by the same marker, with no inline bytes or gaps.
+    lengths = {}
+    for records in index.values():
+        if len(records) != 1 or len(records[0]) not in (2, 3) or any(records[0][2:]):
+            raise ValueError("Unsupported RPA-R.A record")
+        offset, length = records[0][:2]
+        if type(offset) is not int or type(length) is not int or min(offset, length) < 0 or offset in lengths:
+            raise ValueError("Invalid RPA-R.A offset or length")
+        lengths[offset] = length
+
+    # Index order is arbitrary. Each possible first offset determines a mask.
+    # Follow consecutive record boundaries to the exact start of the index.
+    # Bound the total work even for malformed indexes with many partial fits.
+    budget = 4 * len(lengths)
+    mask = None
+    for offset in lengths:
+        candidate = offset ^ first
+        position = header_size
+        for _ in range(len(lengths)):
+            budget -= 1
+            if budget < 0:
+                raise ValueError("Too many candidate RPA-R.A layouts")
+            position += len(marker)
+            size = lengths.get(position ^ candidate)
+            if size is None:
+                break
+            position += size ^ candidate
+            if position > data_end:
+                break
+        else:
+            if position == data_end:
+                if mask is not None:
+                    raise ValueError("Ambiguous RPA-R.A layout")
+                mask = candidate
+    if mask is None:
+        raise ValueError("Invalid RPA-R.A layout")
+    return {name: [(offset ^ mask, length ^ mask, *prefix) for offset, length, *prefix in records]
+            for name, records in index.items()}
+
+
+def normalize_rpa3_index(infile, index):
+    """Handle RPA-R.A and reversed RPA-3.0 records without changing the archive.
+
+    Both RPA-3.0 orders can be in bounds, so require every sampled resource
+    signature at the swapped offsets and none at the standard offsets.
+    Ambiguous RPA-3.0 archives keep the SDK's interpretation.
     """
     signatures = {
         ".rpyc": ((0, b"RENPY RPC2"),), ".rpymc": ((0, b"RENPY RPC2"),),
@@ -231,6 +286,8 @@ def normalize_rpa3_index(infile, index):
     try:
         infile.seek(0)
         header = infile.read(34)
+        if header.startswith(RPA_RA_HEADER):
+            return normalize_rpa_ra_index(infile, index, int(header[8:24], 16))
         if not header.startswith(b"RPA-3.0 ") or not isinstance(index, dict):
             return index
         data_end = int(header[8:24], 16)
@@ -542,6 +599,10 @@ def _watch_parent():
 
 def install():
     import renpy
+    # Some older scripts clear the launcher's --savedir during init. Restore
+    # the per-game path before Ren'Py rebuilds its save locations.
+    if renpy.config.savedir is None:
+        renpy.config.savedir = _manifest["saves"]
     if _manifest.get("embedded") and _manifest.get("forward_input", True):
         pygame = _pygame()
         pygame.mouse.get_pos = lambda: _mouse_position
@@ -628,11 +689,13 @@ def run_engine(sdk, patches=()):
     original_index = None
     original_archive_loads = None
     archive_callbacks = None
+    ra_handlers = None
     added_config = []
     bindings = []
 
     def import_with_archive_compat():
         nonlocal archive_handler, original_reader, original_index, original_archive_loads, archive_callbacks, bindings
+        nonlocal ra_handlers
         # Keep the SDK's interpreter backup free of session-local closures.
         # Embedded reopen supplies its own one-shot import hook; call it too.
         renpy.import_all = original_import
@@ -648,6 +711,12 @@ def run_engine(sdk, patches=()):
                 added_config.append(name)
         archive_handler = renpy.loader.RPAv3ArchiveHandler
         original_reader = archive_handler.read_index
+        # RPA-R.A uses the same header widths and compressed index as RPA-3.0.
+        # Reuse the SDK reader and only adjust its decoded records in memory.
+        _, handlers = renpy.loader.archive_handlers.spec(".rpa")
+        if not any(header == RPA_RA_HEADER for header, _ in handlers):
+            handlers.append((RPA_RA_HEADER, archive_handler))
+            ra_handlers = handlers
         original_archive_loads = renpy.loader.loads
         renpy.loader.loads = load_archive_index
         archive_callbacks = renpy.loader.file_open_callbacks
@@ -657,7 +726,7 @@ def run_engine(sdk, patches=()):
             index = original_reader(infile)
             normalized = normalize_rpa3_index(infile, index)
             if normalized is not index:
-                print("[Aether] Reversed RPA-3.0 index:", getattr(infile, "name", "<archive>"))
+                print("[Aether] Normalized RPA index:", getattr(infile, "name", "<archive>"))
             return normalized
 
         archive_handler.read_index = staticmethod(read_index)
@@ -679,6 +748,8 @@ def run_engine(sdk, patches=()):
     finally:
         if renpy.import_all is import_with_archive_compat:
             renpy.import_all = original_import
+        if ra_handlers is not None and (RPA_RA_HEADER, archive_handler) in ra_handlers:
+            ra_handlers.remove((RPA_RA_HEADER, archive_handler))
         if archive_handler is not None:
             archive_handler.read_index = staticmethod(original_reader)
         if original_archive_loads is not None:

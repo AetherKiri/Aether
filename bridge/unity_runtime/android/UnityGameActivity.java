@@ -29,26 +29,7 @@ public final class UnityGameActivity extends Activity {
     private ClassLoader playerLoader;
     private Method updatePointer, updateWindow;
     private View player;
-    private boolean started, resumed, playerResumed, failed, handingOff, firstWindowFocused;
-    private static final long RESUME_DELAY_MS = 750;
-    private Prepared prepared;
-
-    private static final class Prepared {
-        final File root, saves, dex, libraries;
-        final FileChannel channel;
-        final FileLock lock;
-
-        Prepared(File root, File saves, File dex, File libraries, FileChannel channel, FileLock lock) {
-            this.root = root;
-            this.saves = saves;
-            this.dex = dex;
-            this.libraries = libraries;
-            this.channel = channel;
-            this.lock = lock;
-        }
-    }
-
-    @Override public Object onRetainNonConfigurationInstance() { return handingOff ? prepared : null; }
+    private boolean started, resumed, playerResumed, playerFocused, surfaceReady, failed;
     private File state;
     private BroadcastReceiver closeReceiver;
     private FileChannel lockChannel;
@@ -89,14 +70,6 @@ public final class UnityGameActivity extends Activity {
         IntentFilter close = new IntentFilter(UnityLauncher.CLOSE);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(closeReceiver,close,Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(closeReceiver,close);
-        Prepared retained = (Prepared) getLastNonConfigurationInstance();
-        if (retained != null) {
-            lockChannel = retained.channel;
-            lock = retained.lock;
-            try { startGame(retained.root, retained.saves, retained.dex, retained.libraries); }
-            catch (Throwable error) { fail(error); }
-            return;
-        }
         TextView status = new TextView(this);
         status.setText("Preparing Unity game…"); status.setGravity(Gravity.CENTER); setContentView(status);
         AssetManager assets = super.getAssets();
@@ -140,14 +113,8 @@ public final class UnityGameActivity extends Activity {
                 }
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    prepared = new Prepared(root, saves, dex, libraries, lockChannel, lock);
                     try {
-                        // The import completes after the initial status view is shown. Create
-                        // the player on this Activity's main thread instead of recreating the
-                        // Activity. Unity 2020 tears down its audio and SurfaceView state
-                        // during recreate(), which can race Android 17 startup callbacks.
                         startGame(root, saves, dex, libraries);
-                        prepared = null;
                     } catch (Throwable error) { fail(error); }
                 });
             } catch (Throwable e) { runOnUiThread(() -> fail(e)); }
@@ -185,14 +152,28 @@ public final class UnityGameActivity extends Activity {
         player = (View)bridge.getMethod("create",Activity.class,String.class,String.class,String.class,String[].class,String.class)
             .invoke(null,this,new File(root,"profile").getPath(),new File(data,"Managed").getPath(),saves.getPath(),aliases,
                     new File(libraries,"libaetherunitycompat.so").getPath());
+        SurfaceView unitySurface = findSurfaceView(player);
+        if (unitySurface != null) {
+            unitySurface.getHolder().addCallback(new SurfaceHolder.Callback() {
+                @Override public void surfaceCreated(SurfaceHolder holder) {}
+                @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+                    surfaceReady = width > 0 && height > 0 && holder.getSurface().isValid();
+                    window();
+                }
+                @Override public void surfaceDestroyed(SurfaceHolder holder) {
+                    surfaceReady = false;
+                }
+            });
+        } else {
+            // Some SDK versions manage their own surface after the view is attached.
+            surfaceReady = true;
+        }
         setContentView(player); player.requestFocus();
         player.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or_,ob) -> window());
         // Import runs after the Activity lifecycle has usually reached RESUMED.
         // Replay the callbacks that the player missed while it was being prepared.
         if (started) callIfPresent("start");
-        scheduleResume();
         window();
-        write("running");
     }
     @android.annotation.TargetApi(30) private void attachAssets() throws IOException {
         android.content.res.loader.ResourcesLoader loader = new android.content.res.loader.ResourcesLoader();
@@ -202,13 +183,24 @@ public final class UnityGameActivity extends Activity {
         getApplicationContext().getResources().addLoaders(loader); super.getResources().addLoaders(loader);
         gameAssets = super.getAssets();
     }
+    private SurfaceView findSurfaceView(View root) {
+        if (root instanceof SurfaceView) return (SurfaceView)root;
+        if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup)root;
+            for (int i = 0; i < group.getChildCount(); ++i) {
+                SurfaceView surface = findSurfaceView(group.getChildAt(i));
+                if (surface != null) return surface;
+            }
+        }
+        return null;
+    }
     private void write(String value) {
         if (state == null) return;
         try { File temp=new File(state.getPath()+".tmp"); Files.write(temp.toPath(),value.getBytes(StandardCharsets.UTF_8)); GameImport.move(temp,state); }
         catch (IOException error) { android.util.Log.e("AetherUnity","Cannot update session",error); }
     }
     private void fail(Throwable error) {
-        if (failed) return;
+        if (failed || isFinishing() || isDestroyed()) return;
         failed = true;
         while (error instanceof InvocationTargetException && error.getCause()!=null) error=error.getCause();
         android.util.Log.e("AetherUnity","Player failed",error); write("error\n"+error); finish();
@@ -236,41 +228,41 @@ public final class UnityGameActivity extends Activity {
             fail(e);
         }
     }
-    private void scheduleResume() {
-        if (player == null || !resumed || playerResumed) return;
-        player.postDelayed(() -> {
-            if (player == null || !resumed || playerResumed || isFinishing() || isDestroyed()) return;
-            call("resume");
-            playerResumed = true;
-            window();
-        }, RESUME_DELAY_MS);
-    }
     private void window() {
-        if (player == null) return;
-        try { updateWindow.invoke(null,player.getWidth(),player.getHeight(),resumed,hasWindowFocus()); }
-        catch (ReflectiveOperationException e) { fail(e); }
-        // Android can retain window focus while preparing the Activity. Deliver
-        // it after the delayed Unity resume and a real layout pass.
-        if (!firstWindowFocused && playerResumed && resumed && player.getWidth() > 0 && player.hasWindowFocus()) {
-            firstWindowFocused = true;
-            player.postOnAnimation(() -> {
-                if (resumed && player.hasWindowFocus()) call("windowFocusChanged", boolean.class, true);
-                else firstWindowFocused = false;
-            });
+        if (player == null || failed || isFinishing() || isDestroyed()) return;
+        boolean focused = hasWindowFocus();
+        try { updateWindow.invoke(null,player.getWidth(),player.getHeight(),resumed,focused); }
+        catch (ReflectiveOperationException e) { fail(e); return; }
+
+        // Import can finish after both onResume and the initial focus event.
+        // UnityPlayer queues native resume/pause on UnityMain.
+        if (!playerResumed && resumed && focused && surfaceReady && player.getWidth() > 0 && player.getHeight() > 0) {
+            playerResumed = true;
+            call("resume");
+            if (failed) return;
+        }
+        if (playerResumed && playerFocused != focused) {
+            playerFocused = focused;
+            call("windowFocusChanged", boolean.class, focused);
+            if (focused && !failed) write("running");
         }
     }
     @Override protected void onStart() { super.onStart(); started=true; callIfPresent("start"); }
     @Override protected void onStop() { started=false; callIfPresent("stop"); super.onStop(); }
-    @Override protected void onResume() { super.onResume(); resumed=true; scheduleResume(); window(); }
+    @Override protected void onResume() { super.onResume(); resumed=true; window(); }
     @Override protected void onPause() {
         resumed=false;
-        if (playerResumed) { playerResumed=false; call("pause"); }
+        if (playerResumed) {
+            if (playerFocused) call("windowFocusChanged",boolean.class,false);
+            playerFocused=false;
+            playerResumed=false;
+            call("pause");
+        }
         window();
         super.onPause();
     }
     @Override public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
-        if (!focus || playerResumed) call("windowFocusChanged",boolean.class,focus);
         window();
     }
     @Override public void onConfigurationChanged(Configuration config) { super.onConfigurationChanged(config); call("configurationChanged",Configuration.class,config); }
@@ -296,10 +288,6 @@ public final class UnityGameActivity extends Activity {
     }
     @Override protected void onDestroy() {
         if (closeReceiver != null) unregisterReceiver(closeReceiver);
-        if (handingOff && isChangingConfigurations()) {
-            super.onDestroy();
-            return;
-        }
         if (!failed) write("closed");
         try { if (lock!=null) lock.release(); if (lockChannel!=null) lockChannel.close(); } catch(IOException ignored) {}
         super.onDestroy();

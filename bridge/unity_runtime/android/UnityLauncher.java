@@ -51,13 +51,7 @@ public final class UnityLauncher extends Fragment {
                 library.getFragmentManager().executePendingTransactions();
                 Intent intent = new Intent(library,UnityGameActivity.class);
                 intent.putExtra("data",data).putExtra("version",version).putExtra("saves",saves).putExtra("state",status.getPath());
-                // The Godot host changes the task from portrait to landscape when
-                // opening a game. Starting Unity during that rotation makes
-                // Android 17 relaunch both activities and can race Unity audio
-                // teardown. Let the host finish its rotation first.
-                library.getWindow().getDecorView().postDelayed(() -> {
-                    if (launcher.isAdded()) launcher.startActivityForResult(intent,PLAY);
-                }, 500);
+                launcher.startActivityForResult(intent,PLAY);
             } catch (RuntimeException | IOException e) {
                 try { Files.write(status.toPath(), ("error\n"+e).getBytes(StandardCharsets.UTF_8)); } catch (IOException ignored) {}
             }

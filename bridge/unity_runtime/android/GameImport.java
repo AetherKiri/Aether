@@ -139,6 +139,8 @@ final class GameImport {
         String name = file.getName();
         return file.getParentFile().equals(new File(data, "Resources")) ||
             (file.getParentFile().equals(data) && (name.equals("boot.config") || name.equals("globalgamemanagers") ||
+            // Unity reads the assembly list and startup callbacks through the mounted APK.
+            name.equals("ScriptingAssemblies.json") || name.equals("RuntimeInitializeOnLoads.json") ||
             name.equals("unity default resources") || name.equals("mainData") || name.matches("level[0-9]+") ||
             name.endsWith(".assets") || name.endsWith(".resS") || name.endsWith(".resource")));
     }

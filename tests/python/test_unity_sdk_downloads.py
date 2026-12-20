@@ -2,6 +2,7 @@ import base64
 import hashlib
 from pathlib import Path
 import sys
+import runpy
 import tempfile
 import unittest
 from unittest import mock
@@ -32,6 +33,16 @@ class UnitySDKDownloadTests(unittest.TestCase):
         for catalog in catalogs:
             self.assertEqual({v for v in catalog if v.startswith(("2020.3.", "2021.3."))},
                              {"2020.3.48f1", "2021.3.45f1"})
+
+    def test_standalone_mac_il2cpp_profiles_cover_mono_sdks(self):
+        package = REPO / "packages/AetherUnity"
+        script = package / "runtime/apple/package_il2cpp_player.py"
+        if not script.is_file():
+            self.skipTest("AetherUnity submodule is absent")
+        releases = set(runpy.run_path(str(script))["RELEASES"])
+        players = set(unity_legacy_sdk.MAC_TARGETS) | set(unity_legacy_sdk.modern_mac_packs())
+        # Unity 2017.4.8f1 has no standalone macOS IL2CPP build support.
+        self.assertEqual(players - releases, {"2017.4.8f1"})
 
     def test_cached_download_rejects_unitychina_redirect(self):
         with tempfile.TemporaryDirectory() as tmp:

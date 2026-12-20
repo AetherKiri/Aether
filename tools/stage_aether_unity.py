@@ -71,14 +71,16 @@ def build_importer(cache, platform, arch):
 
 def install_il2cpp_players(helpers, resources, cache, arch):
     build = cache / ("il2cpp-macos-" + arch)
-    settings = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF",
-                "-DAETHER_UNITY_COMPONENT=il2cpp", "-DCMAKE_OSX_ARCHITECTURES=" + arch,
-                "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0"]
+    intel = cache / "il2cpp-macos-x86_64"
     if arch == "arm64":
-        run("cmake", "-S", PACKAGE / "runtime", "-B", build, *settings)
-        run("cmake", "--build", build, "--target", "aether_unity_gameassembly", "--parallel", "6")
+        for cpu, target in (("arm64", build), ("x86_64", intel)):
+            run("cmake", "-S", PACKAGE / "runtime", "-B", target, "-G", "Ninja",
+                "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF", "-DAETHER_UNITY_COMPONENT=il2cpp",
+                "-DCMAKE_OSX_ARCHITECTURES=" + cpu, "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0")
+            run("cmake", "--build", target, "--target", "aether_unity_gameassembly", "--parallel", "6")
     run(sys.executable, PACKAGE / "runtime/apple/stage_il2cpp_player.py", helpers, resources, PACKAGE / "dist",
-        build / "GameAssembly.dylib", build / "Blink-LICENSE.txt", arch)
+        build / "GameAssembly.dylib", build / "Blink-LICENSE.txt", arch,
+        "--intel-library", intel / "GameAssembly.dylib", "--cache", cache / "il2cpp-player-archives")
 
 
 def host_version(data):

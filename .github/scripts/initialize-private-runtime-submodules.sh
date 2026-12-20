@@ -64,6 +64,7 @@ for path in \
     packages/AetherMinori \
     packages/AetherCMVS \
     packages/AetherSystemNNN \
+    packages/AetherShiinaRio \
     packages/AetherEntisGLS \
     packages/AetherUnzip \
     packages/AetherSiglus \

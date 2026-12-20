@@ -3,7 +3,7 @@
 `aether_native_host` is a C++ library for frontend adapters. It owns one native
 engine session handle at a time and registers the linked providers that support
 shared sessions. The supported Providers are ONScripterYuri, AliceSoft System
-1–3, XSystem 3.5/3.9, WA2, Minori, N2System, and SystemNNN, when built for
+1–3, XSystem 3.5/3.9, WA2, Minori, N2System, SystemNNN, and ShiinaRio, when built for
 the current configuration.
 
 Create a `RuntimeSession` with an `engine_create_desc_t`, configure and open the

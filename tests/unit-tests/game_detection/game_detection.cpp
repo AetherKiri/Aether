@@ -90,6 +90,35 @@ TEST_CASE("Artemis with an EVB translation and no real XP3 opens as a directory"
     CHECK(detection::DetectGame(dir.root.u8string()).engine == "kirikiri");
 }
 
+TEST_CASE("ShiinaRio detection matches WARC archives with engine INI headers") {
+    TestDirectory dir;
+    std::ofstream(dir.root / "RIO.INI", std::ios::binary)
+        << "; comment\r\n[\x92\xc5\x96\xbc\x97\xa2\x8f\x8f v2.47]\r\nScn=autoexec.scn\r\n";
+    CHECK(detection::DetectGame(dir.root.u8string()).engine == "kirikiri");
+
+    std::ofstream(dir.root / "data.war", std::ios::binary).write("NOTWARC!", 8);
+    CHECK(detection::DetectGame(dir.root.u8string()).engine == "kirikiri");
+
+    std::ofstream(dir.root / "data.war", std::ios::binary).write("WARC 1.7\0\0\0\0\0\0\0\0", 16);
+    std::ofstream(dir.root / "game.exe", std::ios::binary) << "MZ";
+    auto result = detection::DetectGame(dir.root.u8string());
+    CHECK(result.engine == "shiinario");
+    CHECK(result.signals == std::vector<std::string>{"shiinario-rio-ini-warc"});
+    CHECK(detection::DetectGame((dir.root / "game.exe").u8string()).engine == "shiinario");
+
+    fs::remove(dir.root / "RIO.INI");
+    std::ofstream(dir.root / "CCH.ini", std::ios::binary) << "[Rio Shiina v2.37]\r\n";
+    CHECK(detection::DetectGame(dir.root.u8string()).engine == "shiinario");
+
+    fs::remove(dir.root / "CCH.ini");
+    std::ofstream(dir.root / "RIO.INI", std::ios::binary)
+        << "\xef\xbb\xbf[\xe6\xa4\x8e\xe5\x90\x8d\xe9\x87\x8c\xe7\xb7\x92 v2.49]\n";
+    CHECK(detection::DetectGame(dir.root.u8string()).engine == "shiinario");
+
+    std::ofstream(dir.root / "RIO.INI", std::ios::binary) << "[Unrelated]\n";
+    CHECK(detection::DetectGame(dir.root.u8string()).engine == "kirikiri");
+}
+
 TEST_CASE("Standalone detection can inspect a path and reuse registered Provider probes") {
     TestDirectory directory;
     auto result = detection::DetectGame(directory.root.u8string());

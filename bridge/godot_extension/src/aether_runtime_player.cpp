@@ -69,6 +69,9 @@ namespace godot { void RegisterAetherUnityPlayer(); }
 #if defined(AETHERKIRI_WITH_SYSTEMNNN_PROVIDER)
 #include "systemnnn_runtime.h"
 #endif
+#if defined(AETHERKIRI_WITH_SHIINARIO)
+#include "shiinario_runtime.h"
+#endif
 #if defined(AETHERKIRI_WITH_SIGLUS)
 #include "siglus_runtime.h"
 #include "visualarts_runtime.h"
@@ -14781,6 +14784,9 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
 #endif
 #if defined(AETHERKIRI_WITH_SYSTEMNNN_PROVIDER)
     aether::systemnnn::RegisterProvider();
+#endif
+#if defined(AETHERKIRI_WITH_SHIINARIO)
+    aether::shiinario::RegisterProvider();
 #endif
 #if defined(AETHERKIRI_WITH_SYSTEM3)
     if(aetherkiri_system3_register_runtime_provider() != ENGINE_RESULT_OK) {

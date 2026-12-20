@@ -28,6 +28,10 @@ int main() try {
     using namespace aether::native_host;
     Require(SupportsRuntime("kirikiri"),
             "KiriKiri was not registered with the native host");
+    Require(UseNativeSession("kirikiri", "Godot Native", false) &&
+            UseNativeSession("kirikiri", "Godot Native", true) &&
+            !UseNativeSession("kirikiri", "Godot", true),
+            "KiriKiri automatic or explicit Godot selection failed");
     Require(UseNativeSession("kirikiri", "Native Session", false),
             "KiriKiri Native Session routing was rejected");
 

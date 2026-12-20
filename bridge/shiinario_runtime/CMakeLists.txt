@@ -11,8 +11,18 @@ if(NOT EXISTS "${_shiinario_data_dir}/Formats.Json" OR NOT EXISTS "${_shiinario_
 endif()
 
 # Build only the static core/audio libraries from upstream native/ (no CLI tools or bare shared lib).
+# ShiinaRio uses headers, not C++20 modules; CMake 4.x can otherwise auto-discover
+# the host's libstdc++ module files when cross-compiling (e.g. for Android).
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+set(CMAKE_CXX_MODULE_STD OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 add_subdirectory("${_shiinario_dir}/native" "${CMAKE_CURRENT_BINARY_DIR}/openshiina" EXCLUDE_FROM_ALL)
+foreach(_shiinario_target miniz audio_codecs openshiina_core openshiina_audio)
+    if(TARGET ${_shiinario_target})
+        set_target_properties(${_shiinario_target} PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+    endif()
+endforeach()
+unset(_shiinario_target)
 
 # Pack Formats.Json and ScnOps/*.tsv into a single zlib-compressed source so the provider
 # works identically on desktop, Android, and iOS without extra packaging scripts.
@@ -53,6 +63,7 @@ target_include_directories(aether_shiinario_runtime
 )
 
 target_compile_features(aether_shiinario_runtime PRIVATE cxx_std_20)
+set_target_properties(aether_shiinario_runtime PROPERTIES CXX_SCAN_FOR_MODULES OFF)
 # Match Engine.cpp's unvalued #define so headers see exports without -Wmacro-redefined.
 target_compile_definitions(aether_shiinario_runtime PRIVATE "OPENSHIINA_BUILDING=")
 

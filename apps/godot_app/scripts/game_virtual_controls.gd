@@ -405,13 +405,12 @@ func layout(_window_size: Vector2, safe_rect: Rect2, preview_geometry: Dictionar
     input_mode_button.position = profile_button.position + Vector2(profile_button.size.x + SELECTOR_GAP, 0)
     input_mode_button.size = Vector2(mode_width, BUTTON_MIN_SIZE)
 
-    var pad_rect := Rect2()
     var geometry := _profile if preview_geometry.is_empty() else preview_geometry
     for cap in geometry.buttons:
         var rect := Layouts.button_rect(cap, safe_rect.size, homes)
         rect.position += safe_rect.position
         if cap.id == "pad":
-            pad_rect = rect
+            _layout_dpad(rect, (homes.pad as Rect2).size.x)
         else:
             var button: Button = _caps[cap.id]
             button.position = rect.position
@@ -420,6 +419,17 @@ func layout(_window_size: Vector2, safe_rect: Rect2, preview_geometry: Dictionar
             button.add_theme_font_size_override("font_size", roundi(base_points * float(cap.get("scale", 1))))
             if cap.action in ["mouse_left", "mouse_right"]:
                 _layout_mouse_icon(button)
+
+    if not _cursor_initialized:
+        cursor_handle.position = safe_rect.get_center() - CURSOR_HOTSPOT
+        _cursor_initialized = true
+    cursor_handle.size = Vector2.ONE * CURSOR_SIZE
+    # Preserve the pointer across repeated safe-area layouts. Rect2.has_point()
+    # excludes its right and bottom edges, so using it here used to recenter a
+    # cursor whose image origin was correctly clamped exactly onto either edge.
+    _clamp_cursor()
+
+func _layout_dpad(pad_rect: Rect2, base_diameter: float) -> void:
     var dpad_origin := pad_rect.position
     var dpad_diameter := pad_rect.size.x
     dpad_backdrop.position = dpad_origin
@@ -436,7 +446,6 @@ func layout(_window_size: Vector2, safe_rect: Rect2, preview_geometry: Dictionar
         - direction_size * 0.5
     d_button.position = dpad_center_position + Vector2(direction_offset, 0) \
         - direction_size * 0.5
-    var base_diameter := (homes.pad as Rect2).size.x
     for button in [w_button, a_button, s_button, d_button]:
         button.size = direction_size
         button.add_theme_font_size_override("font_size", roundi(24.0 * dpad_diameter / base_diameter))
@@ -448,15 +457,6 @@ func layout(_window_size: Vector2, safe_rect: Rect2, preview_geometry: Dictionar
     )
     _dpad_travel_radius = (dpad_diameter - center_size) * 0.5
     _position_dpad_center()
-
-    if not _cursor_initialized:
-        cursor_handle.position = safe_rect.get_center() - CURSOR_HOTSPOT
-        _cursor_initialized = true
-    cursor_handle.size = Vector2.ONE * CURSOR_SIZE
-    # Preserve the pointer across repeated safe-area layouts. Rect2.has_point()
-    # excludes its right and bottom edges, so using it here used to recenter a
-    # cursor whose image origin was correctly clamped exactly onto either edge.
-    _clamp_cursor()
 
 func owns_viewport_pointer(event: InputEvent) -> bool:
     if not _enabled or not _panel_open or is_touch_mode():
@@ -667,7 +667,7 @@ func pointer_regions() -> Array[Rect2]:
     for control in _interactive_controls:
         if control.visible:
             regions.append(control.get_global_rect())
-    if _panel_open:
+    if dpad_backdrop.visible:
         regions.append(dpad_backdrop.get_global_rect())
     return regions
 
@@ -1365,6 +1365,7 @@ func _sync_visibility() -> void:
     var panel_visible := controls_visible and _panel_open
     var mouse_only := _input_mode == INPUT_MODE_MOUSE_ONLY
     var show_virtual_mouse := panel_visible and not is_touch_mode()
+    var show_dpad := panel_visible and not mouse_only and Layouts.has_pad(_profile)
     for control in _panel_controls:
         if control == profile_button or control == input_mode_button:
             control.visible = panel_visible and not _layout_preview and _selector_hide_at_msec > 0
@@ -1375,7 +1376,7 @@ func _sync_visibility() -> void:
             var mouse_key := action in ["mouse_left", "mouse_right"]
             control.visible = panel_visible and not mouse_only and not action.is_empty() and (not mouse_key or show_virtual_mouse)
         else:
-            control.visible = panel_visible and not mouse_only
+            control.visible = show_dpad
     var menu_visible := controls_visible and _menu_open
     if menu_visible != _menu_visible:
         _menu_visible = menu_visible

@@ -332,6 +332,13 @@ func _adjust(id: String, patch: Dictionary) -> void:
     if cap.is_empty():
         return
     cap.merge(patch, true)
+    # The whole direction pad uses one reserved id for geometry and input.
+    if patch.has("action"):
+        if cap.action == "pad":
+            cap.id = "pad"
+        elif cap.id == "pad":
+            cap.id = Layouts.new_id("b-")
+        selected = cap.id
     if was_shared or patch.has("action"):
         _refresh()
     else:
@@ -344,13 +351,15 @@ func _add() -> void:
         return
     managing = false
     selected = Layouts.new_id("b-")
-    p.buttons.append({"id": selected, "action": "Space", "x": 0.5, "y": 0.5})
+    # Custom keys default to the center. Leave coordinates unset until dragged
+    # so choosing the direction pad uses its responsive lower-left anchor.
+    p.buttons.append({"id": selected, "action": "Space"})
     _refresh()
 
 
 func _remove_cap() -> void:
     var p := _editable()
-    if selected != "pad" and not p.is_empty():
+    if not p.is_empty():
         p.buttons.erase(_cap(p))
         selected = ""
         _refresh()
@@ -456,9 +465,11 @@ func _tools() -> void:
         p.buttons.size() >= Layouts.MAX_BUTTONS or (_owned().is_empty() and book.profiles.size() >= Layouts.MAX_PROFILES)
     )
     var cap := _cap(p)
-    tools.visible = not managing and not cap.is_empty() and cap.action != "pad"
+    tools.visible = not managing and not cap.is_empty()
     if tools.visible:
         var ids := Layouts.actions()
+        if cap.id == "pad" or not Layouts.has_pad(p):
+            ids.push_front("pad")
         var labels := ids.map(func(action): return _word(action))
         var picker: OptionButton = shell._option(
             "PadBinding", ids, labels, cap.action, func(action): _adjust(selected, {"action": action})

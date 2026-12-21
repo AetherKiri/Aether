@@ -28,6 +28,10 @@ static func actions() -> Array:
     return values + SPECIAL
 
 
+static func has_pad(profile: Dictionary) -> bool:
+    return profile.buttons.any(func(cap): return cap.id == "pad")
+
+
 static func key_code(action: String) -> int:
     if action.length() == 1:
         return action.unicode_at(0)
@@ -144,8 +148,6 @@ static func valid_book(value, game: bool) -> bool:
             if b.has("scale") and not _number_between(b.scale, MIN_SCALE, MAX_SCALE):
                 return false
             caps[b.id] = true
-        if not caps.has("pad"):
-            return false
     return ids.has(value.active) or (game and (value.active == "" or value.active.begins_with("p-")))
 
 

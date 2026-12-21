@@ -54,10 +54,16 @@ and iOS links the NativeAOT archive using the existing platform build rules.
 ## Standalone KiriKiri Agent host
 
 The optional `krkr-agent-host` drives the KiriKiri legacy runtime through
-`engine_api` without loading the Godot extension. It exposes a line-delimited JSON protocol on stdin/stdout for deterministic
-`observe`, `tick`, `click`, `press_key`, `text`, `scroll`, and `a11y_tree`
-actions. Each successful action returns a PNG frame path, plugin diagnostics,
-structured events, and drained startup logs. Unknown actions return an error.
+`engine_api` without loading the Godot extension. It exposes a line-delimited
+JSON protocol on stdin/stdout for deterministic `observe`, `tick`/`wait`,
+`click` (with optional `button` and `modifiers`), `mouse_move`, `mouse_down`,
+`mouse_up`, `press_key`, `key_down`, `key_up`, `text`, `scroll`, `a11y_tree`
+(with optional `include_hidden`), `a11y_action`, `set_modal_reply`, `watch`,
+`memory_stats`, and `set_event_disabled` actions. Each successful action
+returns observation metadata (with an optional PNG frame path unless
+`"capture": false`, or a cropped PNG when `"capture_rect"` is provided), plugin
+diagnostics, structured events, intercepted modals/script exceptions, and
+drained startup logs. Unknown actions return an error.
 
 Build on desktop with the installed vcpkg dependencies:
 
@@ -74,34 +80,56 @@ ctest --test-dir out/krkr-agent -R '^(krkr2-native-host-contract|krkr-agent-prot
 Run it with `krkr-agent-host <game-root> <state-directory> <capture-directory>
 [<startup-script>] [--enable-repl] [--dap-port <port>]`. The process sends one
 `ready` JSON object after startup, then accepts one action object per line.
-For example:
 
 TJS expressions and scripts run on the engine owner thread through the `repl`
-action. Enable it explicitly with `--enable-repl`; without that flag, requests
-are rejected. The `a11y_tree` action snapshots live window layers with role,
-label, bounds, visibility, enabled state, and action ownership.
+action (`mode`: `"expression"`, `"script"`, or `"auto"`, formatted via
+`TVPPrettyPrint` with optional `depth` and `compact` fields). Enable `repl` and
+`watch` explicitly with `--enable-repl`; without that flag, requests are
+rejected. The `watch` action manages persistent expressions (`add`, `remove`,
+`edit` using `watch_id`, `clear`, `list`, `eval`) where failing expressions
+report `(error) ...` without breaking the session.
+
+The `a11y_tree` action snapshots live window layers with role, label (respecting
+`a11yName` and `hint`), focus state, custom `a11yValue`/`a11yDescription`/
+`a11yStates`, bounds, visibility, enabled state, and action ownership while
+skipping `a11yHidden` subtrees (and hidden layers when `include_hidden` is
+`false`). The `a11y_action` action dispatches `focus`, `click`, `increment`,
+`decrement`, and `set_value` to a target node ID or `layer:<name>`.
+
+Native `message_box`, `input_box`, and `file_selector` modals are intercepted
+with safe non-blocking defaults (override the next matching dialog with
+`set_modal_reply`), and unhandled script exceptions are recorded in `modals`
+without terminating the session.
 
 `--dap-port` starts a loopback-only DAP server. Port `0` asks the OS to choose a
 port; `ready.dap_port` reports the result. The server supports line breakpoints,
-continue, step-in/over/out, pause, stack trace, and TJS expression evaluation.
-It reports one TJS thread and one frame; local-variable inspection is not yet
-available. Evaluation runs on the paused TJS thread.
+conditional breakpoints, logpoints (`{expr}` interpolation to `output` events),
+`debugger;` breaks, uncaught exception breakpoints (`setExceptionBreakpoints` +
+`exceptionInfo`), `stopOnEntry`, continue, step-in/over/out, pause, multi-frame
+`stackTrace`, `scopes` (`Locals`, `this`, `Globals`), recursive `variables`
+expansion, and local-scoped `evaluate` with expandable object references.
 
 ```json
-{"id":1,"action":"observe"}
-{"id":2,"action":"click","x":640,"y":360}
-{"id":3,"action":"tick","frames":30,"delta_ms":16}
-{"id":4,"action":"a11y_tree"}
-{"id":5,"action":"repl","code":"currentPage"}
-{"id":6,"action":"quit"}
+{"id":1,"action":"observe","capture_rect":{"x":0,"y":0,"width":320,"height":180}}
+{"id":2,"action":"click","x":640,"y":360,"button":0}
+{"id":3,"action":"mouse_move","x":300,"y":200,"capture":false}
+{"id":4,"action":"tick","frames":30,"delta_ms":16}
+{"id":5,"action":"a11y_tree","include_hidden":false}
+{"id":6,"action":"a11y_action","node_id":"layer:ok_btn","op":"click"}
+{"id":7,"action":"repl","mode":"auto","code":"currentPage","depth":4,"compact":false}
+{"id":8,"action":"watch","op":"add","expr":"currentPage"}
+{"id":9,"action":"set_modal_reply","type":"message_box","button":0}
+{"id":10,"action":"memory_stats","capture":false}
+{"id":11,"action":"quit"}
 ```
 
-`click` coordinates use the engine surface space. `press_key` accepts a
-Windows virtual key code and optional modifier flags. `text` sends Unicode
-scalar input through the host text-input event. Every non-quit response
-includes a saved PNG path and the diagnostics produced since the previous
-response. This is a development control surface; external Agent code should
-use the typed actions and inspect the returned frame and events.
+`click` and pointer coordinates use the engine surface space. `press_key`,
+`key_down`, and `key_up` accept a Windows virtual key code and optional
+modifier flags. `text` sends Unicode scalar input through the host text-input
+event. Every non-quit response includes observation metadata (and a saved PNG
+path unless `"capture": false`), diagnostics, and modal records produced since
+the previous response. This is a development control surface; external Agent
+code should use the typed actions and inspect the returned frame and events.
 
 ## macOS arm64 contract test
 

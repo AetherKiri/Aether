@@ -391,6 +391,44 @@ jobs:
           ctest --test-dir out/linux/debug -R '^aethereliq-' \
             --no-tests=error --output-on-failure --parallel 2
 
+      - name: Verify KiriKiri Agent host
+        env:
+          ALSOFT_DRIVERS: 'null'
+          SDL_AUDIODRIVER: dummy
+        run: |
+          set -euo pipefail
+          agent_build_dir="${GITHUB_WORKSPACE}/out/linux/krkr-agent"
+          trap 'rm -rf "$agent_build_dir"' EXIT
+          cmake -S . -B "$agent_build_dir" -G Ninja \
+            -D CMAKE_BUILD_TYPE=Debug \
+            -D LINUX=ON \
+            -D CMAKE_TOOLCHAIN_FILE="${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake" \
+            -D VCPKG_TARGET_TRIPLET=x64-linux \
+            -D VCPKG_OVERLAY_TRIPLETS="${GITHUB_WORKSPACE}/vcpkg/triplets" \
+            -D VCPKG_MANIFEST_INSTALL=OFF \
+            -D VCPKG_INSTALLED_DIR="${GITHUB_WORKSPACE}/out/linux/vcpkg_installed" \
+            -D AETHERKIRI_RUNTIMES_DEFAULT=OFF \
+            -D AETHERKIRI_ENABLE_INTERNAL=OFF \
+            -D BUILD_GODOT_EXTENSION=OFF \
+            -D ENABLE_TESTS=ON \
+            -D AETHERKIRI_BUILD_KRKR_AGENT_HOST=ON \
+            -D CMAKE_C_COMPILER_LAUNCHER=ccache \
+            -D CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build "$agent_build_dir" --parallel 2 \
+            --target krkr-agent-host krkr2-native-host-contract tjs2-missing layer-accessibility-tree
+          export LD_LIBRARY_PATH="${agent_build_dir}/abi:${GITHUB_WORKSPACE}/out/linux/vcpkg_installed/x64-linux/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          inventory_file="${RUNNER_TEMP}/aetherkiri-krkr-agent-inventory.json"
+          ctest --test-dir "$agent_build_dir" --show-only=json-v1 > "$inventory_file"
+          python3 tools/check_ctest_inventory.py "$inventory_file" \
+            --require-executable krkr2-native-host-contract \
+            --require-executable tjs2-missing \
+            --require-executable layer-accessibility-tree
+          ctest --test-dir "$agent_build_dir" \
+            -R '^(krkr2-native-host-contract|krkr-agent-protocol-contract)$' \
+            --output-on-failure --no-tests=error
+          "$agent_build_dir/packages/AetherKrkr/tests/tjs2/tjs2-missing"
+          "$agent_build_dir/packages/AetherKrkr/tests/plugins/layer-accessibility-tree"
+
       - name: Run native QLIE library import test
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'
         env:

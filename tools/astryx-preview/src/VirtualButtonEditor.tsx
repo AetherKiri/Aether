@@ -64,6 +64,7 @@ const options = keyOptions.map((value) => ({
   value,
   label: actionNames[value] ?? value,
 }));
+const optionsWithPad = [{ value: "pad", label: actionNames.pad }, ...options];
 
 function useLandscapePreview() {
   useEffect(() => {
@@ -198,6 +199,8 @@ export function VirtualButtonEditor({
   }, [w, h]);
   const current = resolve(book, global);
   const active = current.buttons.find((b) => b.id === selected);
+  const canBindPad =
+    selected === "pad" || !current.buttons.some((b) => b.id === "pad");
   const owned = book.profiles.some((p) => p.id === book.active);
   const choices = [
     ...(global ? [{ value: "inherit", label: "跟随全局" }] : []),
@@ -415,10 +418,7 @@ export function VirtualButtonEditor({
                     const id = "b-" + crypto.randomUUID();
                     edit((p) => ({
                       ...p,
-                      buttons: [
-                        ...p.buttons,
-                        { id, action: "Space", x: 0.5, y: 0.5 },
-                      ],
+                      buttons: [...p.buttons, { id, action: "Space" }],
                     }));
                     select(id);
                     setManage(false);
@@ -516,15 +516,20 @@ export function VirtualButtonEditor({
                   </div>
                 </div>
               ) : (
-                active &&
-                active.action !== "pad" && (
+                active && (
                   <div className="pad-tools">
                     <Selector
                       label="触发按键"
                       isLabelHidden
                       value={active.action}
-                      options={options}
-                      onChange={(action) => updateCap(active.id, { action })}
+                      options={canBindPad ? optionsWithPad : options}
+                      onChange={(action) => {
+                        let id = active.id;
+                        if (action === "pad") id = "pad";
+                        else if (id === "pad") id = "b-" + crypto.randomUUID();
+                        updateCap(active.id, { id, action });
+                        select(id);
+                      }}
                     />
                     <Button
                       label="删除按钮"

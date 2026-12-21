@@ -342,6 +342,7 @@ func _run() -> void:
     _migrate_layouts(folder)
     _game_input(global_profile)
     _mouse_binding(contents.virtual_buttons.profiles[0])
+    await _optional_pad(game.path, global_profile)
 
     Layouts.CONFIG.write_document(app.fixture_path, {})
     var rejected = controller.view.BUTTON_EDITOR.new()
@@ -359,6 +360,82 @@ func _run() -> void:
     fixture = null
     print("Virtual button editor failures: %d" % failures)
     quit(0 if failures == 0 else 1)
+
+
+func _optional_pad(game_path: String, shared: Dictionary) -> void:
+    click(controller.view, "AstryxEditVirtualButtons")
+    await settle()
+    var e = editor()
+    var center: Vector2 = e.board.rect_for("pad").get_center()
+    for pressed in [true, false]:
+        e.board._gui_input(touch(0, center, pressed))
+    click(e, "PadDelete")
+    check(
+        not e.board.rect_for("pad").has_area() and not e.board.mode_button.visible and not e.done.disabled,
+        "Deleting the direction pad clears the preview and keeps the layout saveable"
+    )
+    click(e, "PadDone")
+    await settle()
+    var saved := Layouts.load_game(game_path)
+    var local := Layouts.effective(saved.book, app._virtual_button_layouts())
+    check(
+        saved.error == OK and local.buttons.size() == shared.buttons.size() - 1
+        and Layouts.effective(app._virtual_button_layouts()) == shared,
+        "Removing an inherited pad persists for this game only"
+    )
+    click(controller.view, "AstryxEditVirtualButtons")
+    await settle()
+    e = editor()
+    check(not e.board.rect_for("pad").has_area(), "Reopening keeps the direction pad removed")
+    click(e, "PadAdd")
+    var picker: OptionButton = e.find_child("PadBinding", true, false)
+    check(picker.get_item_text(0) == "方向键", "The add menu offers the localized direction pad first")
+    choose(picker, "pad")
+    check(
+        e.board.rect_for("pad").is_equal_approx(Layouts.mouse_geometry(e.board.size).pad),
+        "A newly added direction pad starts at its default corner"
+    )
+    check(
+        e.selected == "pad" and e.board.mode_button.visible and e.board.resize_visual.visible
+        and e.board.profile.pad_mode == shared.pad_mode and e.board.profile.buttons.size() == shared.buttons.size(),
+        "Selecting the direction pad replaces the new button and restores its mode and handles"
+    )
+    click(e, "PadAdd")
+    picker = e.find_child("PadBinding", true, false)
+    for i in picker.item_count:
+        check(picker.get_item_metadata(i) != "pad", "The layout cannot add a second direction pad")
+    click(e, "PadDelete")
+    click(e, "PadDone")
+    await settle()
+    var restored := Layouts.effective(app._virtual_button_layouts(game_path))
+    check(restored.buttons.back().id == "pad" and restored.buttons.back().action == "pad", "The pad survives saving")
+    _switch_pad(restored, local)
+
+
+func _switch_pad(with_pad: Dictionary, without_pad: Dictionary) -> void:
+    var controls := Controls.new()
+    root.add_child(controls)
+    controls.setup(DesignTokens.new())
+    controls.set_layout_profile(with_pad)
+    controls.layout(Vector2(844, 390), Rect2(0, 0, 844, 390))
+    controls.set_enabled(true)
+    controls.set_input_mode(Controls.INPUT_MODE_TOUCH)
+    controls.show_virtual_controls()
+    var keys := []
+    controls.key_event_requested.connect(func(down, code, _mods): keys.append([down, code]))
+    var rect := controls.dpad_backdrop.get_global_rect()
+    var point := rect.get_center() - Vector2(0, rect.size.y * 0.3)
+    controls.routes_pointer(touch(1, point, true))
+    controls.set_layout_profile(without_pad)
+    check(keys == [[true, 38], [false, 38]], "Removing the pad releases held directions")
+    check(
+        not controls.dpad_backdrop.visible and not controls.dpad_center.visible and not controls.w_button.visible
+        and not controls.pointer_regions().has(rect) and not controls.routes_pointer(touch(2, point, true)),
+        "A deleted pad neither draws nor intercepts direct game touches"
+    )
+    controls.set_layout_profile(with_pad)
+    check(controls.pointer_regions().has(rect), "Restoring the pad restores its native input region")
+    controls.queue_free()
 
 
 func _cycle_layouts(book: Dictionary, shared: Dictionary) -> void:

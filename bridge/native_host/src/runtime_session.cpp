@@ -39,14 +39,18 @@ namespace aether::native_host {
 namespace {
 
 std::atomic<bool> session_active{false};
+bool kirikiri_services_installed = false;
 
 } // namespace
+
+void EnableKirikiriSession() {
+    kirikiri_services_installed = true;
+}
 
 const std::vector<std::string> &RegisterProviders() {
     static const auto ids = [] {
 #if defined(AETHER_NATIVE_HOST_WITH_KRKR2)
-        const bool has_krkr2 =
-            aether_krkr2_install_legacy_services() == ENGINE_RESULT_OK;
+        if (aether_krkr2_install_legacy_services() == ENGINE_RESULT_OK) EnableKirikiriSession();
 #endif
         const auto registered = RegisteredLaunchProviders();
         std::vector<std::string> ids;
@@ -70,9 +74,7 @@ const std::vector<std::string> &RegisterProviders() {
 #if defined(AETHER_NATIVE_HOST_WITH_SHIINARIO)
         add("shiinario", aether::shiinario::RegisterProvider);
 #endif
-#if defined(AETHER_NATIVE_HOST_WITH_KRKR2)
-        if (has_krkr2) ids.emplace_back("kirikiri");
-#endif
+        if (kirikiri_services_installed) ids.emplace_back("kirikiri");
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEM3)
         add("system3", aetherkiri_system3_register_runtime_provider);
 #endif
@@ -101,7 +103,8 @@ bool SupportsRuntime(std::string_view runtime) {
 
 bool UseNativeSession(std::string_view runtime, std::string_view selection, bool prerelease) {
     return SupportsRuntime(runtime) &&
-           (selection == "Native Session" || (selection == "Godot Native" && prerelease));
+           (selection == "Native Session" ||
+            (selection == "Godot Native" && PreferNativeSession(runtime, prerelease)));
 }
 
 RuntimeSession::~RuntimeSession() {

@@ -81,15 +81,37 @@ def sdk_pack(cache, assets, libs, sdk, name, recipe):
         for lib in ("main", "unity"):
             shutil.copy2(player / f"Libs/arm64-v8a/lib{lib}.so", libs / f"libaetherunity{tag}{lib}.so")
         classes = player / "Classes/classes.jar"
+        # Android 16 QPR2 added a ServiceConnection default callback. Replace
+        # Unity's outdated default-method bridge with the compatible implementation.
+        patched_classes = work / "player-classes.jar"
+        removed_bridge = False
+        removed_hfp = False
+        with zipfile.ZipFile(classes) as source, zipfile.ZipFile(patched_classes, "w", zipfile.ZIP_DEFLATED) as target:
+            for item in source.infolist():
+                if item.filename.startswith("bitter/jnibridge/JNIBridge") or item.filename == "bitter/jnibridge/a.class":
+                    removed_bridge = True
+                    continue
+                if name == "2020.3.48f1" and item.filename.startswith("com/unity3d/player/HFPStatus"):
+                    removed_hfp = True
+                    continue
+                target.writestr(item, source.read(item.filename))
+        if not removed_bridge:
+            raise ValueError(f"{version} has no Unity JNI bridge to replace")
+        if name == "2020.3.48f1" and not removed_hfp:
+            raise ValueError(f"{version} has no HFP status implementation to patch")
         bt, platform = android_tools(sdk)
         compiled = work / "classes"
         compiled.mkdir()
-        run("javac", "-encoding", "UTF-8", "-source", "8", "-target", "8", "-classpath", os.pathsep.join(map(str, (platform, classes))),
-            "-d", compiled, RUNTIME / "android/bridge/LegacyPlayerActivity.java")
+        bridge_sources = [RUNTIME / "android/bridge/LegacyPlayerActivity.java",
+                          HOST / "android/bitter/jnibridge/JNIBridge.java"]
+        if name == "2020.3.48f1":
+            bridge_sources.append(RUNTIME / "android/bridge/HFPStatus.java")
+        run("javac", "-encoding", "UTF-8", "-source", "8", "-target", "8", "-classpath", os.pathsep.join(map(str, (platform, patched_classes))),
+            "-d", compiled, *bridge_sources)
         # These SDK jars predate Java's mandatory stack-map frames. D8 rebuilds
         # them and otherwise repeats the same warning for every method in CI.
         dex = subprocess.run([bt / "d8", "--min-api", "26", "--lib", platform, "--output",
-                              output / "player.jar", classes, *sorted(compiled.rglob("*.class"))],
+                              output / "player.jar", patched_classes, *sorted(compiled.rglob("*.class"))],
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if dex.returncode:
             sys.stderr.write(dex.stdout)
@@ -100,7 +122,8 @@ def sdk_pack(cache, assets, libs, sdk, name, recipe):
         with zipfile.ZipFile(output / "data.zip", "w", zipfile.ZIP_DEFLATED) as z:
             z.write(kit / "Data/unity default resources", "unity default resources")
             for file in managed: z.write(file, "Managed/" + file.name)
-        stamp = hashlib.sha256((checksum_id(checksum) + recipe + digest(output / "player.jar")).encode()).hexdigest()
+        hfp_compat = digest(RUNTIME / "android/bridge/HFPStatus.java") if name == "2020.3.48f1" else ""
+        stamp = hashlib.sha256((checksum_id(checksum) + recipe + hfp_compat + digest(output / "player.jar")).encode()).hexdigest()
         (output / "pack-id").write_text(stamp + "\n")
 
 
@@ -154,12 +177,15 @@ def configure(build, enabled):
     if enabled:
         node = ET.SubElement(app, "activity", {
             NS+"name": activity, NS+"process": ":aether_unity", NS+"exported": "false",
-            NS+"screenOrientation": "sensorLandscape", NS+"theme": "@android:style/Theme.Black.NoTitleBar.Fullscreen",
+            NS+"screenOrientation": "landscape", NS+"resizeableActivity": "false",
+            NS+"theme": "@android:style/Theme.Black.NoTitleBar.Fullscreen",
             NS+"configChanges": "density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"})
         ET.SubElement(node, "meta-data", {NS+"name":"unityplayer.UnityActivity", NS+"value":"true"})
         def quoted(path):
             return "'" + str(path).replace("\\", "\\\\").replace("'", "\\'") + "'"
-        script.write_text("android.sourceSets.main.java.srcDir " + quoted(HOST / "android") + "\n"
+        # UnityPlayer looks up this string by name when creating the game view.
+        script.write_text("android.defaultConfig.resValue 'string', 'game_view_content_description', 'Game view'\n"
+                          "android.sourceSets.main.java.srcDir " + quoted(HOST / "android") + "\n"
                           "android.sourceSets.main.assets.srcDir file('aether_unity/assets')\n"
                           "android.sourceSets.main.jniLibs.srcDir file('aether_unity/jni')\n"
                           "android.packagingOptions.jniLibs.useLegacyPackaging = true\n"

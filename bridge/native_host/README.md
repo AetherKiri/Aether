@@ -2,9 +2,10 @@
 
 `aether_native_host` is a C++ library for frontend adapters. It owns one native
 engine session handle at a time and registers the linked providers that support
-shared sessions. The supported Providers are ONScripterYuri, AliceSoft System
-1–3, XSystem 3.5/3.9, WA2, Minori, N2System, SystemNNN, and ShiinaRio, when built for
-the current configuration.
+shared sessions. KiriKiri uses the services installed by the Godot extension
+or the standalone Agent host. The supported Providers are ONScripterYuri,
+AliceSoft System 1–3, XSystem 3.5/3.9, WA2, Minori, N2System, SystemNNN, and
+ShiinaRio, when built for the current configuration.
 
 Create a `RuntimeSession` with an `engine_create_desc_t`, configure and open the
 game through the existing engine API, then call `Close()` to release the handle
@@ -132,7 +133,7 @@ continue to apply. Changes take effect on the next game launch.
 
 | Selection | Session host |
 | --- | --- |
-| **Automatic Host** | Prerelease builds use the native session preview for runtimes advertised by the current build. Stable builds and games without a supported native host use the existing Godot session. |
+| **Automatic Host** | KiriKiri uses the same native session as the Agent host when available. Prerelease builds also use native sessions for other supported runtimes. All other games use the existing Godot session. |
 | **Native Host (Preview)** | Explicitly opts into the native session preview. Falls back to the existing Godot session if native support is unavailable. |
 | **Godot Host** | Always uses the existing Godot session. |
 

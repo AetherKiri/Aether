@@ -23,7 +23,7 @@
 - [x] 对照五版[图像索引与色面](packages/AetherLuca/plans/001-lucasystem-audit.md#图像索引与色面)，统一图像加载与绘制的色面判断。按后加载的非空行覆盖同 ID，保留空槽原归属。启动核对独立按日志顺序计算 ID 归属，分开比较包内名称和内置色值。
 - [x] 按五版[初始化函数](packages/AetherLuca/plans/001-lucasystem-audit.md#初始化表分派)的顺序分派字符串、样条、震动、色面和裁剪表。打开和重启分开核对 512 条字符串与 58 条视觉指令。私有读档和回滚重建表后恢复画面，合成用例核对首错、像素与后续裁剪。原版存档重建时序未验证。
 - [x] 候选诊断独立核对初始化表的完整分派序列，区分成功打开、失败前缀和后续运行中止。原版差分保留录制顺序，缺失和乱序事件按首差报告。
-- [x] 按[两版静态分派](packages/AetherLuca/plans/001-lucasystem-audit.md#相对计时成对装图与透明度)分离 LOOPERS 的相对时钟与 Harmonia 的成对图像请求。记录等待重入、图层、鉴赏与计时器写入。两版的零控制透明度请求在绘制时提交，延迟归零当步开始插值。6/9/10 字节扩展透明度现已按静态证据接入 `noSkip`（`a6`）和 `autoRemove`（`a9`，淡出结束且透明度归零后清理可见及匹配的待提交层），私有检查点升级为 v18 保存标志并拒绝旧 v17 检查点。`luca-inventory` 核对 Harmonia（207 条，57 扩展：`noSkip=13`、`autoRemove=16`）与 LOOPERS（1394 条，38 扩展：`noSkip=5`、`autoRemove=2`）均为 `undecoded_fades=0`；RB 35 条扩展仍保留停止诊断。
+- [x] 按[两版静态分派](packages/AetherLuca/plans/001-lucasystem-audit.md#相对计时成对装图与透明度)分离 LOOPERS 的相对时钟与 Harmonia 的成对图像请求。记录等待重入、图层、鉴赏与计时器写入。Harmonia、LOOPERS 与 Reflection Blue（`232050`/`2854F0`/`19E1E0`/`1D52D0`/`1ACE40`）现均按分阶段透明度处理，支持 6/9/10 字节扩展 `noSkip`（`a6`）和 `autoRemove`（`a9`），RB 另支持 `kind=255` 分组 `4..7` 透明度（按 `1D3F09` 整数截断乘算且不含 `autoRemove`）。私有检查点升级为 v19 保存层与分组透明度及标志并拒绝旧 v18/v17 检查点。五款实库共 20142 条 `FADE` 指令均为 `undecoded_fades=0`（Harmonia 207/57：`noSkip=13`、`autoRemove=16`；LOOPERS 1394/38：`noSkip=5`、`autoRemove=2`；RB 6572/35：`noSkip=6`、`autoRemove=29`；AIR 11966/0；Kanon 3/0）。AIR `199B80`/`1F67D0` 亦见分阶段写入结构，因无扩展或分组请求，暂未切换，待完整核对提交与推进函数。
 - [x] 静态核查 `LOOPERS 24C140`、`RB 332BE0`、`AIR 29BBF0` 短名回退（未命中包内名称表后尝试散装 `.cz` 或图像解码，缺失则清空返回 0；三安装 `image/` 内无散装文件且无 `PARTS/`）与 RB `data/65000`（`34E3E0`/`179A30`/`17A290`/`15EC20`/`15FAC0`/`198670`/`1555A0`：`.thm` 占 `64678..65000`，仅文件存在且非空时覆盖日志表导致打印 `data/65000`，绘制仍先查色面表 `1555A0` 按白色绘制），以及 `COLORBG_SET` 零宽高回退视口（`RB 1554B0`、`LOOPERS 6F330`/`6F940`/`6F990`）。原版运行返回与存档目录状态仍未验证。
 - [ ] 采集成对图像的预加载和冷启动时间、原版语言变体及鉴赏写入，逐帧核对延迟归零、打断、暂停和重启读档。对照 Harmonia 的 `LOG_BEGIN` 原生窗口及日志生命周期，不用普通消息替代。
 - [ ] 采集原版短名查找的文件回退结果、缩略图槽归属和显示帧，复测不同视口下的色面范围、透明度及转场。
@@ -32,13 +32,14 @@
 
 ## 当前验证范围
 
-宿主集成与运行时、资源差分均对应 AetherLuca `ef3fad5d2af9d6efdaf4128e39d0534b803ad8cd`（上一批为 `c9cd660b7ddf6f2481f7554b8f3dd9cf917845cc` / `3b1d5dca7cf823c92d011e951bb2a336b2f53064`），仍需同版本原版运行录制。
+宿主集成与运行时、资源差分均对应 AetherLuca `ee9dc91b01d412e022fc907b6c519cfa4d522afa`（上一批为 `ef3fad5d2af9d6efdaf4128e39d0534b803ad8cd` / `c9cd660b7ddf6f2481f7554b8f3dd9cf917845cc`），仍需同版本原版运行录制。
 
 - macOS arm64 已验证独立宿主静态链接、Godot 扩展动态链接、Luca 注册入口导出和打包清单。Godot 4.7.2 无窗口测试覆盖 Astryx 详情页的 Luca 与 QLIE 启动脚本入口及 QLIE 宿主设置。Android 配置测试 12 项和 CMake 的 Luca 运行时选择测试 1 项通过。Android 配置测试未构建 APK。
 
+- Batch 2（AetherLuca `ee9dc91`）macOS arm64 Release 定向检查：核心构建 20 项（18 通过，`luca-original-resources` 和 `luca-original` 跳过），媒体构建 26 项（24 通过，2 跳过）。`luca-original-resources` 带 `LUCA_LIBRARY` 复测 `complete=0 incomplete=5`，五款实库全部 `undecoded_fades=0`（合计 20142 条）。隔离 VM 逐条执行实库 RB 35 条扩展 `FADE`（34 条普通脚本 + 1 条下划线脚本，`noSkip=6`、`autoRemove=29`）与 4 条分组 `FADE`（`kind=255, slot=4`）全部正常完成。合成测试覆盖分组截断乘算、转场冻结分组透明度保存、分组移除复位、拒绝分组 `autoRemove`、RB 槽位边界及 v19 保存/拒绝 v18。
 - Batch 1（AetherLuca `ef3fad5`）macOS arm64 Release 定向检查：核心构建 20 项（18 通过，`luca-original-resources` 和 `luca-original` 因缺原版录制或未完整配对跳过），媒体构建 26 项（24 通过，2 跳过）。`luca-original-resources` 带 `LUCA_LIBRARY` 复测 `complete=0 incomplete=5`，与上批一致。隔离 VM 逐条执行实库 Harmonia 57 条（`noSkip=13`、`autoRemove=16`）与 LOOPERS 38 条（`noSkip=5`、`autoRemove=2`）扩展 `FADE` 负载全部正常完成并生成可见轨道。合成测试覆盖延迟 `autoRemove` 跨检查点不复活、非零目标保留、覆写取消、v18 保存重入与拒绝 v17。
 - 隔离执行实库负载（前批基线）：Harmonia 30 处请求对应 15 对图像，冷缓存重入和热缓存直接执行均未误写鉴赏标志。LOOPERS 的 2 条设时和 15 条等待组成的独立序列共 3872 个逻辑步，其中 3871 步阻塞。两版 64 条零控制延迟淡入淡出在合成单像素场景中核对了 6704 次轨道和 RGBA 采样。这些检查不代表原版实际画面、载入耗时或剧情可达性。
-- Harmonia 和 LOOPERS 的私有 v18 检查点均可保存并重载。将版本标记改为 v17 并重新计算 FNV-1a 64 位校验值后，两版都拒绝载入。原生存档互通仍未验证。
+- Harmonia、LOOPERS 和 RB 的私有 v19 检查点均可保存并重载。将版本标记改为 v18 并重新计算 FNV-1a 64 位校验值后，三版均拒绝载入。原生存档互通仍未验证。
 
 - 五款安装的 503 个场景共 563353 条静态指令。独立读取器核对了指令边界与编号、196714 条消息和日志的原始字段，以及 30579 处原始 61、62、111、113、122、124、134、135 的负载。消息槽逐场景对应 `_arflag`。2881 个任务调用点中有 2281 个未解码。
 - 14681 个音频调用的负载布局已覆盖，包括 Harmonia 9 个、LOOPERS 7 个扩展音效请求。16 处都引用双声道素材，8 处绕过包内增益，2 处延迟起播。候选 VM 已逐条核对起播时刻和增益。详见[音频证据](packages/AetherLuca/plans/001-lucasystem-audit.md#扩展音效与资源增益)和[实库停点](packages/AetherLuca/plans/001-lucasystem-audit.md#当前可复现的停止点)。

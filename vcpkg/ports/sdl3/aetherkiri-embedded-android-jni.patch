@@ -1,0 +1,96 @@
+--- a/src/core/android/SDL_android.c
++++ b/src/core/android/SDL_android.c
+@@ -1784,7 +1784,18 @@
+  */
+ void Android_StartAudioHotplug(SDL_AudioDevice **default_playback, SDL_AudioDevice **default_recording)
+ {
+-    JNIEnv *env = Android_JNI_GetEnv();
++    /* SDL is embedded in Godot and has no SDLActivity JavaVM. */
++    if (!mJavaVM || !mAudioManagerClass || !midRegisterAudioDeviceCallback) {
++        *default_playback = SDL_AddAudioDevice(false, "System audio output device", NULL, NULL);
++        *default_recording = NULL;
++        return;
++    }
++    JNIEnv *env = Android_JNI_GetEnv();
++    if (!env) {
++        *default_playback = SDL_AddAudioDevice(false, "System audio output device", NULL, NULL);
++        *default_recording = NULL;
++        return;
++    }
+     // this will fire the callback for each existing device right away (which will eventually SDL_AddAudioDevice), and again later when things change.
+     (*env)->CallStaticVoidMethod(env, mAudioManagerClass, midRegisterAudioDeviceCallback);
+     *default_playback = *default_recording = NULL;  // !!! FIXME: how do you decide the default device id?
+@@ -1792,13 +1803,27 @@
+ 
+ void Android_StopAudioHotplug(void)
+ {
+-    JNIEnv *env = Android_JNI_GetEnv();
++    /* SDL is embedded in Godot and has no SDLActivity JavaVM. */
++    if (!mJavaVM || !mAudioManagerClass || !midUnregisterAudioDeviceCallback) {
++        return;
++    }
++    JNIEnv *env = Android_JNI_GetEnv();
++    if (!env) {
++        return;
++    }
+     (*env)->CallStaticVoidMethod(env, mAudioManagerClass, midUnregisterAudioDeviceCallback);
+ }
+ 
+ static void Android_JNI_AudioSetThreadPriority(int recording, int device_id)
+ {
+-    JNIEnv *env = Android_JNI_GetEnv();
++    /* SDL is embedded in Godot and has no SDLActivity JavaVM. */
++    if (!mJavaVM || !mAudioManagerClass || !midAudioSetThreadPriority) {
++        return;
++    }
++    JNIEnv *env = Android_JNI_GetEnv();
++    if (!env) {
++        return;
++    }
+     (*env)->CallStaticVoidMethod(env, mAudioManagerClass, midAudioSetThreadPriority, recording, device_id);
+ }
+ 
+@@ -2632,13 +2657,27 @@
+ // Add all touch devices
+ void Android_JNI_InitTouch(void)
+ {
+-    JNIEnv *env = Android_JNI_GetEnv();
++    /* SDL is embedded in Godot and has no SDLActivity JavaVM. */
++    if (!mJavaVM || !mActivityClass || !midInitTouch) {
++        return;
++    }
++    JNIEnv *env = Android_JNI_GetEnv();
++    if (!env) {
++        return;
++    }
+     (*env)->CallStaticVoidMethod(env, mActivityClass, midInitTouch);
+ }
+ 
+ void Android_JNI_PollInputDevices(void)
+ {
+-    JNIEnv *env = Android_JNI_GetEnv();
++    /* SDL is embedded in Godot, which does not initialize SDLActivity JNI. */
++    if (!mJavaVM || !mControllerManagerClass || !midPollInputDevices) {
++        return;
++    }
++    JNIEnv *env = Android_JNI_GetEnv();
++    if (!env) {
++        return;
++    }
+     (*env)->CallStaticVoidMethod(env, mControllerManagerClass, midPollInputDevices);
+ }
+ 
+@@ -3206,6 +3245,13 @@
+         return SDL_InvalidParamError("permission");
+     } else if (!cb) {
+         return SDL_InvalidParamError("cb");
++    }
++    /* SDL is embedded in Godot and has no SDLActivity JavaVM. */
++    if (!mJavaVM || !mActivityClass || !midRequestPermission) {
++        return false;
++    }
++    if (!Android_JNI_GetEnv()) {
++        return false;
+     }
+ 
+     NativePermissionRequestInfo *info = (NativePermissionRequestInfo *) SDL_calloc(1, sizeof (NativePermissionRequestInfo));

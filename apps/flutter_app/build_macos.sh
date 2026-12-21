@@ -25,6 +25,7 @@ cmake --build "$build_dir" --target aether_native_host --parallel "${JOBS:-4}"
 
 mkdir -p "$stage_dir"
 cp "$build_dir/bridge/native_host/libaether_native_host.dylib" "$stage_dir/"
+cp "$build_dir/bridge/alicesoft_runtime/libaether_alicesoft_runtime.dylib" "$stage_dir/"
 cp "$build_dir/abi/libengine_api.dylib" "$stage_dir/"
 
 cd "$app_dir"

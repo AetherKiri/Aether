@@ -34,7 +34,7 @@ if(TARGET aether_xsystem35_core)
     add_executable(aether_xsystem35_embedded_midi_contract midi.c
         "${AETHERKIRI_XSYSTEM35_DIR}/src/midi.c")
     target_compile_definitions(aether_xsystem35_embedded_midi_contract PRIVATE
-        XSYSTEM35_EMBEDDED __ANDROID__)
+        XSYSTEM35_EMBEDDED XSYSTEM35_BUNDLED_SOUNDFONT __ANDROID__)
     target_include_directories(aether_xsystem35_embedded_midi_contract PRIVATE
         "${AETHERKIRI_XSYSTEM35_DIR}/src" "${xsystem35_binary_dir}/generated")
     add_test(NAME xsystem35-embedded-midi-contract
@@ -42,13 +42,11 @@ if(TARGET aether_xsystem35_core)
 endif()
 
 if(TARGET aether_xsystem35_core)
-    find_package(SDL2 CONFIG REQUIRED)
     add_executable(aether_xsystem35_mosaic_contract mosaic.c
         "${AETHERKIRI_XSYSTEM35_DIR}/src/render_mosaic.c")
     target_include_directories(aether_xsystem35_mosaic_contract PRIVATE
         "${AETHERKIRI_XSYSTEM35_DIR}/src" "${xsystem35_binary_dir}/generated")
-    target_link_libraries(aether_xsystem35_mosaic_contract PRIVATE
-        $<IF:$<TARGET_EXISTS:SDL2::SDL2>,SDL2::SDL2,SDL2::SDL2-static>)
+    target_link_libraries(aether_xsystem35_mosaic_contract PRIVATE aether_xsystem35_sdl3)
     if(UNIX AND NOT APPLE)
         target_link_libraries(aether_xsystem35_mosaic_contract PRIVATE m)
     endif()
@@ -56,10 +54,10 @@ if(TARGET aether_xsystem35_core)
 endif()
 
 if(TARGET aether_xsystem35_core)
-    find_package(SDL2_mixer CONFIG REQUIRED)
+    find_package(SDL3_mixer CONFIG REQUIRED)
     add_executable(aether_xsystem35_audio_contract audio.c)
     target_link_libraries(aether_xsystem35_audio_contract PRIVATE
-        $<IF:$<TARGET_EXISTS:SDL2::SDL2>,SDL2::SDL2,SDL2::SDL2-static>
-        $<IF:$<TARGET_EXISTS:SDL2_mixer::SDL2_mixer>,SDL2_mixer::SDL2_mixer,SDL2_mixer::SDL2_mixer-static>)
+        aether_xsystem35_sdl3
+        $<IF:$<TARGET_EXISTS:SDL3_mixer::SDL3_mixer>,SDL3_mixer::SDL3_mixer,SDL3_mixer::SDL3_mixer-static>)
     add_test(NAME xsystem35-audio-contract COMMAND aether_xsystem35_audio_contract)
 endif()

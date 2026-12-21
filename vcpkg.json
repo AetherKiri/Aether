@@ -40,6 +40,22 @@
       "default-features": false
     },
     {
+      "name": "sdl3-mixer",
+      "features": [
+        {
+          "name": "mpg123",
+          "platform": "!emscripten"
+        },
+        "libvorbis"
+      ]
+    },
+    {
+      "name": "sdl3-ttf",
+      "features": [
+        "harfbuzz"
+      ]
+    },
+    {
       "name": "avcpp",
       "default-features": false
     },

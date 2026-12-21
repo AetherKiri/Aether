@@ -163,7 +163,8 @@ int main(int argc, char **argv) {
     font = fs::absolute(argv[3]).string();
     fs::create_directories(output);
     try {
-        Check(aetherkiri_system3_register_runtime_provider());
+        Check(engine_register_runtime_provider(
+            aetherkiri_system3_get_runtime_provider()));
         Open();
         std::cout << "SYSTEM3_PROBE_READY\n" << std::flush;
         Capture("startup");

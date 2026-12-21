@@ -9,11 +9,6 @@
 
 namespace fs = std::filesystem;
 static const engine_runtime_provider_v1_t *provider;
-extern "C" engine_result_t
-engine_register_runtime_provider(const engine_runtime_provider_v1_t *value) {
-    provider = value;
-    return ENGINE_RESULT_OK;
-}
 static void Require(bool condition, const char *message) {
     if(!condition)
         throw std::runtime_error(message);
@@ -75,9 +70,7 @@ int main() {
                 std::chrono::steady_clock::now().time_since_epoch().count()));
     void *runtime = nullptr, *other = nullptr;
     try {
-        Require(aetherkiri_xsystem35_register_runtime_provider() ==
-                    ENGINE_RESULT_OK,
-                "registration");
+        provider = aetherkiri_xsystem35_get_runtime_provider();
         Require(provider &&
                     std::string(provider->runtime_id_utf8) == "xsystem35",
                 "runtime ID");

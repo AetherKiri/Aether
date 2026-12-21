@@ -76,10 +76,16 @@ const std::vector<std::string> &RegisterProviders() {
 #endif
         if (kirikiri_services_installed) ids.emplace_back("kirikiri");
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEM3)
-        add("system3", aetherkiri_system3_register_runtime_provider);
+        add("system3", [] {
+            return engine_register_runtime_provider(
+                aetherkiri_system3_get_runtime_provider());
+        });
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_XSYSTEM35)
-        add("xsystem35", aetherkiri_xsystem35_register_runtime_provider);
+        add("xsystem35", [] {
+            return engine_register_runtime_provider(
+                aetherkiri_xsystem35_get_runtime_provider());
+        });
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_N2SYSTEM)
         add("n2system", aetherkiri::n2system::RegisterRuntimeProvider);

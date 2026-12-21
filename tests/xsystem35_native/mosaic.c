@@ -31,12 +31,14 @@ int main(void) {
         Uint8 r, g, b, a;
         Uint32 *row =
             (Uint32 *)((Uint8 *)surface->pixels + 240 * surface->pitch);
-        SDL_GetRGBA(row[40], surface->format, &r, &g, &b, &a);
+        SDL_GetRGBA(row[40], SDL_GetPixelFormatDetails(surface->format), NULL,
+                    &r, &g, &b, &a);
         if(r < 200 || b > 50) {
             fprintf(stderr, "Left color lost at scale %f\n", scales[i]);
             return 3;
         }
-        SDL_GetRGBA(row[600], surface->format, &r, &g, &b, &a);
+        SDL_GetRGBA(row[600], SDL_GetPixelFormatDetails(surface->format), NULL,
+                    &r, &g, &b, &a);
         if(b < 200 || r > 50) {
             fprintf(stderr, "Right color lost at scale %f\n", scales[i]);
             return 4;
@@ -46,7 +48,7 @@ int main(void) {
     SDL_DestroyTexture(temporary);
     SDL_DestroyTexture(destination);
     SDL_DestroyRenderer(renderer);
-    SDL_FreeSurface(surface);
+    SDL_DestroySurface(surface);
     puts("XSYSTEM35_MOSAIC_OK");
     return 0;
 }

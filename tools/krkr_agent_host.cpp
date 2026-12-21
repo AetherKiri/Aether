@@ -1,17 +1,20 @@
 #include "aether/native_host/runtime_session.h"
 
-#include "engine_api.h"
-#include "engine_options.h"
-#include "ScriptMgnIntf.h"
-#include "tjs.h"
-#include "tjsError.h"
-#include "krkr_dap_server.h"
 #include "AccessibilityTree.h"
+#include "DebugIntf.h"
 #include "DrawDevice.h"
+#include "EventIntf.h"
 #include "HostWindow.h"
 #include "LayerIntf.h"
-#include "WindowIntf.h"
+#include "Platform.h"
+#include "ScriptMgnIntf.h"
 #include "WindowImpl.h"
+#include "WindowIntf.h"
+#include "engine_api.h"
+#include "engine_options.h"
+#include "krkr_dap_server.h"
+#include "tjs.h"
+#include "tjsError.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/sinks/stdout_color_sinks.h>
@@ -24,10 +27,12 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -48,8 +53,10 @@ constexpr size_t kMaxTextBytes = 4096;
 constexpr uint32_t kMaxWaitFrames = 10000;
 
 uint64_t MonotonicMicros() {
-    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count());
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count());
 }
 
 void Check(engine_handle_t handle, engine_result_t result,
@@ -61,9 +68,12 @@ void Check(engine_handle_t handle, engine_result_t result,
         (last_error ? last_error : "unknown engine error"));
 }
 
-std::string EvaluateTjsExpressionOnOwnerThread(const std::string &expression) {
+std::string EvaluateTjsExpressionOnOwnerThread(const std::string &expression,
+                                               int depth = 4,
+                                               bool compact = true) {
     if (expression.empty() || expression.size() > 65536) {
-        throw std::runtime_error("TJS expression must contain 1 to 65536 UTF-8 bytes");
+        throw std::runtime_error(
+            "TJS expression must contain 1 to 65536 UTF-8 bytes");
     }
     if (TVPGetScriptEngine() == nullptr) {
         throw std::runtime_error("TJS runtime is not active");
@@ -72,9 +82,10 @@ std::string EvaluateTjsExpressionOnOwnerThread(const std::string &expression) {
     try {
         TVPExecuteExpression(ttstr(expression), &result);
     } catch (const TJS::eTJSError &error) {
-        throw std::runtime_error("TJS expression: " + error.GetMessage().AsStdString());
+        throw std::runtime_error("TJS expression: " +
+                                 error.GetMessage().AsStdString());
     }
-    return ttstr(result).AsStdString();
+    return TVPPrettyPrint(result, depth, compact).AsStdString();
 }
 
 void ConfigureLoggingForStdioProtocol() {
@@ -121,7 +132,8 @@ void WritePng(const fs::path &path, const engine_frame_desc_t &frame,
     if (frame.stride_bytes < row_bytes) {
         throw std::runtime_error("frame stride is smaller than its RGBA row");
     }
-    const size_t source_size = static_cast<size_t>(frame.stride_bytes) * frame.height;
+    const size_t source_size =
+        static_cast<size_t>(frame.stride_bytes) * frame.height;
     const size_t filtered_row_bytes = row_bytes + 1u;
     if (source_size > kMaxFrameBytes ||
         filtered_row_bytes > std::numeric_limits<size_t>::max() / frame.height ||
@@ -129,14 +141,16 @@ void WritePng(const fs::path &path, const engine_frame_desc_t &frame,
         throw std::runtime_error("frame exceeds the 256 MiB capture limit");
     }
     if (rgba.size() < source_size) {
-        throw std::runtime_error("frame readback returned fewer bytes than expected");
+        throw std::runtime_error(
+            "frame readback returned fewer bytes than expected");
     }
 
     std::vector<uint8_t> filtered;
     filtered.reserve(filtered_row_bytes * frame.height);
     for (uint32_t y = 0; y < frame.height; ++y) {
         filtered.push_back(0);
-        const uint8_t *row = rgba.data() + static_cast<size_t>(y) * frame.stride_bytes;
+        const uint8_t *row =
+            rgba.data() + static_cast<size_t>(y) * frame.stride_bytes;
         filtered.insert(filtered.end(), row, row + row_bytes);
     }
 
@@ -216,6 +230,29 @@ std::vector<uint32_t> DecodeUtf8(const std::string &text) {
 }
 
 class AgentHost final {
+    struct ModalReply {
+        std::string type = "any";
+        std::optional<int> button;
+        std::optional<std::string> text;
+        std::optional<std::string> path;
+        bool cancel = false;
+    };
+
+    struct WatchEntry {
+        int id = 0;
+        std::string expr;
+        std::string value;
+        bool error = false;
+        bool evaluated = false;
+    };
+
+    struct CaptureRect {
+        uint32_t x = 0;
+        uint32_t y = 0;
+        uint32_t width = 0;
+        uint32_t height = 0;
+    };
+
 public:
     AgentHost(fs::path game_root, fs::path state_dir, fs::path output_dir,
               std::string startup_script, bool repl_enabled,
@@ -231,6 +268,14 @@ public:
         fs::create_directories(state_dir_ / "cache");
         fs::create_directories(output_dir_);
 
+        TVPHostModalHandlers handlers{};
+        handlers.message_box = &AgentHost::HandleMessageBox;
+        handlers.input_box = &AgentHost::HandleInputBox;
+        handlers.file_selector = &AgentHost::HandleFileSelector;
+        handlers.script_exception = &AgentHost::HandleScriptException;
+        handlers.user_data = this;
+        TVPSetHostModalHandlers(&handlers);
+
         engine_create_desc_t desc{};
         desc.struct_size = sizeof(desc);
         desc.api_version = ENGINE_API_VERSION;
@@ -244,20 +289,29 @@ public:
         SetOption("runtime", "kirikiri");
         SetOption(ENGINE_OPTION_RENDERER, ENGINE_RENDERER_DEBUG_CPU);
         SetOption("input_trace", "1");
-        Check(handle_, engine_set_surface_size(handle_, kSurfaceWidth, kSurfaceHeight),
+        Check(handle_,
+              engine_set_surface_size(handle_, kSurfaceWidth, kSurfaceHeight),
               "engine_set_surface_size");
         EnableDiagnostics();
         if (dap_port.has_value()) {
             dap_server_ = std::make_unique<KrkrDapServer>(
-                *dap_port, EvaluateTjsExpressionOnOwnerThread);
+                *dap_port, [](const std::string &expr) {
+                    return EvaluateTjsExpressionOnOwnerThread(expr, 2, true);
+                });
         }
 
         const std::string root = game_root_.string();
-        const char *script = startup_script_.empty() ? nullptr : startup_script_.c_str();
+        const char *script =
+            startup_script_.empty() ? nullptr : startup_script_.c_str();
         Check(handle_, engine_open_game_async(handle_, root.c_str(), script),
               "engine_open_game_async");
         WaitForStartup();
         Tick(1, 16);
+    }
+
+    ~AgentHost() {
+        dap_server_.reset();
+        TVPSetHostModalHandlers(nullptr);
     }
 
     Json Ready() {
@@ -268,8 +322,9 @@ public:
             {"dap_port", dap_server_ ? Json(dap_server_->port()) : Json()},
             {"surface", {{"width", kSurfaceWidth}, {"height", kSurfaceHeight}}},
             {"startup_logs", DrainStartupLogs()},
+            {"modals", DrainModals()},
             {"plugin_debug", PluginDebugInfo()},
-            {"observation", Observe()},
+            {"observation", Observe(true, std::nullopt)},
         };
     }
 
@@ -286,38 +341,97 @@ public:
                 quit = true;
                 return Json{{"id", id}, {"action", action}, {"ok", true}};
             }
+            const bool capture = ReadOptionalBool(request, "capture", true);
+            const std::optional<CaptureRect> capture_rect =
+                ReadOptionalCaptureRect(request);
+
             ++command_sequence_;
-            const std::string marker = "agent-command-" + std::to_string(command_sequence_);
+            const std::string marker =
+                "agent-command-" + std::to_string(command_sequence_);
             uint64_t marker_sequence = 0;
             Check(handle_, engine_mark_diagnostic_event(
                 handle_, marker.c_str(), &marker_sequence),
                 "engine_mark_diagnostic_event");
 
             if (action == "observe") {
-                // The current frame is observed without advancing the game.
+                // Observe current frame without advancing the game.
             } else if (action == "tick" || action == "wait") {
-                const uint32_t frames = ReadCount(request, "frames", 1, kMaxWaitFrames);
-                const uint32_t delta_ms = ReadCount(request, "delta_ms", 16, 1000);
+                const uint32_t frames =
+                    ReadCount(request, "frames", 1, kMaxWaitFrames);
+                const uint32_t delta_ms =
+                    ReadCount(request, "delta_ms", 16, 1000);
                 Tick(frames, delta_ms);
             } else if (action == "click") {
                 const double x = ReadCoordinate(request, "x", kSurfaceWidth);
                 const double y = ReadCoordinate(request, "y", kSurfaceHeight);
-                SendPointer(ENGINE_INPUT_EVENT_POINTER_MOVE, x, y);
-                SendPointer(ENGINE_INPUT_EVENT_POINTER_DOWN, x, y);
-                SendPointer(ENGINE_INPUT_EVENT_POINTER_UP, x, y);
+                const int32_t button =
+                    ReadOptionalInteger(request, "button", 0, 2, 0);
+                const int32_t modifiers =
+                    ReadOptionalInteger(request, "modifiers", 0, 0x7fffffff, 0);
+                SendPointer(ENGINE_INPUT_EVENT_POINTER_MOVE, x, y, button,
+                            modifiers);
+                SendPointer(ENGINE_INPUT_EVENT_POINTER_DOWN, x, y, button,
+                            modifiers);
+                SendPointer(ENGINE_INPUT_EVENT_POINTER_UP, x, y, button,
+                            modifiers);
+                Tick(1, 16);
+            } else if (action == "mouse_move") {
+                const double x = ReadCoordinate(request, "x", kSurfaceWidth);
+                const double y = ReadCoordinate(request, "y", kSurfaceHeight);
+                const int32_t modifiers =
+                    ReadOptionalInteger(request, "modifiers", 0, 0x7fffffff, 0);
+                SendPointer(ENGINE_INPUT_EVENT_POINTER_MOVE, x, y, 0,
+                            modifiers);
+                Tick(1, 16);
+            } else if (action == "mouse_down") {
+                const double x = ReadCoordinate(request, "x", kSurfaceWidth);
+                const double y = ReadCoordinate(request, "y", kSurfaceHeight);
+                const int32_t button =
+                    ReadOptionalInteger(request, "button", 0, 2, 0);
+                const int32_t modifiers =
+                    ReadOptionalInteger(request, "modifiers", 0, 0x7fffffff, 0);
+                SendPointer(ENGINE_INPUT_EVENT_POINTER_MOVE, x, y, button,
+                            modifiers);
+                SendPointer(ENGINE_INPUT_EVENT_POINTER_DOWN, x, y, button,
+                            modifiers);
+                Tick(1, 16);
+            } else if (action == "mouse_up") {
+                const double x = ReadCoordinate(request, "x", kSurfaceWidth);
+                const double y = ReadCoordinate(request, "y", kSurfaceHeight);
+                const int32_t button =
+                    ReadOptionalInteger(request, "button", 0, 2, 0);
+                const int32_t modifiers =
+                    ReadOptionalInteger(request, "modifiers", 0, 0x7fffffff, 0);
+                SendPointer(ENGINE_INPUT_EVENT_POINTER_UP, x, y, button,
+                            modifiers);
                 Tick(1, 16);
             } else if (action == "press_key") {
-                const int32_t key_code = ReadInteger(request, "key_code", 0, 255);
-                const int32_t modifiers = ReadInteger(request, "modifiers", 0, 0x7fffffff);
+                const int32_t key_code =
+                    ReadInteger(request, "key_code", 0, 255);
+                const int32_t modifiers =
+                    ReadOptionalInteger(request, "modifiers", 0, 0x7fffffff, 0);
                 SendKey(ENGINE_INPUT_EVENT_KEY_DOWN, key_code, modifiers);
                 SendKey(ENGINE_INPUT_EVENT_KEY_UP, key_code, modifiers);
                 Tick(1, 16);
+            } else if (action == "key_down") {
+                const int32_t key_code =
+                    ReadInteger(request, "key_code", 0, 255);
+                const int32_t modifiers =
+                    ReadOptionalInteger(request, "modifiers", 0, 0x7fffffff, 0);
+                SendKey(ENGINE_INPUT_EVENT_KEY_DOWN, key_code, modifiers);
+                Tick(1, 16);
+            } else if (action == "key_up") {
+                const int32_t key_code =
+                    ReadInteger(request, "key_code", 0, 255);
+                const int32_t modifiers =
+                    ReadOptionalInteger(request, "modifiers", 0, 0x7fffffff, 0);
+                SendKey(ENGINE_INPUT_EVENT_KEY_UP, key_code, modifiers);
+                Tick(1, 16);
             } else if (action == "text") {
-                const auto codepoints = DecodeUtf8(request.at("text").get<std::string>());
+                const auto codepoints =
+                    DecodeUtf8(request.at("text").get<std::string>());
                 for (const uint32_t codepoint : codepoints) SendText(codepoint);
                 if (!codepoints.empty()) Tick(1, 16);
-            } else if (action == "a11y_tree") {
-                action_result["accessibility_tree"] = AccessibilityTree();
             } else if (action == "scroll") {
                 const double x = ReadCoordinate(request, "x", kSurfaceWidth);
                 const double y = ReadCoordinate(request, "y", kSurfaceHeight);
@@ -325,6 +439,51 @@ public:
                 const double delta_y = ReadFiniteNumber(request, "delta_y");
                 SendScroll(x, y, delta_x, delta_y);
                 Tick(1, 16);
+            } else if (action == "a11y_tree") {
+                const bool include_hidden =
+                    ReadOptionalBool(request, "include_hidden", true);
+                action_result["accessibility_tree"] =
+                    AccessibilityTree(include_hidden);
+            } else if (action == "a11y_action") {
+                const std::string node_id =
+                    request.at("node_id").get<std::string>();
+                std::string op;
+                if (request.contains("op")) {
+                    op = request.at("op").get<std::string>();
+                } else {
+                    op = request.at("a11y_action").get<std::string>();
+                }
+                const std::string arg = request.value("arg", std::string());
+                tTVPLayerManager *manager = GetPrimaryLayerManager();
+                if (!manager) {
+                    throw std::runtime_error(
+                        "primary layer manager is unavailable");
+                }
+                std::string err;
+                if (!TVPPerformLayerA11yAction(manager, node_id, op, arg, err)) {
+                    throw std::runtime_error(err);
+                }
+                Tick(1, 16);
+                action_result["a11y_action_result"] = {
+                    {"node_id", node_id},
+                    {"op", op},
+                    {"handled", true},
+                };
+            } else if (action == "set_modal_reply") {
+                action_result["queued_modal_replies"] =
+                    QueueModalReply(request);
+            } else if (action == "watch") {
+                action_result["watches"] = HandleWatch(request);
+            } else if (action == "memory_stats") {
+                action_result["memory_stats"] = ReadMemoryStats();
+            } else if (action == "set_event_disabled") {
+                if (!request.contains("disabled") ||
+                    !request["disabled"].is_boolean()) {
+                    throw std::runtime_error("disabled must be a boolean");
+                }
+                TVPSetSystemEventDisabledState(request["disabled"].get<bool>());
+                action_result["event_disabled"] =
+                    TVPGetSystemEventDisabledState();
             } else if (action == "repl") {
                 action_result["repl_result"] = RunRepl(request);
                 Tick(1, 16);
@@ -337,29 +496,34 @@ public:
                 {"action", action},
                 {"ok", true},
                 {"marker_sequence", marker_sequence},
-                {"observation", Observe()},
+                {"observation", Observe(capture, capture_rect)},
                 {"plugin_debug", PluginDebugInfo()},
                 {"diagnostics", DrainDiagnostics()},
                 {"startup_logs", DrainStartupLogs()},
+                {"modals", DrainModals()},
             };
             response.update(action_result);
             return response;
         } catch (const std::exception &error) {
-            return Json{{"id", id}, {"ok", false}, {"error", error.what()}};
+            return Json{{"id", id},
+                        {"ok", false},
+                        {"error", error.what()},
+                        {"modals", DrainModals()}};
         }
     }
 
-    Json AccessibilityTree() {
+    Json AccessibilityTree(bool include_hidden) {
         Json windows = Json::array();
         tTJSNI_Window *window = TVPGetHostWindow();
         if (window == nullptr) return Json{{"windows", std::move(windows)}};
 
-        tTJSNI_BaseLayer *primary = window->GetDrawDevice() != nullptr
-            ? window->GetDrawDevice()->GetPrimaryLayer() : nullptr;
-        tTVPLayerManager *manager = primary != nullptr ? primary->GetManager() : nullptr;
+        tTVPLayerManager *manager = GetPrimaryLayerManager();
         Json tree;
         if (manager != nullptr) {
-            tree = Json::parse(TVPBuildLayerAccessibilityTreeJson(manager));
+            TVPLayerA11yOptions options;
+            options.includeHidden = include_hidden;
+            tree = Json::parse(
+                TVPBuildLayerAccessibilityTreeJson(manager, options));
         } else {
             std::string label = "KiriKiri window";
             uint32_t width = kSurfaceWidth;
@@ -368,24 +532,31 @@ public:
             iTJSDispatch2 *dispatch = window->GetWindowDispatch();
             if (dispatch != nullptr) {
                 tTJSVariant value;
-                if (TJS_SUCCEEDED(dispatch->PropGet(0, TJS_W("caption"), nullptr,
-                                                    &value, dispatch)) &&
+                if (TJS_SUCCEEDED(dispatch->PropGet(0, TJS_W("caption"),
+                                                    nullptr, &value,
+                                                    dispatch)) &&
                     value.Type() != tvtVoid) {
                     const std::string caption = ttstr(value).AsStdString();
                     if (!caption.empty()) label = caption;
                 }
                 if (TJS_SUCCEEDED(dispatch->PropGet(0, TJS_W("width"), nullptr,
                                                     &value, dispatch)) &&
-                    value.Type() != tvtVoid && static_cast<tjs_int>(value) > 0)
+                    value.Type() != tvtVoid &&
+                    static_cast<tjs_int>(value) > 0) {
                     width = static_cast<uint32_t>(static_cast<tjs_int>(value));
+                }
                 if (TJS_SUCCEEDED(dispatch->PropGet(0, TJS_W("height"), nullptr,
                                                     &value, dispatch)) &&
-                    value.Type() != tvtVoid && static_cast<tjs_int>(value) > 0)
+                    value.Type() != tvtVoid &&
+                    static_cast<tjs_int>(value) > 0) {
                     height = static_cast<uint32_t>(static_cast<tjs_int>(value));
-                if (TJS_SUCCEEDED(dispatch->PropGet(0, TJS_W("visible"), nullptr,
-                                                    &value, dispatch)) &&
-                    value.Type() != tvtVoid)
+                }
+                if (TJS_SUCCEEDED(dispatch->PropGet(0, TJS_W("visible"),
+                                                    nullptr, &value,
+                                                    dispatch)) &&
+                    value.Type() != tvtVoid) {
                     visible = static_cast<bool>(value);
+                }
                 dispatch->Release();
             }
             tree = Json{
@@ -394,8 +565,9 @@ public:
                     {"id", "window-0"}, {"parent", nullptr},
                     {"children", Json::array()}, {"role", "window"},
                     {"label", label}, {"name", label},
+                    {"hint", ""}, {"focusable", false}, {"focused", false},
                     {"bounds", {{"x", 0}, {"y", 0},
-                                 {"width", width}, {"height", height}}},
+                                {"width", width}, {"height", height}}},
                     {"visible", visible}, {"enabled", true},
                     {"actionOwner", false},
                 }})},
@@ -406,6 +578,314 @@ public:
     }
 
 private:
+    static tTVPLayerManager *GetPrimaryLayerManager() {
+        tTJSNI_Window *window = TVPGetHostWindow();
+        if (!window || !window->GetDrawDevice()) return nullptr;
+        tTJSNI_BaseLayer *primary = window->GetDrawDevice()->GetPrimaryLayer();
+        return primary ? primary->GetManager() : nullptr;
+    }
+
+    static int HandleMessageBox(const char *caption_utf8, const char *text_utf8,
+                                const char *const *buttons_utf8,
+                                size_t button_count, void *user_data) {
+        return static_cast<AgentHost *>(user_data)->onMessageBox(
+            caption_utf8 ? caption_utf8 : "", text_utf8 ? text_utf8 : "",
+            buttons_utf8, button_count);
+    }
+
+    static int HandleInputBox(const char *caption_utf8, const char *prompt_utf8,
+                              std::string &value_utf8,
+                              const char *const *buttons_utf8,
+                              size_t button_count, void *user_data) {
+        return static_cast<AgentHost *>(user_data)->onInputBox(
+            caption_utf8 ? caption_utf8 : "", prompt_utf8 ? prompt_utf8 : "",
+            value_utf8, buttons_utf8, button_count);
+    }
+
+    static bool HandleFileSelector(const char *title_utf8,
+                                   const char *initial_name_utf8,
+                                   const char *initial_dir_utf8, bool is_save,
+                                   std::string &selected_path_utf8,
+                                   void *user_data) {
+        return static_cast<AgentHost *>(user_data)->onFileSelector(
+            title_utf8 ? title_utf8 : "",
+            initial_name_utf8 ? initial_name_utf8 : "",
+            initial_dir_utf8 ? initial_dir_utf8 : "", is_save,
+            selected_path_utf8);
+    }
+
+    static bool HandleScriptException(const char *message_utf8,
+                                      const char *trace_utf8,
+                                      const char *source_utf8, int line,
+                                      void *user_data) {
+        return static_cast<AgentHost *>(user_data)->onScriptException(
+            message_utf8 ? message_utf8 : "", trace_utf8 ? trace_utf8 : "",
+            source_utf8 ? source_utf8 : "", line);
+    }
+
+    std::optional<ModalReply> PopMatchingReplyLocked(const std::string &type) {
+        for (auto it = pending_modal_replies_.begin();
+             it != pending_modal_replies_.end(); ++it) {
+            if (it->type == "any" || it->type == type) {
+                ModalReply reply = std::move(*it);
+                pending_modal_replies_.erase(it);
+                return reply;
+            }
+        }
+        return std::nullopt;
+    }
+
+    int onMessageBox(const std::string &caption, const std::string &text,
+                     const char *const *buttons_utf8, size_t button_count) {
+        Json buttons = Json::array();
+        for (size_t i = 0; i < button_count; ++i) {
+            buttons.push_back(buttons_utf8[i] ? buttons_utf8[i] : "");
+        }
+        std::lock_guard<std::mutex> lock(modal_mutex_);
+        int chosen = 0;
+        const auto reply = PopMatchingReplyLocked("message_box");
+        if (reply && reply->button.has_value()) {
+            chosen = *reply->button;
+        }
+        captured_modals_.push_back({
+            {"type", "message_box"},
+            {"caption", caption},
+            {"text", text},
+            {"buttons", std::move(buttons)},
+            {"reply_button", chosen},
+        });
+        return chosen;
+    }
+
+    int onInputBox(const std::string &caption, const std::string &prompt,
+                   std::string &value_utf8, const char *const *buttons_utf8,
+                   size_t button_count) {
+        Json buttons = Json::array();
+        for (size_t i = 0; i < button_count; ++i) {
+            buttons.push_back(buttons_utf8[i] ? buttons_utf8[i] : "");
+        }
+        std::lock_guard<std::mutex> lock(modal_mutex_);
+        const std::string initial = value_utf8;
+        int chosen = 0;
+        bool cancelled = false;
+        const auto reply = PopMatchingReplyLocked("input_box");
+        if (reply) {
+            if (reply->cancel) {
+                cancelled = true;
+                chosen = button_count > 1 ? 1 : -1;
+            } else {
+                if (reply->text.has_value()) value_utf8 = *reply->text;
+                if (reply->button.has_value()) chosen = *reply->button;
+            }
+        }
+        captured_modals_.push_back({
+            {"type", "input_box"},
+            {"caption", caption},
+            {"prompt", prompt},
+            {"default", initial},
+            {"buttons", std::move(buttons)},
+            {"reply_button", chosen},
+            {"reply_text", value_utf8},
+            {"cancelled", cancelled},
+        });
+        return chosen;
+    }
+
+    bool onFileSelector(const std::string &title,
+                        const std::string &initial_name,
+                        const std::string &initial_dir, bool is_save,
+                        std::string &selected_path_utf8) {
+        std::lock_guard<std::mutex> lock(modal_mutex_);
+        bool cancelled = true;
+        selected_path_utf8.clear();
+        const auto reply = PopMatchingReplyLocked("file_selector");
+        if (reply && !reply->cancel && reply->path.has_value() &&
+            !reply->path->empty()) {
+            selected_path_utf8 = *reply->path;
+            cancelled = false;
+        }
+        captured_modals_.push_back({
+            {"type", "file_selector"},
+            {"title", title},
+            {"name", initial_name},
+            {"initial_dir", initial_dir},
+            {"save", is_save},
+            {"reply_path", selected_path_utf8},
+            {"cancelled", cancelled},
+        });
+        return true;
+    }
+
+    bool onScriptException(const std::string &message, const std::string &trace,
+                           const std::string &source, int line) {
+        std::lock_guard<std::mutex> lock(modal_mutex_);
+        captured_modals_.push_back({
+            {"type", "script_exception"},
+            {"message", message},
+            {"trace", trace},
+            {"source", source},
+            {"line", line},
+        });
+        return true;
+    }
+
+    size_t QueueModalReply(const Json &request) {
+        ModalReply reply;
+        reply.type = request.value("type", std::string("any"));
+        if (reply.type != "any" && reply.type != "message_box" &&
+            reply.type != "input_box" && reply.type != "file_selector") {
+            throw std::runtime_error("unsupported modal reply type: " +
+                                     reply.type);
+        }
+        if (request.contains("button")) {
+            reply.button = ReadInteger(request, "button", -1, 16);
+        }
+        if (request.contains("text")) {
+            reply.text = request.at("text").get<std::string>();
+        }
+        if (request.contains("path")) {
+            reply.path = request.at("path").get<std::string>();
+        }
+        reply.cancel = ReadOptionalBool(request, "cancel", false);
+
+        std::lock_guard<std::mutex> lock(modal_mutex_);
+        pending_modal_replies_.push_back(std::move(reply));
+        return pending_modal_replies_.size();
+    }
+
+    Json DrainModals() {
+        std::lock_guard<std::mutex> lock(modal_mutex_);
+        Json out = Json::array();
+        for (auto &item : captured_modals_) out.push_back(std::move(item));
+        captured_modals_.clear();
+        return out;
+    }
+
+    void EvaluateWatch(WatchEntry &entry) {
+        if (TVPGetScriptEngine() == nullptr) {
+            entry.error = true;
+            entry.value = "(error) TJS runtime is not active";
+            entry.evaluated = true;
+            return;
+        }
+        try {
+            tTJSVariant result;
+            TVPExecuteExpression(ttstr(entry.expr), &result);
+            entry.value = TVPPrettyPrint(result, 2, true).AsStdString();
+            entry.error = false;
+        } catch (const TJS::eTJSError &error) {
+            entry.value = "(error) " + error.GetMessage().AsStdString();
+            entry.error = true;
+        } catch (const std::exception &error) {
+            entry.value = std::string("(error) ") + error.what();
+            entry.error = true;
+        }
+        entry.evaluated = true;
+    }
+
+    Json SerializeWatches() const {
+        Json items = Json::array();
+        for (const auto &entry : watches_) {
+            items.push_back({
+                {"id", entry.id},
+                {"expr", entry.expr},
+                {"value", entry.value},
+                {"error", entry.error},
+                {"evaluated", entry.evaluated},
+            });
+        }
+        return items;
+    }
+
+    Json HandleWatch(const Json &request) {
+        if (!repl_enabled_) {
+            throw std::runtime_error(
+                "TJS watch is disabled; relaunch with --enable-repl");
+        }
+        const std::string op = request.value("op", std::string("list"));
+        if (op == "add") {
+            const std::string expr = request.at("expr").get<std::string>();
+            if (expr.empty() || expr.size() > 65536) {
+                throw std::runtime_error(
+                    "watch expression must contain 1 to 65536 UTF-8 bytes");
+            }
+            WatchEntry entry;
+            entry.id = next_watch_id_++;
+            entry.expr = expr;
+            EvaluateWatch(entry);
+            watches_.push_back(std::move(entry));
+        } else if (op == "remove") {
+            const int target_id =
+                ReadInteger(request, "watch_id", 1, 0x7fffffff);
+            watches_.erase(
+                std::remove_if(watches_.begin(), watches_.end(),
+                               [&](const WatchEntry &e) {
+                                   return e.id == target_id;
+                               }),
+                watches_.end());
+        } else if (op == "edit") {
+            const int target_id =
+                ReadInteger(request, "watch_id", 1, 0x7fffffff);
+            const std::string expr = request.at("expr").get<std::string>();
+            if (expr.empty() || expr.size() > 65536) {
+                throw std::runtime_error(
+                    "watch expression must contain 1 to 65536 UTF-8 bytes");
+            }
+            auto it = std::find_if(watches_.begin(), watches_.end(),
+                                   [&](const WatchEntry &e) {
+                                       return e.id == target_id;
+                                   });
+            if (it == watches_.end()) {
+                throw std::runtime_error("watch entry not found: " +
+                                         std::to_string(target_id));
+            }
+            it->expr = expr;
+            EvaluateWatch(*it);
+        } else if (op == "clear") {
+            watches_.clear();
+        } else if (op == "eval") {
+            for (auto &entry : watches_) EvaluateWatch(entry);
+        } else if (op == "list") {
+            if (ReadOptionalBool(request, "eval", false)) {
+                for (auto &entry : watches_) EvaluateWatch(entry);
+            }
+        } else {
+            throw std::runtime_error("unsupported watch op: " + op);
+        }
+        return SerializeWatches();
+    }
+
+    Json ReadMemoryStats() {
+        engine_memory_stats_t stats{};
+        stats.struct_size = sizeof(stats);
+        Check(handle_, engine_get_memory_stats(handle_, &stats),
+              "engine_get_memory_stats");
+        return Json{
+            {"self_used_mb", stats.self_used_mb},
+            {"system_free_mb", stats.system_free_mb},
+            {"system_total_mb", stats.system_total_mb},
+            {"graphic_cache_bytes", stats.graphic_cache_bytes},
+            {"graphic_cache_limit_bytes", stats.graphic_cache_limit_bytes},
+            {"xp3_segment_cache_bytes", stats.xp3_segment_cache_bytes},
+            {"psb_cache_bytes", stats.psb_cache_bytes},
+            {"psb_cache_entries", stats.psb_cache_entries},
+            {"psb_cache_entry_limit", stats.psb_cache_entry_limit},
+            {"psb_cache_hits", stats.psb_cache_hits},
+            {"psb_cache_misses", stats.psb_cache_misses},
+            {"archive_cache_entries", stats.archive_cache_entries},
+            {"archive_cache_limit", stats.archive_cache_limit},
+            {"autopath_cache_entries", stats.autopath_cache_entries},
+            {"autopath_cache_limit", stats.autopath_cache_limit},
+            {"autopath_table_entries", stats.autopath_table_entries},
+            {"process_resident_bytes", stats.process_resident_bytes},
+            {"process_physical_footprint_bytes",
+             stats.process_physical_footprint_bytes},
+            {"process_peak_physical_footprint_bytes",
+             stats.process_peak_physical_footprint_bytes},
+            {"process_available_bytes", stats.process_available_bytes},
+        };
+    }
+
     void SetOption(const char *key, const char *value) {
         engine_option_t option{};
         option.key_utf8 = key;
@@ -475,8 +955,9 @@ private:
         size_t start = 0;
         while (start < payload.size()) {
             const size_t end = payload.find('\n', start);
-            const std::string line = payload.substr(start, end == std::string::npos
-                ? std::string::npos : end - start);
+            const std::string line = payload.substr(
+                start,
+                end == std::string::npos ? std::string::npos : end - start);
             if (!line.empty()) events.push_back(Json::parse(line));
             if (end == std::string::npos) break;
             start = end + 1;
@@ -486,36 +967,61 @@ private:
 
     Json RunRepl(const Json &request) {
         if (!repl_enabled_) {
-            throw std::runtime_error("TJS REPL is disabled; relaunch with --enable-repl");
+            throw std::runtime_error(
+                "TJS REPL is disabled; relaunch with --enable-repl");
         }
         const std::string code = request.at("code").get<std::string>();
         if (code.empty() || code.size() > 65536) {
-            throw std::runtime_error("REPL code must contain 1 to 65536 UTF-8 bytes");
+            throw std::runtime_error(
+                "REPL code must contain 1 to 65536 UTF-8 bytes");
         }
         const std::string mode = request.value("mode", "expression");
-        if (mode != "expression" && mode != "script") {
-            throw std::runtime_error("REPL mode must be 'expression' or 'script'");
+        if (mode != "expression" && mode != "script" && mode != "auto") {
+            throw std::runtime_error(
+                "REPL mode must be 'expression', 'script', or 'auto'");
         }
+        const int depth = ReadOptionalInteger(request, "depth", 0, 16, 4);
+        const bool compact = ReadOptionalBool(request, "compact", false);
         if (TVPGetScriptEngine() == nullptr) {
             throw std::runtime_error("TJS runtime is not active");
         }
 
-        std::string value;
+        tTJSVariant result;
+        std::string executed_mode = mode;
         if (mode == "expression") {
-            value = EvaluateTjsExpressionOnOwnerThread(code);
-        } else {
-            tTJSVariant result;
+            try {
+                TVPExecuteExpression(ttstr(code), &result);
+            } catch (const TJS::eTJSError &error) {
+                throw std::runtime_error("TJS expression: " +
+                                         error.GetMessage().AsStdString());
+            }
+        } else if (mode == "script") {
             try {
                 TVPExecuteScript(ttstr(code), &result);
             } catch (const TJS::eTJSError &error) {
-                throw std::runtime_error("TJS REPL: " + error.GetMessage().AsStdString());
+                throw std::runtime_error("TJS REPL: " +
+                                         error.GetMessage().AsStdString());
             }
-            value = ttstr(result).AsStdString();
+        } else {
+            try {
+                TVPExecuteExpression(ttstr(code), &result);
+                executed_mode = "expression";
+            } catch (const TJS::eTJSError &) {
+                try {
+                    TVPExecuteScript(ttstr(code), &result);
+                    executed_mode = "script";
+                } catch (const TJS::eTJSError &error) {
+                    throw std::runtime_error("TJS REPL: " +
+                                             error.GetMessage().AsStdString());
+                }
+            }
         }
+
+        std::string value = TVPPrettyPrint(result, depth, compact).AsStdString();
         const bool truncated = value.size() > 65536;
         if (truncated) value.resize(65536);
         return Json{
-            {"mode", mode},
+            {"mode", executed_mode},
             {"value", std::move(value)},
             {"truncated", truncated},
         };
@@ -530,12 +1036,22 @@ private:
         return Json::parse(std::string(buffer.data(), bytes_written));
     }
 
-    Json Observe() {
+    Json Observe(bool capture, const std::optional<CaptureRect> &crop) {
         engine_frame_desc_t frame{};
         frame.struct_size = sizeof(frame);
         Check(handle_, engine_get_frame_desc(handle_, &frame),
               "engine_get_frame_desc");
-        const size_t pixels_size = static_cast<size_t>(frame.stride_bytes) * frame.height;
+        if (!capture) {
+            return Json{
+                {"captured", false},
+                {"frame_serial", frame.frame_serial},
+                {"width", frame.width},
+                {"height", frame.height},
+                {"pixel_format", frame.pixel_format},
+            };
+        }
+        const size_t pixels_size =
+            static_cast<size_t>(frame.stride_bytes) * frame.height;
         if (pixels_size == 0 || pixels_size > kMaxFrameBytes) {
             throw std::runtime_error("frame readback size is invalid");
         }
@@ -545,14 +1061,84 @@ private:
 
         const fs::path image_path = output_dir_ /
             ("frame-" + std::to_string(capture_sequence_++) + ".png");
+
+        if (crop.has_value()) {
+            const CaptureRect &r = *crop;
+            if (r.x >= frame.width || r.y >= frame.height ||
+                r.width > frame.width - r.x || r.height > frame.height - r.y) {
+                throw std::runtime_error(
+                    "capture_rect extends outside the current frame");
+            }
+            engine_frame_desc_t cropped{};
+            cropped.width = r.width;
+            cropped.height = r.height;
+            cropped.stride_bytes = r.width * 4u;
+            cropped.pixel_format = frame.pixel_format;
+            cropped.frame_serial = frame.frame_serial;
+            const size_t crop_row_bytes = static_cast<size_t>(r.width) * 4u;
+            const size_t crop_bytes = crop_row_bytes * r.height;
+            if (crop_bytes == 0 || crop_bytes > kMaxFrameBytes) {
+                throw std::runtime_error("capture_rect size is invalid");
+            }
+            std::vector<uint8_t> cropped_rgba(crop_bytes);
+            for (uint32_t row = 0; row < r.height; ++row) {
+                const uint8_t *src =
+                    rgba.data() +
+                    static_cast<size_t>(r.y + row) * frame.stride_bytes +
+                    static_cast<size_t>(r.x) * 4u;
+                uint8_t *dst =
+                    cropped_rgba.data() + static_cast<size_t>(row) * crop_row_bytes;
+                std::copy_n(src, crop_row_bytes, dst);
+            }
+            WritePng(image_path, cropped, cropped_rgba);
+            return Json{
+                {"captured", true},
+                {"frame_serial", frame.frame_serial},
+                {"width", r.width},
+                {"height", r.height},
+                {"pixel_format", frame.pixel_format},
+                {"image_path", fs::absolute(image_path).string()},
+                {"crop", {{"x", r.x}, {"y", r.y},
+                          {"width", r.width}, {"height", r.height}}},
+            };
+        }
+
         WritePng(image_path, frame, rgba);
         return Json{
+            {"captured", true},
             {"frame_serial", frame.frame_serial},
             {"width", frame.width},
             {"height", frame.height},
             {"pixel_format", frame.pixel_format},
             {"image_path", fs::absolute(image_path).string()},
         };
+    }
+
+    static bool ReadOptionalBool(const Json &request, const char *key,
+                                 bool fallback) {
+        const auto found = request.find(key);
+        if (found == request.end()) return fallback;
+        if (!found->is_boolean()) {
+            throw std::runtime_error(std::string(key) + " must be a boolean");
+        }
+        return found->get<bool>();
+    }
+
+    static std::optional<CaptureRect> ReadOptionalCaptureRect(
+        const Json &request) {
+        const auto found = request.find("capture_rect");
+        if (found == request.end() || found->is_null()) return std::nullopt;
+        if (!found->is_object()) {
+            throw std::runtime_error("capture_rect must be an object");
+        }
+        const Json &obj = *found;
+        CaptureRect rect;
+        rect.x = static_cast<uint32_t>(ReadInteger(obj, "x", 0, 32767));
+        rect.y = static_cast<uint32_t>(ReadInteger(obj, "y", 0, 32767));
+        rect.width = static_cast<uint32_t>(ReadInteger(obj, "width", 1, 32768));
+        rect.height =
+            static_cast<uint32_t>(ReadInteger(obj, "height", 1, 32768));
+        return rect;
     }
 
     static uint32_t ReadCount(const Json &request, const char *key,
@@ -582,6 +1168,13 @@ private:
         return static_cast<int32_t>(value);
     }
 
+    static int32_t ReadOptionalInteger(const Json &request, const char *key,
+                                       int32_t minimum, int32_t maximum,
+                                       int32_t fallback) {
+        if (!request.contains(key)) return fallback;
+        return ReadInteger(request, key, minimum, maximum);
+    }
+
     static double ReadFiniteNumber(const Json &request, const char *key) {
         const auto found = request.find(key);
         if (found == request.end() || !found->is_number()) {
@@ -598,7 +1191,8 @@ private:
                                  uint32_t extent) {
         const double value = ReadFiniteNumber(request, key);
         if (value < 0.0 || value >= static_cast<double>(extent)) {
-            throw std::runtime_error(std::string(key) + " is outside the engine surface");
+            throw std::runtime_error(std::string(key) +
+                                     " is outside the engine surface");
         }
         return value;
     }
@@ -609,13 +1203,15 @@ private:
         Check(handle_, engine_send_input(handle_, &event), "engine_send_input");
     }
 
-    void SendPointer(uint32_t type, double x, double y) {
+    void SendPointer(uint32_t type, double x, double y, int32_t button = 0,
+                     int32_t modifiers = 0) {
         engine_input_event_t event{};
         event.type = type;
         event.x = x;
         event.y = y;
         event.pointer_id = 0;
-        event.button = 0;
+        event.button = button;
+        event.modifiers = modifiers;
         SendEvent(event);
     }
 
@@ -656,6 +1252,11 @@ private:
     fs::path output_dir_;
     std::string startup_script_;
     bool repl_enabled_ = false;
+    std::mutex modal_mutex_;
+    std::deque<ModalReply> pending_modal_replies_;
+    std::vector<Json> captured_modals_;
+    std::vector<WatchEntry> watches_;
+    int next_watch_id_ = 1;
     RuntimeSession session_;
     std::unique_ptr<KrkrDapServer> dap_server_;
     engine_handle_t handle_ = nullptr;
@@ -673,7 +1274,8 @@ void WriteJsonLine(const Json &value) {
 int main(int argc, char **argv) try {
     if (argc < 4) {
         std::cerr << "Usage: krkr-agent-host <game-root> <state-dir> "
-                     "<capture-dir> [startup-script] [--enable-repl]\\n";
+                     "<capture-dir> [startup-script] [--enable-repl] "
+                     "[--dap-port <port>]\n";
         return 2;
     }
     std::string startup_script;
@@ -684,24 +1286,31 @@ int main(int argc, char **argv) try {
         if (argument == "--enable-repl") {
             repl_enabled = true;
         } else if (argument == "--dap-port") {
-            if (++i >= argc) throw std::runtime_error("--dap-port needs a port number");
+            if (++i >= argc)
+                throw std::runtime_error("--dap-port needs a port number");
             const std::string value = argv[i];
             unsigned parsed_port = 0;
-            const auto parsed = std::from_chars(value.data(), value.data() + value.size(), parsed_port);
-            if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || parsed_port > 65535) {
-                throw std::runtime_error("--dap-port must be between 0 and 65535");
+            const auto parsed = std::from_chars(
+                value.data(), value.data() + value.size(), parsed_port);
+            if (parsed.ec != std::errc{} ||
+                parsed.ptr != value.data() + value.size() ||
+                parsed_port > 65535) {
+                throw std::runtime_error(
+                    "--dap-port must be between 0 and 65535");
             }
             dap_port = static_cast<uint16_t>(parsed_port);
         } else if (startup_script.empty() && argument.rfind("--", 0) != 0) {
             startup_script = argument;
         } else {
-            throw std::runtime_error("unknown or duplicate command-line argument: " + argument);
+            throw std::runtime_error(
+                "unknown or duplicate command-line argument: " + argument);
         }
     }
     ConfigureLoggingForStdioProtocol();
     aether::native_host::RegisterProviders();
     if (!aether::native_host::SupportsRuntime("kirikiri")) {
-        throw std::runtime_error("KiriKiri native legacy services are unavailable");
+        throw std::runtime_error(
+            "KiriKiri native legacy services are unavailable");
     }
 
     AgentHost host(argv[1], argv[2], argv[3], startup_script, repl_enabled,

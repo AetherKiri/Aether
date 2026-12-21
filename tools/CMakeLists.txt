@@ -42,6 +42,7 @@ if(AETHERKIRI_BUILD_KRKR_AGENT_HOST)
         "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/common"
         "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/base"
         "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/tjs2"
+        "${CMAKE_BINARY_DIR}/packages/AetherKrkr/core/tjs2/gen"
         "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/visual"
         "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/visual/impl"
         "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/utils"

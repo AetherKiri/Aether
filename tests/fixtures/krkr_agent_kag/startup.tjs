@@ -1,6 +1,7 @@
 var scenarioParser = new KAGParser();
 scenarioParser.loadScenario("scenario.ks");
 var currentPage = 0;
+var buttonClicks = 0;
 
 function advanceKAGPage() {
     while (true) {
@@ -15,14 +16,145 @@ function advanceKAGPage() {
 
 advanceKAGPage();
 
+function innerCalc(factor, bias) {
+    var nested = %["items" => [10, 20, 30], "tag" => "ok"];
+    var result = factor * 2 + bias;
+    return result; // INNER_CALC_BP
+}
+
+function outerCalc(start) {
+    var doubled = innerCalc(start, 3);
+    return doubled;
+}
+
+function triggerDebuggerBreak() {
+    debugger;
+    return 42;
+}
+
+function triggerUncaughtThrow() {
+    throw "contract-boom";
+}
+
+function triggerInformModal() {
+    return System.inform("hello modal", "Notice");
+}
+
+function triggerInputModal() {
+    return System.inputString("Prompt Title", "Enter name", "default");
+}
+
+function triggerFileModal() {
+    var params = %["title" => "Pick File", "name" => "", "save" => false];
+    var ok = Storages.selectFile(params);
+    return ok ? params.name : "";
+}
+
 class KAGAgentWindow extends Window {
+    var primary;
+    var okBtn;
+    var invisibleItem;
+    var hiddenGroup;
+    var hiddenChild;
+    var slider;
+    var lastMouseMove = "";
+    var lastMouseButton = -1;
+    var mouseDownCount = 0;
+    var mouseUpCount = 0;
+    var lastKeyDown = -1;
+    var lastKeyUp = -1;
+
     function KAGAgentWindow() {
         super.Window();
+        this.setInnerSize(1280, 720);
         this.visible = true;
+
+        primary = new Layer(this, null);
+        primary.setSize(1280, 720);
+        primary.name = "primary";
+        primary.visible = true;
+
+        okBtn = new Layer(this, primary);
+        okBtn.name = "ok_btn";
+        okBtn.hint = "Confirm";
+        okBtn.left = 20;
+        okBtn.top = 30;
+        okBtn.setSize(120, 40);
+        okBtn.focusable = true;
+        okBtn.joinFocusChain = true;
+        okBtn.visible = true;
+        okBtn.onClick = function(x, y) {
+            global.buttonClicks++;
+        };
+
+        invisibleItem = new Layer(this, primary);
+        invisibleItem.name = "invisible_item";
+        invisibleItem.visible = false;
+
+        hiddenGroup = new Layer(this, primary);
+        hiddenGroup.name = "decorated_item";
+        hiddenGroup.a11yHidden = true;
+        hiddenGroup.visible = true;
+
+        hiddenChild = new Layer(this, hiddenGroup);
+        hiddenChild.name = "hidden_child";
+        hiddenChild.visible = true;
+
+        slider = new Layer(this, primary);
+        slider.name = "volume_slider";
+        slider.left = 20;
+        slider.top = 90;
+        slider.setSize(200, 32);
+        slider.visible = true;
+        slider.a11yRole = "slider";
+        slider.a11yName = "Volume";
+        slider.a11yValue = "50";
+        slider.val = 50;
+        slider.onA11yAction = function(action, arg) {
+            if (action == "increment") {
+                this.val += 10;
+                this.a11yValue = "" + this.val;
+                return true;
+            }
+            if (action == "decrement") {
+                this.val -= 10;
+                this.a11yValue = "" + this.val;
+                return true;
+            }
+            if (action == "set_value") {
+                this.val = +arg;
+                this.a11yValue = "" + this.val;
+                return true;
+            }
+            return false;
+        };
+    }
+
+    function onMouseMove(x, y, shift) {
+        this.lastMouseMove = "" + x + "," + y;
     }
 
     function onMouseDown(x, y, button, modifiers) {
-        global.advanceKAGPage();
+        this.mouseDownCount++;
+        this.lastMouseButton = button;
+        if (button == 0) {
+            global.advanceKAGPage();
+        }
+    }
+
+    function onMouseUp(x, y, button, modifiers) {
+        this.mouseUpCount++;
+    }
+
+    function onKeyDown(key, shift) {
+        this.lastKeyDown = key;
+        if (key == 0x7B) {
+            throw "event-boom";
+        }
+    }
+
+    function onKeyUp(key, shift) {
+        this.lastKeyUp = key;
     }
 }
 

@@ -160,6 +160,27 @@ set(AETHERKIRI_ELIQ_DIR "${_aetherkiri_eliq_default_dir}"
     CACHE PATH "path to an AetherELIQ runtime checkout")
 unset(_aetherkiri_eliq_default_dir)
 
+# vcpkg SDL2::SDL2-static marks GameController, Metal, and QuartzCore as
+# WEAK_FRAMEWORK while SDL3::SDL3-static (AetherLuca) marks them as FRAMEWORK.
+# CMake forbids linking both forms into the same Apple target, so promote and
+# normalize SDL2::SDL2-static before any subdirectory calls find_package(SDL2).
+if(APPLE AND NOT (WEB OR EMSCRIPTEN))
+    find_package(SDL2 CONFIG QUIET)
+    if(TARGET SDL2::SDL2-static)
+        set_target_properties(SDL2::SDL2-static PROPERTIES IMPORTED_GLOBAL TRUE)
+        get_target_property(_aether_sdl2_libs SDL2::SDL2-static INTERFACE_LINK_LIBRARIES)
+        if(_aether_sdl2_libs)
+            foreach(_aether_fw GameController Metal QuartzCore)
+                string(REPLACE
+                    "$<LINK_LIBRARY:WEAK_FRAMEWORK,${_aether_fw}>"
+                    "$<LINK_LIBRARY:FRAMEWORK,${_aether_fw}>"
+                    _aether_sdl2_libs "${_aether_sdl2_libs}")
+            endforeach()
+            set_property(TARGET SDL2::SDL2-static PROPERTY
+                INTERFACE_LINK_LIBRARIES "${_aether_sdl2_libs}")
+        endif()
+    endif()
+endif()
 set(AETHERKIRI_ARTEMIS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/packages/AetherArtemis"
     CACHE PATH "path to an AetherArtemis runtime checkout")
 if(EXISTS "${AETHERKIRI_ARTEMIS_DIR}/CMakeLists.txt")

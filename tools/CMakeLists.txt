@@ -36,6 +36,8 @@ endif()
 if(AETHERKIRI_BUILD_KRKR_AGENT_HOST)
     find_package(nlohmann_json CONFIG REQUIRED)
     find_package(ZLIB REQUIRED)
+    find_package(spdlog CONFIG REQUIRED)
+    find_package(Threads REQUIRED)
     add_executable(krkr-agent-host krkr_agent_host.cpp krkr_dap_server.cpp)
     target_compile_features(krkr-agent-host PRIVATE cxx_std_17)
     target_include_directories(krkr-agent-host PRIVATE
@@ -49,7 +51,8 @@ if(AETHERKIRI_BUILD_KRKR_AGENT_HOST)
         "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/environ"
         "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/environ/win32")
     target_link_libraries(krkr-agent-host PRIVATE
-        aether_native_host nlohmann_json::nlohmann_json ZLIB::ZLIB)
+        aether_native_host nlohmann_json::nlohmann_json ZLIB::ZLIB
+        spdlog::spdlog Threads::Threads)
     set_target_properties(krkr-agent-host PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tools"
         RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/tools"

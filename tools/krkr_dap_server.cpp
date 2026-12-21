@@ -863,6 +863,9 @@ private:
 #ifdef _WIN32
             int n = ::send(fd, frame.data() + sent,
                            static_cast<int>(frame.size() - sent), 0);
+#elif defined(MSG_NOSIGNAL)
+            ssize_t n = ::send(fd, frame.data() + sent, frame.size() - sent,
+                               MSG_NOSIGNAL);
 #else
             ssize_t n = ::send(fd, frame.data() + sent, frame.size() - sent, 0);
 #endif

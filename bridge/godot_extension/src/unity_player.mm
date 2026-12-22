@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/clonefile.h>
+#include "../../unity_runtime/apple_import_cache.h"
 #include <unistd.h>
 #if TARGET_OS_IPHONE
 #import <QuartzCore/QuartzCore.h>
@@ -831,6 +832,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
             [NSString stringWithContentsOfFile:Child(Resources(), @"pack-id") encoding:NSUTF8StringEncoding error:nil] ?: @""];
     }
     NSString *host = Child(Resources(), @"Data");
+    const BOOL coldLegacy = legacy && !runtime;
     self.source = source;
     if (runtime && (![loadedSource isEqual:source] || ![loadedSaves isEqual:saves])) {
         self.state = @"restart_required";
@@ -947,6 +949,24 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
             [Files() removeItemAtPath:temporary error:nil];
             [Files() removeItemAtPath:loose error:nil];
         }
+#if TARGET_OS_IPHONE
+        // Keep the last usable import until promotion succeeds. The import
+        // queue is serial. Check for a live player on the main thread too.
+        if (coldLegacy && !problem && !self.cancelled) {
+            __block BOOL inUse;
+            dispatch_sync(dispatch_get_main_queue(), ^{ inUse = runtime != nil; });
+            if (!inUse && !self.cancelled) RemoveObsoleteUnityImports(cache, key);
+        }
+#else
+        if (legacy && !problem && !self.cancelled) {
+            NSMutableSet *running = [NSMutableSet set];
+            for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
+                NSString *path = app.bundleURL.URLByResolvingSymlinksInPath.path;
+                if (path.length) [running addObject:path];
+            }
+            RemoveObsoleteUnityImports(cache, key, running);
+        }
+#endif
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self.cancelled) return;
             if (problem) [self fail:problem];
@@ -1179,6 +1199,7 @@ protected:
         ClassDB::bind_method(D_METHOD("get_versions"), &AetherUnityPlayer::get_versions);
         ClassDB::bind_method(D_METHOD("get_il2cpp_versions"), &AetherUnityPlayer::get_il2cpp_versions);
         ClassDB::bind_method(D_METHOD("get_state"), &AetherUnityPlayer::get_state);
+        ClassDB::bind_static_method("AetherUnityPlayer", D_METHOD("private_file_bytes", "path"), &AetherUnityPlayer::private_file_bytes);
 #if TARGET_OS_IPHONE
         ClassDB::bind_static_method("AetherUnityPlayer", D_METHOD("switch_request_path"), &AetherUnityPlayer::switch_request_path);
 #endif
@@ -1192,6 +1213,9 @@ protected:
         ClassDB::bind_method(D_METHOD("close"), &AetherUnityPlayer::close);
     }
 public:
+    static int64_t private_file_bytes(const String &path) {
+        return UnityPrivateFileBytes(path.utf8().get_data());
+    }
     PackedStringArray get_versions() const {
         PackedStringArray result;
         auto catalog = [NSDictionary dictionaryWithContentsOfFile:Child(Resources(), @"legacy-players.plist")];

@@ -52,6 +52,21 @@ def android_tools(sdk):
     return build, platform / "android.jar"
 
 
+def bundle_stream(work, managed):
+    # Compile against the shipped Mono profile and player, never a game's assemblies.
+    with zipfile.ZipFile(RUNTIME.parent / "dist" / PROFILE) as profile:
+        core = profile.extract("mscorlib.dll", work)
+    version, directory = subprocess.check_output(["dotnet", "--list-sdks"], text=True).splitlines()[-1].split(" [", 1)
+    compiler = Path(directory.rstrip("]")) / version / "Roslyn/bincore/csc.dll"
+    dll = work / "AetherUnityStreams.dll"
+    subprocess.run(["dotnet", compiler, "-noconfig", "-nostdlib+", "-nologo", "-optimize+",
+                    "-deterministic+", "-target:library", f"-out:{dll}", f"-r:{core}",
+                    f"-r:{managed / 'UnityEngine.AssetBundleModule.dll'}",
+                    f"-r:{managed / 'UnityEngine.CoreModule.dll'}",
+                    RUNTIME / "android/bridge/BundleStream.cs"], check=True)
+    return dll
+
+
 def sdk_pack(cache, assets, libs, sdk, name, recipe):
     version, revision, checksum, kind = PLAYERS[name]
     output = assets / name
@@ -122,6 +137,10 @@ def sdk_pack(cache, assets, libs, sdk, name, recipe):
         with zipfile.ZipFile(output / "data.zip", "w", zipfile.ZIP_DEFLATED) as z:
             z.write(kit / "Data/unity default resources", "unity default resources")
             for file in managed: z.write(file, "Managed/" + file.name)
+            if version == "2020.3.48f1":
+                stream = bundle_stream(work, variation / "Managed")
+                z.write(stream, "Managed/" + stream.name)
+                recipe += digest(stream)
         hfp_compat = digest(RUNTIME / "android/bridge/HFPStatus.java") if name == "2020.3.48f1" else ""
         stamp = hashlib.sha256((checksum_id(checksum) + recipe + hfp_compat + digest(output / "player.jar")).encode()).hexdigest()
         (output / "pack-id").write_text(stamp + "\n")

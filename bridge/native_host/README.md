@@ -4,8 +4,8 @@
 engine session handle at a time and registers the linked providers that support
 shared sessions. KiriKiri uses the services installed by the Godot extension
 or the standalone Agent host. The supported Providers are ONScripterYuri,
-AliceSoft System 1–3, XSystem 3.5/3.9, WA2, Minori, N2System, and SystemNNN,
-when built for the current configuration.
+AliceSoft System 1–3, XSystem 3.5/3.9, WA2, Minori, N2System, SystemNNN, and
+ShiinaRio, when built for the current configuration.
 
 Create a `RuntimeSession` with an `engine_create_desc_t`, configure and open the
 game through the existing engine API, then call `Close()` to release the handle

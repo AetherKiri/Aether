@@ -75,6 +75,52 @@ class AppleBuildCleanupTests(unittest.TestCase):
         self.assertEqual(intermediate.read_bytes(), b"fixture")
         self.assertEqual(cache.read_bytes(), b"fixture")
 
+    def test_ios_debug_prelink_releases_only_completed_intermediates(self):
+        retained = [self.write(path) for path in (
+            "out/godot/ios/debug/Aether.xcodeproj/project.pbxproj",
+            "out/godot/ios/debug/Aether/bin/ios/debug/libaether_kiri_godot.a",
+            "out/godot/ios/release/Aether-Release-Unsigned.ipa",
+            "out/godot/ios/release/Aether-App-Store.ipa",
+            "apps/godot_app/bin/ios/debug/libaether_kiri_godot.a",
+            "out/ios/debug/CMakeCache.txt",
+            "out/ios/debug/compile_commands.json",
+            "out/ios/debug/bridge/rfvp_runtime/libaether_rfvp_runtime.a",
+            "out/ios/debug/vcpkg_installed/lib/CMakeFiles/thirdparty.dir/keep.o",
+            "out/ios/release/bridge/CMakeFiles/runtime.dir/keep.o",
+        )]
+        discarded = [self.write(path) for path in (
+            "out/ios/debug/bridge/godot_extension/libaether_kiri_godot.a",
+            "out/ios/debug/bridge/godot_extension/libaether_kiri_godot_merged.a",
+            "out/ios/debug/bridge/runtime/CMakeFiles/runtime.dir/object.o",
+            "out/ios/debug/packages/engine/CMakeFiles/engine.dir/src/main.cpp.o",
+        )]
+        for _ in range(2):
+            result = self.run_cleanup("ios-debug-prelink")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        for path in retained:
+            self.assertEqual(path.read_bytes(), b"fixture")
+        for path in discarded:
+            self.assertFalse(path.exists())
+
+    def test_ios_debug_prelink_requires_independent_export_and_safe_targets(self):
+        self.write("out/godot/ios/debug/Aether.xcodeproj/project.pbxproj")
+        built = self.write("out/ios/debug/bridge/godot_extension/libaether_kiri_godot.a")
+        exported = self.write("out/godot/ios/debug/Aether/bin/ios/debug/libaether_kiri_godot.a")
+        exported.write_bytes(b"")
+        self.assertNotEqual(self.run_cleanup("ios-debug-prelink").returncode, 0)
+        exported.unlink()
+        exported.symlink_to(built)
+        self.assertNotEqual(self.run_cleanup("ios-debug-prelink").returncode, 0)
+        exported.unlink()
+        exported.write_bytes(b"export")
+        outside = self.write("protected/object.o")
+        redirected = built.parent / "CMakeFiles/runtime.dir"
+        redirected.parent.mkdir()
+        redirected.symlink_to(outside.parent, target_is_directory=True)
+        self.assertNotEqual(self.run_cleanup("ios-debug-prelink").returncode, 0)
+        self.assertEqual(built.read_bytes(), b"fixture")
+        self.assertEqual(outside.read_bytes(), b"fixture")
+
     def test_macos_debug_retains_regular_dependency_install(self):
         self.write("out/godot/macos/debug/Aether.app/Contents/MacOS/Aether")
         installed = self.write("out/macos/debug/vcpkg_installed/lib/dependency.a")

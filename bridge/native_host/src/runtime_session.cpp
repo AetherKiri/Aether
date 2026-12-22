@@ -24,6 +24,9 @@ extern "C" engine_result_t aetherkiri_minori_register_runtime_provider();
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEMNNN)
 #include "systemnnn_runtime.h"
 #endif
+#if defined(AETHER_NATIVE_HOST_WITH_SHIINARIO)
+#include "shiinario_runtime.h"
+#endif
 #if defined(AETHER_NATIVE_HOST_WITH_KRKR2)
 extern "C" engine_result_t aether_krkr2_install_legacy_services(void);
 #endif
@@ -67,6 +70,9 @@ const std::vector<std::string> &RegisterProviders() {
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEMNNN)
         add("systemnnn", aether::systemnnn::RegisterProvider);
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_SHIINARIO)
+        add("shiinario", aether::shiinario::RegisterProvider);
 #endif
         if (kirikiri_services_installed) ids.emplace_back("kirikiri");
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEM3)

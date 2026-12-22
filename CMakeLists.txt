@@ -269,6 +269,9 @@ set(AETHERKIRI_MINORI_DIR
 set(AETHERKIRI_ENTISGLS_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}/packages/AetherEntisGLS"
     CACHE PATH "path to the EntisGLS-SDL3 aether branch checkout")
+set(AETHERKIRI_SHIINARIO_DIR
+    "${CMAKE_CURRENT_SOURCE_DIR}/packages/AetherShiinaRio"
+    CACHE PATH "path to an AetherShiinaRio (OpenShiina) runtime checkout")
 set(AETHERKIRI_N2SYSTEM_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}/packages/AetherN2System"
     CACHE PATH "path to an AetherN2System runtime checkout")
@@ -490,6 +493,10 @@ if(AETHERKIRI_ENABLE_SYSTEMNNN AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST O
    AND (APPLE OR ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND NOT (WEB OR EMSCRIPTEN))
     add_subdirectory(bridge/systemnnn_runtime)
 endif()
+if(AETHERKIRI_ENABLE_SHIINARIO AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST OR AETHERKIRI_BUILD_NATIVE_RUNTIME_TESTS)
+   AND NOT (WEB OR EMSCRIPTEN))
+    add_subdirectory(bridge/shiinario_runtime)
+endif()
 if(BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST OR AETHERKIRI_BUILD_NATIVE_RUNTIME_TESTS)
     add_subdirectory(bridge/game_detection)
 endif()
@@ -584,7 +591,7 @@ if(BUILD_GODOT_EXTENSION AND
    (TARGET aether_krkr2_runtime OR TARGET aether_onscripter_runtime OR
     TARGET aether_system3_runtime OR TARGET aether_xsystem35_runtime OR
     TARGET aetherkiri_wa2_runtime OR TARGET aether_minori_runtime OR TARGET aether_n2system_runtime OR
-    TARGET aether_systemnnn_runtime) AND
+    TARGET aether_systemnnn_runtime OR TARGET aether_shiinario_runtime) AND
    CMAKE_SYSTEM_NAME MATCHES "^(Darwin|iOS|Android|Linux)$")
     set(AETHERKIRI_NATIVE_HOST_FOR_GODOT ON)
 endif()

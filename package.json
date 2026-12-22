@@ -11,8 +11,8 @@
     "web:dev:release": "AETHERKIRI_WEB_DIR=out/godot/web/release vite --clearScreen false"
   },
   "devDependencies": {
-    "@types/node": "^25.9.12",
+    "@types/node": "^25.9.13",
     "typescript": "^6.0.3",
-    "vite": "^8.4.2"
+    "vite": "^8.4.4"
   }
 }

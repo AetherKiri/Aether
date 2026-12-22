@@ -20,6 +20,7 @@ const RUNTIME_SYSTEM3 := "system3"
 const RUNTIME_YURIS := "yuris"
 const RUNTIME_SYSTEMC := "systemc"
 const RUNTIME_EXHIBIT := "exhibit"
+const RUNTIME_SHIINARIO := "shiinario"
 
 static func inspect(path: String) -> Dictionary:
     var root := path
@@ -59,6 +60,9 @@ static func inspect(path: String) -> Dictionary:
     elif is_systemnnn_directory(root):
         result.engine = "systemnnn"
         result.signals.append("systemnnn-sys-spt")
+    elif is_shiinario_directory(root):
+        result.engine = RUNTIME_SHIINARIO
+        result.signals.append("shiinario-rio-ini-warc")
     elif is_n2system_directory(root):
         result.engine = RUNTIME_N2SYSTEM
         result.signals.append("n2system-profile-or-npa")
@@ -284,7 +288,9 @@ static func _has_renpy_scripts(root: String, depth: int) -> bool:
         if file == null:
             continue
         var signature := file.get_buffer(10).get_string_from_ascii()
-        if (extension == "rpyc" and signature.begins_with("RENPY RPC2")) or (extension == "rpa" and (signature.begins_with("RPA-3.0 ") or signature.begins_with("RPA-2.0 "))):
+        if extension == "rpyc" and signature.begins_with("RENPY RPC2"):
+            return true
+        if extension == "rpa" and signature.left(8) in ["RPA-3.0 ", "RPA-2.0 ", "RPA-R.A "]:
             return true
     if depth > 0:
         for name in directory.get_directories():
@@ -490,6 +496,69 @@ static func is_systemnnn_directory(root: String) -> bool:
         return true
     for folder in DirAccess.get_directories_at(root):
         if folder.to_lower() == "spt" and _file_names(root.path_join(folder)).has("sys.spt"):
+            return true
+    return false
+
+
+static func _is_warc_archive(path: String) -> bool:
+    var file := FileAccess.open(path, FileAccess.READ)
+    if file == null or file.get_length() < 8:
+        return false
+    var header := file.get_buffer(8)
+    if header.size() != 8:
+        return false
+    var magic := header.slice(0, 7).get_string_from_ascii()
+    var minor := header[7]
+    return magic == "WARC 1." and minor >= 48 and minor <= 55
+
+
+static func _is_shiinario_ini(path: String) -> bool:
+    var file := FileAccess.open(path, FileAccess.READ)
+    if file == null:
+        return false
+    var length := file.get_length()
+    if length <= 0 or length > 1024 * 1024:
+        return false
+    var data := file.get_buffer(mini(length, 64 * 1024))
+    var offset := 0
+    if data.size() >= 3 and data[0] == 0xEF and data[1] == 0xBB and data[2] == 0xBF:
+        offset = 3
+    var sjis_header := PackedByteArray([0x5B, 0x92, 0xC5, 0x96, 0xBC, 0x97, 0xA2, 0x8F, 0x8F])
+    var utf8_header := PackedByteArray([0x5B, 0xE6, 0xA4, 0x8E, 0xE5, 0x90, 0x8D, 0xE9, 0x87, 0x8C, 0xE7, 0xB7, 0x92])
+    var ascii_header := "[rio shiina"
+    while offset < data.size():
+        var end := offset
+        while end < data.size() and data[end] != 10:
+            end += 1
+        var start := offset
+        while start < end and data[start] in [9, 11, 12, 13, 32]:
+            start += 1
+        var stop := end
+        while stop > start and data[stop - 1] in [9, 11, 12, 13, 32]:
+            stop -= 1
+        if stop > start and data[start] != 59: # ';'
+            var line := data.slice(start, stop)
+            if line.size() >= sjis_header.size() and line.slice(0, sjis_header.size()) == sjis_header:
+                return true
+            if line.size() >= utf8_header.size() and line.slice(0, utf8_header.size()) == utf8_header:
+                return true
+            if line.size() >= ascii_header.length() and line.slice(0, ascii_header.length()).get_string_from_ascii().to_lower() == ascii_header:
+                return true
+            return false
+        offset = end + 1
+    return false
+
+
+static func is_shiinario_directory(root: String) -> bool:
+    var has_warc := false
+    var has_ini := false
+    for name in DirAccess.get_files_at(root):
+        var ext := name.get_extension().to_lower()
+        if not has_warc and ext == "war":
+            has_warc = _is_warc_archive(root.path_join(name))
+        elif not has_ini and ext == "ini":
+            has_ini = _is_shiinario_ini(root.path_join(name))
+        if has_warc and has_ini:
             return true
     return false
 

@@ -90,6 +90,35 @@ TEST_CASE("Artemis with an EVB translation and no real XP3 opens as a directory"
     CHECK(detection::DetectGame(dir.root.u8string()).engine == "kirikiri");
 }
 
+TEST_CASE("ShiinaRio detection matches WARC archives with engine INI headers") {
+    TestDirectory dir;
+    std::ofstream(dir.root / "RIO.INI", std::ios::binary)
+        << "; comment\r\n[\x92\xc5\x96\xbc\x97\xa2\x8f\x8f v2.47]\r\nScn=autoexec.scn\r\n";
+    CHECK(detection::DetectGame(dir.root.u8string()).engine == "kirikiri");
+
+    std::ofstream(dir.root / "data.war", std::ios::binary).write("NOTWARC!", 8);
+    CHECK(detection::DetectGame(dir.root.u8string()).engine == "kirikiri");
+
+    std::ofstream(dir.root / "data.war", std::ios::binary).write("WARC 1.7\0\0\0\0\0\0\0\0", 16);
+    std::ofstream(dir.root / "game.exe", std::ios::binary) << "MZ";
+    auto result = detection::DetectGame(dir.root.u8string());
+    CHECK(result.engine == "shiinario");
+    CHECK(result.signals == std::vector<std::string>{"shiinario-rio-ini-warc"});
+    CHECK(detection::DetectGame((dir.root / "game.exe").u8string()).engine == "shiinario");
+
+    fs::remove(dir.root / "RIO.INI");
+    std::ofstream(dir.root / "CCH.ini", std::ios::binary) << "[Rio Shiina v2.37]\r\n";
+    CHECK(detection::DetectGame(dir.root.u8string()).engine == "shiinario");
+
+    fs::remove(dir.root / "CCH.ini");
+    std::ofstream(dir.root / "RIO.INI", std::ios::binary)
+        << "\xef\xbb\xbf[\xe6\xa4\x8e\xe5\x90\x8d\xe9\x87\x8c\xe7\xb7\x92 v2.49]\n";
+    CHECK(detection::DetectGame(dir.root.u8string()).engine == "shiinario");
+
+    std::ofstream(dir.root / "RIO.INI", std::ios::binary) << "[Unrelated]\n";
+    CHECK(detection::DetectGame(dir.root.u8string()).engine == "kirikiri");
+}
+
 TEST_CASE("Standalone detection can inspect a path and reuse registered Provider probes") {
     TestDirectory directory;
     auto result = detection::DetectGame(directory.root.u8string());
@@ -193,6 +222,26 @@ TEST_CASE("Godot uses the selected game pack and ignores unrelated PCK formats")
     CHECK(ResolveLaunch(environment, request).entry == "DLC.pck");
     request.path = (directory.root / "Game.PCK").u8string();
     CHECK(ResolveLaunch(environment, request).entry == "Game.PCK");
+}
+
+TEST_CASE("RPA-R.A routes to Ren'Py even with a previously selected executable") {
+    using namespace aether::native_host;
+    TestDirectory directory;
+    const auto root = directory.root.u8string();
+    REQUIRE(fs::create_directory(directory.root / "game"));
+    std::ofstream(directory.root / "Game.exe") << "MZ";
+    const auto archive = directory.root / "game" / "story.rpa";
+    std::ofstream(archive) << "RPA-R.AX";
+    CHECK(detection::DetectGame(root).engine == "kirikiri");
+    std::ofstream(archive) << "RPA-R.A ";
+    CHECK(detection::DetectGame(root).renpy_directory == "game");
+    LaunchCapabilities capabilities;
+    capabilities.dedicated_players.emplace_back("renpy");
+    const LaunchEnvironment environment{detection::DiskFiles(), capabilities, {}, {}, {}};
+    const auto route = ResolveLaunch(environment, {LaunchSource::Library, root, "Game.exe"});
+    CHECK(route.host == LaunchHost::Dedicated);
+    CHECK(route.player == "renpy");
+    CHECK(route.entry == "game");
 }
 
 TEST_CASE("Launch routing requires evidence before falling back to KiriKiri") {

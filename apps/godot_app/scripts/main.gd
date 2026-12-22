@@ -91,6 +91,8 @@ const RUNTIME_SYMBOL_FONT_FILE := "symbols.ttf"
 const ProbeConfig = preload("res://scripts/probe_config.gd")
 const ProbeFrameMetrics = preload("res://scripts/probe_frame_metrics.gd")
 const RuntimeRegressionProbe = preload("res://scripts/runtime_regression_probe.gd")
+const SiglusJoypadInput = preload("res://scripts/siglus_joypad_input.gd")
+const SiglusPlatformDialogs = preload("res://scripts/siglus_platform_dialogs.gd")
 const RuntimeFormDialog = preload("res://scripts/runtime_form_dialog.gd")
 const GameMetadata = preload("res://scripts/game_metadata.gd")
 const GameSaveLocations = preload("res://scripts/game_save_locations.gd")
@@ -100,6 +102,7 @@ const VNDBCoverResolver = preload("res://scripts/vndb_cover_resolver.gd")
 const GameInputMapping = preload("res://scripts/game_input_mapping.gd")
 const VirtualButtonLayouts := preload("res://scripts/virtual_button_layout.gd")
 const GameVirtualControls = preload("res://scripts/game_virtual_controls.gd")
+const GodotGuestControls = preload("res://scripts/godot_guest_controls.gd")
 const DiagnosticSession = preload("res://scripts/diagnostic_session.gd")
 const DiagnosticLocalization = preload("res://scripts/diagnostic_localization.gd")
 const DebugConsole = preload("res://scripts/debug_console.gd")
@@ -396,7 +399,7 @@ const UI_TEXT := {
         "language.ko": "한국어",
         "language.es": "Español",
         "settings.render_backend": "渲染管线",
-        "settings.render_backend_desc": "宿主选项均使用 Godot 渲染。自动宿主仅在预发布版为受支持的游戏启用原生预览。下次启动游戏时生效。",
+        "settings.render_backend_desc": "宿主选项均使用 Godot 渲染。自动模式优先为 KiriKiri 使用原生宿主，预发布版还会为其他受支持的游戏启用原生宿主。下次启动游戏时生效。",
         "settings.surface_mode": "画布尺寸",
         "settings.surface_mode_desc": "Game Native 按游戏基准画布运行；Display Fit 按设备显示尺寸运行",
         "settings.upscale": "缩放算法",
@@ -896,7 +899,7 @@ const UI_TEXT := {
         "language.ko": "한국어",
         "language.es": "Español",
         "settings.render_backend": "渲染管線",
-        "settings.render_backend_desc": "宿主選項均使用 Godot 繪圖。自動宿主只在預發行版本為支援的遊戲啟用原生預覽。下次啟動遊戲時生效。",
+        "settings.render_backend_desc": "宿主選項均使用 Godot 繪圖。自動模式優先為 KiriKiri 使用原生宿主，預發行版也會為其他支援的遊戲啟用原生宿主。下次啟動遊戲時生效。",
         "settings.surface_mode": "畫布尺寸",
         "settings.surface_mode_desc": "Game Native 依遊戲基準畫布執行；Display Fit 依裝置顯示尺寸執行",
         "settings.upscale": "縮放演算法",
@@ -1394,7 +1397,7 @@ You can find it any time under Settings → QQ Group.",
         "language.ko": "한국어",
         "language.es": "Español",
         "settings.render_backend": "Render Pipeline",
-        "settings.render_backend_desc": "Host choices use the Godot renderer. Automatic Host uses the native preview for supported games in prerelease builds. Applies on the next game launch.",
+        "settings.render_backend_desc": "All hosts use the Godot renderer. Automatic Host prefers the native host for KiriKiri and, in prerelease builds, for other supported games. Changes apply on the next launch.",
         "settings.surface_mode": "Canvas Size",
         "settings.surface_mode_desc": "Game Native uses the game's base canvas; Display Fit uses the device display size",
         "settings.upscale": "Scaling",
@@ -1861,7 +1864,7 @@ You can find it any time under Settings → QQ Group.",
         "language.ko": "한국어",
         "language.es": "Español",
         "settings.render_backend": "レンダリングパイプライン",
-        "settings.render_backend_desc": "ホストの選択にかかわらず Godot レンダラーを使います。自動ホストはプレリリース版の対応ゲームでネイティブプレビューを使います。次回起動時に反映されます。",
+        "settings.render_backend_desc": "どのホストでも Godot レンダラーを使います。自動設定では KiriKiri でネイティブホストを優先し、プレリリース版では他の対応ゲームでも優先します。次回のゲーム起動時に反映されます。",
         "settings.surface_mode": "キャンバスサイズ",
         "settings.surface_mode_desc": "Game Native はゲーム基準のキャンバス、Display Fit はデバイス表示サイズで実行します",
         "settings.upscale": "スケーリング",
@@ -2326,7 +2329,7 @@ You can find it any time under Settings → QQ Group.",
         "language.ko": "한국어",
         "language.es": "Español",
         "settings.render_backend": "렌더링 파이프라인",
-        "settings.render_backend_desc": "호스트 옵션은 Godot 렌더러를 사용합니다. 자동 호스트는 시험판에서 지원되는 게임에 네이티브 미리보기를 사용합니다. 다음 게임 실행 시 적용됩니다.",
+        "settings.render_backend_desc": "모든 호스트가 Godot 렌더러를 사용합니다. 자동 모드는 KiriKiri에서 네이티브 호스트를 우선 사용하며 시험판에서는 지원되는 다른 게임에도 적용됩니다. 다음 게임 실행 시 반영됩니다.",
         "settings.surface_mode": "캔버스 크기",
         "settings.surface_mode_desc": "Game Native는 게임 기준 캔버스를 사용하고 Display Fit은 장치 표시 크기를 사용합니다",
         "settings.upscale": "스케일링",
@@ -2822,7 +2825,7 @@ You can find it any time under Settings → QQ Group.",
         "language.ko": "한국어",
         "language.es": "Español",
         "settings.render_backend": "Método de renderizado",
-        "settings.render_backend_desc": "Las opciones de host usan el renderizador de Godot. El host automático usa la vista previa nativa en juegos compatibles con versiones preliminares. Se aplica al volver a iniciar el juego.",
+        "settings.render_backend_desc": "Todos los hosts usan el renderizador de Godot. El modo automático da prioridad al host nativo para KiriKiri y, en versiones preliminares, para otros juegos compatibles. Los cambios se aplican al volver a iniciar el juego.",
         "settings.surface_mode": "Tamaño del lienzo",
         "settings.surface_mode_desc": "Game Native usa el lienzo base del juego; Display Fit usa el tamaño de la pantalla del dispositivo",
         "settings.upscale": "Escalado",
@@ -3144,6 +3147,7 @@ const RUNTIME_ENTISGLS := "entisgls"
 const RUNTIME_TYRANO := "tyranoscript"
 const RUNTIME_MAGES := "mages"
 const RUNTIME_SYSTEMNNN := "systemnnn"
+const RUNTIME_SHIINARIO := "shiinario"
 const RUNTIME_N2SYSTEM := "n2system"
 const RUNTIME_YURIS := "yuris"
 const RUNTIME_SYSTEMC := "systemc"
@@ -3504,6 +3508,8 @@ var game_running := false
 var game_storage_busy := false
 var runtime_dialog_input: LineEdit = null
 var runtime_form_dialog: RefCounted = null
+var siglus_joypad := SiglusJoypadInput.new()
+var siglus_dialog: Window
 const MajiroWindowMenu = preload("res://scripts/majiro_window_menu.gd")
 var majiro_window_menu: MajiroWindowMenu
 var runtime_popup_menu: PopupMenu = null
@@ -12134,6 +12140,18 @@ func _open_godot_guest(game: Dictionary, route: Dictionary) -> void:
     godot_guest_view = load(script_path).new()
     add_child(godot_guest_view)
     godot_guest_view.setup(self)
+    if _is_touch_platform():
+        # Resolve shell resources and user:// layouts before entering the guest pack.
+        var controls := GodotGuestControls.new()
+        godot_guest_view.add_child(controls)
+        controls.prepare(self, _virtual_button_layouts(String(game.get("path", ""))))
+        godot_guest_view.game_ready.connect(controls.start)
+        godot_guest_view.closed.connect(func():
+            controls.stop()
+            # user:// belongs to the library again after the guest has left.
+            if controls.input_mode() != game_virtual_input_mode:
+                _on_game_virtual_input_mode_changed(controls.input_mode())
+        )
     godot_guest_view.game_ready.connect(func():
         if active_game_started_msec == 0:
             _begin_active_game_session(String(game.get("path", "")))
@@ -13365,6 +13383,8 @@ func _probe_game_runtime_kind(root: String, runtime_kind: String, startup_script
             return RUNTIME_ESCUDE
         if int(player.probe_runtime(RUNTIME_ENTISGLS, root)) >= 90:
             return RUNTIME_ENTISGLS
+        if int(player.probe_runtime(RUNTIME_SHIINARIO, root)) >= 90:
+            return RUNTIME_SHIINARIO
         if int(player.probe_runtime(RUNTIME_ADVHD, root)) >= 90:
             return RUNTIME_ADVHD
         if int(player.probe_runtime(RUNTIME_BGI, root)) >= 90:
@@ -14608,6 +14628,8 @@ func _return_to_library_after_runtime_exit() -> void:
     runtime_exit_cleanup_pending = false
 
 func _ready() -> void:
+    siglus_joypad.load_config()
+    Input.joy_connection_changed.connect(_siglus_joy_connection_changed)
     archive_import = ARCHIVE_IMPORT_SERVICE.new()
     add_child(archive_import)
     archive_import.extracted.connect(_on_archive_extracted)
@@ -15098,6 +15120,8 @@ func _switch_runtime_player(runtime_kind: String, route: Dictionary = {}) -> boo
         if normalized == RUNTIME_MAGES
         else "SystemNNN / Emberfall"
         if normalized == RUNTIME_SYSTEMNNN
+        else "ShiinaRio / OpenShiina"
+        if normalized == RUNTIME_SHIINARIO
         else "N2System / NitroSharp"
         if normalized == RUNTIME_N2SYSTEM
         else "QLIE"
@@ -15142,10 +15166,93 @@ func _finish_systemnnn_android(operation: String, ticket: String) -> void:
         if int(player.submit_platform_response(operation, ticket)) == ENGINE_RESULT_OK:
             _return_to_library_after_runtime_exit()
 
+func _siglus_joy_connection_changed(device: int, connected: bool) -> void:
+    if not connected:
+        _send_siglus_joypad_events(siglus_joypad.release_device(device))
+
+func _send_siglus_joypad_events(events: Array) -> void:
+    if player == null or active_runtime_kind != RUNTIME_SIGLUS:
+        return
+    for event in events:
+        player.send_key_event(bool(event[1]), int(event[0]), 0, 0)
+
+func _show_siglus_dialog(operation: String, fields: Dictionary) -> void:
+    # The VM suspends the calling script until it receives the matching ID.
+    # Only a live dialog in this session may resume it.
+    if is_instance_valid(siglus_dialog):
+        return
+    var request_id := String(fields.get("id", "")).uri_encode()
+    _send_siglus_joypad_events(siglus_joypad.release_all())
+    var done := func(values: Dictionary = {}) -> void:
+        if not is_instance_valid(siglus_dialog) or siglus_dialog.is_queued_for_deletion():
+            return
+        siglus_dialog = null
+        if player != null and active_runtime_kind == RUNTIME_SIGLUS:
+            var response := "id=" + request_id
+            for key in values:
+                response += "&%s=%s" % [key, str(values[key]).uri_encode()]
+            player.submit_platform_response(operation, response)
+    match operation:
+        "siglus_font_config", "siglus_movie_config":
+            siglus_dialog = SiglusPlatformDialogs.settings(self, operation, fields, done, _effective_language_code())
+        "siglus_joypad_config":
+            siglus_dialog = SiglusPlatformDialogs.joypad(self, siglus_joypad, done, _effective_language_code())
+        "siglus_tweet":
+            siglus_dialog = SiglusPlatformDialogs.tweet(self, fields, done, _game_frame_image())
+        "siglus_capture_file":
+            var save := String(fields.get("save", "0")) == "1"
+            var extension := String(fields.get("extension", "bmp"))
+            var dialog := _create_file_dialog(
+                String(fields.get("title", "Capture")),
+                FileDialog.FILE_MODE_SAVE_FILE if save else FileDialog.FILE_MODE_OPEN_FILE,
+                PackedStringArray(["*.%s ; %s" % [extension, extension.to_upper()]])
+            )
+            siglus_dialog = dialog
+            var path := String(fields.get("path", ""))
+            dialog.current_dir = path.get_base_dir()
+            dialog.current_file = path.get_file()
+            dialog.file_selected.connect(func(selected: String): done.call({"path": selected}))
+            dialog.canceled.connect(done.bind({"path": ""}))
+            add_child(dialog)
+            dialog.popup_centered_clamped(Vector2i(900, 640))
+
+func _can_apply_siglus_mouse_warp(focused: bool) -> bool:
+    # The VM has already moved its own pointer. On macOS warping the native
+    # cursor too can repeatedly pull it back into the game window.
+    return OS.get_name() != "macOS" and _siglus_pointer_session_active(focused)
+
+func _siglus_pointer_session_active(focused: bool) -> bool:
+    return focused and runtime_pointer_in_window and not app_lifecycle_paused \
+        and not _is_touch_platform() and active_runtime_kind == RUNTIME_SIGLUS \
+        and viewport != null and _can_forward_game_input()
+
 func _on_runtime_platform_request(operation: String, argument: String) -> void:
     if player == null:
         return
     _trace_runtime_platform_request("received", operation, argument)
+    if operation.begins_with("siglus_"):
+        if active_runtime_kind != RUNTIME_SIGLUS:
+            return
+        match operation:
+            "siglus_capture_file", "siglus_tweet", "siglus_joypad_config", "siglus_font_config", "siglus_movie_config":
+                _show_siglus_dialog(operation, _parse_platform_form(argument))
+                return
+            "siglus_window_state":
+                var mode := int(_parse_platform_form(argument).get("mode", "0"))
+                runtime_display_state.apply("runtime_window_mode", "fullscreen" if mode != 0 else "windowed",
+                    get_window(), not _is_touch_platform())
+                return
+            "siglus_cursor_visible":
+                if OS.get_name() == "macOS":
+                    return
+                operation = "runtime_cursor_visible"
+            "siglus_mouse_warp":
+                if not _can_apply_siglus_mouse_warp(get_window().has_focus()):
+                    return
+                operation = "runtime_cursor_warp"
+            "siglus_open_target":
+                argument = String(_parse_platform_form(argument).get("target", ""))
+                operation = "runtime_open_url"
     if operation == QLIE_FONT_CHOOSER_REQUEST:
         _show_qlie_font_chooser()
         return
@@ -15501,6 +15608,10 @@ func _discard_qlie_font_chooser() -> void:
     qlie_font_dialog = null
 
 func _cleanup_runtime_platform_ui() -> void:
+    if is_instance_valid(siglus_dialog):
+        siglus_dialog.queue_free()
+        siglus_dialog = null
+    _send_siglus_joypad_events(siglus_joypad.release_all())
     _discard_qlie_font_chooser()
     _release_softpal_name_editor()
     if not softpal_original_window_title.is_empty():
@@ -15767,9 +15878,7 @@ func _show_minori_select(argument: String) -> void:
     if first_button != null:
         first_button.grab_focus()
 
-func _save_requested_game_screenshot(requested_game: String) -> void:
-    if requested_game != active_game_path or player == null:
-        return
+func _game_frame_image() -> Image:
     var frame: Dictionary = player.read_frame_rgba()
     var width := int(frame.get("width", 0))
     var height := int(frame.get("height", 0))
@@ -15777,8 +15886,14 @@ func _save_requested_game_screenshot(requested_game: String) -> void:
     var image: Image
     if width > 0 and height > 0 and pixels.size() == width * height * 4:
         image = Image.create_from_data(width, height, false, Image.FORMAT_RGBA8, pixels)
-    elif viewport.texture != null:
+    elif viewport != null and viewport.texture != null:
         image = viewport.texture.get_image()
+    return image
+
+func _save_requested_game_screenshot(requested_game: String) -> void:
+    if requested_game != active_game_path or player == null:
+        return
+    var image := _game_frame_image()
     if image == null or image.is_empty():
         _append_log("Could not capture the game frame")
         return
@@ -16234,6 +16349,8 @@ func _ensure_player_initialized(launch_root: String = "", route: Dictionary = {}
         if current_player_runtime_kind == RUNTIME_BGI
         else "SystemNNN / Emberfall"
         if current_player_runtime_kind == RUNTIME_SYSTEMNNN
+        else "ShiinaRio / OpenShiina"
+        if current_player_runtime_kind == RUNTIME_SHIINARIO
         else "N2System / NitroSharp"
         if current_player_runtime_kind == RUNTIME_N2SYSTEM
         else "QLIE"
@@ -17983,7 +18100,7 @@ func _probe_send_direct_click(pos: Vector2) -> void:
     player.send_pointer_event(POINTER_UP, 0, pos.x, pos.y, 0.0, 0.0, 0)
 
 func _probe_capture_image() -> Image:
-    var prefer_engine_frame := OS.get_environment("AETHERKIRI_PROBE_PREFER_ENGINE_FRAME") == "1"
+    var prefer_engine_frame := ProbeConfig.prefer_engine_frame(player)
     # In GPU-direct mode this is the texture the user actually sees. The CPU
     # compatibility frame can legitimately lag behind it, so consulting
     # read_frame_rgba() first would hide one-frame crop and layer corruption.
@@ -18824,6 +18941,8 @@ func _log_input_trace(delta: float, tick_ms: float, update_ms: float) -> void:
     input_trace_present_holds = 0
 
 func _notification(what: int) -> void:
+    if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+        _send_siglus_joypad_events(siglus_joypad.release_all())
     if what == NOTIFICATION_WM_MOUSE_ENTER or what == NOTIFICATION_WM_MOUSE_EXIT:
         runtime_pointer_in_window = what == NOTIFICATION_WM_MOUSE_ENTER
         _sync_runtime_cursor()
@@ -19137,6 +19256,8 @@ func _renderer_summary(renderer: String) -> String:
         summary = "System 4 (Godot Texture)"
     elif renderer.contains("backend=systemnnn"):
         summary = "SystemNNN / Emberfall (RGBA)"
+    elif renderer.contains("backend=shiinario"):
+        summary = "ShiinaRio / OpenShiina (RGBA)"
     elif renderer.contains("backend=n2system"):
         summary = "N2System / NitroSharp (Godot Texture)"
     elif renderer.contains("backend=godot_native"):
@@ -19613,6 +19734,7 @@ func _capture_main_view(frame_stats: Dictionary) -> void:
         get_tree().quit(0 if visible > 0 else 2)
 
 func _clear_game_input_capture() -> void:
+    _send_siglus_joypad_events(siglus_joypad.release_all())
     if game_virtual_controls != null:
         game_virtual_controls.set_enabled(false)
     _deactivate_game_text_input()
@@ -20413,6 +20535,15 @@ func _trace_ios_raw_pointer_event(event: InputEvent) -> void:
         perf_log_file.flush()
 
 func _input(event: InputEvent) -> void:
+    if is_instance_valid(siglus_dialog):
+        return
+    if active_runtime_kind == RUNTIME_SIGLUS and (event is InputEventJoypadButton or event is InputEventJoypadMotion):
+        if _can_forward_game_input() and not app_lifecycle_paused:
+            var events := siglus_joypad.translate(event)
+            if not events.is_empty():
+                _send_siglus_joypad_events(events)
+                get_viewport().set_input_as_handled()
+        return
     if _is_flash_active() or _is_tyrano_active() or _is_renpy_active() or _is_unity_active() or _is_godot_guest_active():
         return
     _trace_ios_raw_pointer_event(event)
@@ -20663,7 +20794,7 @@ func _can_forward_game_input() -> bool:
         and loading_panel != null
         and loading_panel.visible
     )
-    return game_running and viewport.visible and cached_startup_state == STARTUP_SUCCEEDED and not loading_blocks_input and (
+    return game_running and viewport.visible and cached_startup_state == STARTUP_SUCCEEDED and not loading_blocks_input and not is_instance_valid(siglus_dialog) and (
         modal_layer == null or not modal_layer.visible
     )
 

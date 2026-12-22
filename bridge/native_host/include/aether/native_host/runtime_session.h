@@ -8,6 +8,10 @@
 
 namespace aether::native_host {
 
+// A frontend that links the KiriKiri glue itself calls this after installing
+// the services table and before the first RegisterProviders() call.
+void EnableKirikiriSession();
+
 // Register linked Providers once and report the IDs available to this host.
 const std::vector<std::string> &RegisterProviders();
 bool SupportsRuntime(std::string_view runtime);

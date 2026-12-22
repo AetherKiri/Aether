@@ -69,6 +69,9 @@ namespace godot { void RegisterAetherUnityPlayer(); }
 #if defined(AETHERKIRI_WITH_SYSTEMNNN_PROVIDER)
 #include "systemnnn_runtime.h"
 #endif
+#if defined(AETHERKIRI_WITH_SHIINARIO)
+#include "shiinario_runtime.h"
+#endif
 #if defined(AETHERKIRI_WITH_SIGLUS)
 #include "siglus_runtime.h"
 #include "visualarts_runtime.h"
@@ -114,6 +117,7 @@ void RegisterAetherInternalRuntimeGpuBridge(const TVPGodotGpuBridgeCallbacks *,
 
 #include <godot_cpp/classes/audio_effect_panner.hpp>
 #include <godot_cpp/classes/audio_effect_pitch_shift.hpp>
+#include <godot_cpp/classes/audio_effect_reverb.hpp>
 #include <godot_cpp/classes/audio_server.hpp>
 #include <godot_cpp/classes/audio_stream_ogg_vorbis.hpp>
 #include <godot_cpp/classes/audio_stream_mp3.hpp>
@@ -12811,7 +12815,15 @@ public:
         Ref<AudioEffectPanner> panner;panner.instantiate();panner->set_pan(0.25f);server->add_bus_effect(bus,panner);
         auto *player=memnew(AudioStreamPlayer);add_child(player);player->set_bus(name);
         runtime_audio_players_[slot]=player;runtime_audio_buses_[slot]=StringName(name);
-        bool okay=update_runtime_audio_speed(slot,0.5);
+        bool okay = update_runtime_audio_reverb(String("4\t15\t0.7\t0.2\t0.25").split("\t"));
+        okay = okay && update_runtime_audio_speed(slot,0.5);
+        Ref<AudioEffectReverb> reverb;
+        if (server->get_bus_effect_count(bus) == 3) reverb = server->get_bus_effect(bus, 2);
+        okay = okay && reverb.is_valid() && reverb->get_wet() == 0.25f && reverb->get_predelay_msec() == 15 &&
+            !update_runtime_audio_reverb(String("4\t15\t0.7\t0.2\t2").split("\t"));
+        clear_runtime_audio_reverb(server, bus);
+        okay = okay && server->get_bus_effect_count(bus) == 2;
+        result["reverb"] = okay;
         Ref<AudioEffectPitchShift> shift=server->get_bus_effect_count(bus)>1 ? server->get_bus_effect(bus,1) : Ref<AudioEffect>();
         okay=okay && player->get_pitch_scale()==0.5f && shift.is_valid() && shift->get_pitch_scale()==2.0f &&
             panner->get_pan()==0.25f && server->is_bus_effect_enabled(bus,1);
@@ -13509,6 +13521,12 @@ private:
                 }
             } else if (name == "minori_message_reveal" || name == "runtime_message_reveal") {
                 reveal_runtime_message();
+            } else if (name == "runtime_audio_reverb") {
+                const PackedStringArray fields = value.split("\t");
+                if (!update_runtime_audio_reverb(fields)) {
+                    submit_platform_response("runtime_audio", "result=error&slot=" +
+                        (fields.is_empty() ? String("-1") : fields[0]) + "&message=invalid_audio_reverb");
+                }
             } else if (name == "runtime_audio_speed") {
                 const PackedStringArray fields=value.split("\t");
                 if(fields.size()!=2 || !update_runtime_audio_speed(fields[0].to_int(),fields[1].to_float())) {
@@ -14010,6 +14028,45 @@ private:
         }
     }
 
+    // Slot buses retain their panner and optional pitch compensator. Reverb
+    // is always last and belongs only to the current sound, including its tail.
+    void clear_runtime_audio_reverb(AudioServer *server, int32_t bus) {
+        if (bus < 0) return;
+        const int32_t last = server->get_bus_effect_count(bus) - 1;
+        if (last < 1) return;
+        Ref<AudioEffectReverb> effect = server->get_bus_effect(bus, last);
+        if (effect.is_valid()) server->remove_bus_effect(bus, last);
+    }
+
+    bool update_runtime_audio_reverb(const PackedStringArray &fields) {
+        if (fields.size() != 5 || !fields[0].is_valid_int()) return false;
+        const int64_t slot = fields[0].to_int();
+        if (slot < 0 || slot >= int64_t(runtime_audio_players_.size()) || !runtime_audio_players_[slot])
+            return false;
+        float values[4];
+        for (int i = 0; i < 4; ++i) {
+            if (!fields[i + 1].is_valid_float()) return false;
+            values[i] = fields[i + 1].to_float();
+            if (!std::isfinite(values[i]) || values[i] < 0 || values[i] > (i == 0 ? 500 : 1)) return false;
+        }
+        AudioServer *server = AudioServer::get_singleton();
+        if (!server) return false;
+        const int32_t bus = server->get_bus_index(runtime_audio_buses_[slot]);
+        if (bus < 0) return false;
+        clear_runtime_audio_reverb(server, bus);
+        if (values[3] == 0) return true;
+        Ref<AudioEffectReverb> effect;
+        effect.instantiate();
+        effect->set_predelay_msec(values[0]);
+        effect->set_predelay_feedback(0);
+        effect->set_room_size(values[1]);
+        effect->set_damping(values[2]);
+        effect->set_wet(values[3]);
+        effect->set_dry(1);
+        server->add_bus_effect(bus, effect);
+        return true;
+    }
+
     bool update_runtime_audio_speed(int64_t slot,double speed) {
         if(!std::isfinite(speed) || speed<0.25 || speed>4 || slot<0 ||
             slot>=static_cast<int64_t>(runtime_audio_players_.size()) || !runtime_audio_players_[slot])return false;
@@ -14018,7 +14075,7 @@ private:
         Ref<AudioEffectPitchShift> shift;
         if(server->get_bus_effect_count(bus)>1)shift=server->get_bus_effect(bus,1);
         if(speed!=1 && shift.is_null()) {
-            shift.instantiate();server->add_bus_effect(bus,shift);
+            shift.instantiate();server->add_bus_effect(bus,shift,1);
         }
         // Playback-rate changes stretch time. Compensate their pitch change
         // on this isolated channel, preserving the existing panner and gain.
@@ -14118,6 +14175,7 @@ private:
         }
         update_runtime_audio_speed(slot,1);
         player->stop();
+        if (server) clear_runtime_audio_reverb(server, server->get_bus_index(runtime_audio_buses_[slot]));
         if (fields[1].is_empty()) return true;
         Ref<AudioStream> stream;
         const String audio_path = fields[1].to_lower();
@@ -14727,6 +14785,9 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
 #if defined(AETHERKIRI_WITH_SYSTEMNNN_PROVIDER)
     aether::systemnnn::RegisterProvider();
 #endif
+#if defined(AETHERKIRI_WITH_SHIINARIO)
+    aether::shiinario::RegisterProvider();
+#endif
 #if defined(AETHERKIRI_WITH_SYSTEM3)
     if(aetherkiri_system3_register_runtime_provider() != ENGINE_RESULT_OK) {
         UtilityFunctions::printerr("Failed to register System 1/2/3 runtime provider");
@@ -14854,7 +14915,13 @@ GDExtensionBool GDE_EXPORT aether_kiri_library_init(
     // extension instead of engine_api, so its engine_legacy_* surface must be
     // installed as the dispatch services table before any engine_create call.
     extern engine_result_t aether_krkr2_install_legacy_services(void);
+#if defined(AETHERKIRI_WITH_NATIVE_HOST)
+    if (aether_krkr2_install_legacy_services() == ENGINE_RESULT_OK) {
+        aether::native_host::EnableKirikiriSession();
+    }
+#else
     aether_krkr2_install_legacy_services();
+#endif
 #endif
     godot::GDExtensionBinding::InitObject init_obj(
         get_proc_address, library, initialization);

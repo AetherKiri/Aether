@@ -182,7 +182,7 @@ func _save_step(index: int, label: String) -> void:
             print("step %02d runtime_logs=%s" % [index, runtime_logs])
 
 func _capture_frame_image() -> Image:
-    var prefer_engine_frame := OS.get_environment("AETHERKIRI_PROBE_PREFER_ENGINE_FRAME") == "1"
+    var prefer_engine_frame := ProbeConfig.prefer_engine_frame(player)
     # A GPU-direct frame is newer than the renderer's CPU compatibility
     # snapshot. Read the exact TextureRect source first so screenshots catch
     # transient crop/placement defects that are visible on screen.

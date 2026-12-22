@@ -41,6 +41,12 @@ func _initialize() -> void:
         ["systemnnn", "systemnnn", {"spt/sys.spt": "", "game.exe": ""}],
         ["systemnnn-case", "systemnnn", {"SpT/SYS.SPT": "", "game.exe": ""}, "game.exe"],
         ["systemnnn-unrelated-script", "kirikiri", {"spt/intro.spt": ""}],
+        ["shiinario-sjis", "shiinario", {"data.war": "WARC 1.7".to_ascii_buffer(), "RIO.INI": PackedByteArray([0x3b, 0x20, 0x63, 0x0d, 0x0a, 0x5b, 0x92, 0xc5, 0x96, 0xbc, 0x97, 0xa2, 0x8f, 0x8f, 0x20, 0x76, 0x32, 0x2e, 0x34, 0x37, 0x5d]), "game.exe": ""}, "game.exe"],
+        ["shiinario-renamed-ini", "shiinario", {"PACK.WAR": "WARC 1.5".to_ascii_buffer(), "CCH.ini": "[Rio Shiina v2.37]\r\n"}],
+        ["shiinario-utf8-bom", "shiinario", {"data.war": "WARC 1.0".to_ascii_buffer(), "rio.ini": "\ufeff[椎名里緒 v2.49]\n"}],
+        ["shiinario-bad-warc", "kirikiri", {"data.war": "NOTWARC!", "RIO.INI": "[Rio Shiina v2.37]\n"}],
+        ["shiinario-no-war", "kirikiri", {"RIO.INI": "[Rio Shiina v2.37]\n"}],
+        ["shiinario-unrelated-ini", "kirikiri", {"data.war": "WARC 1.7".to_ascii_buffer(), "RIO.INI": "[Other]\n"}],
         ["ons-plain", "onscripter", {"0.txt": ""}],
         ["ons-alt", "onscripter", {"00.txt": ""}],
         ["ons-sec", "onscripter", {"NSCR_SEC.DAT": ""}],
@@ -98,6 +104,8 @@ func _initialize() -> void:
         ["renpy-compiled", "renpy", {"Contents/Resources/autorun/game/sub/scenario.RPYC": "RENPY RPC2"}],
         ["renpy-packed", "renpy", {"game/story.rpa": "RPA-3.0 " }],
         ["renpy-packed-rpa2", "renpy", {"story.rpa": "RPA-2.0 " }],
+        ["renpy-packed-ra", "renpy", {"game/story.RPA": "RPA-R.A ", "Game.exe": "MZ"}],
+        ["renpy-invalid-ra", "kirikiri", {"game/story.rpa": "RPA-R.AX", "Game.exe": "MZ"}],
         ["renpy-invalid", "kirikiri", {"game/fake.rpyc": "bad", "game/cache/ignored.rpy": "", "game/a/b/c/d/too-deep.rpy": ""}],
         ["renpy-game-root", "renpy", {"game/tree/inside.rpy": ""}, "game"],
         ["tyrano-html", "tyranoscript", _tyrano_files("")],
@@ -186,6 +194,9 @@ func _initialize() -> void:
         _expect(hidden_route.entry == hidden_hcb.path_join(".Story.hcb"), mode + " routes the hidden-only HCB")
         var dedicated: Dictionary = app._resolve_launch({"path": _make_case("route-renpy-" + mode, {"game/test.rpy": ""})})
         _expect(dedicated.player == "renpy" and dedicated.entry == "game", mode + " resolves the Ren'Py player entry")
+        var ra_root := _make_case("route-ra-" + mode, {"game/story.rpa": "RPA-R.A ", "Game.exe": "MZ"})
+        var existing: Dictionary = app._resolve_launch({"path": ra_root, "launchFile": "Game.exe"})
+        _expect(existing.player == "renpy" and existing.entry == "game", mode + " routes a previously imported RPA-R.A game")
     _compare(app, _make_case("invalid-hcb", {"script.hcb": "not bytecode"}), "kirikiri", "RFVP invalid header")
 
     var avg32 := _make_case("avg32", {"GAMEEXE.INI": "", "DaT/Seen002.TXT": "TPC32", "game.exe": ""})

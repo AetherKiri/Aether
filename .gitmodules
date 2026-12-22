@@ -41,6 +41,7 @@
 [submodule "packages/AetherMAGES"]
 	path = packages/AetherMAGES
 	url = https://github.com/AetherKiri/AetherMAGES.git
+	branch = aether
 [submodule "packages/xsystem4"]
 	path = packages/AetherSystem4
 	url = https://github.com/AetherKiri/AetherSystem4.git
@@ -93,3 +94,7 @@
 	path = packages/AetherNeXAS
 	url = git@github.com:AetherKiri/AetherNeXAS.git
 	branch = main
+[submodule "packages/AetherShiinaRio"]
+	path = packages/AetherShiinaRio
+	url = https://github.com/AetherKiri/AetherShiinaRio.git
+	branch = master

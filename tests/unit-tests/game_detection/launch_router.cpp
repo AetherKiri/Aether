@@ -52,7 +52,7 @@ TEST_CASE("Shared launch routing preserves all runtime families and engine auto 
         "kirikiri", "artemis", "onscripter", "renpy", "tyranoscript", "flash",
         "advhd", "exhibit", "bgi", "escude", "entisgls", "catsystem2", "mages", "n2system",
         "minori", "cmvs", "yuris", "siglus", "avg32", "reallive", "uk2", "nexas", "softpal", "wa2", "xsystem4", "xsystem35",
-        "system3", "systemc", "rfvp", "systemnnn", "kaguya", "majiro",
+        "system3", "systemc", "rfvp", "systemnnn", "shiinario", "kaguya", "majiro",
     }) {
         CAPTURE(id);
         fixture.detected = id;
@@ -213,19 +213,29 @@ TEST_CASE("Direct and probe routing preserve virtual and Windows paths") {
     CHECK(fixture.Resolve().reason == LaunchReason::NativeUnavailable);
 }
 
-TEST_CASE("KiriKiri can route through the standalone native host") {
+TEST_CASE("KiriKiri defaults to the native session and honors host overrides") {
     RouteFixture fixture;
     fixture.detected = "kirikiri";
     fixture.files.files = {"user://a game /Game.XP3"};
     fixture.request.path = fixture.files.files.front();
-    fixture.request.host = HostPreference::Native;
     fixture.capabilities.providers = {"kirikiri"};
     fixture.capabilities.native_sessions = {"kirikiri"};
 
     const auto native_route = fixture.Resolve();
     CHECK(native_route.engine_option == "auto");
     CHECK(native_route.provider == ProviderStatus::Deferred);
+    CHECK(native_route.native_requested);
     CHECK(native_route.host == LaunchHost::Native);
+    CHECK(native_route.entry == fixture.request.path);
+    fixture.request.prerelease = true;
+    CHECK(fixture.Resolve().host == LaunchHost::Native);
+    fixture.request.prerelease = false;
+    fixture.capabilities.native_sessions.clear();
+    CHECK(fixture.Resolve().host == LaunchHost::Legacy);
+    CHECK(fixture.Resolve().reason == LaunchReason::NativeUnavailable);
+    fixture.capabilities.native_sessions = {"kirikiri"};
+    fixture.request.host = HostPreference::Native;
+    CHECK(fixture.Resolve().host == LaunchHost::Native);
 
     fixture.request.host = HostPreference::Legacy;
     const auto legacy_route = fixture.Resolve();
@@ -243,6 +253,26 @@ TEST_CASE("SystemNNN routes to its native provider and preserves Godot fallback"
     auto route = fixture.Resolve();
     CHECK(route.entry == fixture.request.path);
     CHECK(route.engine_option == "systemnnn");
+    CHECK(route.provider == ProviderStatus::Registered);
+    CHECK(route.requested_host == HostPreference::Automatic);
+    CHECK(route.host == LaunchHost::Native);
+    fixture.request.host = HostPreference::Legacy;
+    CHECK(fixture.Resolve().host == LaunchHost::Legacy);
+    CHECK(fixture.Resolve().reason == LaunchReason::LegacyRequested);
+    fixture.capabilities.providers.clear();
+    CHECK(fixture.Resolve().reason == LaunchReason::ProviderMissing);
+}
+
+TEST_CASE("ShiinaRio routes to its native provider and preserves Godot fallback") {
+    RouteFixture fixture;
+    fixture.detected = "shiinario";
+    fixture.capabilities.providers = {"shiinario"};
+    fixture.capabilities.native_sessions = {"shiinario"};
+    fixture.request.selected_file = "OldLauncher.EXE";
+    fixture.request.prerelease = true;
+    auto route = fixture.Resolve();
+    CHECK(route.entry == fixture.request.path);
+    CHECK(route.engine_option == "shiinario");
     CHECK(route.provider == ProviderStatus::Registered);
     CHECK(route.requested_host == HostPreference::Automatic);
     CHECK(route.host == LaunchHost::Native);

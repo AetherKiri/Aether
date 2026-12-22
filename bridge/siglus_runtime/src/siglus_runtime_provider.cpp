@@ -446,7 +446,10 @@ namespace aetherkiri::siglus {
 #ifdef AETHERKIRI_SIGLUS_PACKED_IMAGES
             instance->localized_images.Open(instance->ak, std::filesystem::u8path(game_root_path_utf8));
 #endif
-            siglus_ak_set_platform_request_callback(instance->ak, PlatformRequest, instance);
+            // A missing host callback must not leave the VM waiting for a
+            // platform dialog that can never be displayed or acknowledged.
+            siglus_ak_set_platform_request_callback(instance->ak,
+                instance->host.platform_request != nullptr ? PlatformRequest : nullptr, instance);
             audio::SetPaused(false);
             instance->error.clear();
             LogHost(instance, ENGINE_RUNTIME_LOG_INFO, "siglus game opened");

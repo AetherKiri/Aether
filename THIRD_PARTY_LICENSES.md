@@ -85,6 +85,18 @@ SystemNNN-Emberfall is a port by PorisRora distributed under GPL-2.0-only. Sourc
 For release review, match any final permission against the exact gitlink and files built, including the Android player/JNI path (outside the initial portable-runtime proposal), its third-party dependencies and the actual distribution channels. GitHub downloads and mirrors should not be treated as covered by an App Store exception. This note does not change either project's license or replace the obligation to provide Corresponding Source under the applicable terms.
 
 ----------------------------------------------------------------------------
+AetherShiinaRio / OpenShiina
+----------------------------------------------------------------------------
+Source: https://github.com/AetherKiri/AetherShiinaRio
+Upstream project: https://github.com/kagaminehaku/OpenShiina
+
+OpenShiina is distributed under the GNU General Public License, version 3 or
+(at your option) any later version. Full license text and component notices
+(including ported MIT and LGPL-2.1-or-later code) are preserved in
+`packages/AetherShiinaRio/LICENSE` and
+`packages/AetherShiinaRio/THIRD-PARTY-NOTICES.md`.
+
+----------------------------------------------------------------------------
 AetherN2System / NitroSharp
 ----------------------------------------------------------------------------
 Source: https://github.com/AetherKiri/AetherN2System

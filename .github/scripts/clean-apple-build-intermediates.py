@@ -6,24 +6,43 @@ from pathlib import Path
 import shutil
 
 
+def ios_prelink_targets(build: Path, export: Path) -> list[Path]:
+    # The exported Xcode project links its own combined archive. Keep the
+    # staged plugin, vcpkg installs and CMake metadata for subsequent checks.
+    for path in (export / "Aether.xcodeproj/project.pbxproj",
+                 export / "Aether/bin/ios/debug/libaether_kiri_godot.a"):
+        if path.resolve() != path or not path.is_file() or path.stat().st_size == 0:
+            raise ValueError(f"Expected a local iOS Debug export: {path}")
+
+    targets = [build / "bridge/godot_extension" / archive for archive in (
+        "libaether_kiri_godot.a", "libaether_kiri_godot_merged.a",
+    )]
+    for child in build.iterdir():
+        if child.name != "vcpkg_installed" and not child.is_symlink() and child.is_dir():
+            targets.extend(child.glob("**/CMakeFiles/*.dir"))
+    return targets
+
+
 def clean(workspace: Path, stage: str) -> None:
     workspace = workspace.resolve()
-    platform, configuration = stage.split("-")
+    platform, configuration = stage.removesuffix("-prelink").split("-")
     export = workspace / "out/godot" / platform / configuration
-    artifact = (export / "Aether.app/Contents/MacOS/Aether" if platform == "macos"
-                else export / "Aether-Release-Unsigned.ipa")
-    if not artifact.is_file() or artifact.stat().st_size == 0:
-        raise ValueError(f"Completed application artifact is missing: {artifact}")
-
     build = workspace / "out" / platform / configuration
     # CI owns these generated directories. Refuse redirected paths before
     # removing anything; retained vcpkg installs may themselves be symlinks.
     if build.resolve() != build:
         raise ValueError(f"Refusing symlinked build directory: {build}")
-    # Imported package metadata can retain absolute paths into the Release
-    # installation even in Debug. CTest also reuses the Debug installation.
-    targets = [path for path in build.iterdir() if path.name != "vcpkg_installed"] if build.exists() else []
-    targets += [workspace / ".devtools/vcpkg" / name for name in ("buildtrees", "packages")]
+    if stage == "ios-debug-prelink":
+        targets = ios_prelink_targets(build, export)
+    else:
+        artifact = (export / "Aether.app/Contents/MacOS/Aether" if platform == "macos"
+                    else export / "Aether-Release-Unsigned.ipa")
+        if not artifact.is_file() or artifact.stat().st_size == 0:
+            raise ValueError(f"Completed application artifact is missing: {artifact}")
+        # Imported package metadata can retain absolute paths into the Release
+        # installation even in Debug. CTest also reuses the Debug installation.
+        targets = [path for path in build.iterdir() if path.name != "vcpkg_installed"] if build.exists() else []
+        targets += [workspace / ".devtools/vcpkg" / name for name in ("buildtrees", "packages")]
     for path in targets:
         if path.resolve() != path:
             raise ValueError(f"Refusing symlinked intermediate directory: {path}")
@@ -40,6 +59,6 @@ def clean(workspace: Path, stage: str) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("ios-release", "macos-release", "macos-debug"))
+    parser.add_argument("stage", choices=("ios-release", "ios-debug-prelink", "macos-release", "macos-debug"))
     args = parser.parse_args()
     clean(Path.cwd(), args.stage)

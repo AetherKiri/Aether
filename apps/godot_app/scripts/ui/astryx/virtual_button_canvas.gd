@@ -113,7 +113,7 @@ func refresh(rebind: bool) -> void:
 
 func rect_for(id: String) -> Rect2:
     if id == "pad" and preview != null:
-        return preview.dpad_backdrop.get_rect()
+        return preview.dpad_backdrop.get_rect() if preview.dpad_backdrop.visible else Rect2()
     var cap: Button = preview._caps.get(id) if preview != null else null
     return cap.get_rect() if cap != null and cap.visible else Rect2()
 

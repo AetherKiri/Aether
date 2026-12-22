@@ -255,7 +255,8 @@ bool HasRenpyScripts(const Files &files, const std::string &root, int depth) {
             const auto signature = file ? file->Read(0, 10) : std::string();
             if ((extension == "rpyc" && StartsWith(signature, "RENPY RPC2")) ||
                 (extension == "rpa" && (StartsWith(signature, "RPA-3.0 ") ||
-                                        StartsWith(signature, "RPA-2.0 ")))) {
+                                        StartsWith(signature, "RPA-2.0 ") ||
+                                        StartsWith(signature, "RPA-R.A ")))) {
                 return true;
             }
         }
@@ -351,6 +352,55 @@ bool IsSystemNnnDirectory(const Files &files, const std::string &root) {
     for (const auto &entry : files.List(root, false)) {
         if (entry.directory && files.Lower(entry.name) == "spt" &&
             Has(FileNames(files, Join(root, entry.name)), "sys.spt")) return true;
+    }
+    return false;
+}
+
+bool IsWarcArchive(const Files &files, const std::string &path) {
+    auto file = files.Open(path);
+    if (!file || file->Size() < 8) return false;
+    const auto header = file->Read(0, 8);
+    if (header.size() != 8) return false;
+    return StartsWith(header, "WARC 1.") && header[7] >= '0' && header[7] <= '7';
+}
+
+bool IsShiinaRioEngineIni(const Files &files, const std::string &path) {
+    auto file = files.Open(path);
+    if (!file || file->Size() == 0 || file->Size() > kMaxText) return false;
+    std::string_view text;
+    auto content = file->Read(0, static_cast<size_t>(std::min<uint64_t>(file->Size(), 64 * 1024)));
+    text = content;
+    if (StartsWith(text, "\xef\xbb\xbf"sv)) text.remove_prefix(3);
+    // "[椎名里緒" in Shift-JIS (CP932) and UTF-8, plus "[rio shiina" (ASCII case-insensitive).
+    constexpr std::string_view kSjisHeader("\x5b\x92\xc5\x96\xbc\x97\xa2\x8f\x8f", 9);
+    constexpr std::string_view kUtf8Header("\x5b\xe6\xa4\x8e\xe5\x90\x8d\xe9\x87\x8c\xe7\xb7\x92", 13);
+    constexpr std::string_view kAsciiHeader("[rio shiina", 11);
+    while (!text.empty()) {
+        const auto end = text.find('\n');
+        const auto line = Trim(text.substr(0, end));
+        if (!line.empty() && line.front() != ';') {
+            return StartsWith(line, kSjisHeader) ||
+                   StartsWith(line, kUtf8Header) ||
+                   StartsWith(files.Lower(line), kAsciiHeader);
+        }
+        if (end == text.npos) break;
+        text.remove_prefix(end + 1);
+    }
+    return false;
+}
+
+bool IsShiinaRioDirectory(const Files &files, const std::string &root) {
+    bool has_warc = false;
+    bool has_ini = false;
+    for (const auto &entry : files.List(root, false)) {
+        if (entry.directory) continue;
+        const auto ext = files.Lower(Extension(entry.name));
+        if (!has_warc && ext == "war") {
+            has_warc = IsWarcArchive(files, Join(root, entry.name));
+        } else if (!has_ini && ext == "ini") {
+            has_ini = IsShiinaRioEngineIni(files, Join(root, entry.name));
+        }
+        if (has_warc && has_ini) return true;
     }
     return false;
 }
@@ -649,6 +699,8 @@ Result Inspect(const Files &files, const std::string &path) {
         result.unity_directory = data;
     } else if (IsSystemNnnDirectory(files, root)) {
         Match(result, "systemnnn", "systemnnn-sys-spt");
+    } else if (IsShiinaRioDirectory(files, root)) {
+        Match(result, "shiinario", "shiinario-rio-ini-warc");
     } else if (IsN2Directory(files, root)) {
         Match(result, "n2system", "n2system-profile-or-npa");
     } else if (((Has(names, "system40.ini") || Has(names, "alicestart.ini")) && HasExtension(names, "ain")) ||
@@ -754,7 +806,7 @@ void ApplyProviderProbes(Result &result, const std::string &root, const Provider
     // engine API's auto dispatch order.
     constexpr std::pair<const char *, int32_t> order[] = {
         {"exhibit", 1}, {"systemc", 1}, {"kaguya", 90}, {"majiro", 90}, {"escude", 90}, {"entisgls", 90},
-        {"advhd", 90}, {"bgi", 90}, {"yuris", 1}, {"catsystem2", 1},
+        {"shiinario", 90}, {"advhd", 90}, {"bgi", 90}, {"yuris", 1}, {"catsystem2", 1},
         {"nexas", 100}, {"softpal", 1}, {"minori", 1}, {"wa2", 1}, {"mages", 1}, {"n2system", 1},
     };
     for (const auto &[engine, minimum] : order) {

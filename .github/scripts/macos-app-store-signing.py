@@ -23,6 +23,18 @@ def is_intel_unity_runtime(path, contents, kind):
     parts = path.relative_to(contents).parts
     if len(parts) < 6 or parts[:2] != ("Helpers", "AetherUnity"):
         return False
+    # For Intel-only IL2CPP modules the outer launcher is still native.
+    # The child and the libraries loaded in its process must share an ABI.
+    if parts[2] == "IL2CPP":
+        if len(parts) != 7 or parts[4] != "Contents" or parts[3] not in (
+                "2018.2.19f1.app", "2018.3.10f1.app", "2019.4.40f1.app"):
+            return False
+        if kind == "EXECUTE":
+            return parts[5:] == ("Helpers", "UnityPlayer")
+        libraries = {"GameAssembly.dylib", "libssl.dylib", "libcrypto.dylib"}
+        if parts[3] != "2018.2.19f1.app":
+            libraries.add("UnityPlayer.dylib")
+        return kind == "DYLIB" and parts[5] == "Frameworks" and parts[6] in libraries
     if not (parts[2].startswith("Unity") and parts[2].endswith(".app") and parts[3] == "Contents"):
         return False
     # The universal launcher runs the embedded Intel Unity player and its
@@ -155,7 +167,16 @@ def sign_nested(app, target_arch, identity, keychain):
                 extra = ["--entitlements", entitlement_file]
                 if library:
                     extra.append("--force-library-entitlements")
-            run(*signing_args, *extra, path)
+            try:
+                run(*signing_args, *extra, path)
+            except subprocess.CalledProcessError as error:
+                # macOS 14 codesign preserves dylib entitlements with
+                # --entitlements alone. Only retry an unknown-option error.
+                if ("--force-library-entitlements" not in extra or
+                        b"unrecognized option `--force-library-entitlements'" not in (error.stderr or b"")):
+                    raise
+                extra.remove("--force-library-entitlements")
+                run(*signing_args, *extra, path)
 
         # Seal leaves before their enclosing bundles, then the caller signs
         # the main app. Never use --deep for signing.

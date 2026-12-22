@@ -4,6 +4,7 @@ import importlib.util
 import io
 from pathlib import Path
 import plistlib
+import platform
 import shutil
 import subprocess
 import sys
@@ -219,6 +220,22 @@ class MacAppStoreSigningTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, f"missing arm64: .*{presentation.name}"):
             self.sign()
 
+    def test_intel_il2cpp_players_keep_native_launchers(self):
+        root = self.app / "Contents/Helpers/AetherUnity/IL2CPP"
+        for name in ("2018.2.19f1", "2018.3.10f1", "2019.4.40f1"):
+            player = root / (name + ".app") / "Contents"
+            self.tools.add(player / "MacOS/UnityPlayer")
+            self.tools.add(player / "Helpers/UnityPlayer", architectures=("x86_64",))
+            for library in ("GameAssembly.dylib", "libcrypto.dylib", "libssl.dylib"):
+                self.tools.add(player / "Frameworks" / library, "DYLIB", architectures=("x86_64",))
+            (player / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "UnityPlayer"}))
+        self.sign()
+        self.verify()
+        for file, kind in (("2019.4.40f1.app/Contents/MacOS/UnityPlayer", "EXECUTE"),
+                           ("2019.4.40f1.app/Contents/Frameworks/Other.dylib", "DYLIB"),
+                           ("2021.3.45f1.app/Contents/Helpers/UnityPlayer", "EXECUTE")):
+            self.assertFalse(SIGNING.is_intel_unity_runtime(root / file, self.app / "Contents", kind))
+
     def test_fails_if_signer_drops_existing_library_entitlements(self):
         library = self.tools.add(self.frameworks / "library.dylib", "DYLIB", entitlements={JIT: True})
         real_run = SIGNING.run
@@ -388,8 +405,8 @@ class MacAppStoreAdHocSigningTests(unittest.TestCase):
             library = frameworks / "library.dylib"
             # macOS 15 requires this opt-in to embed initial library
             # entitlements. Re-signing must retain these existing keys too.
-            self.command("codesign", "--force", "--sign", "-", "--force-library-entitlements",
-                         "--entitlements", existing, library)
+            flags = ["--force-library-entitlements"] if int(platform.mac_ver()[0].split(".")[0]) >= 15 else []
+            self.command("codesign", "--force", "--sign", "-", *flags, "--entitlements", existing, library)
             for architecture in ("x86_64", "arm64"):
                 self.assertEqual(SIGNING.read_entitlements(library, architecture), {JIT: True})
             framework = frameworks / "Library.framework"

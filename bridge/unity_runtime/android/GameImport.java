@@ -119,21 +119,34 @@ final class GameImport {
         return !Arrays.equals(magic, new byte[]{'U', 'n', 'i', 't', 'y', 'F', 'S', 0});
     }
     private static void tree(File root, File source, File output, boolean game) throws IOException {
+        tree(root, source, output, game, false, false);
+    }
+    private static void tree(File root, File source, File output, boolean game, boolean loose, boolean streaming) throws IOException {
         mkdir(output);
         for (File file : list(source)) {
             String name = file.getName();
             if (game && source.equals(root) && (name.equals("data.unity3d") || name.equals("Mono") || name.equals("MonoBleedingEdge"))) continue;
             if (Files.isSymbolicLink(file.toPath())) throw new IOException("Unexpected symbolic link in import");
             File target = new File(output, name);
-            if (file.isDirectory()) tree(root, file, target, game);
+            if (file.isDirectory()) tree(root, file, target, game, loose, streaming);
             else if (file.isFile() && !target.isFile()) {
-                if (game && externalMedia(root, file)) Files.createSymbolicLink(target.toPath(), file.toPath());
+                // Direct references are allowed only while preparing the private
+                // stage. The importer replaces deferred bundles with regular
+                // files and zip() consumes loose scene streams before publish.
+                boolean apkStream = loose && source.equals(root) && sceneStream(name);
+                boolean deferred = streaming && name.endsWith(".bundle") && file.length() >= (128L << 20) &&
+                    file.toPath().startsWith(new File(root, "StreamingAssets/aa").toPath());
+                if (apkStream || deferred || (game && externalMedia(root, file)))
+                    Files.createSymbolicLink(target.toPath(), file.getAbsoluteFile().toPath());
                 else try (InputStream in = new FileInputStream(file);
                           OutputStream out = new FileOutputStream(target)) {
                     copy(in, out);
                 }
             }
         }
+    }
+    private static boolean sceneStream(String name) {
+        return name.endsWith(".resS") || name.endsWith(".resource");
     }
     private static boolean sceneFile(File data, File file) {
         String name = file.getName();
@@ -142,7 +155,7 @@ final class GameImport {
             // Unity reads the assembly list and startup callbacks through the mounted APK.
             name.equals("ScriptingAssemblies.json") || name.equals("RuntimeInitializeOnLoads.json") ||
             name.equals("unity default resources") || name.equals("mainData") || name.matches("level[0-9]+") ||
-            name.endsWith(".assets") || name.endsWith(".resS") || name.endsWith(".resource")));
+            name.endsWith(".assets") || sceneStream(name)));
     }
     private static final class CountedStream extends FilterOutputStream {
         long position;
@@ -180,6 +193,8 @@ final class GameImport {
             out.putNextEntry(entry);
             try (InputStream in = new FileInputStream(file)) { copy(in, out); }
             out.closeEntry();
+            if (dir.equals(data) && sceneStream(name) && Files.isSymbolicLink(file.toPath()))
+                Files.delete(file.toPath());
         }
     }
     private static List<File> desktopSidecars(File data) {
@@ -255,7 +270,11 @@ final class GameImport {
             remove(stage); mkdir(stage);
             File data = new File(stage, "Game_Data");
             if (!new File(source, "globalgamemanagers").isFile()) check(unpack(new File(source,"data.unity3d").getPath(), data.getPath()));
-            tree(source, source, data, true);
+            boolean loose = new File(source, "globalgamemanagers").isFile() &&
+                (version.startsWith("2020.") || version.startsWith("2021.") || version.startsWith("2022."));
+            boolean streaming = loose && version.equals("2020.3.48f1") &&
+                new File(source, "StreamingAssets/aa/catalog.json").isFile();
+            tree(source, source, data, true, loose, streaming);
             File font = new File(data, "Managed/UnityEngine.TextCoreFontEngineModule.dll");
             if ("2021.3.45f1".equals(version) && font.isFile())
                 Files.move(font.toPath(), new File(stage, "textcore-source").toPath());
@@ -267,6 +286,12 @@ final class GameImport {
                 else if (sidecar.isDirectory()) tree(sidecar, sidecar, dest, true);
             }
             check(convert(data.getPath(), version));
+            if (streaming) {
+                try (java.util.stream.Stream<Path> files = Files.walk(new File(data, "StreamingAssets/aa").toPath())) {
+                    if (files.anyMatch(path -> path.toString().endsWith(".bundle") && Files.isSymbolicLink(path)))
+                        throw new IOException("Unresolved external Unity bundle");
+                }
+            }
             try (CountedStream sink = new CountedStream(new BufferedOutputStream(new FileOutputStream(new File(stage, "data.apk"))));
                  ZipOutputStream out = new ZipOutputStream(sink)) {
                 zip(data, data, out, sink);

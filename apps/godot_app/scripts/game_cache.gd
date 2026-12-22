@@ -135,6 +135,12 @@ static func _size(path: String) -> Dictionary:
     if parent.is_link(path.get_file()):
         return {"bytes": 0, "error": OK}
     if FileAccess.file_exists(path):
+        # A Unity import can share most of an archive with the original on APFS.
+        if "/unity/import-" in path and OS.get_name() in ["iOS", "macOS"] and ClassDB.class_exists("AetherUnityPlayer") \
+                and ClassDB.class_has_method("AetherUnityPlayer", "private_file_bytes"):
+            var physical := int(ClassDB.class_call_static("AetherUnityPlayer", "private_file_bytes", ProjectSettings.globalize_path(path)))
+            if physical >= 0:
+                return {"bytes": physical, "error": OK}
         var file := FileAccess.open(path, FileAccess.READ)
         return {"bytes": file.get_length() if file != null else 0, "error": OK if file != null else FileAccess.get_open_error()}
     if not DirAccess.dir_exists_absolute(path):

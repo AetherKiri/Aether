@@ -1,0 +1,72 @@
+// clang++ -std=c++17 -fobjc-arc -framework Foundation tests/unity_runtime/apple_import_cache.mm -o /tmp/ios-import-cache
+#include "../../bridge/unity_runtime/apple_import_cache.h"
+#include <cassert>
+#include <sys/clonefile.h>
+
+int main() {
+    @autoreleasepool {
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSString *base = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        NSString *bank = [base stringByAppendingPathComponent:@"unity"];
+        NSString *save = [base stringByAppendingPathComponent:@"slot"];
+        auto importName = ^NSString *(NSString *digit) {
+            return [@"import-" stringByAppendingString:[@"" stringByPaddingToLength:64 withString:digit startingAtIndex:0]];
+        };
+        auto create = ^NSString *(NSString *digit) {
+            NSString *dir = [bank stringByAppendingPathComponent:importName(digit)];
+            assert([fm createDirectoryAtPath:[dir stringByAppendingPathComponent:@"Data"] withIntermediateDirectories:YES attributes:nil error:nil]);
+            assert([@"{}" writeToFile:[dir stringByAppendingPathComponent:@"complete.json"] atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+            assert([@"test" writeToFile:[dir stringByAppendingPathComponent:@"Data/globalgamemanagers"] atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+            return dir;
+        };
+        NSString *current = create(@"a"), *obsolete = create(@"b"), *older = create(@"c");
+        NSString *other = create(@"d"), *unknown = create(@"z"), *incomplete = create(@"1");
+        assert([fm createDirectoryAtPath:[older stringByAppendingPathComponent:@"SaveData"] withIntermediateDirectories:NO attributes:nil error:nil]);
+        assert([fm removeItemAtPath:[incomplete stringByAppendingPathComponent:@"complete.json"] error:nil]);
+        assert([@"keep" writeToFile:[other stringByAppendingPathComponent:@"settings"] atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        assert([@"progress" writeToFile:save atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        assert([fm createSymbolicLinkAtPath:[obsolete stringByAppendingPathComponent:@"SaveData"] withDestinationPath:save error:nil]);
+        assert([@"runtime" writeToFile:[obsolete stringByAppendingPathComponent:@"mono_crash.mem.100.1.blob"] atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        NSString *linked = [bank stringByAppendingPathComponent:importName(@"e")];
+        assert([fm createSymbolicLinkAtPath:linked withDestinationPath:current error:nil]);
+        NSString *nested = create(@"2");
+        assert([fm createDirectoryAtPath:[nested stringByAppendingPathComponent:@"Data/Saves"] withIntermediateDirectories:NO attributes:nil error:nil]);
+        RemoveObsoleteUnityImports(bank, incomplete.lastPathComponent);
+        assert([fm fileExistsAtPath:obsolete]);
+        RemoveObsoleteUnityImports(bank, current.lastPathComponent);
+        assert(![fm fileExistsAtPath:obsolete]);
+        for (NSString *path in @[current, older, other, unknown, linked, incomplete, nested, save])
+            assert([fm fileExistsAtPath:path]);
+        assert([[NSString stringWithContentsOfFile:save encoding:NSUTF8StringEncoding error:nil] isEqual:@"progress"]);
+        auto makeMac = ^NSString *(NSString *digit) {
+            NSString *dir = create(digit);
+            NSString *app = [dir stringByAppendingPathComponent:@"Player.app"];
+            NSString *resources = [app stringByAppendingPathComponent:@"Contents/Resources"];
+            assert([fm createDirectoryAtPath:resources withIntermediateDirectories:YES attributes:nil error:nil]);
+            assert([fm moveItemAtPath:[dir stringByAppendingPathComponent:@"Data"]
+                               toPath:[resources stringByAppendingPathComponent:@"Data"] error:nil]);
+            return app;
+        };
+        NSString *mac = makeMac(@"3"), *running = makeMac(@"4"), *dead = makeMac(@"5"), *real = makeMac(@"6");
+        assert([fm createSymbolicLinkAtPath:[dead stringByAppendingPathComponent:@"SaveData"] withDestinationPath:save error:nil]);
+        assert([fm createDirectoryAtPath:[real stringByAppendingPathComponent:@"SaveData"] withIntermediateDirectories:NO attributes:nil error:nil]);
+        RemoveObsoleteUnityImports(bank, importName(@"3"), [NSSet setWithObject:running.stringByResolvingSymlinksInPath]);
+        assert(![fm fileExistsAtPath:dead]);
+        for (NSString *path in @[mac, running, real, save, current]) assert([fm fileExistsAtPath:path]);
+        NSString *original = [base stringByAppendingPathComponent:@"original"];
+        NSString *copy = [base stringByAppendingPathComponent:@"clone"];
+        assert([[NSMutableData dataWithLength:1<<20] writeToFile:original atomically:NO]);
+        if (clonefile(original.fileSystemRepresentation, copy.fileSystemRepresentation, 0) == 0) {
+            int64_t initial = UnityPrivateFileBytes(copy.fileSystemRepresentation);
+            if (initial >= 0) {
+                assert(initial < (1 << 20));
+                NSFileHandle *out = [NSFileHandle fileHandleForWritingAtPath:copy];
+                [out writeData:[@"change" dataUsingEncoding:NSUTF8StringEncoding]];
+                [out closeFile];
+                assert(UnityPrivateFileBytes(copy.fileSystemRepresentation) > initial);
+            }
+        }
+        assert([fm removeItemAtPath:base error:nil]);
+        assert(UnityPrivateFileBytes(original.fileSystemRepresentation) < 0);
+    }
+}

@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -14,7 +15,12 @@ from krkr_agent_mcp import (  # noqa: E402
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-AGENT_HOST = REPO_ROOT / "out/krkr-agent/tools/krkr-agent-host"
+_AGENT_HOST_ENV = os.environ.get("KRKR_AGENT_HOST", "").strip()
+AGENT_HOST = (
+    Path(_AGENT_HOST_ENV).expanduser().resolve()
+    if _AGENT_HOST_ENV
+    else REPO_ROOT / "out/krkr-agent/tools/krkr-agent-host"
+)
 FIXTURE = REPO_ROOT / "tests/fixtures/krkr_agent_kag"
 
 

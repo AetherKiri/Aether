@@ -65,4 +65,11 @@ if(AETHERKIRI_BUILD_KRKR_AGENT_HOST)
             "$<TARGET_FILE:krkr-agent-host>"
             "${CMAKE_SOURCE_DIR}/tests/fixtures/krkr_agent_kag")
     set_tests_properties(krkr-agent-protocol-contract PROPERTIES TIMEOUT 120)
+
+    add_test(NAME krkr-agent-mcp-contract
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_krkr_agent_mcp.py")
+    set_tests_properties(krkr-agent-mcp-contract PROPERTIES
+        ENVIRONMENT "KRKR_AGENT_HOST=$<TARGET_FILE:krkr-agent-host>"
+        TIMEOUT 120)
 endif()

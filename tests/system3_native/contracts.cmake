@@ -1,4 +1,3 @@
-find_package(SDL2 CONFIG REQUIRED)
 get_filename_component(system3_test_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 add_executable(aether_system3_native_contract "${CMAKE_CURRENT_LIST_DIR}/contract.cpp")
 target_compile_features(aether_system3_native_contract PRIVATE cxx_std_17)
@@ -22,9 +21,10 @@ add_test(NAME system3-encoding-contract COMMAND aether_system3_encoding_contract
 # embedded lifecycle for each interpreter variant, without game assets.
 add_executable(aether_system3_scenario_contract "${CMAKE_CURRENT_LIST_DIR}/scenario.cpp")
 target_compile_features(aether_system3_scenario_contract PRIVATE cxx_std_17)
+target_compile_definitions(aether_system3_scenario_contract PRIVATE SYSTEM3_SDL_VERSION=3)
 target_include_directories(aether_system3_scenario_contract PRIVATE "${AETHERKIRI_SYSTEM3_DIR}/src")
 target_link_libraries(aether_system3_scenario_contract PRIVATE aether_system3_core
-    $<IF:$<TARGET_EXISTS:SDL2::SDL2>,SDL2::SDL2,SDL2::SDL2-static>)
+    aether_system3_sdl3)
 foreach(variant system1 system2 system3 gakuen_king nise_naguri)
     set(success_pattern "(^|[^0-9])0 tests failed")
     if(variant STREQUAL "nise_naguri")

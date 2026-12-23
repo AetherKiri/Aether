@@ -396,12 +396,14 @@
 			inputPaths = (
 				"$(SRCROOT)/stage_native.sh",
 				"$(AETHER_NATIVE_LIB_DIR)/libaether_native_host.dylib",
+				"$(AETHER_NATIVE_LIB_DIR)/libaether_alicesoft_runtime.dylib",
 				"$(AETHER_NATIVE_LIB_DIR)/libengine_api.dylib",
 				"$(AETHER_ROOT)/apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf",
 			);
 			name = "Stage Aether libraries and font";
 			outputPaths = (
 				"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/libaether_native_host.dylib",
+				"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/libaether_alicesoft_runtime.dylib",
 				"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/libengine_api.dylib",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/aetherkiri-runtime-cjk.otf",
 			);

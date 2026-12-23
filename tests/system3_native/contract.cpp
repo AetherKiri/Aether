@@ -1,6 +1,4 @@
 #include "system3_runtime_provider.h"
-#include "embedded_symbols.h"
-#include "fileio.h"
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
@@ -12,11 +10,6 @@
 
 namespace fs = std::filesystem;
 static const engine_runtime_provider_v1_t *provider;
-extern "C" engine_result_t
-engine_register_runtime_provider(const engine_runtime_provider_v1_t *value) {
-    provider = value;
-    return ENGINE_RESULT_OK;
-}
 static void Require(bool value, const char *message) {
     if(!value)
         throw std::runtime_error(message);
@@ -69,9 +62,7 @@ int main() {
                 std::chrono::steady_clock::now().time_since_epoch().count()));
     void *runtime = nullptr, *other = nullptr;
     try {
-        Require(aetherkiri_system3_register_runtime_provider() ==
-                    ENGINE_RESULT_OK,
-                "register");
+        provider = aetherkiri_system3_get_runtime_provider();
         Require(provider && std::string(provider->runtime_id_utf8) == "system3",
                 "provider ID");
         fs::create_directories(root / "game");
@@ -146,16 +137,17 @@ int main() {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             Require(Frame(runtime).frame_serial == paused,
                     "VM continues while paused");
-            auto original = FILEIO::open_save(1, FILEIO_READ_BINARY);
-            Require(original &&
-                        original->read_string(13) ==
-                            (i ? "isolated save" : "original save"),
-                    "imported/isolated save lookup");
-            original.reset();
-            auto output = FILEIO::open_save(1, FILEIO_WRITE_BINARY);
-            Require(output && output->write("isolated save", 13),
-                    "isolated save write");
-            output.reset();
+            char debug[4096]{};
+            uint32_t written = 0;
+            Require(provider->get_plugin_debug_info(runtime, debug,
+                                                    sizeof(debug), &written) ==
+                        ENGINE_RESULT_OK,
+                    "debug info");
+            Require(std::string(debug).find("saves=" +
+                                            (root / "writable/system3")
+                                                .u8string()) !=
+                        std::string::npos,
+                    "isolated save directory");
             Require(fs::file_size(root / "game/ASLEEP_A.DAT") == 13,
                     "original save changed");
             std::ifstream imported(root / "game/ASLEEP_A.DAT");

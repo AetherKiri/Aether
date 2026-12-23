@@ -18,13 +18,12 @@ disabled, as for other visual novels.
 
 ## Native host
 
-The VM runs on a worker thread inside Aether. SDL2's software renderer draws
+The VM runs on a worker thread inside Aether. SDL3's software renderer draws
 to an RGBA surface, which the provider presents through the existing Godot
 texture in Aether's window. The same native C/C++ source is wired for macOS,
 iOS/iPadOS, Android and Linux. There is no SDL video window or WebAssembly.
-Dependencies are SDL2, SDL2_mixer with its mpg123 feature, FreeType, WebP,
-zlib, iconv and uchardet. MIDI additionally requires a MIDI-capable SDL_mixer
-build and suitable instrument banks.
+Dependencies are SDL3, SDL3_mixer with its mpg123 and libvorbis features, FreeType, WebP,
+zlib, iconv and uchardet. MIDI uses the bundled TimGM6mb bank through TinySoundFont.
 `AETHERKIRI_ENABLE_XSYSTEM35` defaults to `ON` for native exports; a local
 checkout can be selected with `AETHERKIRI_XSYSTEM35_DIR`.
 

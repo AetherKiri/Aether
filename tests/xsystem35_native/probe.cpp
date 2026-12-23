@@ -171,7 +171,8 @@ int main(int argc, char **argv) {
     font = fs::absolute(argv[3]).string();
     fs::create_directories(output);
     try {
-        Check(aetherkiri_xsystem35_register_runtime_provider());
+        Check(engine_register_runtime_provider(
+            aetherkiri_xsystem35_get_runtime_provider()));
         texthook_set_mode(TEXTHOOK_PRINT);
         Open();
         std::cout << "XSYSTEM35_PROBE_READY\n" << std::flush;

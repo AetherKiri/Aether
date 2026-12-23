@@ -20,16 +20,26 @@ Do not treat a deliberately missing or modified save, an unrelated popup, or a s
 ## Reproduce with evidence
 
 1. Launch through the normal AetherKiri game-selection interface unless the user explicitly requests direct auto-start.
-2. Capture the newest KiriKiri/AetherKiri log and correlate it with the visible symptom. Use focused diagnostic environment variables only when existing evidence is insufficient.
-3. Reduce the failure to the first unsupported boundary, for example:
+2. For fast headless KiriKiri reproduction and script inspection, drive `krkr-agent-host` directly over stdin/stdout JSONL (no MCP registration needed; works from any checkout path):
+   - Reuse `out/krkr-agent/tools/krkr-agent-host` if it exists; otherwise build it with the command in [native host guide](../../../bridge/native_host/README.md#standalone-kirikiri-agent-host).
+   - Put `<state-dir>` and `<capture-dir>` in a temporary directory outside the repository:
+     ```sh
+     printf '{"id":1,"action":"observe","capture":true}\n{"id":2,"action":"repl","code":"typeof Scripts.eval"}\n{"id":3,"action":"quit"}\n' \
+       | ./out/krkr-agent/tools/krkr-agent-host "<game-root>" "$tmp/state" "$tmp/cap" --enable-repl
+     ```
+   - Key JSONL actions: `observe` (supports `capture: false` or `capture_rect`), `tick`/`wait`, `click`, `mouse_move`/`mouse_down`/`mouse_up`, `press_key`/`key_down`/`key_up`, `text`, `scroll`, `a11y_tree`/`a11y_action`, `set_modal_reply`, `repl`/`watch` (requires `--enable-repl`), `memory_stats`, `set_event_disabled`, and `quit`. Check stderr for plugin registration throws (e.g. `ncbAutoRegister::LoadModule`) and fatal startup exceptions.
+   - Pass `--dap-port 0` (read `ready.dap_port`) for loopback DAP line/conditional breakpoints, logpoints, uncaught exception breakpoints, stack traces, scopes, variables, and `evaluate` (see [agent_protocol_contract.py](../../../tests/krkr2_native/agent_protocol_contract.py) for a minimal Python `DapClient`).
+   - Remember that `krkr-agent-host` runs headless with `debug_cpu` and typically `AETHERKIRI_ENABLE_INTERNAL=OFF`; still verify private-plugin or GPU/UI fixes in the full app build.
+3. Capture the newest KiriKiri/AetherKiri log and correlate it with the visible symptom. Use focused diagnostic environment variables only when existing evidence is insufficient.
+4. Reduce the failure to the first unsupported boundary, for example:
    - path normalization or archive lookup;
    - TJS parsing, dispatch, member calls, or dictionary loading;
    - plugin registration or native module behavior;
    - layer creation, texture upload, compositing, or presentation;
    - save serialization, encoding, ownership, or lifetime;
    - input-method composition and committed-text delivery.
-4. Distinguish startup success from gameplay success. A title page proves only the startup path; it does not verify save/load, prolonged play, galleries, movies, character rendering, or plugin-driven RPG scenes.
-5. Prefer narrow tracing that exposes names, types, arguments, transitions, and failure codes. Avoid permanent high-volume logging unless it is independently useful and appropriately gated.
+5. Distinguish startup success from gameplay success. A title page proves only the startup path; it does not verify save/load, prolonged play, galleries, movies, character rendering, or plugin-driven RPG scenes.
+6. Prefer narrow tracing that exposes names, types, arguments, transitions, and failure codes. Avoid permanent high-volume logging unless it is independently useful and appropriately gated.
 
 For an existing diagnostic ZIP, follow the [diagnostic guide](../../../doc/diagnostics.md#common-failures-and-artifact-investigation). Identify missing evidence before requesting another capture.
 

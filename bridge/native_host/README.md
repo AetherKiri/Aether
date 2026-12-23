@@ -131,6 +131,38 @@ path unless `"capture": false`), diagnostics, and modal records produced since
 the previous response. This is a development control surface; external Agent
 code should use the typed actions and inspect the returned frame and events.
 
+### MCP wrapper
+
+`tools/krkr_agent_mcp.py` wraps `krkr-agent-host` as a local stdio MCP server
+(`krkr_agent_mcp`) using `uv` inline script dependencies (`mcp>=1.12,<2`). It
+exposes session lifecycle (`krkr_open`, `krkr_close`), frame observation and
+advancing (`krkr_observe`, `krkr_tick`), input (`krkr_pointer`, `krkr_keyboard`),
+paginated accessibility (`krkr_a11y_tree`, `krkr_a11y_action`), modal replies
+(`krkr_set_modal_reply`), TJS evaluation (`krkr_repl`, `krkr_watch`), logs and
+memory stats (`krkr_logs`, `krkr_memory_stats`, `krkr_set_event_disabled`), and
+loopback DAP debugging (`krkr_dap_breakpoints`, `krkr_dap_inspect`,
+`krkr_dap_control`).
+
+Registration is optional: models following the compatibility skill can run
+`uv run tools/krkr_agent_mcp.py` (or `out/krkr-agent/tools/krkr-agent-host`
+directly) without any global config. If you want persistent MCP tools inside a
+repo-scoped client config, use a relative path so moving the checkout does not
+require editing the config:
+
+```json
+{
+  "mcpServers": {
+    "krkr_agent_mcp": {
+      "command": "uv",
+      "args": ["run", "tools/krkr_agent_mcp.py"]
+    }
+  }
+}
+```
+
+By default it resolves `out/krkr-agent/tools/krkr-agent-host` relative to the
+script's repository root; override with `--executable` or `KRKR_AGENT_HOST`.
+
 ## macOS arm64 contract test
 
 From the repository root, set `VCPKG_ROOT` to a vcpkg checkout and run:

@@ -503,7 +503,10 @@ std::string KiriKiriLaunchFile(const Files &files, const std::string &root, cons
         if (Extension(lower) == "xp3" && archive.empty()) {
             archive = entry.name;
         }
-        if (Extension(lower) == "exe" && executable.empty()) {
+        // A later native provider may reuse the fallback launch metadata.
+        // Neither the patch remover nor the uninstall program is a launcher.
+        if (Extension(lower) == "exe" && executable.empty() && lower != "patchuninstaller.exe" &&
+            lower != "uninstaller.exe" && lower != "uninstall.exe" && lower != "unins000.exe") {
             executable = entry.name;
         }
     }

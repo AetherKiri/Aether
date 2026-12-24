@@ -34,14 +34,11 @@ if(ANDROID)
     if(NOT EXISTS "${ndk_clang}" OR NOT EXISTS "${ndk_clangxx}")
         message(FATAL_ERROR "Missing Android NDK compiler wrappers for RFVP: ${ndk_clang}")
     endif()
-    # Each statically linked Rust host owns its own ndk-context singleton.
-    # Give RFVP's crates distinct symbols even when Cargo profiles match CMVS.
     list(APPEND rfvp_env
         "CC_aarch64_linux_android=${ndk_clang}"
         "CXX_aarch64_linux_android=${ndk_clangxx}"
         "AR_aarch64_linux_android=${CMAKE_AR}"
-        "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=${ndk_clang}"
-        "RUSTFLAGS=$ENV{RUSTFLAGS} -Cmetadata=aether_rfvp")
+        "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=${ndk_clang}")
 else()
     execute_process(COMMAND "${RFVP_RUSTC}" -vV OUTPUT_VARIABLE rust_version COMMAND_ERROR_IS_FATAL ANY)
     string(REGEX MATCH "host: ([^\n]+)" unused "${rust_version}")
@@ -113,16 +110,32 @@ target_include_directories(aether_rfvp_runtime PUBLIC include
 if(NOT TARGET aether_game_text_settings)
     add_subdirectory("${AETHERKIRI_RFVP_PROJECT_ROOT}/bridge/game_hooks/text_settings" "game_text_settings")
 endif()
-target_link_libraries(aether_rfvp_runtime PUBLIC aether_rfvp_rust PRIVATE aether_game_text_settings)
+target_link_libraries(aether_rfvp_runtime PRIVATE aether_game_text_settings)
+if(ANDROID)
+    # CPAL's oboe-sys bundles its own Oboe. Linking it into the extension
+    # lets the host's incompatible AudioStreamBuilder win symbol resolution.
+    # Keep the Rust archive and its C++ dependencies behind the RFVP C ABI.
+    set(rfvp_exports "${CMAKE_CURRENT_SOURCE_DIR}/cmake/android.exports.map")
+    add_library(aether_rfvp_android SHARED "${rfvp_exports}")
+    set_target_properties(aether_rfvp_android PROPERTIES
+        LINKER_LANGUAGE CXX LINK_DEPENDS "${rfvp_exports}")
+    target_link_options(aether_rfvp_android PRIVATE
+        "LINKER:--version-script=${rfvp_exports}" "LINKER:--gc-sections")
+    target_link_libraries(aether_rfvp_android PRIVATE
+        "$<LINK_LIBRARY:WHOLE_ARCHIVE,aether_rfvp_rust>" android log OpenSLES ${CMAKE_DL_LIBS} m)
+    target_compile_definitions(aether_rfvp_runtime PRIVATE
+        RFVP_ANDROID_SONAME="$<TARGET_SONAME_FILE_NAME:aether_rfvp_android>")
+    target_link_libraries(aether_rfvp_runtime PUBLIC aether_rfvp_android PRIVATE ${CMAKE_DL_LIBS})
+else()
+    target_link_libraries(aether_rfvp_runtime PUBLIC aether_rfvp_rust)
+endif()
 if(APPLE)
     target_link_libraries(aether_rfvp_runtime PUBLIC
         "-framework AudioToolbox" "-framework CoreAudio" "-framework CoreFoundation"
         "-framework Foundation" "-framework Security" "-framework SystemConfiguration")
 elseif(WIN32)
     target_link_libraries(aether_rfvp_runtime PUBLIC ws2_32 userenv bcrypt ntdll ole32 avrt)
-elseif(ANDROID)
-    target_link_libraries(aether_rfvp_runtime PUBLIC android log OpenSLES ${CMAKE_DL_LIBS} m)
-else()
+elseif(NOT ANDROID)
     target_link_libraries(aether_rfvp_runtime PUBLIC pthread dl m asound)
 endif()
 if(PROJECT_IS_TOP_LEVEL OR ENABLE_TESTS)
@@ -131,6 +144,12 @@ if(PROJECT_IS_TOP_LEVEL OR ENABLE_TESTS)
     target_link_libraries(rfvp-decoder-link-test PRIVATE aether_rfvp_runtime)
     add_test(NAME rfvp-decoder-link COMMAND rfvp-decoder-link-test)
     if(ANDROID)
+        # These checks run on the build host using the Android NDK tools.
+        add_test(NAME rfvp-android-elf-exports
+            COMMAND "${CMAKE_NM}" -D --defined-only -C "$<TARGET_FILE:aether_rfvp_android>")
+        set_tests_properties(rfvp-android-elf-exports PROPERTIES
+            PASS_REGULAR_EXPRESSION "aether_rfvp_initialize_android"
+            FAIL_REGULAR_EXPRESSION "oboe::|SL_IID_")
         # A shell test has no Java VM. Exercise the guard here and run the
         # actual game lifecycle in the Android app.
         add_executable(rfvp-android-context-test tests/android_context.cpp)

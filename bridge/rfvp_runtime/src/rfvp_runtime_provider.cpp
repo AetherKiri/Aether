@@ -4,6 +4,9 @@
 #include "engine_runtime_provider.h"
 #include "engine_gpu_bridge.h"
 
+#if defined(__ANDROID__)
+#include <dlfcn.h>
+#endif
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -12,7 +15,12 @@
 namespace aetherkiri::rfvp {
 #if defined(__ANDROID__)
 bool InitializeAndroidContext(void* vm, void* application) {
-    return aether_rfvp_initialize_android(vm, application);
+    if (!vm || !application) return false;
+    // Kira stops its audio thread asynchronously. Hold one loader reference
+    // for the process lifetime so Godot cannot unmap the worker's code during
+    // shutdown. Only acquire it when a game actually needs Android audio.
+    static void* const core = dlopen(RFVP_ANDROID_SONAME, RTLD_NOW | RTLD_NOLOAD);
+    return core && aether_rfvp_initialize_android(vm, application);
 }
 #endif
 namespace {

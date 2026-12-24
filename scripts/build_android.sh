@@ -523,6 +523,8 @@ for abi in abis:
     required.update(f"lib/{abi}/{name}" for name in (
         "libaether_kiri_godot.so", "libengine_api.so", "libSDL2.so", "libomp.so",
     ))
+    if rfvp_enabled == "ON":
+        required.add(f"lib/{abi}/libaether_rfvp_android.so")
 try:
     with ZipFile(apk) as archive:
         missing = required - {entry.filename for entry in archive.infolist() if entry.file_size}

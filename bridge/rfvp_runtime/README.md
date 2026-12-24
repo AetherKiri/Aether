@@ -25,10 +25,15 @@ rustup target add aarch64-linux-android
 
 The Android script enables RFVP when its sources are present. Set
 `AETHERKIRI_RFVP_DIR` to use another checkout, or `AETHERKIRI_ENABLE_RFVP=OFF`
-to omit it. The provider is linked into `libaether_kiri_godot.so`. The export
-step checks for its display name and GPU renderer in that library before
+to omit it. The C++ provider lives in `libaether_kiri_godot.so`. Its Rust core
+lives in `libaether_rfvp_android.so`, which exports only the `aether_rfvp_*`
+C API. This keeps CPAL's bundled Oboe separate from the host's Oboe. The
+versions can have incompatible C++ object layouts despite matching symbol
+names. The export step checks for both the provider and its core before
 replacing the previous APK. The Godot host supplies the Java VM and a global
-Application reference before CPAL opens its audio stream.
+Application reference before CPAL opens its audio stream. The first RFVP
+launch retains a loader reference for the life of the process because the
+audio worker can finish after Godot unloads its extension.
 
 To run the standalone provider tests on a desktop host:
 
@@ -38,11 +43,13 @@ cmake --build out/rfvp-check
 ctest --test-dir out/rfvp-check --output-on-failure
 ```
 
-The standalone Android build produces `rfvp-decoder-link-test` and
-`rfvp-android-context-test`. Run both on the device with `adb shell` and the
-matching C++ runtime. The context test checks that opening a game without
-a Java VM fails cleanly. Test playback through the Android app, which owns
-the Java VM and Application reference.
+For a standalone Android build, run `ctest -R rfvp-android-elf-exports` in
+the build directory on the host to check the core's dynamic symbols. Run
+`rfvp-decoder-link-test` and `rfvp-android-context-test` on the device with
+`adb shell`, placing the matching C++ runtime and `libaether_rfvp_android.so`
+on `LD_LIBRARY_PATH`. The context test checks that opening a game without
+a Java VM fails cleanly. Test playback and shutdown through the Android app,
+which owns the Java VM and Application reference.
 
 `RFVP_CARGO` and `RFVP_RUSTC` select the toolchain. Android builds use
 `aarch64-linux-android` for arm64-v8a.

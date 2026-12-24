@@ -21781,7 +21781,9 @@ func _hold_next_present_after_input(frames: int = POST_INPUT_PRESENT_HOLD_FRAMES
     # YU-RIS publishes an atomic frame after its script workers finish.
     # Holding that completed frame on every mouse release starves screen
     # updates during rapid clicks even while the VM advances the dialogue.
-    if active_runtime_kind == RUNTIME_YURIS:
+    # LUCA advances complete menu frames on its own 60 Hz clock. Keeping
+    # the old texture here drops the first step of a short page slide.
+    if active_runtime_kind in [RUNTIME_YURIS, RUNTIME_LUCA]:
         present_hold_frames = 0
         return
     if frames <= 0:
@@ -21998,6 +22000,11 @@ func _map_mouse_button(button_index: MouseButton) -> int:
         return 1
     if button_index == MOUSE_BUTTON_MIDDLE:
         return 2
+    if active_runtime_kind == RUNTIME_LUCA:
+        if button_index == MOUSE_BUTTON_XBUTTON1:
+            return 3
+        if button_index == MOUSE_BUTTON_XBUTTON2:
+            return 4
     return 0
 
 func _append_log(line: String) -> void:

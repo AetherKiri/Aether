@@ -61,6 +61,17 @@ func _run() -> void:
     var player := RecordingPlayer.new()
     app.add_child(player)
     app.player = player
+    app.active_runtime_kind = "luca"
+    app.present_hold_frames = 1
+    app._hold_next_present_after_input(1, true)
+    assert(app.present_hold_frames == 0)
+    assert(app._map_mouse_button(MOUSE_BUTTON_XBUTTON1) == 3)
+    assert(app._map_mouse_button(MOUSE_BUTTON_XBUTTON2) == 4)
+    app.active_runtime_kind = "softpal"
+    app._hold_next_present_after_input(1, true)
+    assert(app.present_hold_frames == 1)
+    assert(app._map_mouse_button(MOUSE_BUTTON_LEFT) == 0)
+    app.present_hold_frames = 0
     var surface := TextureRect.new()
     surface.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
     surface.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED

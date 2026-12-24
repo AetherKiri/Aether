@@ -17,6 +17,7 @@
 #import <mach-o/ldsyms.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#include "../../unity_runtime/ios_scene_keyboard.h"
 #include "../../unity_runtime/viewport.h"
 #else
 #import <AppKit/AppKit.h>
@@ -1132,7 +1133,10 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         if ([runtime respondsToSelector:@selector(setHostWindow:)]) [runtime setHostWindow:libraryWindow];
         static char name[] = "Aether";
         static char *arguments[] = {name, nullptr};
-        [runtime runEmbeddedWithArgc:1 argv:arguments appLaunchOpts:nil];
+        {
+            aether::unity::SceneKeyboardStartup keyboard(bundle);
+            [runtime runEmbeddedWithArgc:1 argv:arguments appLaunchOpts:nil];
+        }
         ForwardLifecycle(UIApplicationDidBecomeActiveNotification, @selector(applicationDidBecomeActive:));
         ForwardLifecycle(UIApplicationWillResignActiveNotification, @selector(applicationWillResignActive:));
         ForwardLifecycle(UIApplicationDidEnterBackgroundNotification, @selector(applicationDidEnterBackground:));

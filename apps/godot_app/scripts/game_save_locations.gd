@@ -9,7 +9,7 @@ const LOCAL_WRITABLE_RUNTIMES := ["system3", "xsystem35", "xsystem4", "mages", "
 static func launch_location(root: String, engine: String, route: Dictionary) -> Dictionary:
     # Use the active runtime for games imported before these engines were detected.
     var runtime := String(route.get("runtime", ""))
-    if runtime in ["avg32", "reallive", "siglus", "uk2", "qlie"]:
+    if runtime in ["avg32", "reallive", "siglus", "uk2", "qlie", "luca"]:
         return {"root": String(route.get("root", root)), "engine": runtime}
     if engine == "reallive" and not runtime.is_empty():
         engine = runtime
@@ -131,6 +131,10 @@ static func save_engine(host: Node, game: Dictionary) -> String:
     return engine
 
 static func game_root_save_dir(root: String, engine: String) -> String:
+    # Keep original PC saves in the parent outside the provider's archive
+    # and outside the directory replaced by automatic cloud downloads.
+    if engine == "luca":
+        return root.path_join("savedata/luca")
     return root.path_join("SaveData" if engine == "qlie" else "savedata")
 
 static func qlie_legacy_directory(root: String, base: String) -> String:
@@ -362,7 +366,7 @@ static func prepare_import(root: String, engine: String, game: Dictionary, base:
             return String(prepare_tyrano(root, base).error)
         "wa2":
             return String(prepare_wa2_flags(root, base).error)
-        "softpal", "rfvp":
+        "softpal", "rfvp", "luca":
             var bank := resolve(root, engine, game, base, true)
             if bank.is_empty() or not DirAccess.dir_exists_absolute(String(bank.main.path)):
                 # Let the provider migrate its own bank before creating any

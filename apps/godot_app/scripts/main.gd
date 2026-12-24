@@ -16246,13 +16246,23 @@ func _ensure_player_initialized(launch_root: String = "", route: Dictionary = {}
     var wa2_flags := ""
     var use_native_host: bool = bool(player.get_meta("aether_native_session", false)) \
         if route.is_empty() else route.get("host", "") == "native"
-    var local_provider_saves := not launch_root.is_empty() and cli_probe_script.is_empty() \
-        and current_player_runtime_kind in [RUNTIME_RFVP, RUNTIME_SOFTPAL]
+    var luca_probe_dir := ""
+    if current_player_runtime_kind == RUNTIME_LUCA:
+        luca_probe_dir = OS.get_environment("AETHERKIRI_PROBE_USER_DIR").strip_edges()
+        if luca_probe_dir.is_empty():
+            luca_probe_dir = ProbeConfig.string_value(ProbeConfig.load(), "user_dir").strip_edges()
+    # The provider needs the original application directory to identify and
+    # migrate this installation's old saves. Test profiles stay isolated.
+    var local_provider_saves := not launch_root.is_empty() and cli_probe_script.is_empty() and luca_probe_dir.is_empty() \
+        and current_player_runtime_kind in [RUNTIME_RFVP, RUNTIME_SOFTPAL, RUNTIME_LUCA]
     if cli_probe_script == "res://scripts/runtime_regression_probe.gd":
         user_dir = RuntimeRegressionProbe.writable_root(ProbeConfig.load())
         if user_dir.is_empty():
             _append_log("Regression probe requires an isolated writable_root under user://regressions/")
             return false
+        cache_dir = user_dir.path_join("cache")
+    elif not luca_probe_dir.is_empty():
+        user_dir = luca_probe_dir
         cache_dir = user_dir.path_join("cache")
     elif not cli_probe_script.is_empty():
         # Other probes may supply their own disposable replay directory.
@@ -16293,7 +16303,7 @@ func _ensure_player_initialized(launch_root: String = "", route: Dictionary = {}
             var options = preload("res://scripts/yuris_engine_options.gd")
             var game_root := _game_runtime_root(library_path)
             user_dir = options.user_directory(user_dir, game_root)
-    if cli_probe_script.is_empty():
+    if cli_probe_script.is_empty() and luca_probe_dir.is_empty():
         var game_root := _game_cache_identity(String(selected_game.get("path", "")))
         if not game_root.is_empty():
             var prepared := _prepare_game_cache(selected_game, current_player_runtime_kind)

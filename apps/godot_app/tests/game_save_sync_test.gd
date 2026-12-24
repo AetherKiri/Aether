@@ -176,6 +176,15 @@ func run() -> void:
     DirAccess.make_dir_recursive_absolute(chinese_bank)
     service.set_enabled(clannad, true)
     assert(host.player.calls.back() == ["enable", chinese_bank, "CLANNAD"])
+    host.player.result = JSON.stringify({"status": "ready"})
+    service._process(0)
+
+    var luca := {"path": path.path_join("Story"), "engine": "n2system"}
+    host.runtime_root = String(luca.path).path_join("game-files")
+    host.runtime = "luca"
+    DirAccess.make_dir_recursive_absolute(host.runtime_root)
+    service.set_enabled(luca, true)
+    assert(host.player.calls.back() == ["enable", host.runtime_root.path_join("savedata/luca"), "Story"])
 
     host.free()
     preload("res://scripts/game_library_storage.gd")._remove_entry(path)

@@ -32,9 +32,46 @@ func forged(path: String, name: String, entry: String, bytes: PackedByteArray, d
     zip.close_file()
     zip.close()
 
+func _check_luca(base: String) -> void:
+    var game := base.path_join("Story")
+    var user := base.path_join("profile")
+    var route := Locations.launch_location(base, "n2system", {"runtime": "luca", "root": game})
+    check(route.root == game and route.engine == "luca", "Use the LUCA launch root for older library entries")
+    var bank := game.path_join("savedata/luca")
+    var original := PackedByteArray([1, 2])
+    var current := PackedByteArray([3, 4])
+    var files := ["data001.dat", "data001.info", "data001.thm"]
+    for file in files:
+        put(game.path_join("savedata").path_join(file), original)
+    put(user.path_join("luca/other/slot"), original)
+    var banks := Locations.resolve(route.root, route.engine, {}, user)
+    check(banks.main.path == bank, "LUCA export never falls back to the shared application directory")
+    check(Locations.prepare_import(game, "luca", {}, user) == "launch_required", "Let LUCA identify any old saves before importing")
+    put(bank.path_join("123/slot"), current)
+    put(bank.path_join("456/slot"), current)
+    check(Locations.prepare_import(game, "luca", {}, user) == "", "Import into an existing LUCA bank")
+    check(Locations.resolve(game, "luca", {}, user, true) == banks, "LUCA reads and writes use the same game-local directory")
+    var archive := base.path_join("luca.zip")
+    var backup := base.path_join("luca-backup.zip")
+    check(Archive.export_zip("Story", "luca", banks, archive).get("count") == 2, "Only this game's LUCA slots are exported")
+    put(bank.path_join("123/slot"), original)
+    check(Archive.import_zip("Story", "luca", banks, archive, backup).ok, "Restore a LUCA archive")
+    check(FileAccess.get_file_as_bytes(bank.path_join("123/slot")) == current, "Restore nested LUCA saves")
+    check(FileAccess.get_file_as_bytes(user.path_join("luca/other/slot")) == original, "Preserve other games in the old application bank")
+    for file in files:
+        check(FileAccess.get_file_as_bytes(game.path_join("savedata").path_join(file)) == original, "Preserve original PC save data")
+    if OS.get_name() in ["Linux", "macOS"]:
+        var other := base.path_join("Other")
+        DirAccess.make_dir_recursive_absolute(other)
+        check(fixture.create_link(game.path_join("savedata"), other.path_join("savedata")) == OK, "Create a link to another game's saves")
+        check(not Locations.prepare_import(other, "luca", {}, user).is_empty(), "LUCA import rejects a linked parent")
+        check(not Archive.export_zip("Other", "luca", Locations.resolve(other, "luca", {}, user), base.path_join("other.zip")).ok,
+            "LUCA export rejects a linked parent")
+
 func _initialize() -> void:
     fixture = DirAccess.create_temp("aether-save-test")
     var root := fixture.get_current_dir()
+    _check_luca(root.path_join("luca-test"))
     var game := root.path_join("game/savedata")
     var other := root.path_join("other/savedata")
     var banks := {"main": {"path": game, "exclude": ["cache"]}}

@@ -637,7 +637,7 @@ if(BUILD_GODOT_EXTENSION AND
    (TARGET aether_krkr2_runtime OR TARGET aether_onscripter_runtime OR
     TARGET aether_system3_runtime OR TARGET aether_xsystem35_runtime OR
     TARGET aetherkiri_wa2_runtime OR TARGET aether_minori_runtime OR TARGET aether_n2system_runtime OR
-    TARGET aether_systemnnn_runtime OR TARGET aether_shiinario_runtime) AND
+    TARGET aether_systemnnn_runtime OR TARGET aether_shiinario_runtime OR TARGET aether_luca_runtime) AND
    CMAKE_SYSTEM_NAME MATCHES "^(Darwin|iOS|Android|Linux)$")
     set(AETHERKIRI_NATIVE_HOST_FOR_GODOT ON)
 endif()

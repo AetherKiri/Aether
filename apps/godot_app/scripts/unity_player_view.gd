@@ -148,6 +148,9 @@ func open_entry(game_entry: Dictionary, route: Dictionary) -> String:
         if error != OK:
             return error_string(error)
         surface.first_frame.connect(_poll)
+        if backend == "IL2CPP":
+            game_ready.connect(surface.watch_startup, CONNECT_ONE_SHOT)
+            surface.startup_wait_changed.connect(_show_startup_wait)
         surface.failed.connect(_failed)
         surface.exit_requested.connect(close)
     game_data = data
@@ -157,6 +160,15 @@ func open_entry(game_entry: Dictionary, route: Dictionary) -> String:
     status.text = host._t("unity.preparing")
     timer.start()
     return ""
+
+
+func _show_startup_wait(waiting: bool) -> void:
+    progress.indeterminate = waiting
+    progress.visible = waiting
+    status.text = host._t("unity.preparing" if waiting else "unity.running")
+    if surface != null:
+        scrim.visible = waiting
+        center.visible = waiting
 
 
 func _poll() -> void:
@@ -173,13 +185,9 @@ func _poll() -> void:
                 return
             if not playing and (surface == null or surface.image_texture != null):
                 playing = true
-                progress.indeterminate = false
-                progress.hide()
-                status.text = host._t("unity.running")
+                _show_startup_wait(false)
                 stop_button.text = host._t("dialog.exit_game_confirm")
                 if surface != null:
-                    scrim.hide()
-                    center.hide()
                     host.shell_root.hide()
                     surface_background.show()
                     surface.show()

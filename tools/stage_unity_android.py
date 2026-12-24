@@ -1,8 +1,9 @@
-"""Stage the two built-in arm64 Mono players into the Godot Android Gradle template."""
+"""Stage the built-in arm64 Mono and IL2CPP players into the Godot Android Gradle template."""
 import argparse
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
+import unity_mobile_il2cpp as mobile
 from stage_aether_unity import compiler_source, digest
 from unity_legacy_sdk import checksum_id, download, extract_pkg
 
@@ -30,13 +32,43 @@ PLAYERS = {
 }
 
 
+def player_modules():
+    # Preserve the Mono revision mapping, including its 2017 arm64 exception.
+    releases, _ = mobile.players()
+    modules = dict(PLAYERS)
+    for version, row in releases.items():
+        if version in modules and modules[version][:2] != (version, row["revision"]):
+            raise ValueError(f"Cannot share Unity player {version} with a different SDK revision")
+        modules.setdefault(version, (version, row["revision"], row["android"], "pkg"))
+    return modules
+
+
 def android_lib_tag(version):
     if version == "2017.4.8f1":
         return "2017"
     if version == "2018.2.19f1":
         return "2018"
     return version.split("f", 1)[0].replace(".", "_")
-LIBRARIES = ["libemuimport.so", "libil2cpp.so", "libaetherunitycompat.so"]
+
+
+def verify_scripting_exports(libs, nm):
+    # Android players resolve the C API by name at startup. Missing entries
+    # would otherwise only be noticed after launching this particular SDK.
+    symbols = subprocess.check_output([nm, "-D", "--defined-only", "-j", libs / "libaetherunityil2cpp.so"])
+    exports = set(symbols.splitlines())
+    releases, _ = mobile.players()
+    for version in releases:
+        player = libs / f"libaetherunity{android_lib_tag(version)}unity.so"
+        required = set(re.findall(rb"\0(il2cpp_[a-zA-Z0-9_]+)(?=\0)", player.read_bytes()))
+        required.discard(b"il2cpp_data")
+        if b"il2cpp_init" not in required:
+            raise ValueError(f"Missing Android scripting API for Unity {version}")
+        missing = sorted(name.decode("ascii") for name in required - exports)
+        if missing:
+            raise ValueError(f"Missing Android interpreter exports for Unity {version}: {', '.join(missing)}")
+
+
+LIBRARIES = ["libaetherunityil2cpp.so", "libemuimport.so", "libil2cpp.so", "libaetherunitycompat.so"]
 NS = "{http://schemas.android.com/apk/res/android}"
 
 
@@ -68,7 +100,7 @@ def bundle_stream(work, managed):
 
 
 def sdk_pack(cache, assets, libs, sdk, name, recipe):
-    version, revision, checksum, kind = PLAYERS[name]
+    version, revision, checksum, kind = player_modules()[name]
     output = assets / name
     output.mkdir()
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
@@ -80,6 +112,7 @@ def sdk_pack(cache, assets, libs, sdk, name, recipe):
                 "*Variations/il2cpp/Release/Libs/arm64-v8a/*.so",
                 "*Variations/il2cpp/Managed/UnityEngine*.dll",
                 "*Data/unity default resources",
+                "*Data/Resources/unity default resources",
             ))
         else:
             seven = shutil.which("7zz") or shutil.which("7z")
@@ -117,8 +150,9 @@ def sdk_pack(cache, assets, libs, sdk, name, recipe):
         bt, platform = android_tools(sdk)
         compiled = work / "classes"
         compiled.mkdir()
-        bridge_sources = [RUNTIME / "android/bridge/LegacyPlayerActivity.java",
-                          HOST / "android/bitter/jnibridge/JNIBridge.java"]
+        bridge_sources = [HOST / "android/bitter/jnibridge/JNIBridge.java", RUNTIME / "android/bridge/IL2CPPPlayer.java"]
+        if name in PLAYERS:
+            bridge_sources.append(RUNTIME / "android/bridge/LegacyPlayerActivity.java")
         if name == "2020.3.48f1":
             bridge_sources.append(RUNTIME / "android/bridge/HFPStatus.java")
         run("javac", "-encoding", "UTF-8", "-source", "8", "-target", "8", "-classpath", os.pathsep.join(map(str, (platform, patched_classes))),
@@ -132,11 +166,16 @@ def sdk_pack(cache, assets, libs, sdk, name, recipe):
             sys.stderr.write(dex.stdout)
             dex.check_returncode()
         managed = sorted((variation / "Managed").glob("UnityEngine*.dll"))
-        if not any(p.name == "UnityEngine.CoreModule.dll" for p in managed):
+        if name in PLAYERS and not any(p.name == "UnityEngine.CoreModule.dll" for p in managed):
             raise ValueError(f"{version} has no managed Android bindings")
         with zipfile.ZipFile(output / "data.zip", "w", zipfile.ZIP_DEFLATED) as z:
-            z.write(kit / "Data/unity default resources", "unity default resources")
-            for file in managed: z.write(file, "Managed/" + file.name)
+            defaults = kit / "Data/unity default resources"
+            if not defaults.is_file():
+                defaults = kit / "Data/Resources/unity default resources"
+            z.write(defaults, defaults.relative_to(kit / "Data").as_posix())
+            if name in PLAYERS:
+                for file in managed:
+                    z.write(file, "Managed/" + file.name)
             if version == "2020.3.48f1":
                 stream = bundle_stream(work, variation / "Managed")
                 z.write(stream, "Managed/" + stream.name)
@@ -144,6 +183,11 @@ def sdk_pack(cache, assets, libs, sdk, name, recipe):
         hfp_compat = digest(RUNTIME / "android/bridge/HFPStatus.java") if name == "2020.3.48f1" else ""
         stamp = hashlib.sha256((checksum_id(checksum) + recipe + hfp_compat + digest(output / "player.jar")).encode()).hexdigest()
         (output / "pack-id").write_text(stamp + "\n")
+        if name in PLAYERS:
+            (output / "mono").write_text(name)
+        # Extracted SDK modules can exceed 2 GB each. Keep only the selected player.
+        if kind == "pkg":
+            package.unlink(missing_ok=True)
 
 
 def native(cache, ndk, prefix, libs):
@@ -231,27 +275,59 @@ def stage(build, cache, sdk, ndk, prefix):
         libs = next_pack / "jni/arm64-v8a"
         assets.mkdir(parents=True); libs.mkdir(parents=True)
         native(cache, ndk, prefix, libs)
+        vm = mobile.build_vm(cache, assets, ndk)
+        tools, = (ndk / "toolchains/llvm/prebuilt").glob("*/bin")
+        run(tools / "llvm-strip", "--strip-unneeded", "-o", libs / "libaetherunityil2cpp.so", vm)
         shutil.copy2(profile, assets / "profile.zip")
         shutil.copy2(RUNTIME / "android/Unity-Builtin-Shaders-LICENSE.txt", assets / "Unity-Builtin-Shaders-LICENSE.txt")
         cubism_lib = libs / "libLive2DCubismCore.so"
         cubism_digest = digest(cubism_lib) if cubism_lib.is_file() else ""
         recipe = (digest(Path(__file__)) + digest(HOST / "android/GameImport.java") + PROFILE_SHA
                   + "".join(digest(libs / lib) for lib in LIBRARIES) + cubism_digest)
-        for version in PLAYERS:
+        for version in player_modules():
+            print("Staging Unity Android", version, flush=True)
             sdk_pack(cache, assets, libs, sdk, version, recipe)
+        verify_scripting_exports(libs, tools / "llvm-nm")
+        write_il2cpp_catalog(assets)
         if dest.exists(): dest.rename(Path(tmp) / "previous")
         next_pack.rename(dest)
     configure(build, True)
 
 
+def write_il2cpp_catalog(assets):
+    for name, version in mobile.version_map().items():
+        if not (assets / version / "pack-id").is_file():
+            raise ValueError(f"Missing Android native player {version}")
+        (assets / name).mkdir(exist_ok=True)
+        (assets / name / "il2cpp-sdk").write_text(version)
+
+
 def verify(apk):
     with zipfile.ZipFile(apk) as z:
-        libs = LIBRARIES + [f"libaetherunity{android_lib_tag(v)}{lib}.so" for v in PLAYERS for lib in ("main", "unity")]
+        libs = LIBRARIES + [f"libaetherunity{android_lib_tag(v)}{lib}.so" for v in player_modules() for lib in ("main", "unity")]
         for lib in libs:
             if z.getinfo("lib/arm64-v8a/" + lib).file_size < 4096: raise ValueError("Incomplete library " + lib)
-        for name in PLAYERS:
+        for name in player_modules():
             for item in ("pack-id", "player.jar", "data.zip"):
                 if not z.getinfo(f"assets/aether-unity/{name}/{item}").file_size: raise ValueError("Empty player component")
+        base = "assets/aether-unity/"
+        targets = mobile.version_map()
+        for marker, expected in (("il2cpp-sdk", targets), ("mono", PLAYERS), ("pack-id", player_modules())):
+            found = {p[len(base):].split("/")[0] for p in z.namelist()
+                     if p.startswith(base) and p.endswith("/" + marker)}
+            if found != set(expected):
+                raise ValueError("Unexpected Android player set for " + marker)
+        if any(p.lower().endswith(("/gameassembly.dll", "/global-metadata.dat")) for p in z.namelist()):
+            raise ValueError("Found imported IL2CPP game data in the APK")
+        for name, target in targets.items():
+            if z.read(base + name + "/il2cpp-sdk").decode() != target:
+                raise ValueError(f"Incorrect IL2CPP SDK for {name}")
+        for name in PLAYERS:
+            if z.read(base + name + "/mono").decode() != name:
+                raise ValueError(f"Incorrect Mono SDK for {name}")
+        for license_name in mobile.LICENSES:
+            if not z.getinfo(base + license_name).file_size:
+                raise ValueError("Missing " + license_name)
         if hashlib.sha256(z.read("assets/aether-unity/profile.zip")).hexdigest() != PROFILE_SHA:
             raise ValueError("Wrong class library in exported APK")
 

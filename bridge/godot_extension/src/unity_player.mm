@@ -236,7 +236,7 @@ static BOOL ShouldPreserveDesktopMovieModule(NSString *version, NSString *module
 }
 #endif
 
-static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *temporary, NSString *version, NSString *profile) {
+static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *temporary, NSString *version, NSString *profile, BOOL il2cpp = NO) {
     NSError *error = nil;
     NSString *data = Child(temporary, @"Data");
     if (![Files() createDirectoryAtPath:temporary withIntermediateDirectories:YES attributes:nil error:&error] ||
@@ -244,31 +244,53 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
                : CopyImport(source, data, &error))) return error.localizedDescription;
     // The importer compares the game's font fields with the installed SDK.
     NSString *font = Child(data, @"Managed/UnityEngine.TextCoreFontEngineModule.dll");
-    if ([version isEqual:@"2021.3.45f1"] && Exists(font) &&
+    if (!il2cpp && [version isEqual:@"2021.3.45f1"] && Exists(font) &&
         ![Files() moveItemAtPath:font toPath:Child(temporary, @"textcore-source") error:&error])
         return error.localizedDescription;
 #if TARGET_OS_IPHONE
-    // The device player opens its platform shaders at Data/unity default resources.
+    // Unity 6 moved its device shaders from Data to Data/Resources.
     NSString *kit = Child(Child(Resources(), @"legacy"), version);
     NSString *defaults = @"unity default resources";
-    NSString *target = Child(data, defaults);
+    NSString *resources = [version hasPrefix:@"6000."] ? Child(data, @"Resources") : data;
+    if (![Files() createDirectoryAtPath:resources withIntermediateDirectories:YES attributes:nil error:&error])
+        return error.localizedDescription;
+    NSString *target = Child(resources, defaults);
     if (Exists(target) && ![Files() removeItemAtPath:target error:&error]) return error.localizedDescription;
     if (!CopyImport(Child(kit, defaults), target, &error)) return error.localizedDescription;
-    // Windows player builds omit engine callbacks such as the iOS exception and notification handlers.
-    // Desktop Unity 2017/2018 AudioModule and WebRequest movie helpers are otherwise identical on iOS
-    // except that mobile SDKs strip MovieTexture; preserve the game's desktop assembly when present so
-    // scripts with MovieTexture fields still instantiate cleanly.
-    NSString *engine = Child(kit, @"Managed");
-    NSArray<NSString *> *modules = [Files() contentsOfDirectoryAtPath:engine error:&error];
-    if (!modules) return error.localizedDescription;
-    for (NSString *module in modules) {
-        NSString *destination = Child(Child(data, @"Managed"), module);
-        if (ShouldPreserveDesktopMovieModule(version, module, destination)) continue;
-        if (Exists(destination) && ![Files() removeItemAtPath:destination error:&error]) return error.localizedDescription;
-        if (!CopyImport(Child(engine, module), destination, &error)) return error.localizedDescription;
+    if (il2cpp) {
+        // The device player looks under Managed before the script VM opens
+        // the original Windows files. Clone only metadata and runtime tables.
+        for (NSString *folder in @[@"Metadata", @"Resources"]) {
+            NSString *origin = Child(Child(data, @"il2cpp_data"), folder);
+            if ([folder isEqual:@"Resources"] && !Exists(origin)) continue;
+            NSString *destination = Child(Child(data, @"Managed"), folder);
+            if (![Files() createDirectoryAtPath:destination withIntermediateDirectories:YES attributes:nil error:&error])
+                return error.localizedDescription;
+            NSArray<NSString *> *files = [folder isEqual:@"Metadata"] ? @[@"global-metadata.dat"]
+                : [Files() contentsOfDirectoryAtPath:origin error:&error];
+            if (!files) return error.localizedDescription;
+            for (NSString *file in files) {
+                if (![file hasSuffix:@".dat"]) continue;
+                NSString *out = Child(destination, file);
+                if (Exists(out) && ![Files() removeItemAtPath:out error:&error]) return error.localizedDescription;
+                if (!CopyImport(Child(origin, file), out, &error)) return error.localizedDescription;
+            }
+        }
+    } else {
+        // Windows builds omit mobile callbacks. Retain MovieTexture fields on
+        // 2017/2018 when replacing the remaining modules with the iOS SDK.
+        NSString *engine = Child(kit, @"Managed");
+        NSArray<NSString *> *modules = [Files() contentsOfDirectoryAtPath:engine error:&error];
+        if (!modules) return error.localizedDescription;
+        for (NSString *module in modules) {
+            NSString *destination = Child(Child(data, @"Managed"), module);
+            if (ShouldPreserveDesktopMovieModule(version, module, destination)) continue;
+            if (Exists(destination) && ![Files() removeItemAtPath:destination error:&error]) return error.localizedDescription;
+            if (!CopyImport(Child(engine, module), destination, &error)) return error.localizedDescription;
+        }
     }
     // Modern format-22 profiles convert BuildSettings together with their shaders in EmuImportLegacyMetal.
-    if (profile.length) return nil;
+    if (profile.length || (il2cpp && ![version isEqual:@"2018.2.19f1"])) return nil;
 #else
     if (profile.length) {
         NSString *engine = Child(Child(Resources(), @"managed"), profile);
@@ -299,6 +321,8 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
 @property(atomic) BOOL cancelled;
 #if TARGET_OS_IPHONE
 @property(nonatomic,copy) NSString *legacyFramework;
+@property(nonatomic,copy) NSString *scriptVersion;
+@property(nonatomic) BOOL sharedScripting;
 @property(nonatomic,copy) NSString *source;
 #else
 @property(nonatomic,strong) NSTask *player;
@@ -529,6 +553,38 @@ static bool InstallUnityPluginResolver(NSBundle *engine) {
     }
     dlclose(handle);
     return setResolver != nullptr;
+}
+
+static NSString *ScriptingPath(NSString *name) {
+    return Child(Child(NSBundle.mainBundle.privateFrameworksPath, [name stringByAppendingString:@".framework"]), name);
+}
+
+static NSString *BindScripting(AetherUnitySession *session, NSString *directory) {
+    BOOL native = session.scriptVersion.length > 0;
+    if (!native && !session.sharedScripting) return nil;
+    NSString *vm = ScriptingPath(native ? @"AetherUnityIL2CPP" : @"AetherUnityManaged");
+    void *handle = dlopen(vm.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL | RTLD_FIRST);
+    if (!handle) return @"The selected Unity scripting framework could not be loaded.";
+    if (native) {
+        using Configure = int (*)(const char *);
+        auto configure = reinterpret_cast<Configure>(dlsym(handle, "AetherUnityConfigureIL2CPP"));
+        if (!configure || !configure(session.source.fileSystemRepresentation))
+            return @"The Unity IL2CPP interpreter could not be configured.";
+        setenv("AETHER_UNITY_IL2CPP_DATA", session.source.fileSystemRepresentation, 1);
+        setenv("AETHER_UNITY_IL2CPP_OVERLAY", Child(directory, @"Data").fileSystemRepresentation, 1);
+        setenv("AETHER_UNITY_IL2CPP_SDK", session.scriptVersion.UTF8String, 1);
+        setenv("AETHER_UNITY_IL2CPP_ERROR_FILE", Child(directory, @"script.error").fileSystemRepresentation, 1);
+        setenv("EMU_APPLE_SAVE_ROOT", session.saves.fileSystemRepresentation, 1);
+    }
+    if (session.sharedScripting) {
+        void *bridge = dlopen(ScriptingPath(@"AetherUnityScripting").fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
+        using Bind = const char *(*)(void *);
+        auto bind = bridge ? reinterpret_cast<Bind>(dlsym(bridge, "AetherUnityBindScripting")) : nullptr;
+        if (!bind) return @"The Unity scripting bridge could not be loaded.";
+        if (const char *missing = bind(handle))
+            return [NSString stringWithFormat:@"Missing Unity scripting binding: %s", missing];
+    }
+    return nil;
 }
 
 static NSString *ConfigureLegacyInterpreter(NSString *directory) {
@@ -799,7 +855,16 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     self.state = @"preparing";
     NSString *packID = nil;
     BOOL script = NO;
-#if !TARGET_OS_IPHONE
+#if TARGET_OS_IPHONE
+    script = Exists(Child(source, @"il2cpp_data/Metadata/global-metadata.dat"));
+    auto nativeCatalog = [NSDictionary dictionaryWithContentsOfFile:Child(Resources(), @"il2cpp-players.plist")];
+    NSDictionary *nativePack = nativeCatalog[version];
+    if (script) {
+        if (![nativePack[@"version"] length]) { [self fail:@"This build has no matching native IL2CPP player."]; return; }
+        self.scriptVersion = nativePack[@"version"];
+    }
+    self.sharedScripting = [nativePack[@"shared"] boolValue];
+#else
     if (Exists(Child(source, @"il2cpp_data/Metadata/global-metadata.dat"))) {
         auto packs = [NSDictionary dictionaryWithContentsOfFile:Child(Resources(), @"il2cpp-players.plist")];
         NSString *player = packs[version][@"player"];
@@ -814,7 +879,11 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     }
 #endif
     NSDictionary *catalog = [NSDictionary dictionaryWithContentsOfFile:Child(Resources(), @"legacy-players.plist")];
+#if TARGET_OS_IPHONE
+    NSDictionary *legacy = script ? nativePack : catalog[version];
+#else
     NSDictionary *legacy = script ? nil : catalog[version];
+#endif
     self.legacySource = legacy ? source : nil;
     if (legacy) {
         packID = [NSString stringWithFormat:@"legacy-metal/8/%@/%@/%@/%@/%@", version, legacy[@"sdk"], legacy[@"compat"] ?: @"", legacy[@"importer"] ?: @"", legacy[@"drawing"] ?: @""];
@@ -824,10 +893,11 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
     if (!packID.length) { [self fail:@"This Aether build has no matching Unity player."]; return; }
 #if TARGET_OS_IPHONE
     if (legacy) {
-        if (![legacy[@"backend"] isEqual:@"mono-interpreter"] || ![legacy[@"framework"] length]) {
+        if (![legacy[@"backend"] isEqual:(script ? @"il2cpp" : @"mono-interpreter")] || ![legacy[@"framework"] length]) {
             [self fail:@"The installed Unity player needs a matching scripting interpreter."]; return;
         }
         self.legacyFramework = legacy[@"framework"];
+        if (script) packID = [@"il2cpp-ios/2/" stringByAppendingString:packID];
         packID = [packID stringByAppendingFormat:@"/%@/%@/%@", legacy[@"interpreter"], legacy[@"defaults"],
             [NSString stringWithContentsOfFile:Child(Resources(), @"pack-id") encoding:NSUTF8StringEncoding error:nil] ?: @""];
     }
@@ -850,7 +920,22 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         NSError *error = nil;
         NSArray *sidecars = @[];
         if (legacy[@"managed"]) sidecars = DesktopSidecars(source);
-        NSString *key = ImportKey(source, packID, sidecars, &error);
+        NSArray *identity = sidecars;
+#if TARGET_OS_IPHONE
+        if (script) {
+            NSString *parent = source.stringByDeletingLastPathComponent;
+            for (NSString *item in [Files() contentsOfDirectoryAtPath:parent error:&error]) {
+                if ([item caseInsensitiveCompare:@"GameAssembly.dll"] == NSOrderedSame) {
+                    identity = @[Child(parent, item)];
+                    break;
+                }
+            }
+            if (!identity.count) { dispatch_async(dispatch_get_main_queue(), ^{
+                [self fail:@"This Unity game requires a separate GameAssembly.dll."];
+            }); return; }
+        }
+#endif
+        NSString *key = ImportKey(source, packID, identity, &error);
         NSString *root = key ? Child(cache, key) : nil;
         NSString *temporary = Child(cache, [@"preparing-" stringByAppendingString:NSUUID.UUID.UUIDString]);
         NSString *loose = [temporary stringByAppendingString:@"-source"];
@@ -876,7 +961,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
                     using VersionResource = int (*)(const char *, const char *, char *, size_t);
                     auto shaders = handle ? reinterpret_cast<LegacyImport>(dlsym(handle, "EmuImportLegacyMetal")) : nullptr;
                     auto versionRes = handle ? reinterpret_cast<VersionResource>(dlsym(handle, "EmuPrepareVersionResource")) : nullptr;
-                    problem = shaders ? PrepareLegacyData(input, [input isEqualToString:loose], temporary, version, legacy[@"managed"])
+                    problem = shaders ? PrepareLegacyData(input, [input isEqualToString:loose], temporary, self.scriptVersion ?: version, legacy[@"managed"], script)
                                       : @"The legacy Unity Metal importer could not be loaded.";
                     char reason[1024] = {};
                     for (NSString *sidecar in sidecars) {
@@ -1003,6 +1088,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
             });
             return;
         }
+        if (NSString *problem = BindScripting(self, directory)) { [self fail:problem]; return; }
         NSString *frameworkName = self.legacyFramework ?: @"UnityFramework";
         NSBundle *bundle = [NSBundle bundleWithPath:Child(NSBundle.mainBundle.privateFrameworksPath,
             [frameworkName stringByAppendingPathExtension:@"framework"])];
@@ -1011,7 +1097,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         ConfigureUnityViewControllerOrientations();
         if (self.legacyFramework) {
             NSString *problem = MountPortableSaves(directory, self.saves, self.legacySource);
-            if (!problem) problem = ConfigureLegacyInterpreter(directory);
+            if (!problem && !self.scriptVersion) problem = ConfigureLegacyInterpreter(directory);
             if (problem) { [self fail:problem]; return; }
         } else if (!InstallUnityPluginResolver(bundle)) { [self fail:@"The Unity native plugin adapter could not be loaded."]; return; }
         Class<AURuntime> cls = (Class<AURuntime>)bundle.principalClass;
@@ -1226,13 +1312,20 @@ public:
     }
     PackedStringArray get_il2cpp_versions() const {
         PackedStringArray result;
-#if !TARGET_OS_IPHONE
         auto catalog = [NSDictionary dictionaryWithContentsOfFile:Child(Resources(), @"il2cpp-players.plist")];
         for (NSString *version in [catalog.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+#if TARGET_OS_IPHONE
+            NSDictionary *record = catalog[version];
+            if (![record[@"backend"] isEqual:@"il2cpp"] || ![record[@"framework"] length] || ![record[@"version"] length]) continue;
+            if (!Exists(ScriptingPath(record[@"framework"])) || !Exists(ScriptingPath(@"AetherUnityIL2CPP"))) continue;
+            if ([record[@"shared"] boolValue] && !Exists(ScriptingPath(@"AetherUnityScripting"))) continue;
+            if (Exists(Child(Child(Child(Resources(), @"legacy"), record[@"version"]), @"unity default resources")))
+                result.push_back(String::utf8(version.UTF8String));
+#else
             NSString *app = Child(Helpers(), catalog[version][@"player"]);
             if (Exists(Child(app, @"Contents/Frameworks/GameAssembly.dylib"))) result.push_back(String::utf8(version.UTF8String));
-        }
 #endif
+        }
         return result;
     }
     bool can_load_mono(const String &version) const {

@@ -14,7 +14,7 @@ import zipfile
 
 import unity_effekseer
 from build_legacy_unity_ios import stage_players
-from unity_legacy_sdk import (build_mac_presentation, install_mac_players, install_mac_presentation,
+from unity_legacy_sdk import (IOS_IPA, build_mac_presentation, install_mac_players, install_mac_presentation,
                               verify_managed_host)
 from stage_ios_game_import import app_target, read_project, write_project
 
@@ -22,7 +22,6 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "packages/AetherUnity"
 HLSLCC_REV = "3ea1fcd6bd0ac445bc078de0bf32f0950188577b"
 PACK_VERSION = "2022.3.62f3"
-IOS_IPA = "EmuLibrary-ios-arm64-unsigned.ipa"
 
 
 def run(*args):

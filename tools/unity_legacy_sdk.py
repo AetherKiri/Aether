@@ -17,6 +17,8 @@ import zipfile
 import zlib
 
 # Unity Editor release archive, macOS Mono playback support and iOS Build Support.
+IOS_IPA = "EmuLibrary-ios-arm64-unsigned.ipa"
+
 # The small Windows-hosted Mac target module contains the Intel macOS player.
 RELEASES = {
     "2017.4.8f1": ("5ab7f4878ef1", "Mac", "d45ebb39a007b116ff64fac4ead6eea95c1dcff2ba151717a55cd3e8c9b4659e",
@@ -612,15 +614,19 @@ def extract_pkg(package, destination, patterns):
             raise ValueError(f"No matching Unity player files extracted from {package}")
 
 
-def ios_sdk(cache, version):
+def ios_sdk(cache, version, release=None):
     """Prepare one device-only player, IL2CPP headers and Xcode trampoline in the build cache."""
-    revision, checksum = IOS_RELEASES[version]
+    revision, checksum = release or IOS_RELEASES[version]
     modern = not version.startswith(("2017.", "2018."))
     stamp_id = checksum_id(checksum)
     dest = cache / "ios-sdk" / version
     libraries = dest / "Trampoline/Libraries"
     stamp = dest / ".source-sha256"
-    archives = ("libiPhone-lib-il2cpp.a", "baselib.a") if modern else ("libiPhone-lib-il2cpp.a", "libil2cpp.a")
+    archives = ["libiPhone-lib-il2cpp.a"]
+    if not modern:
+        archives.append("libil2cpp.a")
+    elif not version.startswith("2019."):
+        archives.append("baselib.a")
     managed_core = (dest / "Variations/il2cpp/Managed/UnityEngine.CoreModule.dll"
                     if modern else dest / "Managed/UnityEngine.CoreModule.dll")
     if (stamp.is_file() and stamp.read_text().strip() == stamp_id and
@@ -645,6 +651,8 @@ def ios_sdk(cache, version):
                     "*Trampoline/Classes*",
                     "*Trampoline/UnityFramework*",
                     "*Trampoline/Data/unity default resources",
+                    "*Data/Resources/unity default resources",
+                    "*Trampoline/Libraries/libiPhone-lib.a",
                     "*Trampoline/Libraries/*.cpp",
                     "*Trampoline/Libraries/*.h",
                     "*Trampoline/Unity-iPhone.xcodeproj*",
@@ -663,8 +671,23 @@ def ios_sdk(cache, version):
                 members.extend("./iOSSupport/Trampoline/Libraries/" + name for name in archives)
                 subprocess.run(["tar", "-xf", "TargetSupport.pkg.tmp/Payload", *members], cwd=work, check=True)
                 sdk = work / "iOSSupport"
+            if version == "2022.3.17f1":
+                # The signed template ships a stray diff marker in PBXHeadersBuildPhase.
+                project = sdk / "Trampoline/Unity-iPhone.xcodeproj/project.pbxproj"
+                # Omit the two visionOS-only build entries from this device export.
+                project.write_bytes(re.sub(rb"(?m)^\+?\s*[0-9A-F]{24} /\* UnityViewControllerBase\+visionos\."
+                                           rb"(?:mm in Sources|h in Headers) \*/,", b"", project.read_bytes()))
+            # The newer iOS modules moved their defaults out of the trampoline
+            # and no longer put the scripting backend in the archive name.
+            libs = sdk / "Trampoline/Libraries"
+            if not (libs / archives[0]).exists() and (libs / "libiPhone-lib.a").is_file():
+                (libs / "libiPhone-lib.a").rename(libs / archives[0])
+            defaults = sdk / "Trampoline/Data/unity default resources"
+            if not defaults.is_file():
+                defaults.parent.mkdir(exist_ok=True)
+                (sdk / "Data/Resources/unity default resources").rename(defaults)
             for name in archives:
-                lib = sdk / "Trampoline/Libraries" / name
+                lib = libs / name
                 archs = subprocess.check_output(["lipo", "-archs", lib], text=True).split()
                 if len(archs) > 1 and "arm64" in archs:
                     subprocess.run(["lipo", lib, "-thin", "arm64", "-output", work / name], check=True)
@@ -749,13 +772,33 @@ def verify_package(app=None, ipa=None):
             verify_mac_presentation(helpers / "EmuHost.app")
             verify_managed_host((helpers / "EmuHost.app/Contents/Resources/Data/ScriptingAssemblies.json").read_bytes())
         return
+    import unity_mobile_il2cpp as mobile
+    releases, aliases = mobile.players()
     with zipfile.ZipFile(ipa) as archive, tempfile.TemporaryDirectory() as tmp:
         paths = set(archive.namelist())
         manifest, = [p for p in paths if p.startswith("Payload/") and p.endswith(".app/aether-unity/legacy-players.plist")]
         catalog = plistlib.loads(archive.read(manifest))
         base = manifest.removesuffix("aether-unity/legacy-players.plist")
         prefix = base + "Frameworks/"
-        expected = {ios_framework_name(v) + ".framework" for v in IOS_RELEASES}
+        native = plistlib.loads(archive.read(base + "aether-unity/il2cpp-players.plist"))
+        if set(native) != set(releases) | set(aliases) or any(native[v] != native[t] for v, t in aliases.items()):
+            raise ValueError("Unexpected iOS IL2CPP player versions or aliases")
+        versions = set(IOS_RELEASES) | set(releases)
+        expected = {ios_framework_name(v) + ".framework" for v in versions}
+        if len(expected) != len(versions):
+            raise ValueError("Unity iOS player framework name collision")
+        for license_name in mobile.LICENSES:
+            if not archive.getinfo(base + "aether-unity/" + license_name).file_size:
+                raise ValueError("Missing " + license_name)
+        # The original HybridCLR host includes its own generic metadata.
+        # Only that exact file from the verified host may ship with Aether.
+        metadata = "Data/Managed/Metadata/global-metadata.dat"
+        bundled = base + "aether-unity/" + metadata
+        if any(p != bundled and p.lower().endswith(("/gameassembly.dll", "/global-metadata.dat")) for p in paths):
+            raise ValueError("Found imported IL2CPP game data in the iOS app")
+        with zipfile.ZipFile(mobile.RUNTIME.parent / "dist" / IOS_IPA) as host:
+            if archive.read(bundled) != host.read("Payload/EmuHost.app/" + metadata):
+                raise ValueError("The iOS host metadata differs from the generic engine pack")
         data = base + "aether-unity/Data/"
         verify_managed_host(archive.read(data + "ScriptingAssemblies.json"))
         if base + "aether-unity/pack-id" not in paths:
@@ -763,7 +806,7 @@ def verify_package(app=None, ipa=None):
         if base + "aether-unity/Effekseer-LICENSE.txt" not in paths:
             raise ValueError("Missing Effekseer license")
         for component in ("UnityFramework", "AetherUnityImport", "AetherUnitySteam", "AetherUnityManaged",
-                          "AetherUnityCompatibility", "AetherUnityEffekseer"):
+                          "AetherUnityCompatibility", "AetherUnityEffekseer", mobile.VM_NAME, mobile.BRIDGE_NAME):
             if prefix + f"{component}.framework/{component}" not in paths:
                 raise ValueError(f"Missing iOS runtime component {component}")
         if any(p.startswith((data + "Raw/", data + "StreamingAssets/")) and p.lower().endswith(".dll") for p in paths):
@@ -774,8 +817,22 @@ def verify_package(app=None, ipa=None):
             raise ValueError("Unexpected legacy iOS player set")
         if any(p.startswith(base + "aether-unity/legacy-games/") for p in paths):
             raise ValueError("Found game-specific data in the iOS player")
-        managed = Path(tmp) / "AetherUnityManaged"
-        managed.write_bytes(archive.read(prefix + "AetherUnityManaged.framework/AetherUnityManaged"))
+        def extract_binary(component):
+            binary = Path(tmp) / component
+            binary.write_bytes(archive.read(prefix + f"{component}.framework/{component}"))
+            verify_architectures(binary, "arm64")
+            return binary
+
+        managed = extract_binary("AetherUnityManaged")
+        vm = extract_binary(mobile.VM_NAME)
+        dispatcher = extract_binary(mobile.BRIDGE_NAME)
+        interpreter_id = arm64_uuid(vm)
+        importer_id = arm64_uuid(extract_binary("AetherUnityImport"))
+        if mobile.ios_api(dispatcher) != mobile.ios_api(managed) & mobile.ios_api(vm):
+            raise ValueError("Mismatched Unity scripting dispatch table")
+        for binary, entry in ((vm, "_AetherUnityConfigureIL2CPP"), (dispatcher, "_AetherUnityBindScripting")):
+            if entry not in subprocess.check_output(["xcrun", "nm", "-gjU", binary], text=True).splitlines():
+                raise ValueError(f"Missing {entry} in {binary.name}")
         interpreter = arm64_uuid(managed)
         exports = set(subprocess.check_output(["xcrun", "nm", "-gjU", managed], text=True).splitlines())
         required = {"_AetherUnityConfigureLegacyMono", "_AetherUnityMapLegacyPlugin", "_il2cpp_runtime_invoke",
@@ -784,38 +841,48 @@ def verify_package(app=None, ipa=None):
                     "_SystemNative_Stat2", "_SystemNative_OpenDir", "_SystemNative_LChflagsCanSetHiddenFlag"}
         if not required.issubset(exports) or data + "EmuAOT/mscorlib.dll" not in paths:
             raise ValueError("Incomplete legacy managed runtime")
-        for version, (_, checksum) in IOS_RELEASES.items():
+        for version in sorted(versions):
             name = ios_framework_name(version)
-            modern = not version.startswith(("2017.", "2018."))
+            mono = version in IOS_RELEASES
+            checksum = IOS_RELEASES[version][1] if mono else releases[version]["ios"]
             profile = base + f"aether-unity/legacy/{version}/"
             modules = {p.removeprefix(profile + "Managed/") for p in paths if p.startswith(profile + "Managed/") and not p.endswith("/")}
-            if not {"UnityEngine.dll", "UnityEngine.CoreModule.dll"}.issubset(modules) or any(
+            if not mono and modules:
+                raise ValueError(f"Unexpected managed modules in IL2CPP-only SDK {version}")
+            if mono and (not {"UnityEngine.dll", "UnityEngine.CoreModule.dll"}.issubset(modules) or any(
                 not re.fullmatch(r"UnityEngine(?:\.[A-Za-z0-9_]+)*\.dll", module) for module in modules
-            ):
+            )):
                 raise ValueError(f"Unexpected engine modules in the Unity {version} iOS profile")
             defaults = archive.read(profile + "unity default resources")
-            expected_fmt = 22 if modern else 17
-            head_off = 48 if modern else 20
+            expected_fmt = 17 if version.startswith(("2017.", "2018.")) else 21 if version.startswith("2019.") else 22
+            head_off = 48 if expected_fmt >= 22 else 20
             if len(defaults) < head_off + 8 or int.from_bytes(defaults[8:12], "big") != expected_fmt:
                 raise ValueError(f"Invalid built-in resources for Unity {version}")
             target = defaults.index(b"\0", head_off, head_off + 32) + 1
             if int.from_bytes(defaults[target:target + 4], "little") != 9:
                 raise ValueError(f"Unity {version} built-in resources do not target iOS")
-            expected_record = {"framework": name, "architecture": "arm64", "backend": "mono-interpreter",
-                               "sdk": checksum_id(checksum), "interpreter": interpreter, "defaults": hashlib.sha256(defaults).hexdigest()}
-            if modern or version not in ("2017.4.8f1", "2018.2.19f1"):
-                expected_record["managed"] = version
-            if catalog[version] != expected_record:
-                raise ValueError(f"Unexpected iOS player record for {version}")
+            common = {"framework": name, "architecture": "arm64", "sdk": checksum_id(checksum),
+                      "defaults": hashlib.sha256(defaults).hexdigest()}
+            if mono:
+                record = dict(common, backend="mono-interpreter", interpreter=interpreter)
+                if version not in ("2017.4.8f1", "2018.2.19f1"):
+                    record["managed"] = version
+                if catalog[version] != record:
+                    raise ValueError(f"Unexpected iOS Mono player record for {version}")
+            if version in releases:
+                record = dict(common, backend="il2cpp", interpreter=interpreter_id,
+                              version=version, importer=importer_id, shared=mono)
+                if native[version] != record:
+                    raise ValueError(f"Unexpected iOS IL2CPP player record for {version}")
             directory = prefix + name + ".framework/"
             for p in paths:
                 if p.startswith(directory) and p[len(directory):] not in ("", name, "Info.plist", "PrivacyInfo.xcprivacy") and not p.startswith(directory + "_CodeSignature/"):
                     raise ValueError(f"Unexpected content in {name}: {p}")
-            binary = Path(tmp) / name
-            binary.write_bytes(archive.read(directory + name))
-            verify_architectures(binary, "arm64")
+            binary = extract_binary(name)
             dependencies = subprocess.check_output(["otool", "-L", binary], text=True)
-            for component in ("AetherUnityManaged", "AetherUnityCompatibility"):
+            if mono and version in releases:
+                mobile.verify_ios_dispatch(binary)
+            for component in ("AetherUnityManaged" if mono else mobile.VM_NAME, "AetherUnityCompatibility"):
                 if f"@rpath/{component}.framework/{component} (" not in dependencies:
                     raise ValueError(f"{name} does not link the embedded {component}")
             symbols = subprocess.check_output(["xcrun", "nm", "-a", binary], stderr=subprocess.DEVNULL)

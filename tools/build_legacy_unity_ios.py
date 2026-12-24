@@ -1,5 +1,6 @@
 """Link a versioned arm64 Unity framework from the official iOS Build Support SDK."""
 import concurrent.futures
+import unity_mobile_il2cpp as mobile
 import hashlib
 import os
 from pathlib import Path
@@ -279,7 +280,7 @@ def initial_focus_patch(source):
     # setter skips the notification in that case, leaving newly loaded
     # behaviours waiting for a foreground transition. Force just this first
     # notification, after scene load, without resigning or pausing the app.
-    startup = re.search(r"^-\s*\(void\)\s*startUnity\s*:.*?^}", source, re.MULTILINE | re.DOTALL)
+    startup = re.search(r"^-\s*\(void\)\s*startUnity(?=:|\s).*?^}", source, re.MULTILINE | re.DOTALL)
     if not startup:
         raise ValueError("Missing UnityAppController startUnity: implementation")
     body = startup.group()
@@ -289,7 +290,7 @@ def initial_focus_patch(source):
     return body, body.replace(focus[0].group().strip(), "SetPlayerFocus(true, true);")
 
 
-def compile_player(version, sdk, build, managed):
+def compile_player(version, sdk, build, managed, dispatcher=None):
     name = ios_framework_name(version)
     clang = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--find", "clang++"], text=True).strip()
     sysroot = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
@@ -314,9 +315,24 @@ def compile_player(version, sdk, build, managed):
     sources = next(objects[p]["files"] for p in app["buildPhases"] if objects[p]["isa"] == "PBXSourcesBuildPhase")
     paths = {f.name: f for f in root.rglob("*") if f.is_file()}
     units = [paths[Path(objects[objects[i]["fileRef"]]["path"]).name] for i in sources]
-    units = [u for u in units if u.name != "main.mm"] + ([HOST] if modern else [HOST, WEBVIEW])
+    if not units and version.startswith("6000."):
+        # Unity 6 ships an empty PBXSourcesBuildPhase. The editor populates
+        # it from the platform-specific trampoline during an ordinary export.
+        units = [p for p in sorted((root / "Classes").rglob("*"))
+                 if p.suffix in (".m", ".mm", ".cpp") and not p.stem.endswith(("+visionOS", "+tvOS"))]
+        units += sorted(libraries.glob("*.cpp"))
+    if paths.get("UnityAppController.mm") not in units:
+        raise ValueError(f"No iOS entry point for Unity {version}")
+    # We link the static engine archive. DynamicLibEngineAPI is only for
+    # Unity's separate dynamic player and imports an unrelated callback table.
+    units = [u for u in units if u.name not in ("main.mm", "DynamicLibEngineAPI.mm")]
+    units += [HOST] if modern else [HOST, WEBVIEW]
     registration = build / ("Il2CppOptions.cpp" if modern else "RegisterMonoModules.cpp")
     generate_registration(libraries / "libiPhone-lib-il2cpp.a", registration, modern=modern)
+    # 2019 already has UnityFramework but still names this generated unit
+    # RegisterMonoModules.cpp. Replace the placeholder exactly once.
+    if modern:
+        units = [u for u in units if u.name != "RegisterMonoModules.cpp"]
     if any(u.name == registration.name for u in units):
         units = [registration if u.name == registration.name else u for u in units]
     else:
@@ -331,6 +347,21 @@ def compile_player(version, sdk, build, managed):
              "-Wno-deprecated-non-prototype", "-Wno-unguarded-availability-new", "-fblocks", "-O1", *include]
     if modern:
         ver_major, ver_minor, ver_patch = version.split("f", 1)[0].split(".")
+        if ver_major == "6000":
+            pp = paths["Preprocessor.h"]
+            text = pp.read_text(encoding="utf-8-sig")
+            if re.search(r"(?m)^#define PLATFORM_IOS\s+0\s*$", text):
+                pp.write_text(re.sub(r"(?m)^(#define PLATFORM_IOS\s+)0\b", r"\g<1>1", text))
+            if "initUnityWithScene:" in paths["UnityAppController.h"].read_text():
+                flags.append("-DAETHER_UNITY_SCENE_START=1")
+            if "engineLoadState" in paths["UnityAppController.h"].read_text():
+                flags.append("-DAETHER_UNITY_ENGINE_LOAD_STATE=1")
+            # Xcode normally copies public trampoline headers to this namespace.
+            headers = build / "UnityFramework"
+            headers.mkdir(exist_ok=True)
+            for filename in ("LifeCycleListener.h", "RenderPluginDelegate.h"):
+                if filename in paths:
+                    shutil.copyfile(paths[filename], headers / filename)
         flags.extend([
             f"-DUNITY_VERSION_VER={ver_major}",
             f"-DUNITY_VERSION_MAJ={ver_minor}",
@@ -382,6 +413,16 @@ def compile_player(version, sdk, build, managed):
                 ('RETURN_SPECIAL_DIR(NSDocumentDirectory);', 'return getenv("EMU_APPLE_SAVE_ROOT");'),
             ],
         }
+        if "initWithWindowScene: [self pickStartupWindowScene:" in controller:
+            patches["UnityAppController.mm"][-1] = (
+                "[[UIWindow alloc] initWithWindowScene: [self pickStartupWindowScene: application.connectedScenes]]",
+                "AetherUnityCreatePlayerWindow()")
+        elif "initWithWindowScene: scene" in controller:
+            window = re.search(r"if \(scene == nil\)\s*_window = \[\[UIWindow alloc\] init\];\s*else\s*"
+                               r"_window = \[\[UIWindow alloc\] initWithWindowScene: scene\];", controller)
+            if not window:
+                raise ValueError(f"Unexpected Unity window initializer in {version}")
+            patches["UnityAppController.mm"][-1] = (window.group(), "_window = AetherUnityCreatePlayerWindow();")
         splash = root / "Classes/UI/SplashScreen.mm"
         if splash.is_file():
             splash_patches = embedded_splash_patches(splash.read_text(encoding="utf-8-sig"))
@@ -476,18 +517,23 @@ def compile_player(version, sdk, build, managed):
     framework = build / (name + ".framework")
     framework.mkdir(exist_ok=True)
     dylib = framework / name
-    frameworks = sorted({"AVKit", "CoreTelephony", "Metal", "WebKit", *re.findall(r"(\w+)\.framework in Frameworks", (root / "Unity-iPhone.xcodeproj/project.pbxproj").read_text())})
+    frameworks = sorted({"AVKit", "AVFoundation", "CoreText", "CoreMedia", "CoreVideo", "CoreTelephony", "Metal", "WebKit",
+                         "AudioToolbox", "GameController", "CoreMotion", "CoreGraphics", "CoreLocation", "QuartzCore",
+                         "SystemConfiguration", "Security", "VideoToolbox", "UIKit", "Foundation",
+                         *re.findall(r"(\w+)\.framework in Frameworks", (root / "Unity-iPhone.xcodeproj/project.pbxproj").read_text())})
     static_libs = [libraries / "libiPhone-lib-il2cpp.a"]
     if (libraries / "baselib.a").is_file():
         static_libs.append(libraries / "baselib.a")
     # The SDK crash reporter reads the Mach header of the host executable.
     args = [clang, *target, "-dynamiclib", "-Wl,-dead_strip", "-Wl,-U,__mh_execute_header", "-Wl,-install_name,@rpath/" + framework.name + "/" + name,
-            "@" + str(response), *static_libs, managed,
+            "@" + str(response), *static_libs, *([dispatcher] if dispatcher else []), managed,
             managed.parent.parent / "AetherUnityCompatibility.framework/AetherUnityCompatibility", "-lz", "-liconv", "-lc++"]
     for f in frameworks:
         args.extend(["-framework", f])
     command([*args, "-o", dylib])
     command(["lipo", dylib, "-verify_arch", "arm64"])
+    if dispatcher:
+        mobile.verify_ios_dispatch(dylib)
     props = {"CFBundleIdentifier": "org.aetherkiri." + name.lower().replace("_", "-"), "CFBundleName": name, "CFBundleExecutable": name,
              "CFBundleShortVersionString":"1.0", "CFBundleVersion":"1", "CFBundlePackageType":"FMWK",
              "NSPrincipalClass":name, "CFBundleSupportedPlatforms":["iPhoneOS"], "MinimumOSVersion":"16.0"}
@@ -510,9 +556,15 @@ def compile_player(version, sdk, build, managed):
     (framework / "PrivacyInfo.xcprivacy").write_bytes(plistlib.dumps(privacy_manifest))
     return framework
 
+def link_identity(binary):
+    # A player only imports symbols from a framework. Rebuilding the VM
+    # without changing those exports must not redownload every Unity SDK.
+    names = subprocess.check_output(["xcrun", "nm", "-gjU", binary]).splitlines()
+    return hashlib.sha256(b"\0".join([binary.name.encode(), *sorted(names)])).hexdigest()
+
+
 def stage_players(cache, frameworks, resources):
-    # The 2017/2018/2020/2021 C interfaces are subsets of the 2022.3 C interface.
-    # All native players link to the same interpreter and platform class library.
+    # The legacy Mono profiles share the 2022.3 scripting interface.
     api_version = "2022.3.26f1"
     api_stamp_id = checksum_id(IOS_RELEASES[api_version][1])
     api = cache / "legacy-mono-api"
@@ -546,13 +598,27 @@ def stage_players(cache, frameworks, resources):
     shutil.rmtree(cache / "mono-source", ignore_errors=True)
     managed = frameworks / "AetherUnityManaged.framework/AetherUnityManaged"
     interpreter_id = arm64_uuid(managed)
+    releases, aliases = mobile.players()
+    vm = mobile.ios_vm(cache, frameworks, resources)
+    dispatcher = mobile.ios_dispatch(frameworks, managed, vm)
+    vm_id = arm64_uuid(vm)
+    mono_link, vm_link, dispatch_link = map(link_identity, (managed, vm, dispatcher))
+    importer_id = arm64_uuid(frameworks / "AetherUnityImport.framework/AetherUnityImport")
     recipe = HOST.read_bytes() + WEBVIEW.read_bytes() + BCDEC.read_bytes() + Path(__file__).read_bytes() + subprocess.check_output(["xcodebuild", "-version"])
     recipe += subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-version"])
     catalog = {}
-    for version in IOS_RELEASES:
+    native = {}
+    for version in dict.fromkeys([*IOS_RELEASES, *releases]):
+        print("Staging Unity iOS", version, flush=True)
         name = ios_framework_name(version)
-        sdk_checksum = checksum_id(IOS_RELEASES[version][1])
-        fingerprint = hashlib.sha256(recipe + sdk_checksum.encode() + interpreter_id.encode()).hexdigest()[:16]
+        mono = version in IOS_RELEASES
+        shared = mono and version in releases
+        release = IOS_RELEASES[version] if mono else (releases[version]["revision"], releases[version]["ios"])
+        if shared and release[0] != releases[version]["revision"]:
+            raise ValueError(f"Cannot share Unity player {version} with a different SDK revision")
+        sdk_checksum = checksum_id(release[1])
+        binding = dispatch_link + mono_link if shared else mono_link if mono else vm_link
+        fingerprint = hashlib.sha256(recipe + sdk_checksum.encode() + binding.encode()).hexdigest()[:16]
         directory = cache / "ios-players" / fingerprint / version
         directory.mkdir(parents=True, exist_ok=True)
         binary = directory / (name + ".framework")
@@ -560,11 +626,11 @@ def stage_players(cache, frameworks, resources):
         defaults_cached = cached_res / "unity default resources"
         managed_cached = cached_res / "Managed"
         if not (binary.is_dir() and defaults_cached.is_file() and (managed_cached / "UnityEngine.CoreModule.dll").is_file()):
-            sdk = ios_sdk(cache, version)
+            sdk = ios_sdk(cache, version, release)
             try:
                 if not binary.is_dir():
                     with tempfile.TemporaryDirectory(dir=directory) as tmp:
-                        result = compile_player(version, sdk, Path(tmp), managed)
+                        result = compile_player(version, sdk, Path(tmp), managed if mono else vm, dispatcher if shared else None)
                         result.rename(binary)
                 if not (defaults_cached.is_file() and (managed_cached / "UnityEngine.CoreModule.dll").is_file()):
                     with tempfile.TemporaryDirectory(dir=directory) as tmp:
@@ -592,11 +658,20 @@ def stage_players(cache, frameworks, resources):
         destination = resources / "legacy" / version
         destination.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(defaults_cached, destination / "unity default resources")
+        if version in releases:
+            native[version] = {"framework": name, "architecture": "arm64", "backend": "il2cpp",
+                               "version": version, "sdk": sdk_checksum, "interpreter": vm_id,
+                               "importer": importer_id, "defaults": sha256(defaults_cached), "shared": shared}
+        if not mono:
+            continue
         shutil.copytree(managed_cached, destination / "Managed")
         record = {"framework": name, "architecture": "arm64", "backend": "mono-interpreter",
                   "sdk": sdk_checksum, "interpreter": interpreter_id, "defaults": sha256(defaults_cached)}
         if (cached_res / ".modern").is_file() or version not in ("2017.4.8f1", "2018.2.19f1"):
             record["managed"] = version
         catalog[version] = record
+    for alias, target in aliases.items():
+        native[alias] = native[target]
+    (resources / "il2cpp-players.plist").write_bytes(plistlib.dumps(native))
     shutil.rmtree(cache / "ios-sdk", ignore_errors=True)
     (resources / "legacy-players.plist").write_bytes(plistlib.dumps(catalog))

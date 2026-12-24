@@ -342,6 +342,9 @@ extern "C" UIWindow *AetherUnityCreatePlayerWindow(void) {
     _controller = [UnityAppController new];
     UIApplication *app = UIApplication.sharedApplication;
     [_controller application:app didFinishLaunchingWithOptions:options];
+#ifdef AETHER_UNITY_SCENE_START
+    [_controller initUnityWithScene:hostScene];
+#endif
     AetherUnitySetGameWindow(_controller.window);
 #ifdef AETHER_UNITY_MODERN_TRAMPOLINE
     [_controller applicationWillEnterForeground:app];
@@ -352,5 +355,11 @@ extern "C" UIWindow *AetherUnityCreatePlayerWindow(void) {
 #endif
 }
 - (void)showUnityWindow { [_controller.window makeKeyAndVisible]; }
-- (void)pause:(BOOL)pause { if (_unityAppReady) UnityPause(pause); }
+- (void)pause:(BOOL)pause {
+#ifdef AETHER_UNITY_ENGINE_LOAD_STATE
+    if (_controller.engineLoadState >= kUnityEngineLoadStateAppReady) UnityPause(pause);
+#else
+    if (_unityAppReady) UnityPause(pause);
+#endif
+}
 @end

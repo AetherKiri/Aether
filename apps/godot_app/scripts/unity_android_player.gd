@@ -22,6 +22,12 @@ func get_versions() -> PackedStringArray:
     return versions
 
 
+func get_il2cpp_versions() -> PackedStringArray:
+    if launcher == null:
+        return PackedStringArray()
+    return String(launcher.il2cppVersions(activity)).split("\n", false)
+
+
 func can_load_mono(version: String) -> bool:
     return launcher != null and launcher.supported(activity, version)
 

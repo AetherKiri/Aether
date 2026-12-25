@@ -202,7 +202,7 @@ jobs:
       - name: Set up Java for Flash
         uses: actions/setup-java@v6
         with:
-          distribution: 'temurin'
+          distribution: 'zulu'
           java-version: '17'
 
       - name: Initialize public runtime packages

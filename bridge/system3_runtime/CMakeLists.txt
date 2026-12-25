@@ -8,9 +8,12 @@ endif()
 if(NOT EXISTS "${AETHERKIRI_SYSTEM3_DIR}/deps/ymfm/src/ymfm_opn.cpp")
     message(FATAL_ERROR "Initialize packages/AetherSystem3 recursively (deps/ymfm)")
 endif()
-find_package(SDL2 CONFIG REQUIRED)
-find_package(SDL2_ttf CONFIG REQUIRED)
+find_package(SDL3 CONFIG REQUIRED)
+find_package(SDL3_ttf CONFIG REQUIRED)
 find_package(Threads REQUIRED)
+
+add_library(aether_system3_sdl3 INTERFACE)
+target_link_libraries(aether_system3_sdl3 INTERFACE SDL3::SDL3)
 
 set(core "${AETHERKIRI_SYSTEM3_DIR}")
 file(GLOB vm_sources CONFIGURE_DEPENDS "${core}/src/sys/*.cpp")
@@ -24,7 +27,7 @@ add_library(aether_system3_core STATIC
     "${core}/src/encoding.cpp"
     "${core}/src/texthook.cpp"
     "${core}/src/generic/nact_generic.cpp"
-    "${core}/src/generic/mako.cpp"
+    "${core}/src/generic/mako_sdl3.cpp"
     "${core}/src/fm/makofm.cpp"
     "${core}/src/fm/mako_ymfm.cpp"
     "${core}/deps/ymfm/src/ymfm_opn.cpp"
@@ -32,7 +35,7 @@ add_library(aether_system3_core STATIC
     "${core}/deps/ymfm/src/ymfm_ssg.cpp")
 target_compile_features(aether_system3_core PRIVATE cxx_std_17)
 target_compile_definitions(aether_system3_core PRIVATE SYSTEM3_EMBEDDED
-    SYSTEM3_SDL_VERSION=2 SDL_MAIN_HANDLED RESOURCE_PATH="")
+    SYSTEM3_SDL_VERSION=3 SDL_MAIN_HANDLED RESOURCE_PATH="")
 target_compile_options(aether_system3_core PRIVATE
     -include "${core}/src/embedded_symbols.h")
 target_include_directories(aether_system3_core PRIVATE
@@ -40,17 +43,42 @@ target_include_directories(aether_system3_core PRIVATE
     "${core}/deps/dr_libs" "${core}/deps/stb")
 set_source_files_properties("${core}/src/sys/music_decoder.cpp" PROPERTIES COMPILE_OPTIONS "-w")
 target_link_libraries(aether_system3_core PRIVATE
-    $<IF:$<TARGET_EXISTS:SDL2::SDL2>,SDL2::SDL2,SDL2::SDL2-static>
-    $<IF:$<TARGET_EXISTS:SDL2_ttf::SDL2_ttf>,SDL2_ttf::SDL2_ttf,SDL2_ttf::SDL2_ttf-static>)
+    SDL3::SDL3
+    SDL3_ttf::SDL3_ttf)
 set_target_properties(aether_system3_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-add_library(aether_system3_runtime STATIC src/system3_runtime_provider.cpp)
+option(AETHERKIRI_ALICESOFT_BUNDLE "Link provider into the shared AliceSoft SDL3 runtime image" OFF)
+# Isolate SDL3 and engine symbols inside a dedicated dynamic library when built
+# standalone; the superbuild bundles System 3 and 3.5 into aether_alicesoft_runtime.
+if(AETHERKIRI_ALICESOFT_BUNDLE)
+    add_library(aether_system3_runtime STATIC src/system3_runtime_provider.cpp)
+    set_target_properties(aether_system3_runtime PROPERTIES POSITION_INDEPENDENT_CODE ON)
+else()
+    add_library(aether_system3_runtime SHARED src/system3_runtime_provider.cpp)
+endif()
 target_compile_features(aether_system3_runtime PRIVATE cxx_std_17)
+target_compile_definitions(aether_system3_runtime PRIVATE SYSTEM3_SDL_VERSION=3)
 target_include_directories(aether_system3_runtime PUBLIC "${CMAKE_CURRENT_LIST_DIR}/include"
     PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../abi/include" "${core}/src")
 target_link_libraries(aether_system3_runtime PRIVATE aether_system3_core Threads::Threads
-    $<IF:$<TARGET_EXISTS:SDL2::SDL2>,SDL2::SDL2,SDL2::SDL2-static>)
-set_target_properties(aether_system3_runtime PROPERTIES POSITION_INDEPENDENT_CODE ON)
-if(TARGET engine_api)
-    target_link_libraries(aether_system3_runtime PRIVATE engine_api)
+    SDL3::SDL3)
+set_target_properties(aether_system3_runtime PROPERTIES
+    CXX_VISIBILITY_PRESET hidden
+    C_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN YES)
+if(NOT AETHERKIRI_ALICESOFT_BUNDLE)
+    if(APPLE)
+        target_link_options(aether_system3_runtime PRIVATE
+            "LINKER:-exported_symbol,_aetherkiri_system3_get_runtime_provider")
+        set_target_properties(aether_system3_runtime PROPERTIES
+            BUILD_WITH_INSTALL_RPATH TRUE
+            INSTALL_RPATH "@loader_path")
+    elseif(UNIX)
+        target_link_options(aether_system3_runtime PRIVATE
+            "LINKER:--exclude-libs,ALL"
+            "LINKER:-z,defs")
+        set_target_properties(aether_system3_runtime PROPERTIES
+            BUILD_WITH_INSTALL_RPATH TRUE
+            INSTALL_RPATH "$ORIGIN")
+    endif()
 endif()

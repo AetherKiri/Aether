@@ -11,6 +11,7 @@ on:
       - 'apps/godot_app/assets/fonts/Figtree-*.ttf'
       - 'apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf'
       - 'abi/**'
+      - 'bridge/alicesoft_runtime/**'
       - 'bridge/game_detection/**'
       - 'bridge/game_hooks/**'
       - 'bridge/native_host/**'
@@ -36,6 +37,7 @@ on:
       - 'apps/godot_app/assets/fonts/Figtree-*.ttf'
       - 'apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf'
       - 'abi/**'
+      - 'bridge/alicesoft_runtime/**'
       - 'bridge/game_detection/**'
       - 'bridge/game_hooks/**'
       - 'bridge/native_host/**'
@@ -102,8 +104,9 @@ jobs:
           "$VCPKG_ROOT/vcpkg" install --classic --triplet arm64-osx \
             --x-install-root="$VCPKG_INSTALLED_DIR" \
             --overlay-ports="$PWD/vcpkg/ports" --overlay-triplets="$PWD/vcpkg/triplets" \
-            boost-locale bzip2 libjpeg-turbo lua nlohmann-json openssl spdlog zlib zstd sdl2 \
-            'sdl2-image[libjpeg-turbo,libwebp]' 'sdl2-mixer[mpg123]' 'sdl2-ttf[harfbuzz]'
+            boost-locale bzip2 libjpeg-turbo lua nlohmann-json openssl spdlog zlib zstd sdl2 sdl3 \
+            'sdl2-image[libjpeg-turbo,libwebp]' 'sdl2-mixer[mpg123]' 'sdl2-ttf[harfbuzz]' \
+            'sdl3-ttf[harfbuzz]'
 
       - name: Analyze Flutter and run widget tests
         working-directory: apps/flutter_app

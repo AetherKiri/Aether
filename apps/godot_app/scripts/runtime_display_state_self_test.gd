@@ -5,6 +5,7 @@ const DisplayState = preload("res://scripts/runtime_display_state.gd")
 class FakeWindow:
     var mode := Window.MODE_MAXIMIZED
     var always_on_top := false
+    var borderless := false
 
 func _initialize() -> void:
     var state = DisplayState.new()
@@ -13,6 +14,11 @@ func _initialize() -> void:
     assert(window.mode == Window.MODE_FULLSCREEN)
     state.apply("runtime_window_mode", "windowed", window, true)
     assert(window.mode == Window.MODE_WINDOWED)
+    state.apply("runtime_window_mode", "minimized", window, false)
+    assert(window.mode == Window.MODE_WINDOWED)
+    state.apply("runtime_window_mode", "minimized", window, true)
+    assert(window.mode == Window.MODE_MINIMIZED)
+    state.apply("runtime_window_mode", "windowed", window, true)
     for mode in DisplayState.ASPECT_MODES:
         assert(state.apply("runtime_aspect_mode", mode, window, true))
         assert(state.aspect_mode == DisplayState.ASPECT_MODES[mode])
@@ -20,7 +26,12 @@ func _initialize() -> void:
     assert(window.mode == Window.MODE_WINDOWED)
     assert(state.apply("runtime_window_on_top", "1", window, true))
     assert(window.always_on_top)
+    state.apply("runtime_window_borderless", "1", window, false)
+    assert(not window.borderless)
+    assert(state.apply("runtime_window_borderless", "1", window, true))
+    assert(window.borderless)
     state.reset(window)
+    assert(not window.borderless)
     assert(not window.always_on_top)
     assert(window.mode == Window.MODE_MAXIMIZED)
     assert(state.aspect_mode == 1)

@@ -1,22 +1,43 @@
-#include <SDL.h>
-#include <SDL_mixer.h>
+#include <SDL3/SDL.h>
+#include <SDL3_mixer/SDL_mixer.h>
 #include <stdio.h>
 #include <string.h>
 
-static SDL_atomic_t music_finished;
+static SDL_AtomicInt music_finished;
 
-static void MusicFinished(void) { SDL_AtomicSet(&music_finished, 1); }
+static void SDLCALL TrackStopped(void *userdata, MIX_Track *track) {
+    (void)userdata;
+    (void)track;
+    SDL_SetAtomicInt(&music_finished, 1);
+}
+
+static bool HasDecoder(const char *name) {
+    const int count = MIX_GetNumAudioDecoders();
+    for(int i = 0; i < count; i++) {
+        const char *decoder = MIX_GetAudioDecoder(i);
+        if(decoder && strcmp(decoder, name) == 0)
+            return true;
+    }
+    return false;
+}
 
 int main(void) {
-    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
-    const int requested = MIX_INIT_MP3 | MIX_INIT_OGG;
-    if((Mix_Init(requested) & requested) != requested) {
-        fprintf(stderr, "System35 needs MP3 and Ogg decoders: %s\n",
-                Mix_GetError());
+    SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
+    if(!MIX_Init()) {
+        fprintf(stderr, "Cannot initialize SDL3_mixer: %s\n", SDL_GetError());
         return 1;
     }
-    if(Mix_OpenAudio(44100, AUDIO_S16SYS, 2, 512) != 0) {
-        fprintf(stderr, "Cannot open dummy audio device: %s\n", Mix_GetError());
+    if(!HasDecoder("MPG123") || (!HasDecoder("VORBIS") && !HasDecoder("STBVORBIS"))) {
+        fprintf(stderr, "System35 needs MP3 and Ogg Vorbis decoders\n");
+        MIX_Quit();
+        return 1;
+    }
+    const SDL_AudioSpec spec = { SDL_AUDIO_S16LE, 2, 44100 };
+    MIX_Mixer *mixer =
+        MIX_CreateMixerDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec);
+    if(!mixer) {
+        fprintf(stderr, "Cannot open dummy audio device: %s\n", SDL_GetError());
+        MIX_Quit();
         return 2;
     }
     // Four synthetic silent MPEG1 layer III frames, 128 kbps / 44.1 kHz.
@@ -29,27 +50,30 @@ int main(void) {
         header[2] = 0x90;
         header[3] = 0x00;
     }
-    Mix_HookMusicFinished(MusicFinished);
-    Mix_Music *music = Mix_LoadMUS_RW(SDL_RWFromConstMem(mp3, sizeof(mp3)), 1);
-    if(!music || Mix_PlayMusic(music, 0) != 0) {
-        fprintf(stderr, "Cannot decode synthetic MP3: %s\n", Mix_GetError());
+    MIX_Audio *audio =
+        MIX_LoadAudio_IO(mixer, SDL_IOFromConstMem(mp3, sizeof(mp3)), true, false);
+    MIX_Track *track = MIX_CreateTrack(mixer);
+    if(!audio || !track || !MIX_SetTrackAudio(track, audio) ||
+       !MIX_SetTrackStoppedCallback(track, TrackStopped, NULL) ||
+       !MIX_PlayTrack(track, 0)) {
+        fprintf(stderr, "Cannot decode synthetic MP3: %s\n", SDL_GetError());
         return 3;
     }
     // Observe after the short clip normally ends, as can happen after a
     // scheduler stall. Completion must survive a late observer.
     SDL_Delay(200);
-    const Uint32 started = SDL_GetTicks();
-    while(!SDL_AtomicGet(&music_finished) && SDL_GetTicks() - started < 2000)
+    const Uint64 started = SDL_GetTicks();
+    while(!SDL_GetAtomicInt(&music_finished) && SDL_GetTicks() - started < 2000)
         SDL_Delay(5);
-    if(!SDL_AtomicGet(&music_finished)) {
-        fprintf(stderr, "MP3 playback did not finish: %s\n", Mix_GetError());
+    if(!SDL_GetAtomicInt(&music_finished)) {
+        fprintf(stderr, "MP3 playback did not finish: %s\n", SDL_GetError());
         return 4;
     }
-    Mix_HookMusicFinished(NULL);
-    Mix_HaltMusic();
-    Mix_FreeMusic(music);
-    Mix_CloseAudio();
-    Mix_Quit();
+    MIX_SetTrackStoppedCallback(track, NULL, NULL);
+    MIX_DestroyTrack(track);
+    MIX_DestroyAudio(audio);
+    MIX_DestroyMixer(mixer);
+    MIX_Quit();
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
     puts("XSYSTEM35_AUDIO_OK");
     return 0;

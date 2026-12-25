@@ -14789,12 +14789,12 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
     aether::shiinario::RegisterProvider();
 #endif
 #if defined(AETHERKIRI_WITH_SYSTEM3)
-    if(aetherkiri_system3_register_runtime_provider() != ENGINE_RESULT_OK) {
+    if(engine_register_runtime_provider(aetherkiri_system3_get_runtime_provider()) != ENGINE_RESULT_OK) {
         UtilityFunctions::printerr("Failed to register System 1/2/3 runtime provider");
     }
 #endif
 #if defined(AETHERKIRI_WITH_XSYSTEM35)
-    if(aetherkiri_xsystem35_register_runtime_provider() != ENGINE_RESULT_OK) {
+    if(engine_register_runtime_provider(aetherkiri_xsystem35_get_runtime_provider()) != ENGINE_RESULT_OK) {
         UtilityFunctions::printerr("Failed to register System 3.5/3.9 runtime provider");
     }
 #endif

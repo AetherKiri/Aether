@@ -16,7 +16,7 @@ On iOS, use the existing `Games` folder. Shared virtual controls default off.
 
 ## Native host
 
-The C++ VM runs on a worker thread. SDL2’s software renderer produces RGBA frames
+The C++ VM runs on a worker thread. SDL3’s software renderer produces RGBA frames
 for the existing Godot texture inside Aether’s window. The same native source is
 wired for macOS, iOS/iPadOS, Android and Linux. No SDL video window or WebAssembly
 is involved. `AETHERKIRI_ENABLE_SYSTEM3` defaults to `ON` for native exports;
@@ -27,7 +27,7 @@ queue. Held presses and releases remain separate between interpreter polls.
 Pause suspends the VM and its SDL audio device and clears held inputs. Closing
 joins the worker and releases graphics, fonts, archives and audio. C++ exceptions
 contain fatal VM errors without terminating Aether. One System3 VM can run at a
-time. Dependencies are SDL2, SDL2_ttf and the fork’s pinned ymfm; the existing
+time. Dependencies are SDL3, SDL3_ttf and the fork’s pinned ymfm; the existing
 native MP3/Ogg/WAV decoders and FM emulation provide audio without an external
 MIDI device.
 

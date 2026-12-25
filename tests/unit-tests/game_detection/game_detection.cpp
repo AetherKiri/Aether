@@ -119,6 +119,15 @@ TEST_CASE("ShiinaRio detection matches WARC archives with engine INI headers") {
     CHECK(detection::DetectGame(dir.root.u8string()).engine == "kirikiri");
 }
 
+TEST_CASE("Directory detection excludes game and localization uninstallers from launch hints") {
+    TestDirectory dir;
+    for (const auto *name : {"PatchUninstaller.exe", "UnInstaller.exe", "unins000.exe"})
+        std::ofstream(dir.root / name) << "utility";
+    CHECK(detection::DetectGame(dir.root.u8string()).launch_file.empty());
+    std::ofstream(dir.root / "Game.exe") << "game";
+    CHECK(detection::DetectGame(dir.root.u8string()).launch_file == "Game.exe");
+}
+
 TEST_CASE("Standalone detection can inspect a path and reuse registered Provider probes") {
     TestDirectory directory;
     auto result = detection::DetectGame(directory.root.u8string());

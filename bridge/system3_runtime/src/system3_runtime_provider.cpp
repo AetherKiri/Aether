@@ -1,6 +1,7 @@
 #include "system3_runtime_provider.h"
 #include "embedded.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -107,7 +108,7 @@ namespace aetherkiri::system3 {
             std::shared_ptr<Frame> frame, snapshot;
             std::atomic<uint64_t> serial{ 0 };
             uint64_t delivered = 0;
-            std::deque<SDL_Event> input;
+            std::deque<std::pair<SDL_Event, std::array<char, 8>>> input;
             // Do not drain a press and its release in the same VM input poll.
             // System 3.x games read held key/button state after polling, rather
             // than the events.
@@ -202,26 +203,32 @@ namespace aetherkiri::system3 {
                     std::lock_guard<std::mutex> guard(self.input_mutex);
                     if(self.input.empty())
                         return 0;
-                    const auto type = self.input.front().type;
-                    const bool transition = type == SDL_MOUSEBUTTONDOWN ||
-                        type == SDL_MOUSEBUTTONUP || type == SDL_KEYDOWN ||
-                        type == SDL_KEYUP;
+                    const auto type = self.input.front().first.type;
+                    const bool transition = type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                        type == SDL_EVENT_MOUSE_BUTTON_UP || type == SDL_EVENT_KEY_DOWN ||
+                        type == SDL_EVENT_KEY_UP;
                     const auto now = std::chrono::steady_clock::now();
                     if(transition && now < self.next_button_event)
                         return 0;
                     if(transition)
                         self.next_button_event =
                             now + std::chrono::milliseconds(16);
-                    *event = self.input.front();
-                    self.input.pop_front();
-                    if(event->type == SDL_MOUSEMOTION) {
-                        self.mouse_x = event->motion.x;
-                        self.mouse_y = event->motion.y;
+                    static thread_local std::array<char, 8> text_buffer;
+                    auto &front = self.input.front();
+                    *event = front.first;
+                    if(event->type == SDL_EVENT_TEXT_INPUT) {
+                        text_buffer = front.second;
+                        event->text.text = text_buffer.data();
                     }
-                    if(event->type == SDL_MOUSEBUTTONDOWN ||
-                       event->type == SDL_MOUSEBUTTONUP) {
-                        self.mouse_x = event->button.x;
-                        self.mouse_y = event->button.y;
+                    self.input.pop_front();
+                    if(event->type == SDL_EVENT_MOUSE_MOTION) {
+                        self.mouse_x = int(event->motion.x);
+                        self.mouse_y = int(event->motion.y);
+                    }
+                    if(event->type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                       event->type == SDL_EVENT_MOUSE_BUTTON_UP) {
+                        self.mouse_x = int(event->button.x);
+                        self.mouse_y = int(event->button.y);
                     }
                     return 1;
                 };
@@ -528,64 +535,63 @@ namespace aetherkiri::system3 {
             if(self.stopping || self.paused)
                 return ENGINE_RESULT_OK;
             SDL_Event event{};
-            event.common.timestamp = SDL_GetTicks();
+            std::array<char, 8> text{};
+            event.common.timestamp = SDL_GetTicksNS();
             switch(input->type) {
                 case ENGINE_INPUT_EVENT_POINTER_MOVE:
-                    event.type = SDL_MOUSEMOTION;
-                    event.motion.x = int(input->x);
-                    event.motion.y = int(input->y);
+                    event.type = SDL_EVENT_MOUSE_MOTION;
+                    event.motion.x = float(input->x);
+                    event.motion.y = float(input->y);
                     break;
                 case ENGINE_INPUT_EVENT_POINTER_DOWN:
                 case ENGINE_INPUT_EVENT_POINTER_UP:
                     event.type = input->type == ENGINE_INPUT_EVENT_POINTER_DOWN
-                        ? SDL_MOUSEBUTTONDOWN
-                        : SDL_MOUSEBUTTONUP;
+                        ? SDL_EVENT_MOUSE_BUTTON_DOWN
+                        : SDL_EVENT_MOUSE_BUTTON_UP;
                     event.button.button =
                         input->button == 1 || (input->modifiers & 0x10)
                         ? SDL_BUTTON_RIGHT
                         : input->button == 2 || (input->modifiers & 0x20)
                         ? SDL_BUTTON_MIDDLE
                         : SDL_BUTTON_LEFT;
-                    event.button.state = event.type == SDL_MOUSEBUTTONDOWN
-                        ? SDL_PRESSED
-                        : SDL_RELEASED;
-                    event.button.x = int(input->x);
-                    event.button.y = int(input->y);
+                    event.button.down =
+                        event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+                    event.button.x = float(input->x);
+                    event.button.y = float(input->y);
                     break;
                 case ENGINE_INPUT_EVENT_POINTER_SCROLL:
-                    event.type = SDL_MOUSEWHEEL;
-                    event.wheel.y = input->delta_y > 0 ? 1
-                        : input->delta_y < 0           ? -1
-                                                       : 0;
+                    event.type = SDL_EVENT_MOUSE_WHEEL;
+                    event.wheel.y = input->delta_y > 0 ? 1.0f
+                        : input->delta_y < 0           ? -1.0f
+                                                       : 0.0f;
                     break;
                 case ENGINE_INPUT_EVENT_KEY_DOWN:
                 case ENGINE_INPUT_EVENT_KEY_UP:
                 case ENGINE_INPUT_EVENT_BACK: {
                     event.type = input->type == ENGINE_INPUT_EVENT_KEY_UP
-                        ? SDL_KEYUP
-                        : SDL_KEYDOWN;
-                    event.key.state =
-                        event.type == SDL_KEYDOWN ? SDL_PRESSED : SDL_RELEASED;
-                    event.key.keysym.scancode =
+                        ? SDL_EVENT_KEY_UP
+                        : SDL_EVENT_KEY_DOWN;
+                    event.key.down = event.type == SDL_EVENT_KEY_DOWN;
+                    event.key.scancode =
                         Scancode(input->type == ENGINE_INPUT_EVENT_BACK
                                      ? 27
                                      : input->key_code);
-                    if(event.key.keysym.scancode == SDL_SCANCODE_UNKNOWN)
+                    if(event.key.scancode == SDL_SCANCODE_UNKNOWN)
                         return ENGINE_RESULT_NOT_SUPPORTED;
                     const int key = input->type == ENGINE_INPUT_EVENT_BACK
                         ? 27
                         : input->key_code;
-                    event.key.keysym.sym = key >= 'A' && key <= 'Z'
+                    event.key.key = key >= 'A' && key <= 'Z'
                         ? key + ('a' - 'A')
                         : (key >= '0' && key <= '9') || key == 8 || key == 9 ||
                             key == 13 || key == 27 || key == 32
                         ? key
-                        : SDL_Keycode(event.key.keysym.scancode |
+                        : SDL_Keycode(event.key.scancode |
                                       SDLK_SCANCODE_MASK);
-                    event.key.keysym.mod =
-                        (input->modifiers & 1 ? KMOD_SHIFT : 0) |
-                        (input->modifiers & 2 ? KMOD_ALT : 0) |
-                        (input->modifiers & 4 ? KMOD_CTRL : 0);
+                    event.key.mod =
+                        (input->modifiers & 1 ? SDL_KMOD_SHIFT : 0) |
+                        (input->modifiers & 2 ? SDL_KMOD_ALT : 0) |
+                        (input->modifiers & 4 ? SDL_KMOD_CTRL : 0);
                     event.key.repeat = (input->modifiers & 0x80) != 0;
                     break;
                 }
@@ -593,35 +599,36 @@ namespace aetherkiri::system3 {
                     const uint32_t c = input->unicode_codepoint;
                     if(c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff))
                         return ENGINE_RESULT_INVALID_ARGUMENT;
-                    event.type = SDL_TEXTINPUT;
+                    event.type = SDL_EVENT_TEXT_INPUT;
                     if(c < 0x80)
-                        event.text.text[0] = char(c);
+                        text[0] = char(c);
                     else if(c < 0x800) {
-                        event.text.text[0] = char(0xc0 | c >> 6);
-                        event.text.text[1] = char(0x80 | (c & 63));
+                        text[0] = char(0xc0 | c >> 6);
+                        text[1] = char(0x80 | (c & 63));
                     } else if(c < 0x10000) {
-                        event.text.text[0] = char(0xe0 | c >> 12);
-                        event.text.text[1] = char(0x80 | ((c >> 6) & 63));
-                        event.text.text[2] = char(0x80 | (c & 63));
+                        text[0] = char(0xe0 | c >> 12);
+                        text[1] = char(0x80 | ((c >> 6) & 63));
+                        text[2] = char(0x80 | (c & 63));
                     } else {
-                        event.text.text[0] = char(0xf0 | c >> 18);
-                        event.text.text[1] = char(0x80 | ((c >> 12) & 63));
-                        event.text.text[2] = char(0x80 | ((c >> 6) & 63));
-                        event.text.text[3] = char(0x80 | (c & 63));
+                        text[0] = char(0xf0 | c >> 18);
+                        text[1] = char(0x80 | ((c >> 12) & 63));
+                        text[2] = char(0x80 | ((c >> 6) & 63));
+                        text[3] = char(0x80 | (c & 63));
                     }
+                    event.text.text = text.data();
                     break;
                 }
                 default:
                     return ENGINE_RESULT_NOT_SUPPORTED;
             }
             std::lock_guard<std::mutex> guard(self.input_mutex);
-            if(event.type == SDL_MOUSEMOTION && !self.input.empty() &&
-               self.input.back().type == SDL_MOUSEMOTION)
-                self.input.back() = event;
+            if(event.type == SDL_EVENT_MOUSE_MOTION && !self.input.empty() &&
+               self.input.back().first.type == SDL_EVENT_MOUSE_MOTION)
+                self.input.back() = { event, text };
             else {
                 if(self.input.size() >= 256)
                     self.input.pop_front();
-                self.input.push_back(event);
+                self.input.push_back({ event, text });
             }
             return ENGINE_RESULT_OK;
         }
@@ -671,11 +678,11 @@ namespace aetherkiri::system3 {
     } // namespace
 } // namespace aetherkiri::system3
 
-extern "C" engine_result_t aetherkiri_system3_register_runtime_provider() {
+extern "C" AETHER_SYSTEM3_API const engine_runtime_provider_v1_t *
+aetherkiri_system3_get_runtime_provider(void) {
     using namespace aetherkiri::system3;
     static engine_runtime_provider_v1_t provider{};
     static std::once_flag flag;
-    static engine_result_t result = ENGINE_RESULT_INTERNAL_ERROR;
     std::call_once(flag, [] {
         provider.struct_size = sizeof(provider);
         provider.api_version = ENGINE_RUNTIME_PROVIDER_API_VERSION;
@@ -699,7 +706,6 @@ extern "C" engine_result_t aetherkiri_system3_register_runtime_provider() {
         provider.get_plugin_debug_info = Debug;
         provider.get_last_error = Error;
         provider.get_text_input_state = TextInput;
-        result = engine_register_runtime_provider(&provider);
     });
-    return result;
+    return &provider;
 }

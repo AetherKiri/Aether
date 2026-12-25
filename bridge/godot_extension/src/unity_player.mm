@@ -7,6 +7,7 @@
 #include "../../unity_runtime/apple_import_cache.h"
 #include <unistd.h>
 #if TARGET_OS_IPHONE
+#import <AVFAudio/AVFAudio.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
@@ -326,6 +327,11 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
 @property(nonatomic,copy) NSString *scriptVersion;
 @property(nonatomic) BOOL sharedScripting;
 @property(nonatomic,copy) NSString *source;
+@property(nonatomic,copy) AVAudioSessionCategory libraryAudioCategory;
+@property(nonatomic,copy) AVAudioSessionMode libraryAudioMode;
+@property(nonatomic) AVAudioSessionCategoryOptions libraryAudioOptions;
+@property(nonatomic) AVAudioSessionRouteSharingPolicy libraryAudioPolicy;
+- (void)activateGameAudio;
 #else
 @property(nonatomic,strong) NSTask *player;
 @property(nonatomic,copy) NSString *scriptData;
@@ -830,6 +836,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
                 reinterpret_cast<Callback>(objc_msgSend)(controller, selector, UIApplication.sharedApplication);
             }
             if (visibleSession && isBecomeActive) {
+                [visibleSession activateGameAudio];
                 UIWindow *window = runtime.appController.window;
                 if (window && !window.isKeyWindow) [window makeKeyAndVisible];
                 UpdateUnityOrientation(window);
@@ -900,7 +907,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         }
         self.legacyFramework = legacy[@"framework"];
         if (script) packID = [@"il2cpp-ios/2/" stringByAppendingString:packID];
-        packID = [packID stringByAppendingFormat:@"/%@/%@/%@", legacy[@"interpreter"], legacy[@"defaults"],
+        packID = [packID stringByAppendingFormat:@"/mobile-textures-2/%@/%@/%@", legacy[@"interpreter"], legacy[@"defaults"],
             [NSString stringWithContentsOfFile:Child(Resources(), @"pack-id") encoding:NSUTF8StringEncoding error:nil] ?: @""];
     }
     NSString *host = Child(Resources(), @"Data");
@@ -1063,6 +1070,56 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
 }
 
 #if TARGET_OS_IPHONE
+- (void)activateGameAudio {
+    if (visibleSession != self || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    AVAudioSession *audio = AVAudioSession.sharedInstance;
+    NSError *error = nil;
+    // Respect recording and voice chat. Only replace the categories that
+    // mute the whole player when the iPhone's ringer is silenced.
+    if ([audio.category isEqual:AVAudioSessionCategoryAmbient] ||
+        [audio.category isEqual:AVAudioSessionCategorySoloAmbient]) {
+        [audio setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault
+                   options:AVAudioSessionCategoryOptionMixWithOthers error:&error];
+    }
+    if (!error) [audio setActive:YES error:&error];
+    if (error) NSLog(@"[AetherUnity] Audio activation failed: %@", error.localizedDescription);
+}
+
+- (void)gameAudioRouteChanged:(NSNotification *)note {
+    if ([note.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue] !=
+        AVAudioSessionRouteChangeReasonCategoryChange) return;
+    // Some players set Ambient during deferred initialization. Do not
+    // reactivate audio on unplug, interruption, or our own Playback change.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSString *category = AVAudioSession.sharedInstance.category;
+        if ([category isEqual:AVAudioSessionCategoryAmbient] || [category isEqual:AVAudioSessionCategorySoloAmbient])
+            [self activateGameAudio];
+    });
+}
+
+- (void)rememberLibraryAudio {
+    if (self.libraryAudioCategory) return;
+    AVAudioSession *audio = AVAudioSession.sharedInstance;
+    self.libraryAudioCategory = audio.category;
+    self.libraryAudioMode = audio.mode;
+    self.libraryAudioOptions = audio.categoryOptions;
+    self.libraryAudioPolicy = audio.routeSharingPolicy;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(gameAudioRouteChanged:)
+        name:AVAudioSessionRouteChangeNotification object:audio];
+}
+
+- (void)restoreLibraryAudio {
+    AVAudioSession *audio = AVAudioSession.sharedInstance;
+    [NSNotificationCenter.defaultCenter removeObserver:self name:AVAudioSessionRouteChangeNotification object:audio];
+    if (!self.libraryAudioCategory) return;
+    NSError *error = nil;
+    [audio setCategory:self.libraryAudioCategory mode:self.libraryAudioMode
+        routeSharingPolicy:self.libraryAudioPolicy options:self.libraryAudioOptions error:&error];
+    self.libraryAudioCategory = nil;
+    self.libraryAudioMode = nil;
+    if (error) NSLog(@"[AetherUnity] Audio restore failed: %@", error.localizedDescription);
+}
+
 - (void)play:(NSString *)directory landscapeAttempts:(int)attempts {
     if (self.cancelled) return;
     // Importing is asynchronous. Recheck the binding, including changes to
@@ -1130,6 +1187,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         if (aspect.doubleValue < .2 || aspect.doubleValue > 5) aspect = @(16.0/9.0);
         setenv("EMU_APPLE_ASPECT", aspect.stringValue.UTF8String, 1);
         if (self.legacyFramework) FitLegacyUnityView(aspect.doubleValue);
+        [self rememberLibraryAudio];
         [runtime setExecuteHeader:&_mh_execute_header];
         if ([runtime respondsToSelector:@selector(setHostWindow:)]) [runtime setHostWindow:libraryWindow];
         static char name[] = "Aether";
@@ -1144,11 +1202,13 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         ForwardLifecycle(UIApplicationWillEnterForegroundNotification, @selector(applicationWillEnterForeground:));
         ForwardLifecycle(UIApplicationDidReceiveMemoryWarningNotification, @selector(applicationDidReceiveMemoryWarning:));
     }
+    [self rememberLibraryAudio];
     visibleSession = self;
     chdir(directory.fileSystemRepresentation);
     if (unityClearInjectedInput) unityClearInjectedInput();
     [runtime pause:NO];
     [runtime showUnityWindow];
+    [self activateGameAudio];
     UIWindow *window = runtime.appController.window;
     if (!window) { [self close]; [self fail:@"Unity could not present its player window."]; return; }
     UpdateUnityOrientation(window);
@@ -1268,6 +1328,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         [libraryWindow makeKeyAndVisible];
         if (savedWorkingDirectory.length) chdir(savedWorkingDirectory.fileSystemRepresentation);
         visibleSession = nil;
+        [self restoreLibraryAudio];
     }
 #else
     if (self.player.running) [self.player terminate];

@@ -24,7 +24,7 @@ final class GameImport {
         return names.toArray(new String[0]);
     }
     static native String unpack(String archive, String destination);
-    static native String convert(String data, String revision);
+    static native String convert(String data, String revision, boolean astc);
     static native String versionResource(String source, String destination);
     private static final int BUFFER_SIZE = 128 * 1024;
 
@@ -261,7 +261,7 @@ final class GameImport {
         }
         return false;
     }
-    static File prepare(AssetManager assets, File source, String version, File cache, File saves, boolean il2cpp) throws Exception {
+    static File prepare(AssetManager assets, File source, String version, File cache, File saves, boolean il2cpp, boolean astc) throws Exception {
         String pack = "aether-unity/" + version;
         List<File> sidecars = desktopSidecars(source);
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
@@ -270,6 +270,8 @@ final class GameImport {
             @Override public void write(byte[] ignored, int start, int length) {}
         }, sha))) {
             stamp.writeBoolean(il2cpp);
+            stamp.writeBoolean(astc);
+            if (astc) stamp.writeUTF("mobile-textures-2");
             if (il2cpp) {
                 File assembly = null;
                 for (File file : list(source.getParentFile())) {
@@ -314,7 +316,7 @@ final class GameImport {
                 if (sidecar.getName().toLowerCase(Locale.ROOT).endsWith(".exe")) check(versionResource(sidecar.getPath(), dest.getPath()));
                 else if (sidecar.isDirectory()) tree(sidecar, sidecar, dest, true);
             }
-            check(convert(data.getPath(), version));
+            check(convert(data.getPath(), version, astc));
             if (streaming) {
                 try (java.util.stream.Stream<Path> files = Files.walk(new File(data, "StreamingAssets/aa").toPath())) {
                     if (files.anyMatch(path -> path.toString().endsWith(".bundle") && Files.isSymbolicLink(path)))

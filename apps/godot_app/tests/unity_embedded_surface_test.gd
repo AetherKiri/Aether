@@ -23,6 +23,8 @@ class MobileSession extends RefCounted:
 class Overlay extends RefCounted:
     var view_size := Vector2.ZERO
     var last_touch := Vector2.ZERO
+    var exclusive := false
+    func set_exclusive_presentation(active): exclusive = active
     func layout(_rect, bounds, _safe, _scale): view_size = bounds
     func set_enabled(_enabled): pass
     func route_input(event): last_touch = event.position
@@ -71,6 +73,7 @@ func _test_mobile_overlay() -> void:
     view.native = session
     view.controls_viewport = Overlay.new()
     view._poll()
+    _expect(view.controls_viewport.exclusive, "Native presentation left the covered window drawing")
     _expect(not host.shell_root.visible and not host.bg_rect.visible, "Unity left the animated library visible")
     for i in 60:
         view._process(1.0 / 60.0)
@@ -83,6 +86,7 @@ func _test_mobile_overlay() -> void:
     view._process(1.0 / 60.0)
     _expect(view.controls_viewport.last_touch == Vector2(500, 240), "Touch used stale coordinates after resize")
     view.close()
+    _expect(not view.controls_viewport.exclusive, "Leaving Unity did not resume rendering")
     _expect(host.bg_rect.visible, "Leaving Unity did not restore the library backdrop")
     host.free()
 

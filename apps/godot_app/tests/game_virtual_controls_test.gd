@@ -1018,8 +1018,12 @@ func _run() -> void:
     root.add_child(native_host)
     root.add_child(native_controls)
     native_controls.setup(native_host)
+    native_controls.use_external_compositor = true
+    var was_rendering := RenderingServer.render_loop_enabled
+    RenderingServer.render_loop_enabled = true
     native_controls.set_enabled(true)
     native_controls.set_virtual_controls(true)
+    native_controls.set_exclusive_presentation(true)
     if native_controls.render_target_update_mode != SubViewport.UPDATE_ONCE:
         _fail("native controls did not request a frame when opened")
         return
@@ -1028,16 +1032,25 @@ func _run() -> void:
         _fail("native controls skipped the deferred layout frame")
         return
     native_controls._present()
-    if native_controls.render_target_update_mode != SubViewport.UPDATE_DISABLED:
+    if native_controls.render_target_update_mode != SubViewport.UPDATE_DISABLED or RenderingServer.render_loop_enabled:
         _fail("native controls kept rendering after layout settled")
         return
     native_controls.controls._advance_selector_visibility(
         Time.get_ticks_msec() + GameVirtualControls.SELECTOR_HIDE_DELAY_MSEC + 1
     )
+    if not RenderingServer.render_loop_enabled:
+        _fail("idle selector change did not wake the hidden viewport")
+        return
     if native_controls.controls.profile_button.visible or native_controls.controls.input_mode_button.visible or native_controls.render_target_update_mode != SubViewport.UPDATE_ONCE:
         _fail("layout selector idle hiding did not invalidate the native game overlay")
         return
+    native_controls._present()
+    native_controls._present()
     native_controls.free()
+    if not RenderingServer.render_loop_enabled:
+        _fail("tearing down the native overlay left the library renderer disabled")
+        return
+    RenderingServer.render_loop_enabled = was_rendering
     native_host.free()
 
     print("game_virtual_controls_test: PASS")

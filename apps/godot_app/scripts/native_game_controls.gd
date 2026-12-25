@@ -15,6 +15,7 @@ var view_size := Vector2.ONE
 var _safe_rect := Rect2()
 var _render_scale := Vector2.ONE
 var _draw_pending := 0
+var _owns_render_loop := false
 var _previous_pixels := 0
 var _hovering := false
 
@@ -85,10 +86,22 @@ func set_virtual_controls(value: bool) -> void:
         controls.hide_virtual_controls()
     invalidate()
 
+# Only a separate, opaque native window can own presentation. Keep the
+# SceneTree running for input and timers while skipping hidden swapchains.
+func set_exclusive_presentation(active: bool) -> void:
+    if active == _owns_render_loop:
+        return
+    if active and (not use_external_compositor or not RenderingServer.render_loop_enabled):
+        return
+    _owns_render_loop = active
+    RenderingServer.render_loop_enabled = not active or _draw_pending > 0
+
 func invalidate() -> void:
     # The compositor keeps the last image. Draw the change and one more
     # frame for deferred container layout, then let the viewport sleep.
     _draw_pending = 2
+    if _owns_render_loop:
+        RenderingServer.render_loop_enabled = true
     render_target_update_mode = SubViewport.UPDATE_ONCE
 
 func route_input(event: InputEvent) -> bool:
@@ -135,6 +148,8 @@ func _present() -> void:
         return
     _draw_pending -= 1
     render_target_update_mode = SubViewport.UPDATE_ONCE if _draw_pending > 0 else SubViewport.UPDATE_DISABLED
+    if _owns_render_loop and _draw_pending == 0:
+        RenderingServer.render_loop_enabled = false
     if DisplayServer.get_name() == "headless":
         return
     var image := get_texture().get_image()
@@ -158,5 +173,6 @@ func _present() -> void:
     frame_ready.emit(frame)
 
 func _exit_tree() -> void:
+    set_exclusive_presentation(false)
     if RenderingServer.frame_post_draw.is_connected(_present):
         RenderingServer.frame_post_draw.disconnect(_present)

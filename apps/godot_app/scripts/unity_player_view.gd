@@ -201,6 +201,7 @@ func _poll() -> void:
                     surface.grab_focus()
                 if controls_viewport != null:
                     _sync_ios_overlay_metrics()
+                    controls_viewport.set_exclusive_presentation(true)
                 game_ready.emit()
             elif playing and controls_viewport != null:
                 _sync_ios_overlay_metrics()
@@ -400,6 +401,7 @@ func close(app_terminating := false) -> void:
     _overlay_touch_positions.clear()
     _virtual_mouse_synced_active = false
     if controls_viewport != null:
+        controls_viewport.set_exclusive_presentation(false)
         controls_viewport.set_enabled(false)
     if surface != null:
         surface.close()

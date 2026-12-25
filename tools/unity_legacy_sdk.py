@@ -110,7 +110,8 @@ def cached_download(cache, url, checksum, *, release_fallback=False):
         tmp = Path(work) / path.name
         try:
             result = subprocess.run(
-                ["curl", "-fsSL", "--retry", "3", "--proto", "=https",
+                # A truncated SDK (curl 18) is not retried by --retry alone.
+                ["curl", "-fsSL", "--retry", "3", "--retry-all-errors", "--proto", "=https",
                  "--proto-redir", "=https", "-w", "%{url_effective}", "-o", tmp, url],
                 check=True, capture_output=True, text=True,
             )

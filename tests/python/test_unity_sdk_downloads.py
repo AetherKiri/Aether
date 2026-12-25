@@ -119,6 +119,8 @@ class UnitySDKDownloadTests(unittest.TestCase):
             url = "https://download.unity3d.com/download_unity/0da89fac8e79/MacEditorTargetInstaller/UnitySetup-iOS-Support-for-Editor-2021.3.45f1.pkg"
 
             def fake_curl(cmd, check, capture_output, text):
+                self.assertIn("--retry-all-errors", cmd)
+                self.assertGreater(int(cmd[cmd.index("--retry") + 1]), 0)
                 Path(cmd[cmd.index("-o") + 1]).write_bytes(payload)
                 return mock.Mock(returncode=0, stdout=url, stderr="")
 

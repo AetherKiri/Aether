@@ -75,6 +75,12 @@ class AppleBuildCleanupTests(unittest.TestCase):
         self.assertEqual(intermediate.read_bytes(), b"fixture")
         self.assertEqual(cache.read_bytes(), b"fixture")
 
+    def test_ios_debug_prelink_precedes_unity_staging(self):
+        script = (SCRIPT.parents[2] / "scripts/build_ios.sh").read_text()
+        cleanup = script.index("clean-apple-build-intermediates.py ios-debug-prelink")
+        self.assertLess(script.index('stage_force_load_plugin_archives "$PROJECT_ROOT/out/godot/ios/'), cleanup)
+        self.assertLess(cleanup, script.index('tools/stage_aether_unity.py" --ios-project'))
+
     def test_ios_debug_prelink_releases_only_completed_intermediates(self):
         retained = [self.write(path) for path in (
             "out/godot/ios/debug/Aether.xcodeproj/project.pbxproj",

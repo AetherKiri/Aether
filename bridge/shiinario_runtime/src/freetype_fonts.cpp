@@ -286,9 +286,11 @@ int32_t FreeTypeFonts::Advance(const Font &font, int32_t code) const {
 
 uint32_t FreeTypeFonts::DecodeChar(int32_t code) const {
     const uint8_t bytes[2] = {static_cast<uint8_t>((code >> 8) & 0xFF), static_cast<uint8_t>(code & 0xFF)};
-    const std::string utf8 = code > 0xFF
-        ? openshiina::Text::Cp932ToUtf8(bytes, 2)
-        : openshiina::Text::Cp932ToUtf8(bytes + 1, 1);
+    const uint8_t *raw = code > 0xFF ? bytes : bytes + 1;
+    const size_t length = code > 0xFF ? 2 : 1;
+    const std::string utf8 = code_page_ == 932
+        ? openshiina::Text::Cp932ToUtf8(raw, length)
+        : openshiina::Text::CodePageToUtf8(code_page_, raw, length);
     const auto cps = openshiina::Text::Utf8ToCodePoints(utf8);
     return cps.empty() ? '?' : static_cast<uint32_t>(cps.front());
 }

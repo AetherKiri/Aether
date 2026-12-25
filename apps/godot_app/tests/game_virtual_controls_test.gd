@@ -1020,11 +1020,21 @@ func _run() -> void:
     native_controls.setup(native_host)
     native_controls.set_enabled(true)
     native_controls.set_virtual_controls(true)
-    native_controls._draw_pending = 0
+    if native_controls.render_target_update_mode != SubViewport.UPDATE_ONCE:
+        _fail("native controls did not request a frame when opened")
+        return
+    native_controls._present()
+    if native_controls.render_target_update_mode != SubViewport.UPDATE_ONCE:
+        _fail("native controls skipped the deferred layout frame")
+        return
+    native_controls._present()
+    if native_controls.render_target_update_mode != SubViewport.UPDATE_DISABLED:
+        _fail("native controls kept rendering after layout settled")
+        return
     native_controls.controls._advance_selector_visibility(
         Time.get_ticks_msec() + GameVirtualControls.SELECTOR_HIDE_DELAY_MSEC + 1
     )
-    if native_controls.controls.profile_button.visible or native_controls.controls.input_mode_button.visible or native_controls._draw_pending == 0:
+    if native_controls.controls.profile_button.visible or native_controls.controls.input_mode_button.visible or native_controls.render_target_update_mode != SubViewport.UPDATE_ONCE:
         _fail("layout selector idle hiding did not invalidate the native game overlay")
         return
     native_controls.free()

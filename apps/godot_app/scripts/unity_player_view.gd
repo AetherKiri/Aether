@@ -25,6 +25,7 @@ var stop_button: Button
 var timer: Timer
 var playing := false
 var closing := false
+var _restore_backdrop := false
 var player_started_at := -1
 var _overlay_metrics_ready := false
 var _overlay_last_bounds := Vector2.ZERO
@@ -187,14 +188,22 @@ func _poll() -> void:
                 playing = true
                 _show_startup_wait(false)
                 stop_button.text = host._t("dialog.exit_game_confirm")
-                if surface != null:
+                # A native Unity window on iOS and the embedded surface on
+                # macOS cover the shell. Its animated backdrop is a sibling
+                # of shell_root, and otherwise keeps Metal drawing offscreen.
+                if surface != null or controls_viewport != null:
                     host.shell_root.hide()
+                    _restore_backdrop = host.bg_rect.visible
+                    host.bg_rect.hide()
+                if surface != null:
                     surface_background.show()
                     surface.show()
                     surface.grab_focus()
                 if controls_viewport != null:
                     _sync_ios_overlay_metrics()
                 game_ready.emit()
+            elif playing and controls_viewport != null:
+                _sync_ios_overlay_metrics()
         "restart_required":
             timer.stop()
             host._game_save_sync().stop()
@@ -223,10 +232,12 @@ func _poll() -> void:
 func _process(_delta: float) -> void:
     if closing or not playing or native == null or controls_viewport == null:
         return
-    _sync_ios_overlay_metrics()
     var events: Array = native.poll_overlay_events()
     if events.is_empty():
         return
+    # Refresh window geometry on the status timer and before mapping a
+    # touch. Keep input responsive without a synchronous UIKit call per tick.
+    _sync_ios_overlay_metrics()
     var view_size: Vector2 = controls_viewport.view_size
     for item in events:
         if not (item is Dictionary):
@@ -397,5 +408,7 @@ func close(app_terminating := false) -> void:
             native.set_controls_visible(false)
         native.close()
         native = null
+    if _restore_backdrop:
+        host.bg_rect.show()
     closed.emit()
     queue_free()

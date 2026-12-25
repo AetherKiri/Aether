@@ -23,7 +23,7 @@ func setup(host) -> void:
     transparent_bg = true
     disable_3d = true
     handle_input_locally = true
-    render_target_update_mode = SubViewport.UPDATE_ALWAYS
+    render_target_update_mode = SubViewport.UPDATE_DISABLED
     var theme_root := Control.new()
     theme_root.theme = host.theme
     theme_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -86,7 +86,10 @@ func set_virtual_controls(value: bool) -> void:
     invalidate()
 
 func invalidate() -> void:
+    # The compositor keeps the last image. Draw the change and one more
+    # frame for deferred container layout, then let the viewport sleep.
     _draw_pending = 2
+    render_target_update_mode = SubViewport.UPDATE_ONCE
 
 func route_input(event: InputEvent) -> bool:
     var routed: bool = controls.routes_pointer(event)
@@ -128,9 +131,12 @@ func pointer_input(value: Dictionary) -> void:
     route_input(event)
 
 func _present() -> void:
-    if _draw_pending <= 0 or DisplayServer.get_name() == "headless":
+    if _draw_pending <= 0:
         return
     _draw_pending -= 1
+    render_target_update_mode = SubViewport.UPDATE_ONCE if _draw_pending > 0 else SubViewport.UPDATE_DISABLED
+    if DisplayServer.get_name() == "headless":
+        return
     var image := get_texture().get_image()
     if image == null or image.is_empty():
         return

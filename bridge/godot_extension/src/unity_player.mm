@@ -18,6 +18,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #include "../../unity_runtime/ios_scene_keyboard.h"
+#include "../../unity_runtime/ios_imported_saves.h"
 #include "../../unity_runtime/viewport.h"
 #else
 #import <AppKit/AppKit.h>
@@ -1292,6 +1293,7 @@ protected:
         ClassDB::bind_static_method("AetherUnityPlayer", D_METHOD("private_file_bytes", "path"), &AetherUnityPlayer::private_file_bytes);
 #if TARGET_OS_IPHONE
         ClassDB::bind_static_method("AetherUnityPlayer", D_METHOD("switch_request_path"), &AetherUnityPlayer::switch_request_path);
+        ClassDB::bind_static_method("AetherUnityPlayer", D_METHOD("repair_imported_saves", "game"), &AetherUnityPlayer::repair_imported_saves);
 #endif
         ClassDB::bind_method(D_METHOD("get_error"), &AetherUnityPlayer::get_error);
         ClassDB::bind_method(D_METHOD("present_controls", "image", "regions"), &AetherUnityPlayer::present_controls);
@@ -1360,6 +1362,14 @@ public:
 #endif
     }
 #if TARGET_OS_IPHONE
+    static bool repair_imported_saves(const String &game) {
+        NSURL *docs = [Files() URLForDirectory:NSDocumentDirectory inDomain:NSUserDomainMask appropriateForURL:nil create:NO error:nil];
+        if (!docs) return false;
+        aether::ios_saves::Directory documents(docs.fileSystemRepresentation);
+        if (documents.fd < 0) return false;
+        aether::ios_saves::Directory games(documents.fd, "Games");
+        return games.fd >= 0 && aether::ios_saves::repair(games.fd, game.utf8().get_data());
+    }
     static String switch_request_path() {
         // Keep one-shot launch requests out of the shared Documents directory.
         NSURL *cache = [Files() URLForDirectory:NSCachesDirectory inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:nil];

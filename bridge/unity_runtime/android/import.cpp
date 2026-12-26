@@ -9,7 +9,7 @@
 #include <jni.h>
 #include <string>
 
-extern "C" int EmuImportLegacyAndroid(const char *, char *, size_t);
+extern "C" int EmuImportLegacyAndroidWithTextures(const char *, char *, size_t, bool);
 extern "C" int EmuPrepareVersionResource(const char *, const char *, char *, size_t);
 namespace {
 std::string Text(JNIEnv *env, jstring value) {
@@ -28,7 +28,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_aether_unity_GameImport_unpack(
     } catch (const std::exception &error) { return env->NewStringUTF(error.what()); }
 }
 extern "C" JNIEXPORT jstring JNICALL Java_org_aether_unity_GameImport_convert(
-        JNIEnv *env, jclass, jstring directory, jstring version) {
+        JNIEnv *env, jclass, jstring directory, jstring version, jboolean astc) {
     try {
         auto path = Text(env, directory);
         auto revision = Text(env, version);
@@ -37,7 +37,8 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_aether_unity_GameImport_convert(
                     revision, aether::unity::LegacyRenderer::OpenGLES3);
         }
         char error[768]{};
-        if (EmuImportLegacyAndroid(path.c_str(), error, sizeof(error))) return env->NewStringUTF(error);
+        if (EmuImportLegacyAndroidWithTextures(path.c_str(), error, sizeof(error), astc == JNI_TRUE))
+            return env->NewStringUTF(error);
         return nullptr;
     } catch (const std::exception &error) { return env->NewStringUTF(error.what()); }
 }

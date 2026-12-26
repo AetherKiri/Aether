@@ -16,17 +16,28 @@ public final class UnityLauncher extends Fragment {
     static final String CLOSE = "org.aether.unity.CLOSE";
     private String state;
     public static boolean supported(Context context, String version) {
-        if (version == null || !version.matches("[0-9]+\\.[0-9]+\\.[0-9]+f[0-9]+")) return false;
-        try (InputStream stream = context.getAssets().open("aether-unity/" + version + "/pack-id")) { return stream.read() != -1; }
-        catch(IOException error) { return false; }
+        return target(context, version, false) != null;
     }
-    public static String versions(Context context) {
+    static String target(Context context, String version, boolean il2cpp) {
+        if (version == null || !version.matches("[0-9]+\\.[0-9]+\\.[0-9]+f[0-9]+")) return null;
+        try {
+            String name = GameImport.assetText(context.getAssets(),
+                    "aether-unity/" + version + (il2cpp ? "/il2cpp-sdk" : "/mono"));
+            if (!name.matches("[0-9]+\\.[0-9]+\\.[0-9]+f[0-9]+")) return null;
+            try (InputStream stream = context.getAssets().open("aether-unity/" + name + "/pack-id")) {
+                return stream.read() != -1 ? name : null;
+            }
+        } catch (IOException error) { return null; }
+    }
+    public static String versions(Context context) { return versionsFor(context, false); }
+    public static String il2cppVersions(Context context) { return versionsFor(context, true); }
+    private static String versionsFor(Context context, boolean il2cpp) {
         try {
             String[] entries = context.getAssets().list("aether-unity");
             if (entries == null) return "";
             ArrayList<String> available = new ArrayList<>();
             for (String entry : entries) {
-                if (supported(context, entry)) available.add(entry);
+                if (target(context, entry, il2cpp) != null) available.add(entry);
             }
             Collections.sort(available);
             StringBuilder out = new StringBuilder();
@@ -70,7 +81,11 @@ public final class UnityLauncher extends Fragment {
             String last=file.isFile()?new String(Files.readAllBytes(file.toPath()),StandardCharsets.UTF_8):"";
             if (last.equals("running") || last.equals("preparing")) {
                 String status = result == Activity.RESULT_OK ? "closed" : "error\nThe Android Unity player exited unexpectedly.";
+                File failure = new File(state + ".error");
+                if (result != Activity.RESULT_OK && failure.isFile() && failure.length() > 0 && failure.length() <= 65536)
+                    status = "error\n" + new String(Files.readAllBytes(failure.toPath()), StandardCharsets.UTF_8).trim();
                 Files.write(file.toPath(), status.getBytes(StandardCharsets.UTF_8));
+                Files.deleteIfExists(failure.toPath());
             }
         } catch(IOException ignored) {}
         if (isAdded()) getFragmentManager().beginTransaction().remove(this).commitAllowingStateLoss();

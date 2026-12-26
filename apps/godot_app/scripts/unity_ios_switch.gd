@@ -27,10 +27,17 @@ static func _content_id(data: String, home: String) -> String:
     var managers := data.path_join("globalgamemanagers")
     if not FileAccess.file_exists(managers):
         managers = data.path_join("data.unity3d")
-    if not FileAccess.file_exists(managers) or UnityGame.backend(data) != "Mono":
+    var backend := UnityGame.backend(data)
+    if not FileAccess.file_exists(managers) or backend not in ["Mono", "IL2CPP"]:
         return ""
-    return ("%s/%s/%d" % [_identity(data, home), UnityGame.version(data),
-        FileAccess.get_modified_time(managers)]).sha256_text()
+    var identity := "%s/%s/%d" % [_identity(data, home), UnityGame.version(data),
+        FileAccess.get_modified_time(managers)]
+    # Preserve existing Mono requests. An IL2CPP import also depends on its
+    # metadata, which can change independently of a packed data.unity3d.
+    if backend == "IL2CPP":
+        var metadata := data.path_join("il2cpp_data/Metadata/global-metadata.dat")
+        identity += "/IL2CPP/%d" % FileAccess.get_modified_time(metadata)
+    return identity.sha256_text()
 
 
 static func queue(file: String, home: String, game: Dictionary, data: String) -> Error:

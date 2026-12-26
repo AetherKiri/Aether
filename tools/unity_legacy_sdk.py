@@ -37,6 +37,8 @@ IOS_RELEASES = {
     "2020.3.48f1": ("b805b124c6b7", "md5-N0wnH19LozWi4XTG8296QQ=="),
     "2021.3.45f1": ("0da89fac8e79", "md5-xfReds8k+ck6+P8/kWYtKg=="),
     "2022.3.26f1": ("ec6cd8118806", "md5-sMuv9+OpzU+5BB3kaDsg7A=="),
+    "6000.0.31f1": ("a206c360e2a8", "md5-gfBQM46z6ohG2EoRaT4F7A=="),
+    "6000.1.7f1": ("13a8ffad9172", "md5-3KbLEGV3YF/VNXTMKO1X5Q=="),
 }
 
 
@@ -837,6 +839,8 @@ def verify_package(app=None, ipa=None):
         interpreter = arm64_uuid(managed)
         exports = set(subprocess.check_output(["xcrun", "nm", "-gjU", managed], text=True).splitlines())
         required = {"_AetherUnityConfigureLegacyMono", "_AetherUnityMapLegacyPlugin", "_il2cpp_runtime_invoke",
+                    "_il2cpp_field_get_from_reflection", "_il2cpp_field_get_object",
+                    "_il2cpp_memory_pool_get_region_size", "_il2cpp_memory_pool_set_region_size",
                     "_il2cpp_add_internal_call", "_il2cpp_unity_liveness_calculation_begin",
                     "_il2cpp_unity_liveness_allocate_struct", "_il2cpp_class_get_userdata_offset",
                     "_SystemNative_Stat2", "_SystemNative_OpenDir", "_SystemNative_LChflagsCanSetHiddenFlag"}

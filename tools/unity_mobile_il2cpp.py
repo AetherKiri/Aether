@@ -110,8 +110,9 @@ _{name}:
 def verify_ios_dispatch(player):
     # A new SDK must not silently bind missing functions to Mono when
     # executing GameAssembly. The checked scene helper is not a script API.
-    table = subprocess.check_output(["xcrun", "nm", "-gm", player], text=True)
-    if "from AetherUnityScripting)" not in table or re.search(r" _il2cpp_\w+ \(from AetherUnityManaged\)", table):
+    table = subprocess.check_output(["xcrun", "nm", "-gum", player], text=True)
+    bindings = [line for line in table.splitlines() if re.search(r" _il2cpp_\w+\b", line)]
+    if not bindings or any(f"(from {BRIDGE_NAME})" not in line for line in bindings):
         raise ValueError(f"Incorrect dual-backend script bindings in {player.name}")
 
 

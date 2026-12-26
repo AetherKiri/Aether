@@ -89,6 +89,30 @@ class UnitySDKDownloadTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "il2cpp_runtime_invoke"):
                 stage_unity_android.verify_scripting_exports(lib.parent, "llvm-nm")
 
+    def test_ios_unity6_mono_shares_the_exact_il2cpp_player(self):
+        for version in ("6000.0.31f1", "6000.1.7f1"):
+            with self.subTest(version=version):
+                release = unity_mobile_il2cpp.players()[0][version]
+                self.assertEqual(unity_legacy_sdk.IOS_RELEASES[version], (release["revision"], release["ios"]))
+
+    def test_ios_shared_player_routes_every_scripting_import_through_dispatch(self):
+        def binding(symbol, framework):
+            return f"    (undefined) external _{symbol} (from {framework})\n"
+
+        binary = Path("AetherUnity6000_0_31")
+        symbols = (binding("il2cpp_init", unity_mobile_il2cpp.BRIDGE_NAME)
+                   + binding("AetherUnityConfigureLegacyMono", "AetherUnityManaged"))
+        with mock.patch.object(unity_mobile_il2cpp.subprocess, "check_output") as nm:
+            nm.return_value = symbols
+            unity_mobile_il2cpp.verify_ios_dispatch(binary)
+            for wrong in ("AetherUnityManaged", unity_mobile_il2cpp.VM_NAME):
+                with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "script bindings"):
+                    nm.return_value = symbols + binding("il2cpp_field_get_object", wrong)
+                    unity_mobile_il2cpp.verify_ios_dispatch(binary)
+            nm.return_value = binding("AetherUnityBindScripting", unity_mobile_il2cpp.BRIDGE_NAME)
+            with self.assertRaisesRegex(ValueError, "script bindings"):
+                unity_mobile_il2cpp.verify_ios_dispatch(binary)
+
     def test_cached_download_rejects_unitychina_redirect(self):
         with tempfile.TemporaryDirectory() as tmp:
             cache = Path(tmp)

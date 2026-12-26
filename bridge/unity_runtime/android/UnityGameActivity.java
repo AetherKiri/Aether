@@ -12,6 +12,7 @@ import android.content.res.Configuration;
 import android.os.*;
 import android.system.Os;
 import android.view.*;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 import dalvik.system.DexClassLoader;
 import java.io.*;
@@ -185,10 +186,13 @@ public final class UnityGameActivity extends Activity {
             Class<?> bridge = Class.forName("org.aetherkiri.unity.LegacyPlayerActivity",true,playerLoader);
             updatePointer = bridge.getMethod("updatePointer", int.class, int.class);
             updateWindow = bridge.getMethod("updateWindow", int.class, int.class, boolean.class, boolean.class);
-            String[] aliases = GameImport.mediaPlugins(new File(data,"Plugins"));
-            engine = bridge.getMethod("create",Activity.class,String.class,String.class,String.class,String[].class,String.class)
+            File plugins = new File(data,"Plugins");
+            String[] aliases = GameImport.mediaPlugins(plugins);
+            String effekseer = GameImport.usesEffekseer160b(plugins)
+                    ? new File(super.getApplicationInfo().nativeLibraryDir, "libaethereffekseer.so").getPath() : null;
+            engine = bridge.getMethod("create",Activity.class,String.class,String.class,String.class,String[].class,String.class,String.class)
                 .invoke(null,this,new File(root,"profile").getPath(),new File(data,"Managed").getPath(),saves.getPath(),aliases,
-                        new File(libraries,"libaetherunitycompat.so").getPath());
+                        new File(libraries,"libaetherunitycompat.so").getPath(),effekseer);
         }
         player = engine instanceof View ? (View)engine : (View)engine.getClass().getMethod("getFrameLayout").invoke(engine);
         SurfaceView unitySurface = findSurfaceView(player);
@@ -207,7 +211,25 @@ public final class UnityGameActivity extends Activity {
             // Some SDK versions manage their own surface after the view is attached.
             surfaceReady = true;
         }
-        setContentView(player); player.requestFocus();
+        File display = new File(root, "display.json");
+        if (scriptSource == null && display.isFile()) {
+            org.json.JSONObject size = new org.json.JSONObject(new String(Files.readAllBytes(display.toPath()), StandardCharsets.UTF_8));
+            int width = size.getInt("width"), height = size.getInt("height");
+            // Scale the whole view so Android also transforms touch events into
+            // the game's logical coordinates. Keep the surface centered.
+            FrameLayout viewport = new FrameLayout(this);
+            viewport.setClickable(true); // Absorb touches in the letterbox outside Unity.
+            viewport.addView(player, new FrameLayout.LayoutParams(width, height, Gravity.CENTER));
+            viewport.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or_,ob) -> {
+                float scale = Math.min((float)(r-l) / width, (float)(b-t) / height);
+                player.setScaleX(scale);
+                player.setScaleY(scale);
+            });
+            setContentView(viewport);
+        } else {
+            setContentView(player);
+        }
+        player.requestFocus();
         player.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or_,ob) -> window());
         // Import runs after the Activity lifecycle has usually reached RESUMED.
         // Replay the callbacks that the player missed while it was being prepared.
@@ -308,7 +330,11 @@ public final class UnityGameActivity extends Activity {
     @Override public void onLowMemory() { super.onLowMemory(); callIfPresent("lowMemory"); }
     @Override public void onTrimMemory(int level) { super.onTrimMemory(level); if (level==TRIM_MEMORY_RUNNING_CRITICAL) callIfPresent("lowMemory"); }
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
-        if (player != null && updatePointer != null) try { updatePointer.invoke(null,(int)event.getX(),(int)event.getY()); }
+        if (player != null && updatePointer != null) try {
+            float x = (event.getX() - player.getX() - player.getPivotX()) / player.getScaleX() + player.getPivotX();
+            float y = (event.getY() - player.getY() - player.getPivotY()) / player.getScaleY() + player.getPivotY();
+            updatePointer.invoke(null, (int)x, (int)y);
+        }
         catch (ReflectiveOperationException e) { fail(e); }
         return super.dispatchTouchEvent(event);
     }

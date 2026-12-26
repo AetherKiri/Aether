@@ -1,4 +1,4 @@
-"""Stage the pinned Effekseer Unity plug-in for Apple Mono players."""
+"""Stage the pinned Effekseer Unity plug-in for Mono players."""
 import hashlib
 from pathlib import Path
 import plistlib
@@ -12,6 +12,7 @@ import zipfile
 RELEASE = "EffekseerForUnity160b"
 SHA256 = "b9fb443fd23540397e5fd9c2928a50c73972934bde3e7d5a172d26caabff078f"
 # Asset GUIDs in the official .unitypackage. Extract just the platform binary.
+ANDROID_ARM64 = "e3e4ae544fed56c488f8a4f82ac3ae25"
 MAC = "04fbbd6af322a1b4b89bc7223933a60d"
 IOS = "31073c11925c70e4da319834a2a236e0"
 

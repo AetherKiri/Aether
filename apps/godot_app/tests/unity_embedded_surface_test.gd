@@ -27,7 +27,9 @@ class Overlay extends RefCounted:
     func set_exclusive_presentation(active): exclusive = active
     func layout(_rect, bounds, _safe, _scale): view_size = bounds
     func set_enabled(_enabled): pass
-    func route_input(event): last_touch = event.position
+    func routes_pointer(event): last_touch = event.position
+    func invalidate(): pass
+    func is_panel_open(): return false
 
 class Shell extends Control:
     var shell_root := Control.new()
@@ -72,6 +74,7 @@ func _test_mobile_overlay() -> void:
     var session := MobileSession.new()
     view.native = session
     view.controls_viewport = Overlay.new()
+    view.controls = view.controls_viewport
     view._poll()
     _expect(view.controls_viewport.exclusive, "Native presentation left the covered window drawing")
     _expect(not host.shell_root.visible and not host.bg_rect.visible, "Unity left the animated library visible")

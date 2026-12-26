@@ -419,6 +419,19 @@ if(IOS AND AETHERKIRI_ENABLE_ENTISGLS)
     # imported target; separate copies produce duplicate iOS link inputs.
     find_package(ZLIB REQUIRED)
 endif()
+# Share the imported targets that KiriKiri maps to optimized codecs. Otherwise
+# a provider linked earlier can supply the unoptimized Debug implementation
+# of the same symbols, including WebPDecode, to the entire extension.
+if(AETHERKIRI_ENABLE_KRKR2 AND NOT WIN32)
+    find_package(WebP CONFIG REQUIRED)
+    find_package(lz4 CONFIG REQUIRED)
+    if(TARGET LZ4::lz4_static)
+        get_target_property(_lz4_release LZ4::lz4_static IMPORTED_LOCATION_RELEASE)
+        if(_lz4_release)
+            set_property(TARGET LZ4::lz4_static PROPERTY MAP_IMPORTED_CONFIG_DEBUG Release)
+        endif()
+    endif()
+endif()
 add_subdirectory(bridge/game_hooks)
 
 # The krkr2 engine repository defines the engine targets (external/, core/,

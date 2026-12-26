@@ -23,6 +23,28 @@ final class GameImport {
         }
         return names.toArray(new String[0]);
     }
+    // Effekseer's P/Invoke structures depend on the exact plug-in version.
+    // Match the same official x86 and x64 binaries as the Apple host.
+    static boolean usesEffekseer160b(File plugins) throws IOException {
+        if (!plugins.isDirectory()) return false;
+        try (java.util.stream.Stream<Path> files = Files.walk(plugins.toPath())) {
+            Iterator<Path> paths = files.filter(path -> path.getFileName().toString().equalsIgnoreCase("EffekseerUnity.dll")
+                    && Files.isRegularFile(path)).iterator();
+            while (paths.hasNext()) {
+                MessageDigest digest;
+                try { digest = MessageDigest.getInstance("SHA-256"); }
+                catch (java.security.NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+                try (InputStream in = new FileInputStream(paths.next().toFile())) {
+                    byte[] buffer = new byte[BUFFER_SIZE];
+                    for (int n; (n = in.read(buffer)) != -1;) digest.update(buffer, 0, n);
+                }
+                String hash = String.format(Locale.ROOT, "%064x", new java.math.BigInteger(1, digest.digest()));
+                if (hash.equals("54efa0af01bfc394d4c607576c02464e89b6ba15efa17cd6b440ac91b21f017b") ||
+                    hash.equals("9b901f6024a613fe1fab9f350b0150642de4f7fda046ec8224739714010320d4")) return true;
+            }
+        }
+        return false;
+    }
     static native String unpack(String archive, String destination);
     static native String convert(String data, String revision, boolean astc);
     static native String versionResource(String source, String destination);

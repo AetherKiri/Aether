@@ -100,6 +100,44 @@ def read_png_dimensions(path):
     return struct.unpack(">II", data[16:24])
 
 
+def check_transition_updates(req):
+    # Stop the clock halfway through a fade. Only child-layer writes can
+    # change the captured area, including writes to the hidden incoming page.
+    def frame(code):
+        result = req({"action": "repl", "mode": "auto", "code": code, "capture": False})
+        assert result["ok"], result
+        shot = req({"action": "tick", "frames": 4, "capture": True,
+                    "capture_rect": {"x": 4, "y": 4, "width": 8, "height": 8}})
+        return Path(shot["observation"]["image_path"]).read_bytes()
+
+    start = frame("""
+        function page(parent, show, color) {
+            var layer = new Layer(global.mainWindow, parent);
+            layer.setSize(32, 32);
+            layer.setImageSize(32, 32);
+            layer.type = ltOpaque;
+            layer.fillRect(0, 0, 32, 32, color);
+            layer.visible = show;
+            return layer;
+        }
+        global.fadeTick = 0;
+        global.outPage = page(global.mainWindow.primary, true, 0);
+        global.inPage = page(global.mainWindow.primary, false, 0);
+        global.outText = page(global.outPage, true, 0xff0000);
+        global.inText = page(global.inPage, true, 0x0000ff);
+        global.outPage.beginTransition("crossfade", true, global.inPage,
+            %[time:1000, callback:function() { return global.fadeTick; }]);
+    """)
+    halfway = frame("fadeTick = 500")
+    assert halfway != start
+    assert frame("fadeTick") == halfway
+    incoming = frame("inText.fillRect(0, 0, 32, 32, 0x00ff00)")
+    assert incoming != halfway, "incoming child was frozen during the fade"
+    outgoing = frame("outText.fillRect(0, 0, 32, 32, 0xffffff)")
+    assert outgoing != incoming, "outgoing child was frozen during the fade"
+    assert frame("fadeTick = 1010") != outgoing
+
+
 def main():
     executable = Path(sys.argv[1]).resolve()
     fixture = Path(sys.argv[2]).resolve()
@@ -380,6 +418,7 @@ def main():
             alive = req({"action": "repl", "code": "currentPage", "capture": False})
             assert alive["ok"] is True and alive["repl_result"]["value"] == "2", alive
 
+            check_transition_updates(req)
             quit_result = req({"action": "quit"})
             assert quit_result["ok"] and quit_result["action"] == "quit"
             assert process.wait(timeout=15) == 0

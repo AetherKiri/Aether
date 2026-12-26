@@ -865,6 +865,10 @@ if [[ ! -x "$GODOT_BIN" ]]; then
 elif [[ ! -f "$GODOT_EXPORT_TEMPLATE" ]]; then
     echo "Warning: Godot iOS export template missing at $GODOT_EXPORT_TEMPLATE; native libraries were staged only." >&2
 else
+    # The Debug export can fill the hosted runner before prelink cleanup runs.
+    if [[ "$PACKAGE_IPA" == true && "${GITHUB_ACTIONS:-}" == "true" && "$BUILD_TYPE_LOWER" == "debug" && "$SIMULATOR" == false ]]; then
+        (cd "$PROJECT_ROOT" && python3 .github/scripts/clean-apple-build-intermediates.py ios-debug-preexport)
+    fi
     python3 "$PROJECT_ROOT/tools/stage_godot_guest.py"
     echo "==> Exporting Godot iOS project"
     mkdir -p "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER"
@@ -910,8 +914,8 @@ else
         --project "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER/Aether.xcodeproj" --runtime "$RENPY_BUNDLE_DIR"
     python3 "$PROJECT_ROOT/tools/stage_ios_game_import.py" \
         --project "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER/Aether.xcodeproj"
-    # The exported project now owns its combined plugin archive. Free CMake
-    # objects before the Unity frameworks and Xcode build compete for space.
+    # The exported project now owns its combined plugin archive. Free redundant
+    # archives before the Unity frameworks and Xcode build compete for space.
     if [[ "$PACKAGE_IPA" == true && "${GITHUB_ACTIONS:-}" == "true" && "$BUILD_TYPE_LOWER" == "debug" ]]; then
         (cd "$PROJECT_ROOT" && python3 .github/scripts/clean-apple-build-intermediates.py ios-debug-prelink)
     fi

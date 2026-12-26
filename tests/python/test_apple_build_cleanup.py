@@ -75,6 +75,38 @@ class AppleBuildCleanupTests(unittest.TestCase):
         self.assertEqual(intermediate.read_bytes(), b"fixture")
         self.assertEqual(cache.read_bytes(), b"fixture")
 
+    def test_ios_debug_objects_are_freed_before_export(self):
+        script = (SCRIPT.parents[2] / "scripts/build_ios.sh").read_text()
+        cleanup = script.index("clean-apple-build-intermediates.py ios-debug-preexport")
+        self.assertLess(script.index('isolate_ios_runtime_sdl "$GODOT_BIN_DIR"'), cleanup)
+        self.assertLess(cleanup, script.index('tools/stage_godot_guest.py"'))
+
+    def test_ios_debug_preexport_keeps_archives_and_rejects_unstaged_builds(self):
+        obj = self.write("out/ios/debug/bridge/runtime/CMakeFiles/runtime.dir/object.o")
+        archive = self.write("out/ios/debug/bridge/godot_extension/libaether_kiri_godot.a")
+        self.assertNotEqual(self.run_cleanup("ios-debug-preexport").returncode, 0)
+        self.assertTrue(obj.exists())
+        staged = self.write("apps/godot_app/bin/ios/debug/libaether_kiri_godot.a")
+        staged.write_bytes(b"")
+        self.assertNotEqual(self.run_cleanup("ios-debug-preexport").returncode, 0)
+        self.assertTrue(obj.exists())
+        staged.write_bytes(b"archive")
+        for _ in range(2):
+            result = self.run_cleanup("ios-debug-preexport")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(obj.exists())
+        self.assertTrue(archive.exists())
+        self.assertTrue(staged.exists())
+
+    def test_ios_debug_preexport_rejects_redirected_objects(self):
+        self.write("apps/godot_app/bin/ios/debug/libaether_kiri_godot.a")
+        retained = self.write("out/ios/debug/bridge/CMakeFiles/runtime.dir/test.o")
+        outside = self.write("protected/object.o")
+        (retained.parent.parent / "other.dir").symlink_to(outside.parent, target_is_directory=True)
+        self.assertNotEqual(self.run_cleanup("ios-debug-preexport").returncode, 0)
+        self.assertTrue(retained.exists())
+        self.assertTrue(outside.exists())
+
     def test_ios_debug_prelink_precedes_unity_staging(self):
         script = (SCRIPT.parents[2] / "scripts/build_ios.sh").read_text()
         cleanup = script.index("clean-apple-build-intermediates.py ios-debug-prelink")

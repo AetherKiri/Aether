@@ -97,4 +97,4 @@
 [submodule "packages/AetherShiinaRio"]
 	path = packages/AetherShiinaRio
 	url = https://github.com/AetherKiri/AetherShiinaRio.git
-	branch = master
+	branch = aether

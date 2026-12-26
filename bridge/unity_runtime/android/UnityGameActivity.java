@@ -5,13 +5,14 @@ import android.content.Context;
 import android.content.BroadcastReceiver;
 import android.content.IntentFilter;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.res.AssetManager;
 import android.content.res.Configuration;
 import android.os.*;
 import android.system.Os;
 import android.view.*;
-import android.widget.TextView;
+import android.widget.FrameLayout;
 import dalvik.system.DexClassLoader;
 import java.io.*;
 import java.lang.reflect.*;
@@ -29,6 +30,9 @@ public final class UnityGameActivity extends Activity {
     private ClassLoader playerLoader;
     private Method updatePointer, updateWindow;
     private View player;
+    private Object engine;
+    private Integer desktopOrientation;
+    private UnityControlsView controls;
     private boolean started, resumed, playerResumed, playerFocused, surfaceReady, failed;
     private File state;
     private BroadcastReceiver closeReceiver;
@@ -36,11 +40,18 @@ public final class UnityGameActivity extends Activity {
     private FileLock lock;
 
     @Override public void setRequestedOrientation(int requestedOrientation) {
+        // PC builds have no mobile orientation policy. Some Android players
+        // interpret the absent field as portrait after the first frame.
+        if (desktopOrientation != null) requestedOrientation = desktopOrientation;
         // Unity 2020 repeats the manifest's landscape request after creating the
         // player. Android 17 can tear down the SurfaceView for this no-op request
         // and race Unity's audio/window callbacks during startup.
-        if (requestedOrientation == android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE &&
+        if ((desktopOrientation != null || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE) &&
             getRequestedOrientation() == requestedOrientation) return;
+        // Android 8.0 disallows fixed orientation requests in translucent
+        // activities. The library already selects landscape before launching.
+        if (Build.VERSION.SDK_INT == 26 || (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE &&
+            getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE)) return;
         super.setRequestedOrientation(requestedOrientation);
     }
 
@@ -54,9 +65,12 @@ public final class UnityGameActivity extends Activity {
         super.onCreate(previous);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN);
         Intent intent = getIntent();
-        String version = intent.getStringExtra("version");
-        if (!UnityLauncher.supported(this, version) || intent.getStringExtra("state") == null) { finish(); return; }
+        String requested = intent.getStringExtra("version");
+        if (intent.getStringExtra("state") == null || intent.getStringExtra("data") == null) { finish(); return; }
         state = new File(intent.getStringExtra("state"));
+        boolean il2cpp = new File(intent.getStringExtra("data"), "il2cpp_data/Metadata/global-metadata.dat").isFile();
+        String version = UnityLauncher.target(this, requested, il2cpp);
+        if (version == null) { fail(new IOException("Missing Unity player for " + requested)); return; }
         Thread.UncaughtExceptionHandler previousHandler = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
             write("error\n" + android.util.Log.getStackTraceString(error));
@@ -70,8 +84,9 @@ public final class UnityGameActivity extends Activity {
         IntentFilter close = new IntentFilter(UnityLauncher.CLOSE);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(closeReceiver,close,Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(closeReceiver,close);
-        TextView status = new TextView(this);
-        status.setText("Preparing Unity game…"); status.setGravity(Gravity.CENTER); setContentView(status);
+        // The library animates its normal launch card below this window until
+        // startGame installs the Unity viewport. Back still cancels the import.
+        getWindow().setBackgroundDrawableResource(android.R.color.transparent);
         AssetManager assets = super.getAssets();
         File cache = state.getParentFile();
         new Thread(() -> {
@@ -85,9 +100,12 @@ public final class UnityGameActivity extends Activity {
                 File saves = new File(intent.getStringExtra("saves")).getCanonicalFile();
                 if (cache.getCanonicalFile().toPath().startsWith(source.toPath()) || saves.toPath().startsWith(source.toPath()))
                     throw new IOException("The Unity cache and save directory must be outside the source data.");
-                File root = GameImport.prepare(assets, source, version, cache, saves);
+                android.app.ActivityManager manager = getSystemService(android.app.ActivityManager.class);
+                boolean astc = (manager != null && manager.getDeviceConfigurationInfo().reqGlEsVersion >= 0x30002)
+                    || getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_OPENGLES_EXTENSION_PACK);
+                File root = GameImport.prepare(assets, source, version, cache, saves, il2cpp, astc);
                 String pack = CONTENT + version + "/";
-                File code = new File(getCodeCacheDir(), "aether-unity/" + GameImport.assetText(assets, pack + "pack-id"));
+                File code = new File(getCodeCacheDir(), "aether-unity/" + (il2cpp ? "native-" : "mono-") + GameImport.assetText(assets, pack + "pack-id"));
                 GameImport.mkdir(code);
                 File dex = new File(code, "player.jar");
                 if (!dex.isFile()) {
@@ -99,6 +117,7 @@ public final class UnityGameActivity extends Activity {
                 String generation = libraryTag(version);
                 for (String name : new String[]{"main", "unity", "il2cpp", "emuimport", "aetherunitycompat"}) {
                     String staged = name.equals("main") || name.equals("unity") ? "aetherunity" + generation + name : name;
+                    if (il2cpp && name.equals("il2cpp")) staged = "aetherunityil2cpp";
                     File link = new File(libraries, "lib" + name + ".so");
                     File library = new File(nativeDir,"lib" + staged + ".so");
                     if (!library.isFile()) throw new IOException("Missing bundled player library " + library.getName());
@@ -114,13 +133,14 @@ public final class UnityGameActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     try {
-                        startGame(root, saves, dex, libraries);
+                        startGame(root, saves, dex, libraries, il2cpp ? source : null, version);
                     } catch (Throwable error) { fail(error); }
                 });
             } catch (Throwable e) { runOnUiThread(() -> fail(e)); }
         }, "Unity import").start();
     }
-    private void startGame(File root, File saves, File dex, File libraries) throws Exception {
+    private void startGame(File root, File saves, File dex, File libraries,
+                           File scriptSource, String version) throws Exception {
         assetPath = new File(root,"data.apk").getCanonicalPath();
         ApplicationInfo info = new ApplicationInfo(super.getApplicationInfo());
         info.sourceDir = info.publicSourceDir = assetPath; info.splitSourceDirs = info.splitPublicSourceDirs = null;
@@ -144,14 +164,43 @@ public final class UnityGameActivity extends Activity {
         // The stock Java player creates UnityMain from this thread. Native JNI
         // callbacks use its context loader to resolve the versioned Java helpers.
         Thread.currentThread().setContextClassLoader(playerLoader);
-        Class<?> bridge = Class.forName("org.aetherkiri.unity.LegacyPlayerActivity",true,playerLoader);
-        updatePointer = bridge.getMethod("updatePointer", int.class, int.class);
-        updateWindow = bridge.getMethod("updateWindow", int.class, int.class, boolean.class, boolean.class);
         File data = new File(root,"Game_Data");
-        String[] aliases = GameImport.mediaPlugins(new File(data,"Plugins"));
-        player = (View)bridge.getMethod("create",Activity.class,String.class,String.class,String.class,String[].class,String.class)
-            .invoke(null,this,new File(root,"profile").getPath(),new File(data,"Managed").getPath(),saves.getPath(),aliases,
-                    new File(libraries,"libaetherunitycompat.so").getPath());
+        Class<?> bridge;
+        if (scriptSource != null) {
+            File display = new File(root, "display.json");
+            double aspect = display.isFile()
+                ? new org.json.JSONObject(new String(Files.readAllBytes(display.toPath()), StandardCharsets.UTF_8))
+                    .optDouble("aspect", 16.0 / 9.0)
+                : 16.0 / 9.0;
+            desktopOrientation = aspect >= 0.2 && aspect < 1.0
+                ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
+            setRequestedOrientation(desktopOrientation);
+            File temp = new File(root, "Temp");
+            GameImport.mkdir(temp);
+            Os.setenv("AETHER_UNITY_IL2CPP_DATA", scriptSource.getPath(), true);
+            Os.setenv("AETHER_UNITY_IL2CPP_OVERLAY", data.getPath(), true);
+            Os.setenv("AETHER_UNITY_IL2CPP_SDK", version, true);
+            Os.setenv("AETHER_UNITY_IL2CPP_TEMP", temp.getPath(), true);
+            File failure = new File(state.getPath() + ".error");
+            Os.setenv("AETHER_UNITY_IL2CPP_ERROR_FILE", failure.getPath(), true);
+            // The library survives a fatal error in this dedicated process.
+            Os.setenv("AETHER_UNITY_IL2CPP_HELPER", "1", true);
+            Os.setenv("EMU_APPLE_SAVE_ROOT", saves.getPath(), true);
+            bridge = Class.forName("org.aetherkiri.unity.IL2CPPPlayer", true, playerLoader);
+            engine = bridge.getMethod("create", Activity.class).invoke(null, this);
+        } else {
+            bridge = Class.forName("org.aetherkiri.unity.LegacyPlayerActivity",true,playerLoader);
+            updatePointer = bridge.getMethod("updatePointer", int.class, int.class);
+            updateWindow = bridge.getMethod("updateWindow", int.class, int.class, boolean.class, boolean.class);
+            File plugins = new File(data,"Plugins");
+            String[] aliases = GameImport.mediaPlugins(plugins);
+            String effekseer = GameImport.usesEffekseer160b(plugins)
+                    ? new File(super.getApplicationInfo().nativeLibraryDir, "libaethereffekseer.so").getPath() : null;
+            engine = bridge.getMethod("create",Activity.class,String.class,String.class,String.class,String[].class,String.class,String.class)
+                .invoke(null,this,new File(root,"profile").getPath(),new File(data,"Managed").getPath(),saves.getPath(),aliases,
+                        new File(libraries,"libaetherunitycompat.so").getPath(),effekseer);
+        }
+        player = engine instanceof View ? (View)engine : (View)engine.getClass().getMethod("getFrameLayout").invoke(engine);
         SurfaceView unitySurface = findSurfaceView(player);
         if (unitySurface != null) {
             unitySurface.getHolder().addCallback(new SurfaceHolder.Callback() {
@@ -168,7 +217,42 @@ public final class UnityGameActivity extends Activity {
             // Some SDK versions manage their own surface after the view is attached.
             surfaceReady = true;
         }
-        setContentView(player); player.requestFocus();
+        FrameLayout viewport = new FrameLayout(this) {
+            @Override public boolean dispatchTouchEvent(MotionEvent event) {
+                if (updatePointer == null) return super.dispatchTouchEvent(event);
+                float x = (event.getX() - player.getX() - player.getPivotX()) / player.getScaleX() + player.getPivotX();
+                float y = (event.getY() - player.getY() - player.getPivotY()) / player.getScaleY() + player.getPivotY();
+                try { updatePointer.invoke(null, (int)x, (int)y); }
+                catch (ReflectiveOperationException error) { fail(error); }
+                return super.dispatchTouchEvent(event);
+            }
+        };
+        viewport.setBackgroundColor(android.graphics.Color.BLACK);
+        File display = new File(root, "display.json");
+        if (scriptSource == null && display.isFile()) {
+            org.json.JSONObject size = new org.json.JSONObject(new String(Files.readAllBytes(display.toPath()), StandardCharsets.UTF_8));
+            int width = size.getInt("width"), height = size.getInt("height");
+            // Scale the whole view so Android also transforms touch events into
+            // the game's logical coordinates. Keep the surface centered.
+            viewport.setClickable(true); // Absorb touches in the letterbox outside Unity.
+            viewport.addView(player, new FrameLayout.LayoutParams(width, height, Gravity.CENTER));
+            viewport.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or_,ob) -> {
+                float scale = Math.min((float)(r-l) / width, (float)(b-t) / height);
+                player.setScaleX(scale);
+                player.setScaleY(scale);
+            });
+        } else {
+            viewport.addView(player);
+        }
+        setContentView(viewport);
+        Messenger host = getIntent().getParcelableExtra("controls");
+        // Only the Mono bridge provides the virtual input JNI methods.
+        if (host != null && scriptSource == null) {
+            controls = new UnityControlsView(this, player, bridge, host);
+            addContentView(controls, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        player.requestFocus();
         player.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or_,ob) -> window());
         // Import runs after the Activity lifecycle has usually reached RESUMED.
         // Replay the callbacks that the player missed while it was being prepared.
@@ -207,7 +291,7 @@ public final class UnityGameActivity extends Activity {
     }
     private Object call(String name, Class<?> type, Object value) {
         if (player == null) return null;
-        try { return player.getClass().getMethod(name,type).invoke(player,value); } catch (ReflectiveOperationException e) { fail(e); return null; }
+        try { return engine.getClass().getMethod(name,type).invoke(engine,value); } catch (ReflectiveOperationException e) { fail(e); return null; }
     }
     private static String libraryTag(String version) {
         if ("2017.4.8f1".equals(version)) return "2017";
@@ -217,12 +301,12 @@ public final class UnityGameActivity extends Activity {
     }
     private void call(String name) {
         if (player == null) return;
-        try { player.getClass().getMethod(name).invoke(player); } catch (ReflectiveOperationException e) { fail(e); }
+        try { engine.getClass().getMethod(name).invoke(engine); } catch (ReflectiveOperationException e) { fail(e); }
     }
     private void callIfPresent(String name) {
         if (player == null) return;
         try {
-            player.getClass().getMethod(name).invoke(player);
+            engine.getClass().getMethod(name).invoke(engine);
         } catch (NoSuchMethodException ignored) {
         } catch (ReflectiveOperationException e) {
             fail(e);
@@ -231,7 +315,7 @@ public final class UnityGameActivity extends Activity {
     private void window() {
         if (player == null || failed || isFinishing() || isDestroyed()) return;
         boolean focused = hasWindowFocus();
-        try { updateWindow.invoke(null,player.getWidth(),player.getHeight(),resumed,focused); }
+        try { if (updateWindow != null) updateWindow.invoke(null,player.getWidth(),player.getHeight(),resumed,focused); }
         catch (ReflectiveOperationException e) { fail(e); return; }
 
         // Import can finish after both onResume and the initial focus event.
@@ -252,6 +336,7 @@ public final class UnityGameActivity extends Activity {
     @Override protected void onResume() { super.onResume(); resumed=true; window(); }
     @Override protected void onPause() {
         resumed=false;
+        if (controls != null) controls.reset();
         if (playerResumed) {
             if (playerFocused) call("windowFocusChanged",boolean.class,false);
             playerFocused=false;
@@ -263,16 +348,12 @@ public final class UnityGameActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
+        if (!focus && controls != null) controls.reset();
         window();
     }
     @Override public void onConfigurationChanged(Configuration config) { super.onConfigurationChanged(config); call("configurationChanged",Configuration.class,config); }
-    @Override public void onLowMemory() { super.onLowMemory(); call("lowMemory"); }
-    @Override public void onTrimMemory(int level) { super.onTrimMemory(level); if (level==TRIM_MEMORY_RUNNING_CRITICAL) call("lowMemory"); }
-    @Override public boolean dispatchTouchEvent(MotionEvent event) {
-        if (player != null) try { updatePointer.invoke(null,(int)event.getX(),(int)event.getY()); }
-        catch (ReflectiveOperationException e) { fail(e); }
-        return super.dispatchTouchEvent(event);
-    }
+    @Override public void onLowMemory() { super.onLowMemory(); callIfPresent("lowMemory"); }
+    @Override public void onTrimMemory(int level) { super.onTrimMemory(level); if (level==TRIM_MEMORY_RUNNING_CRITICAL) callIfPresent("lowMemory"); }
     @Override public boolean onTouchEvent(MotionEvent e) { return player == null ? super.onTouchEvent(e) : Boolean.TRUE.equals(call("injectEvent",InputEvent.class,e)); }
     @Override public boolean onKeyDown(int key, KeyEvent e) { return player == null || key == KeyEvent.KEYCODE_BACK ? super.onKeyDown(key,e) : Boolean.TRUE.equals(call("injectEvent",InputEvent.class,e)); }
     @Override public boolean onKeyUp(int key, KeyEvent e) { return player == null || key == KeyEvent.KEYCODE_BACK ? super.onKeyUp(key,e) : Boolean.TRUE.equals(call("injectEvent",InputEvent.class,e)); }
@@ -292,7 +373,7 @@ public final class UnityGameActivity extends Activity {
         try { if (lock!=null) lock.release(); if (lockChannel!=null) lockChannel.close(); } catch(IOException ignored) {}
         super.onDestroy();
         // Unity's legacy quit also terminates the process. Only this dedicated Activity lives here.
-        if (player!=null) call("quit");
+        if (player!=null) callIfPresent(engine instanceof View ? "quit" : "destroy");
         android.os.Process.killProcess(android.os.Process.myPid());
     }
 }

@@ -2,7 +2,15 @@
 
 玩家从游戏库导入 Windows Unity 游戏。Aether 识别游戏目录、`*_Data` 或同名启动文件，从 `globalgamemanagers` 或 `data.unity3d` 读取 Unity 版本，随后根据随包清单选择播放器。发行包包含引擎和通用兼容库。场景、菜单、对白、贴图、游戏 DLL 和存档均来自玩家的游戏或存档目录。
 
-导入时按 Unity 版本和脚本后端选择播放器。使用相同版本和已支持接口的 Mono 游戏可以直接运行。新的引擎版本、原生插件接口或着色器特性可能需要补充支持。IL2CPP 游戏把逻辑编译成平台机器码，需要单独的运行路径。
+导入时按 Unity 版本和脚本后端选择播放器。新的引擎版本、原生插件接口或着色器特性可能需要补充支持。
+
+## Windows IL2CPP
+
+macOS、iOS 真机和 Android arm64 共用 `packages/AetherUnity/runtime/il2cpp/sdk/players.json` 的播放器版本和兼容映射。三个平台都使用本机 Unity 播放器处理场景、画面、音频和输入。无 JIT 解释器执行原版 x86-64 脚本，通过对应版本的接口调用播放器。
+
+导入时选择完整的游戏目录，保留 `GameAssembly.dll`、`*_Data/il2cpp_data/Metadata/global-metadata.dat` 和原版附带的 `baselib.dll` 等文件。脚本嵌在 EXE 内的游戏暂不支持。Unity 2017.4.8f1 只支持 Mono。6000.0.71f1 复用 6000.0.48f1 播放器，导入器核对类布局并在缓存中转换资源。
+
+同一版本在移动端只打包一份播放器。iOS 在载入播放器前选择脚本解释器，Android 在游戏进程启动时选择对应的原生库。版本清单只说明播放器已随包提供，单款游戏还需测试其脚本、资源和插件。
 
 ## macOS
 
@@ -31,7 +39,7 @@ arm64 设备从游戏库导入完整的 Windows 游戏目录。Unity 2018.2.19f1
 
 在 Android arm64 模拟器上，《逆转裁判123》可以从原版标题点进第一案，推进到被告候审室的对白，再用系统返回键回到宿主。《苍之彼方的四重奏》已显示原版标题菜单。两版播放器的视频着色器都通过了外部纹理的颜色和透明度读回测试。
 
-## iPad
+## iPhone 和 iPad
 
 发行包内置 Unity 2022.3.62f3 的 arm64 HybridCLR 播放器和导入器。这条路径在设备上解释导入的托管 IL。iPad 的原生插件解析器可以把 Steam 接口绑定到随包的离线服务。
 
@@ -49,7 +57,7 @@ iPad Air 模拟器已启动这两版播放器。《苍之彼方》的原版脚�
 
 Linux 的 Debug 和 Release 导出通过 `tools/stage_unity_linux.py` 校验并打包两版播放器。在 arm64 上构建时需要 Docker 来准备 Debian 的 x86-64 图形、音频依赖和许可证。这些文件随应用分发，玩家可以直接从游戏库启动。
 
-Android 的 Debug 和 Release 导出通过 `tools/stage_unity_android.py` 从校验过的 Unity SDK 提取播放器，使用 NDK 编译 Mono、导入器及兼容库。Gradle 将运行时加入 APK。使用 `python3 tools/stage_unity_android.py --verify 应用.apk` 可以检查导出结果中的播放器、DEX 与基础类库。
+Android 的 Debug 和 Release 导出通过 `tools/stage_unity_android.py` 从校验过的 Unity SDK 提取播放器，使用 NDK 编译 Mono、IL2CPP 脚本解释器、导入器及兼容库。Gradle 将运行时加入 APK。使用 `python3 tools/stage_unity_android.py --verify 应用.apk` 可以检查导出结果中的播放器、版本映射、DEX 与基础类库。
 
 ### Unity 下载备用源
 

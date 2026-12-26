@@ -23,8 +23,30 @@ final class GameImport {
         }
         return names.toArray(new String[0]);
     }
+    // Effekseer's P/Invoke structures depend on the exact plug-in version.
+    // Match the same official x86 and x64 binaries as the Apple host.
+    static boolean usesEffekseer160b(File plugins) throws IOException {
+        if (!plugins.isDirectory()) return false;
+        try (java.util.stream.Stream<Path> files = Files.walk(plugins.toPath())) {
+            Iterator<Path> paths = files.filter(path -> path.getFileName().toString().equalsIgnoreCase("EffekseerUnity.dll")
+                    && Files.isRegularFile(path)).iterator();
+            while (paths.hasNext()) {
+                MessageDigest digest;
+                try { digest = MessageDigest.getInstance("SHA-256"); }
+                catch (java.security.NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+                try (InputStream in = new FileInputStream(paths.next().toFile())) {
+                    byte[] buffer = new byte[BUFFER_SIZE];
+                    for (int n; (n = in.read(buffer)) != -1;) digest.update(buffer, 0, n);
+                }
+                String hash = String.format(Locale.ROOT, "%064x", new java.math.BigInteger(1, digest.digest()));
+                if (hash.equals("54efa0af01bfc394d4c607576c02464e89b6ba15efa17cd6b440ac91b21f017b") ||
+                    hash.equals("9b901f6024a613fe1fab9f350b0150642de4f7fda046ec8224739714010320d4")) return true;
+            }
+        }
+        return false;
+    }
     static native String unpack(String archive, String destination);
-    static native String convert(String data, String revision);
+    static native String convert(String data, String revision, boolean astc);
     static native String versionResource(String source, String destination);
     private static final int BUFFER_SIZE = 128 * 1024;
 
@@ -82,9 +104,13 @@ final class GameImport {
         expand(assets, archive, parent, null);
     }
     static void expand(AssetManager assets, String archive, File parent, String version) throws IOException {
+        expand(assets, archive, parent, version, false);
+    }
+    private static void expand(AssetManager assets, String archive, File parent, String version, boolean il2cpp) throws IOException {
         mkdir(parent);
         try (ZipInputStream in = new ZipInputStream(new BufferedInputStream(assets.open(archive)))) {
             for (ZipEntry entry; (entry = in.getNextEntry()) != null;) {
+                if (il2cpp && entry.getName().startsWith("Managed/")) continue;
                 File file = new File(parent, entry.getName());
                 if (!file.getCanonicalPath().startsWith(parent.getCanonicalPath() + File.separator))
                     throw new IOException("Invalid engine pack member");
@@ -167,19 +193,28 @@ final class GameImport {
         }
     }
 
-    private static void zip(File data, File dir, ZipOutputStream out, CountedStream sink) throws IOException {
+    private static void zip(File data, File dir, ZipOutputStream out, CountedStream sink, boolean il2cpp) throws IOException {
         byte[] buffer = new byte[BUFFER_SIZE];
         for (File file : list(dir)) {
+            String relative = data.toPath().relativize(file.toPath()).toString();
             if (file.isDirectory()) {
-                if (dir.equals(data) && (file.getName().equals("Resources") || file.getName().equals("Managed"))) zip(data, file, out, sink);
+                if ((dir.equals(data) && (file.getName().equals("Resources") || file.getName().equals("Managed"))) ||
+                    (il2cpp && (relative.equals("il2cpp_data") || relative.equals("il2cpp_data/Metadata") ||
+                               relative.equals("il2cpp_data/Resources"))))
+                    zip(data, file, out, sink, il2cpp);
                 continue;
             }
             String name = file.getName();
-            if (!sceneFile(data, file) && !(dir.getName().equals("Managed") &&
+            boolean runtimeFile = il2cpp && (relative.equals("il2cpp_data/Metadata/global-metadata.dat") ||
+                (relative.startsWith("il2cpp_data/Resources/") && name.endsWith(".dat")));
+            if (!runtimeFile && !sceneFile(data, file) && !(dir.getName().equals("Managed") &&
                 (name.startsWith("UnityEngine") && name.endsWith(".dll") || name.equals("mscorlib.dll")))) continue;
             CRC32 crc = new CRC32();
             try (InputStream in = new FileInputStream(file)) { for (int n; (n = in.read(buffer)) != -1;) crc.update(buffer, 0, n); }
-            ZipEntry entry = new ZipEntry("assets/bin/Data/" + data.toPath().relativize(file.toPath()));
+            // Android looks for native scripting metadata below Managed,
+            // while Windows keeps it in il2cpp_data beside the scenes.
+            if (runtimeFile) relative = "Managed/" + relative.substring("il2cpp_data/".length());
+            ZipEntry entry = new ZipEntry("assets/bin/Data/" + relative);
             entry.setMethod(ZipEntry.STORED); entry.setSize(file.length()); entry.setCompressedSize(file.length()); entry.setCrc(crc.getValue());
             // Match zipalign for the native AssetManager's memory-mapped, uncompressed data.
             entry.setTime(946684800000L);
@@ -193,7 +228,10 @@ final class GameImport {
             out.putNextEntry(entry);
             try (InputStream in = new FileInputStream(file)) { copy(in, out); }
             out.closeEntry();
-            if (dir.equals(data) && sceneStream(name) && Files.isSymbolicLink(file.toPath()))
+            // Unity reads the scene from the mounted APK. Release only the private
+            // staging copy, or the link itself, never a file in the source game.
+            if ((il2cpp && sceneFile(data, file)) ||
+                (dir.equals(data) && sceneStream(name) && Files.isSymbolicLink(file.toPath())))
                 Files.delete(file.toPath());
         }
     }
@@ -245,7 +283,7 @@ final class GameImport {
         }
         return false;
     }
-    static File prepare(AssetManager assets, File source, String version, File cache, File saves) throws Exception {
+    static File prepare(AssetManager assets, File source, String version, File cache, File saves, boolean il2cpp, boolean astc) throws Exception {
         String pack = "aether-unity/" + version;
         List<File> sidecars = desktopSidecars(source);
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
@@ -253,6 +291,21 @@ final class GameImport {
             @Override public void write(int ignored) {}
             @Override public void write(byte[] ignored, int start, int length) {}
         }, sha))) {
+            stamp.writeBoolean(il2cpp);
+            stamp.writeBoolean(astc);
+            if (astc) stamp.writeUTF("mobile-textures-2");
+            if (il2cpp) {
+                File assembly = null;
+                for (File file : list(source.getParentFile())) {
+                    if (file.isFile() && file.getName().equalsIgnoreCase("GameAssembly.dll")) {
+                        if (assembly != null) throw new IOException("Ambiguous GameAssembly.dll");
+                        assembly = file;
+                    }
+                }
+                if (assembly == null) throw new IOException("The game requires a separate GameAssembly.dll");
+                stamp.writeLong(assembly.length());
+                stamp.writeLong(assembly.lastModified());
+            }
             stamp.writeUTF(assetText(assets, pack + "/pack-id")); stamp.writeUTF(source.getCanonicalPath()); index(source, source, stamp);
             for (File sidecar : sidecars) {
                 if (sidecar.isDirectory()) index(sidecar.getParentFile(), sidecar, stamp);
@@ -271,21 +324,21 @@ final class GameImport {
             File data = new File(stage, "Game_Data");
             if (!new File(source, "globalgamemanagers").isFile()) check(unpack(new File(source,"data.unity3d").getPath(), data.getPath()));
             boolean loose = new File(source, "globalgamemanagers").isFile() &&
-                (version.startsWith("2020.") || version.startsWith("2021.") || version.startsWith("2022."));
-            boolean streaming = loose && version.equals("2020.3.48f1") &&
+                (il2cpp || version.startsWith("2020.") || version.startsWith("2021.") || version.startsWith("2022."));
+            boolean streaming = !il2cpp && loose && version.equals("2020.3.48f1") &&
                 new File(source, "StreamingAssets/aa/catalog.json").isFile();
             tree(source, source, data, true, loose, streaming);
             File font = new File(data, "Managed/UnityEngine.TextCoreFontEngineModule.dll");
-            if ("2021.3.45f1".equals(version) && font.isFile())
+            if (!il2cpp && "2021.3.45f1".equals(version) && font.isFile())
                 Files.move(font.toPath(), new File(stage, "textcore-source").toPath());
-            expand(assets, pack + "/data.zip", data, version);
-            expand(assets, "aether-unity/profile.zip", new File(stage,"profile"));
+            expand(assets, pack + "/data.zip", data, version, il2cpp);
+            if (!il2cpp) expand(assets, "aether-unity/profile.zip", new File(stage,"profile"));
             for (File sidecar : sidecars) {
                 File dest = new File(stage, sidecar.getName());
                 if (sidecar.getName().toLowerCase(Locale.ROOT).endsWith(".exe")) check(versionResource(sidecar.getPath(), dest.getPath()));
                 else if (sidecar.isDirectory()) tree(sidecar, sidecar, dest, true);
             }
-            check(convert(data.getPath(), version));
+            check(convert(data.getPath(), version, astc));
             if (streaming) {
                 try (java.util.stream.Stream<Path> files = Files.walk(new File(data, "StreamingAssets/aa").toPath())) {
                     if (files.anyMatch(path -> path.toString().endsWith(".bundle") && Files.isSymbolicLink(path)))
@@ -294,7 +347,15 @@ final class GameImport {
             }
             try (CountedStream sink = new CountedStream(new BufferedOutputStream(new FileOutputStream(new File(stage, "data.apk"))));
                  ZipOutputStream out = new ZipOutputStream(sink)) {
-                zip(data, data, out, sink);
+                zip(data, data, out, sink, il2cpp);
+                if (il2cpp) {
+                    // Android uses this token to invalidate extracted metadata
+                    // when switching games or importing an updated build.
+                    String guid = UUID.nameUUIDFromBytes(id).toString().replace("-", "");
+                    out.putNextEntry(new ZipEntry("assets/bin/Data/unity_app_guid"));
+                    out.write(guid.getBytes(StandardCharsets.US_ASCII));
+                    out.closeEntry();
+                }
             }
             Files.write(new File(stage,"source-index").toPath(), id);
             remove(old);

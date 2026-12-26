@@ -11,6 +11,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "tools"))
 
 import stage_unity_android
+import unity_mobile_il2cpp
 import stage_unity_linux
 import unity_legacy_sdk
 
@@ -44,6 +45,74 @@ class UnitySDKDownloadTests(unittest.TestCase):
         # Unity 2017.4.8f1 has no standalone macOS IL2CPP build support.
         self.assertEqual(players - releases, {"2017.4.8f1"})
 
+    def test_mobile_il2cpp_matches_desktop_without_duplicate_players(self):
+        if not unity_mobile_il2cpp.MANIFEST.is_file():
+            self.skipTest("AetherUnity submodule is absent")
+        desktop = runpy.run_path(str(unity_mobile_il2cpp.RUNTIME / "apple/package_il2cpp_player.py"))
+        releases, aliases = unity_mobile_il2cpp.players()
+        self.assertEqual(set(releases), set(desktop["RELEASES"]))
+        self.assertEqual(aliases, desktop["ALIASES"])
+        self.assertEqual(aliases["6000.0.71f1"], "6000.0.48f1")
+        self.assertIn("2019.4.40f1", releases)
+        self.assertEqual(set(unity_legacy_sdk.IOS_RELEASES) - set(releases), {"2017.4.8f1"})
+        modules = stage_unity_android.player_modules()
+        self.assertEqual(set(modules), set(releases) | set(unity_legacy_sdk.IOS_RELEASES))
+        self.assertEqual(len({stage_unity_android.android_lib_tag(v) for v in modules}), len(modules))
+        self.assertEqual(len({unity_legacy_sdk.ios_framework_name(v) for v in modules}), len(modules))
+        for name, row in releases.items():
+            self.assertEqual(modules[name][:2], (name, row["revision"]))
+            if name in unity_legacy_sdk.IOS_RELEASES:
+                self.assertEqual(unity_legacy_sdk.IOS_RELEASES[name][0], row["revision"])
+            for platform in ("ios", "android"):
+                self.assertEqual(len(base64.b64decode(row[platform].removeprefix("md5-"), validate=True)), 16)
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp)
+            for name in modules:
+                (assets / name).mkdir()
+                (assets / name / "pack-id").touch()
+            stage_unity_android.write_il2cpp_catalog(assets)
+            self.assertEqual({p.parent.name: p.read_text() for p in assets.glob("*/il2cpp-sdk")},
+                             {**{name: name for name in releases}, **aliases})
+            self.assertFalse(any((assets / name / "pack-id").exists() for name in aliases))
+            (assets / "2019.4.40f1/pack-id").unlink()
+            with self.assertRaisesRegex(ValueError, "2019.4.40f1"):
+                stage_unity_android.write_il2cpp_catalog(assets)
+
+    def test_android_il2cpp_player_requires_available_exports(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(unity_mobile_il2cpp, "players", return_value=({"2019.4.40f1": {}}, {})), \
+                mock.patch.object(stage_unity_android.subprocess, "check_output", return_value=b"il2cpp_init\n"):
+            lib = Path(tmp) / "libaetherunity2019_4_40unity.so"
+            lib.write_bytes(b"\0il2cpp_init\0il2cpp_data\0")
+            stage_unity_android.verify_scripting_exports(lib.parent, "llvm-nm")
+            lib.write_bytes(lib.read_bytes() + b"il2cpp_runtime_invoke\0")
+            with self.assertRaisesRegex(ValueError, "il2cpp_runtime_invoke"):
+                stage_unity_android.verify_scripting_exports(lib.parent, "llvm-nm")
+
+    def test_ios_unity6_mono_shares_the_exact_il2cpp_player(self):
+        for version in ("6000.0.31f1", "6000.1.7f1"):
+            with self.subTest(version=version):
+                release = unity_mobile_il2cpp.players()[0][version]
+                self.assertEqual(unity_legacy_sdk.IOS_RELEASES[version], (release["revision"], release["ios"]))
+
+    def test_ios_shared_player_routes_every_scripting_import_through_dispatch(self):
+        def binding(symbol, framework):
+            return f"    (undefined) external _{symbol} (from {framework})\n"
+
+        binary = Path("AetherUnity6000_0_31")
+        symbols = (binding("il2cpp_init", unity_mobile_il2cpp.BRIDGE_NAME)
+                   + binding("AetherUnityConfigureLegacyMono", "AetherUnityManaged"))
+        with mock.patch.object(unity_mobile_il2cpp.subprocess, "check_output") as nm:
+            nm.return_value = symbols
+            unity_mobile_il2cpp.verify_ios_dispatch(binary)
+            for wrong in ("AetherUnityManaged", unity_mobile_il2cpp.VM_NAME):
+                with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "script bindings"):
+                    nm.return_value = symbols + binding("il2cpp_field_get_object", wrong)
+                    unity_mobile_il2cpp.verify_ios_dispatch(binary)
+            nm.return_value = binding("AetherUnityBindScripting", unity_mobile_il2cpp.BRIDGE_NAME)
+            with self.assertRaisesRegex(ValueError, "script bindings"):
+                unity_mobile_il2cpp.verify_ios_dispatch(binary)
+
     def test_cached_download_rejects_unitychina_redirect(self):
         with tempfile.TemporaryDirectory() as tmp:
             cache = Path(tmp)
@@ -74,6 +143,8 @@ class UnitySDKDownloadTests(unittest.TestCase):
             url = "https://download.unity3d.com/download_unity/0da89fac8e79/MacEditorTargetInstaller/UnitySetup-iOS-Support-for-Editor-2021.3.45f1.pkg"
 
             def fake_curl(cmd, check, capture_output, text):
+                self.assertIn("--retry-all-errors", cmd)
+                self.assertGreater(int(cmd[cmd.index("--retry") + 1]), 0)
                 Path(cmd[cmd.index("-o") + 1]).write_bytes(payload)
                 return mock.Mock(returncode=0, stdout=url, stderr="")
 

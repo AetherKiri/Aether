@@ -1,3 +1,4 @@
 -keep class org.aether.unity.UnityLauncher { *; }
+-keep class org.aether.unity.UnityControls { *; }
 -keep class org.aether.unity.UnityGameActivity { *; }
 -keep class org.aether.unity.GameImport { *; }

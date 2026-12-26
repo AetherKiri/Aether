@@ -235,6 +235,21 @@ static func _unity_previous_bank(root: String, base: String) -> String:
     return base.path_join("unity/saves").path_join(identity)
 
 static func prepare_unity(root: String, user_root: String = "") -> Dictionary:
+    var result := _prepare_unity(root, user_root)
+    if String(result.error).is_empty() or OS.get_name() != "iOS" \
+        or not ClassDB.class_exists("AetherUnityPlayer") \
+        or not ClassDB.class_has_method("AetherUnityPlayer", "repair_imported_saves"):
+        return result
+    var games := ProjectSettings.globalize_path("user://Games").trim_suffix("/") + "/"
+    var game := ProjectSettings.globalize_path(root).simplify_path().trim_suffix("/")
+    if game.begins_with(games) and ClassDB.class_call_static(
+        "AetherUnityPlayer", "repair_imported_saves", game.substr(games.length())
+    ):
+        # Repeat the same validation and migration after repairing ownership.
+        return _prepare_unity(root, user_root)
+    return result
+
+static func _prepare_unity(root: String, user_root: String) -> Dictionary:
     var base := ProjectSettings.globalize_path("user://").trim_suffix("/") if user_root.is_empty() else user_root
     var previous := _unity_previous_bank(root, base)
     var bank := SaveStorage.require_local_bank(root, "savedata/unity", previous if DirAccess.dir_exists_absolute(previous) else "")

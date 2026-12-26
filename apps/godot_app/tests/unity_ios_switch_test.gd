@@ -56,6 +56,21 @@ func _run() -> void:
     assert(Switch.take(file, home, games, _resolve).is_empty())
     assert(not FileAccess.file_exists(file))
 
+    # A packed IL2CPP game must survive a process restart, including when
+    # another entry of the same name is still running with the Mono backend.
+    var packed: String = games[2].path.path_join("Game_Data")
+    var metadata := packed.path_join("il2cpp_data/Metadata/global-metadata.dat")
+    assert(DirAccess.make_dir_recursive_absolute(metadata.get_base_dir()) == OK)
+    assert(DirAccess.remove_absolute(packed.path_join("globalgamemanagers")) == OK)
+    _write(packed.path_join("data.unity3d"), "fixture")
+    _write(metadata, "fixture")
+    assert(Switch.queue(file, home, games[2], packed) == OK)
+    assert(Switch.take(file, home, games, _resolve) == games[2])
+    assert(Switch.take(file, home, games, _resolve).is_empty())
+    assert(Switch.queue(file, home, games[2], packed) == OK)
+    assert(DirAccess.remove_absolute(metadata) == OK)
+    assert(Switch.take(file, home, games, _resolve).is_empty())
+
     # Rebase only the container UUID, never fall back to a similarly named game.
     assert(Switch.queue(file, home, chosen, data) == OK)
     var moved := base.path_join("Updated")

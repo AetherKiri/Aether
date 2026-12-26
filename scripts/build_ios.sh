@@ -910,15 +910,15 @@ else
         --project "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER/Aether.xcodeproj" --runtime "$RENPY_BUNDLE_DIR"
     python3 "$PROJECT_ROOT/tools/stage_ios_game_import.py" \
         --project "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER/Aether.xcodeproj"
+    # The exported project now owns its combined plugin archive. Free CMake
+    # objects before the Unity frameworks and Xcode build compete for space.
+    if [[ "$PACKAGE_IPA" == true && "${GITHUB_ACTIONS:-}" == "true" && "$BUILD_TYPE_LOWER" == "debug" ]]; then
+        (cd "$PROJECT_ROOT" && python3 .github/scripts/clean-apple-build-intermediates.py ios-debug-prelink)
+    fi
     if [[ "$SIMULATOR" == false ]]; then
         python3 "$PROJECT_ROOT/tools/stage_aether_unity.py" --ios-project "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER/Aether.xcodeproj"
     fi
     if [[ "$PACKAGE_IPA" == true ]]; then
-        # Once the full export is staged, Xcode no longer needs CMake's
-        # Debug objects. Reclaim space before ld writes the app executable.
-        if [[ "${GITHUB_ACTIONS:-}" == "true" && "$BUILD_TYPE_LOWER" == "debug" ]]; then
-            (cd "$PROJECT_ROOT" && python3 .github/scripts/clean-apple-build-intermediates.py ios-debug-prelink)
-        fi
         package_ios_unsigned_ipa "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER" "$BUILD_TYPE_LOWER"
     fi
 fi

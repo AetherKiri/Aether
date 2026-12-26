@@ -14,9 +14,13 @@ def ios_prelink_targets(build: Path, export: Path) -> list[Path]:
         if path.resolve() != path or not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f"Expected a local iOS Debug export: {path}")
 
-    targets = [build / "bridge/godot_extension" / archive for archive in (
+    return [build / "bridge/godot_extension" / archive for archive in (
         "libaether_kiri_godot.a", "libaether_kiri_godot_merged.a",
     )]
+
+
+def ios_object_dirs(build: Path) -> list[Path]:
+    targets = []
     for child in build.iterdir():
         if child.name != "vcpkg_installed" and not child.is_symlink() and child.is_dir():
             targets.extend(child.glob("**/CMakeFiles/*.dir"))
@@ -25,15 +29,22 @@ def ios_prelink_targets(build: Path, export: Path) -> list[Path]:
 
 def clean(workspace: Path, stage: str) -> None:
     workspace = workspace.resolve()
-    platform, configuration = stage.removesuffix("-prelink").split("-")
+    platform, configuration = stage.removesuffix("-prelink").removesuffix("-preexport").split("-")
     export = workspace / "out/godot" / platform / configuration
     build = workspace / "out" / platform / configuration
     # CI owns these generated directories. Refuse redirected paths before
     # removing anything; retained vcpkg installs may themselves be symlinks.
     if build.resolve() != build:
         raise ValueError(f"Refusing symlinked build directory: {build}")
-    if stage == "ios-debug-prelink":
-        targets = ios_prelink_targets(build, export)
+    if stage == "ios-debug-preexport":
+        # CMake has linked the static libraries. Godot reads the staged archive,
+        # while the export still needs plugin archives from the build tree.
+        staged = workspace / "apps/godot_app/bin/ios/debug/libaether_kiri_godot.a"
+        if staged.resolve() != staged or not staged.is_file() or staged.stat().st_size == 0:
+            raise ValueError(f"Expected a staged iOS Debug extension: {staged}")
+        targets = ios_object_dirs(build)
+    elif stage == "ios-debug-prelink":
+        targets = ios_prelink_targets(build, export) + ios_object_dirs(build)
     else:
         artifact = (export / "Aether.app/Contents/MacOS/Aether" if platform == "macos"
                     else export / "Aether-Release-Unsigned.ipa")
@@ -59,6 +70,8 @@ def clean(workspace: Path, stage: str) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("ios-release", "ios-debug-prelink", "macos-release", "macos-debug"))
+    parser.add_argument("stage", choices=(
+        "ios-release", "ios-debug-preexport", "ios-debug-prelink", "macos-release", "macos-debug",
+    ))
     args = parser.parse_args()
     clean(Path.cwd(), args.stage)

@@ -50,8 +50,9 @@ public final class UnityLauncher extends Fragment {
             return "";
         }
     }
-    public static String open(Activity library, String data, String version, String cache, String saves) {
+    public static UnityControls open(Activity library, String data, String version, String cache, String saves) {
         File status = new File(cache,"session-" + UUID.randomUUID());
+        UnityControls controls = new UnityControls(status.getPath());
         library.runOnUiThread(() -> {
             try {
                 GameImport.mkdir(status.getParentFile());
@@ -61,13 +62,14 @@ public final class UnityLauncher extends Fragment {
                 library.getFragmentManager().beginTransaction().add(launcher,"unity-"+status.getName()).commitAllowingStateLoss();
                 library.getFragmentManager().executePendingTransactions();
                 Intent intent = new Intent(library,UnityGameActivity.class);
+                intent.putExtra("controls", controls.receiver);
                 intent.putExtra("data",data).putExtra("version",version).putExtra("saves",saves).putExtra("state",status.getPath());
                 launcher.startActivityForResult(intent,PLAY);
             } catch (RuntimeException | IOException e) {
                 try { Files.write(status.toPath(), ("error\n"+e).getBytes(StandardCharsets.UTF_8)); } catch (IOException ignored) {}
             }
         });
-        return status.getPath();
+        return controls;
     }
     public static void close(Activity library, String state) {
         library.sendBroadcast(new Intent(CLOSE).setPackage(library.getPackageName()).putExtra("state",state));

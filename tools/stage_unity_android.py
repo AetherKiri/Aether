@@ -239,10 +239,12 @@ def configure(build, enabled):
     gradle = build / "build.gradle"
     body = gradle.read_text().replace("\n" + marker, "").rstrip() + "\n"
     if enabled:
+        # Keep the Godot activity started while Unity has focus. Its render
+        # thread supplies the controls overlay until the app actually stops.
         node = ET.SubElement(app, "activity", {
             NS+"name": activity, NS+"process": ":aether_unity", NS+"exported": "false",
-            NS+"screenOrientation": "landscape", NS+"resizeableActivity": "false",
-            NS+"theme": "@android:style/Theme.Black.NoTitleBar.Fullscreen",
+            NS+"screenOrientation": "behind", NS+"resizeableActivity": "false",
+            NS+"theme": "@android:style/Theme.Translucent.NoTitleBar.Fullscreen",
             NS+"configChanges": "density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"})
         ET.SubElement(node, "meta-data", {NS+"name":"unityplayer.UnityActivity", NS+"value":"true"})
         def quoted(path):

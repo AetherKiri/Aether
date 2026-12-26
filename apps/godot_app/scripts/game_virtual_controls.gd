@@ -257,20 +257,23 @@ func set_enabled(enabled: bool) -> void:
         return
     _enabled = enabled
     if not enabled:
-        release_all()
+        cancel_input()
         _panel_open = false
         _menu_open = false
-        _reset_cursor_touch_gesture()
-        _cursor_mouse_dragging = false
-        _reset_cursor_drag_position()
-        _menu_touch_index = -1
-        _menu_mouse_dragging = false
-        _menu_drag_moved = false
-        _dpad_touch_index = -1
-        _dpad_mouse_dragging = false
-        _mouse_mode_blocked_touch_indices.clear()
     visible = enabled and _menu_button_enabled
     _sync_visibility()
+
+func cancel_input() -> void:
+    release_all()
+    _reset_cursor_touch_gesture()
+    _cursor_mouse_dragging = false
+    _reset_cursor_drag_position()
+    _menu_touch_index = -1
+    _menu_mouse_dragging = false
+    _menu_drag_moved = false
+    _dpad_touch_index = -1
+    _dpad_mouse_dragging = false
+    _mouse_mode_blocked_touch_indices.clear()
 
 func set_menu_button_enabled(enabled: bool) -> void:
     if _menu_button_enabled == enabled:
@@ -278,16 +281,9 @@ func set_menu_button_enabled(enabled: bool) -> void:
         return
     _menu_button_enabled = enabled
     if not enabled:
-        release_all()
+        cancel_input()
         _panel_open = false
         _menu_open = false
-        _reset_cursor_touch_gesture()
-        _cursor_mouse_dragging = false
-        _reset_cursor_drag_position()
-        _mouse_mode_blocked_touch_indices.clear()
-        _menu_touch_index = -1
-        _menu_mouse_dragging = false
-        _menu_drag_moved = false
     visible = _enabled and enabled
     _sync_visibility()
 

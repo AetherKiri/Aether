@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 import unity_mobile_il2cpp as mobile
+import unity_effekseer
 from stage_aether_unity import compiler_source, digest
 from unity_legacy_sdk import checksum_id, download, extract_pkg
 
@@ -68,7 +69,7 @@ def verify_scripting_exports(libs, nm):
             raise ValueError(f"Missing Android interpreter exports for Unity {version}: {', '.join(missing)}")
 
 
-LIBRARIES = ["libaetherunityil2cpp.so", "libemuimport.so", "libil2cpp.so", "libaetherunitycompat.so"]
+LIBRARIES = ["libaetherunityil2cpp.so", "libemuimport.so", "libil2cpp.so", "libaetherunitycompat.so", "libaethereffekseer.so"]
 NS = "{http://schemas.android.com/apk/res/android}"
 
 
@@ -238,10 +239,12 @@ def configure(build, enabled):
     gradle = build / "build.gradle"
     body = gradle.read_text().replace("\n" + marker, "").rstrip() + "\n"
     if enabled:
+        # Keep the Godot activity started while Unity has focus. Its render
+        # thread supplies the controls overlay until the app actually stops.
         node = ET.SubElement(app, "activity", {
             NS+"name": activity, NS+"process": ":aether_unity", NS+"exported": "false",
-            NS+"screenOrientation": "landscape", NS+"resizeableActivity": "false",
-            NS+"theme": "@android:style/Theme.Black.NoTitleBar.Fullscreen",
+            NS+"screenOrientation": "behind", NS+"resizeableActivity": "false",
+            NS+"theme": "@android:style/Theme.Translucent.NoTitleBar.Fullscreen",
             NS+"configChanges": "density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"})
         ET.SubElement(node, "meta-data", {NS+"name":"unityplayer.UnityActivity", NS+"value":"true"})
         def quoted(path):
@@ -280,6 +283,7 @@ def stage(build, cache, sdk, ndk, prefix):
         run(tools / "llvm-strip", "--strip-unneeded", "-o", libs / "libaetherunityil2cpp.so", vm)
         shutil.copy2(profile, assets / "profile.zip")
         shutil.copy2(RUNTIME / "android/Unity-Builtin-Shaders-LICENSE.txt", assets / "Unity-Builtin-Shaders-LICENSE.txt")
+        unity_effekseer.extract(cache, assets, unity_effekseer.ANDROID_ARM64, libs / "libaethereffekseer.so")
         cubism_lib = libs / "libLive2DCubismCore.so"
         cubism_digest = digest(cubism_lib) if cubism_lib.is_file() else ""
         recipe = (digest(Path(__file__)) + digest(HOST / "android/GameImport.java") + PROFILE_SHA
@@ -328,6 +332,8 @@ def verify(apk):
         for license_name in mobile.LICENSES:
             if not z.getinfo(base + license_name).file_size:
                 raise ValueError("Missing " + license_name)
+        if not z.getinfo("assets/aether-unity/Effekseer-LICENSE.txt").file_size:
+            raise ValueError("Missing Effekseer license")
         if hashlib.sha256(z.read("assets/aether-unity/profile.zip")).hexdigest() != PROFILE_SHA:
             raise ValueError("Wrong class library in exported APK")
 

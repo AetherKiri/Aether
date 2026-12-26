@@ -25,6 +25,7 @@ var stop_button: Button
 var timer: Timer
 var playing := false
 var closing := false
+var _restore_backdrop := false
 var player_started_at := -1
 var _overlay_metrics_ready := false
 var _overlay_last_bounds := Vector2.ZERO
@@ -148,6 +149,9 @@ func open_entry(game_entry: Dictionary, route: Dictionary) -> String:
         if error != OK:
             return error_string(error)
         surface.first_frame.connect(_poll)
+        if backend == "IL2CPP":
+            game_ready.connect(surface.watch_startup, CONNECT_ONE_SHOT)
+            surface.startup_wait_changed.connect(_show_startup_wait)
         surface.failed.connect(_failed)
         surface.exit_requested.connect(close)
     game_data = data
@@ -157,6 +161,15 @@ func open_entry(game_entry: Dictionary, route: Dictionary) -> String:
     status.text = host._t("unity.preparing")
     timer.start()
     return ""
+
+
+func _show_startup_wait(waiting: bool) -> void:
+    progress.indeterminate = waiting
+    progress.visible = waiting
+    status.text = host._t("unity.preparing" if waiting else "unity.running")
+    if surface != null:
+        scrim.visible = waiting
+        center.visible = waiting
 
 
 func _poll() -> void:
@@ -173,20 +186,25 @@ func _poll() -> void:
                 return
             if not playing and (surface == null or surface.image_texture != null):
                 playing = true
-                progress.indeterminate = false
-                progress.hide()
-                status.text = host._t("unity.running")
+                _show_startup_wait(false)
                 stop_button.text = host._t("dialog.exit_game_confirm")
-                if surface != null:
-                    scrim.hide()
-                    center.hide()
+                # A native Unity window on iOS and the embedded surface on
+                # macOS cover the shell. Its animated backdrop is a sibling
+                # of shell_root, and otherwise keeps Metal drawing offscreen.
+                if surface != null or controls_viewport != null:
                     host.shell_root.hide()
+                    _restore_backdrop = host.bg_rect.visible
+                    host.bg_rect.hide()
+                if surface != null:
                     surface_background.show()
                     surface.show()
                     surface.grab_focus()
                 if controls_viewport != null:
                     _sync_ios_overlay_metrics()
+                    controls_viewport.set_exclusive_presentation(true)
                 game_ready.emit()
+            elif playing and controls_viewport != null:
+                _sync_ios_overlay_metrics()
         "restart_required":
             timer.stop()
             host._game_save_sync().stop()
@@ -215,10 +233,12 @@ func _poll() -> void:
 func _process(_delta: float) -> void:
     if closing or not playing or native == null or controls_viewport == null:
         return
-    _sync_ios_overlay_metrics()
     var events: Array = native.poll_overlay_events()
     if events.is_empty():
         return
+    # Refresh window geometry on the status timer and before mapping a
+    # touch. Keep input responsive without a synchronous UIKit call per tick.
+    _sync_ios_overlay_metrics()
     var view_size: Vector2 = controls_viewport.view_size
     for item in events:
         if not (item is Dictionary):
@@ -381,6 +401,7 @@ func close(app_terminating := false) -> void:
     _overlay_touch_positions.clear()
     _virtual_mouse_synced_active = false
     if controls_viewport != null:
+        controls_viewport.set_exclusive_presentation(false)
         controls_viewport.set_enabled(false)
     if surface != null:
         surface.close()
@@ -389,5 +410,7 @@ func close(app_terminating := false) -> void:
             native.set_controls_visible(false)
         native.close()
         native = null
+    if _restore_backdrop:
+        host.bg_rect.show()
     closed.emit()
     queue_free()

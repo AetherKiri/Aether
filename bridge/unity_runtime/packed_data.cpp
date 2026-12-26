@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -165,7 +166,10 @@ void Extract(const fs::path &source, const fs::path &dest) {
     file.seekg(start);
     size_t next = 0;
     uint64_t offset = 0;
-    std::ofstream output;
+    // Reopening the same filebuf for successive members can leave it
+    // unbuffered on Apple libc++. Write each decoded span in bulk and
+    // check the final flush before accepting a member.
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> output(nullptr, &std::fclose);
     for (const auto &block : blocks) {
         const auto data = Decode(Read(file, block.stored), block.size, block.codec);
         const uint64_t blockEnd = offset + block.size;
@@ -173,14 +177,22 @@ void Extract(const fs::path &source, const fs::path &dest) {
             const auto &node = nodes[next];
             if (!node.size) { ++next; continue; }
             if (node.offset >= blockEnd) break;
-            if (!output.is_open()) output.open(dest / node.path, std::ios::binary);
+            if (!output) {
+                const auto path = dest / node.path;
+#ifdef _WIN32
+                output.reset(_wfopen(path.c_str(), L"wb"));
+#else
+                output.reset(std::fopen(path.c_str(), "wb"));
+#endif
+                if (!output) Invalid("Could not open unpacked UnityFS member");
+            }
             const auto from = std::max(offset, node.offset);
             const auto to = std::min(blockEnd, node.offset + node.size);
-            output.write(reinterpret_cast<const char *>(data.data() + (from - offset)), to - from);
-            if (!output) Invalid("Could not write unpacked UnityFS data");
+            const auto count = static_cast<size_t>(to - from);
+            if (std::fwrite(data.data() + (from - offset), 1, count, output.get()) != count)
+                Invalid("Could not write unpacked UnityFS data");
             if (to < node.offset + node.size) break;
-            output.close();
-            if (!output) Invalid("Could not finish writing UnityFS member");
+            if (std::fclose(output.release()) != 0) Invalid("Could not finish writing UnityFS member");
             ++next;
         }
         offset = blockEnd;

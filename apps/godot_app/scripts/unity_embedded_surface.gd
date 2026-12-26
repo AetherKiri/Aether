@@ -1,6 +1,7 @@
 extends TextureRect
 
 signal first_frame
+signal startup_wait_changed(waiting: bool)
 signal failed(message: String)
 signal exit_requested
 
@@ -22,6 +23,11 @@ var image_texture: ImageTexture
 var frame_region := AtlasTexture.new()
 var pressed_buttons := {}
 var pressed_keys := {}
+var _startup_until := 0
+var _startup_frames := 0
+var _previous_frame_at := 0
+var _white_since := -1
+var _startup_wait := false
 
 func start(cache: String) -> Error:
     expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -118,6 +124,8 @@ func _process(_delta: float) -> void:
             pixels.append_array(part[1])
         if pixels.size() < length and Time.get_ticks_usec() >= until:
             return
+    if _startup_until:
+        _check_startup_frame(Time.get_ticks_msec())
     var frame := Image.create_from_data(stride >> 2, frame_size.y, false, Image.FORMAT_RGBA8, pixels)
     var first := image_texture == null
     if first or Vector2i(image_texture.get_size()) != frame.get_size():
@@ -136,6 +144,48 @@ func _process(_delta: float) -> void:
     pixels = PackedByteArray()
     if first:
         first_frame.emit()
+
+func watch_startup(now: int = Time.get_ticks_msec()) -> void:
+    _previous_frame_at = now
+    # The first scene can spend seconds in a single coroutine before the
+    # next drawable. Count presented frames as well as bounding wall time.
+    _startup_frames = 24
+    _startup_until = now + 60000
+
+# SceneLoaded can precede the coroutine that builds the first menu. Look
+# only for sustained, slow clear frames during startup. Keep requesting
+# frames throughout and release the indicator on the first drawn pixel.
+func _check_startup_frame(now: int) -> void:
+    var slow := now - _previous_frame_at >= 100
+    _previous_frame_at = now
+    _startup_frames -= 1
+    if now >= _startup_until or (_startup_frames < 0 and not _startup_wait):
+        _startup_until = 0
+    elif (_startup_wait or slow) and _is_white_frame():
+        if _white_since < 0:
+            _white_since = now
+        elif not _startup_wait and now - _white_since >= 500:
+            _startup_wait = true
+            startup_wait_changed.emit(true)
+        return
+    _white_since = -1
+    if _startup_wait:
+        _startup_wait = false
+        _startup_until = 0
+        startup_wait_changed.emit(false)
+
+func _is_white_frame() -> bool:
+    var row := frame_size.x * 4
+    var middle := (frame_size.y >> 1) * stride + (frame_size.x >> 1) * 4
+    if pixels.decode_u32(0) != 0xffffffff or pixels.decode_u32(middle) != 0xffffffff:
+        return false
+    if row == stride:
+        return pixels.count(255) == pixels.size()
+    # Metal aligns rows to 256 bytes. Padding is outside the visible image.
+    for offset in range(0, pixels.size(), stride):
+        if pixels.slice(offset, offset + row).count(255) != row:
+            return false
+    return true
 
 func _request_frame(prefetch: bool = false) -> void:
     var viewport_pixels := get_viewport().get_texture().get_size()

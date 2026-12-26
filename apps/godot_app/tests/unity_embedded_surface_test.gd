@@ -1,6 +1,38 @@
 extends SceneTree
 
 const Surface = preload("res://scripts/unity_embedded_surface.gd")
+const PlayerView = preload("res://scripts/unity_player_view.gd")
+
+class MobileSession extends RefCounted:
+    var width := 800.0
+    var measurements := 0
+    var polls := 0
+    var touches: Array = []
+
+    func get_state(): return "running"
+    func close(): pass
+    func get_overlay_metrics():
+        measurements += 1
+        return {"width": width, "height": 480.0}
+    func poll_overlay_events():
+        polls += 1
+        var events := touches
+        touches = []
+        return events
+
+class Overlay extends RefCounted:
+    var view_size := Vector2.ZERO
+    var last_touch := Vector2.ZERO
+    var exclusive := false
+    func set_exclusive_presentation(active): exclusive = active
+    func layout(_rect, bounds, _safe, _scale): view_size = bounds
+    func set_enabled(_enabled): pass
+    func route_input(event): last_touch = event.position
+
+class Shell extends Control:
+    var shell_root := Control.new()
+    var bg_rect := ColorRect.new()
+    func _t(key): return key
 
 var failures := 0
 
@@ -23,7 +55,43 @@ func _take_requests(client: StreamPeerTCP) -> Array[int]:
 func _initialize() -> void:
     call_deferred("_run")
 
+func _test_mobile_overlay() -> void:
+    var host := Shell.new()
+    root.add_child(host)
+    host.add_child(host.shell_root)
+    host.add_child(host.bg_rect)
+    var view := PlayerView.new()
+    host.add_child(view)
+    view.host = host
+    view.progress = ProgressBar.new()
+    view.stop_button = Button.new()
+    view.status = Label.new()
+    view.timer = Timer.new()
+    for child in [view.progress, view.stop_button, view.status, view.timer]:
+        view.add_child(child)
+    var session := MobileSession.new()
+    view.native = session
+    view.controls_viewport = Overlay.new()
+    view._poll()
+    _expect(view.controls_viewport.exclusive, "Native presentation left the covered window drawing")
+    _expect(not host.shell_root.visible and not host.bg_rect.visible, "Unity left the animated library visible")
+    for i in 60:
+        view._process(1.0 / 60.0)
+    _expect(session.measurements == 1 and session.polls == 60, "Idle geometry checks or missing input polls")
+    session.width = 900
+    view._poll()
+    _expect(view.controls_viewport.view_size.x == 900, "Status poll missed a resize")
+    session.width = 1000
+    session.touches = [{"index": 1, "phase": 0, "x": 0.5, "y": 0.5}]
+    view._process(1.0 / 60.0)
+    _expect(view.controls_viewport.last_touch == Vector2(500, 240), "Touch used stale coordinates after resize")
+    view.close()
+    _expect(not view.controls_viewport.exclusive, "Leaving Unity did not resume rendering")
+    _expect(host.bg_rect.visible, "Leaving Unity did not restore the library backdrop")
+    host.free()
+
 func _run() -> void:
+    _test_mobile_overlay()
     var fixture := DirAccess.create_temp("aether-unity-surface")
     var surface := Surface.new()
     root.add_child(surface)

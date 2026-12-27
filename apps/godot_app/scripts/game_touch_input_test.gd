@@ -64,7 +64,7 @@ func _initialize() -> void:
         "cursor drag left a captured finger")
 
     # Two fingers generate only right click, even after the primary timeout.
-    for gesture_engine in ["bgi", "nexas"]:
+    for gesture_engine in ["bgi", "nexas", "luca"]:
         shell.active_runtime_kind = gesture_engine
         _test_two_finger_tap(shell, recorder, point)
 

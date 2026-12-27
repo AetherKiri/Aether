@@ -9,6 +9,12 @@ enum AetherSaveSyncStore {
         let local: URL
         private let game: String
 
+        private static func validDirectory(_ url: URL) -> Bool {
+            if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { return false }
+            var directory: ObjCBool = false
+            return !fm.fileExists(atPath: url.path, isDirectory: &directory) || directory.boolValue
+        }
+
         init(path: String, game: String, gamesDirectory: URL?) throws {
             guard path.hasPrefix("/"), !game.isEmpty, !game.hasPrefix("."),
                   !game.contains("/"), !game.contains("\\"), !game.contains("\0") else {
@@ -16,21 +22,23 @@ enum AetherSaveSyncStore {
             }
             let requested = URL(fileURLWithPath: path, isDirectory: true)
             let name = requested.lastPathComponent
-            guard ["savedata", "savedata_rs", "savedata_zh", "save_chs", "SaveData"].contains(name) else {
+            let enclosing = requested.deletingLastPathComponent()
+            // Only the LUCA provider owns a nested sync bank. Its parent
+            // may contain PC saves that must survive a full cloud restore.
+            let luca = name == "luca" && enclosing.lastPathComponent == "savedata"
+            guard luca || ["savedata", "savedata_rs", "savedata_zh", "save_chs", "SaveData"].contains(name) else {
                 throw failure("Invalid game save directory.")
             }
-            let parent = requested.deletingLastPathComponent().resolvingSymlinksInPath()
+            let root = (luca ? enclosing.deletingLastPathComponent() : enclosing).resolvingSymlinksInPath()
             if let gamesDirectory {
                 let gamesPath = gamesDirectory.resolvingSymlinksInPath().path
-                guard parent.path.hasPrefix(gamesPath + "/") else {
+                guard root.path.hasPrefix(gamesPath + "/") else {
                     throw failure("Each game must have its own folder inside Games before enabling save sync.")
                 }
             }
+            let parent = luca ? root.appendingPathComponent("savedata", isDirectory: true) : root
             let local = parent.appendingPathComponent(name, isDirectory: true)
-            let isLink = (try? local.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
-            var isDirectory: ObjCBool = false
-            let exists = fm.fileExists(atPath: local.path, isDirectory: &isDirectory)
-            guard !isLink, !exists || isDirectory.boolValue else {
+            guard (!luca || Self.validDirectory(parent)) && Self.validDirectory(local) else {
                 throw failure("Invalid game save directory.")
             }
             self.local = local
@@ -38,9 +46,11 @@ enum AetherSaveSyncStore {
         }
 
         func remote(in container: URL) -> URL {
-            container.appendingPathComponent("Documents/Games", isDirectory: true)
+            let folder = container.appendingPathComponent("Documents/Games", isDirectory: true)
                 .appendingPathComponent(game, isDirectory: true)
-                .appendingPathComponent(local.lastPathComponent == "SaveData" ? "savedata" : local.lastPathComponent, isDirectory: true)
+            let name = local.lastPathComponent
+            if name == "luca" { return folder.appendingPathComponent("savedata/luca", isDirectory: true) }
+            return folder.appendingPathComponent(name == "SaveData" ? "savedata" : name, isDirectory: true)
         }
     }
 

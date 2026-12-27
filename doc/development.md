@@ -62,6 +62,7 @@ unsupported renderer. A headless run checks the source-texture fallback.
 | `bridge/godot_extension/` | C++ GDExtension classes exposed to Godot, including the host node/player binding. |
 | `abi/` | Stable C ABI between the Godot host and the engine core. Keep this narrow and versionable. |
 | `packages/AetherKrkr/` | KiriKiri engine runtime submodule: script VM, storage, events, window/layer system, rendering, audio, movie, and plugin infrastructure (`core/`, `plugins/`, `external/`). |
+| `packages/AetherLuca/` | Optional experimental LucaSystem runtime. Keep the VM independent of host UI. See [evidence and test scopes](runtime_regression.md#lucasystem). |
 | `bridge/krkr2_runtime/` | KiriKiri integration glue: the legacy engine_api implementation, host hooks, and the krkr2core/krkr2plugin linkage. |
 | `build/` | Platform build entry scripts and validation scripts. |
 | `tests/` | Unit tests, fixtures, and generic probe profiles. Committed test profiles must not contain local absolute game paths. |

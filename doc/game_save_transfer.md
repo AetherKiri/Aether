@@ -79,6 +79,12 @@ backs up existing saves to `user://save_backups/<game-folder>/<timestamp>.zip`.
 It replaces matching files and retains files absent from the ZIP; failed writes
 are rolled back. Transfers capture the selected game before asynchronous work.
 
+## LucaSystem
+
+Launch the game once before importing an Aether archive. The player identifies the installation and copies any matching records from the previous profile. Aether exports and syncs only the game's `savedata/luca/` directory. Back up this directory before switching builds or script editions.
+
+The player can read supported Windows story slots from `savedata/` or `savedata/remote/`. Keep each `dataNNN.dat` with its optional `.info` and `.thm` files. These files remain read-only and stay outside Aether archives and cloud restores. An Aether save takes precedence over a Windows slot with the same number. Removing the Aether copy reveals the original again. This import handles supported dialogue and choice states. Global unlocks and export to Windows are outside its scope.
+
 ## iOS signing setup
 
 The app target requires iCloud Documents and container `iCloud.<bundle-id>`.

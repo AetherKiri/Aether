@@ -96,6 +96,21 @@ case "$(printf '%s' "$AETHERKIRI_ENABLE_NEXAS" | tr '[:upper:]' '[:lower:]')" in
     *) echo "[ERROR] Invalid AETHERKIRI_ENABLE_NEXAS" >&2; exit 1 ;;
 esac
 
+# Luca is optional even in trusted builds. Public CI must ignore cached checkouts.
+if [[ -z "${AETHERKIRI_ENABLE_LUCA:-}" ]]; then
+    AETHERKIRI_ENABLE_LUCA=OFF
+    case "$(printf '%s' "${AETHERKIRI_WITH_INTERNAL:-true}" | tr '[:upper:]' '[:lower:]')" in
+        1|on|true|yes)
+            if [[ -f "${AETHERKIRI_LUCA_DIR:-$SCRIPT_DIR/packages/AetherLuca}/CMakeLists.txt" ]]; then
+                AETHERKIRI_ENABLE_LUCA=ON
+            fi ;;
+    esac
+fi
+case "$(printf '%s' "$AETHERKIRI_ENABLE_LUCA" | tr '[:upper:]' '[:lower:]')" in
+    1|on|true|yes) export AETHERKIRI_ENABLE_LUCA=ON ;;
+    0|off|false|no) export AETHERKIRI_ENABLE_LUCA=OFF ;;
+    *) echo "[ERROR] Invalid AETHERKIRI_ENABLE_LUCA" >&2; exit 1 ;;
+esac
 
 # WA2 also needs a private provider, which public CI does not check out.
 # Preserve explicit overrides and detect the provider for local builds.

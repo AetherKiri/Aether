@@ -49,6 +49,50 @@ import Foundation
         try check(Data(contentsOf: legacy.local.appendingPathComponent("old-slot")) == Data([2]))
     }
 
+    static func checkLucaBank(in root: URL) throws {
+        let fm = FileManager.default
+        let games = root.appendingPathComponent("local/Games", isDirectory: true)
+        let game = games.appendingPathComponent("Story", isDirectory: true)
+        let saves = game.appendingPathComponent("savedata", isDirectory: true)
+        let cloud = root.appendingPathComponent("cloud", isDirectory: true)
+        let original = cloud.appendingPathComponent("Documents/Games/Story/savedata", isDirectory: true)
+        try fm.createDirectory(at: game, withIntermediateDirectories: true)
+        let bank = try AetherSaveSyncStore.Bank(path: saves.appendingPathComponent("luca").path,
+                                              game: "Story", gamesDirectory: games)
+        let remote = bank.remote(in: cloud)
+        check(remote.path == original.appendingPathComponent("luca").path)
+        let files = ["data001.dat", "data001.info", "data001.thm"]
+        for folder in [saves, original] {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            for file in files { try Data([7]).write(to: folder.appendingPathComponent(file)) }
+        }
+        let slot = bank.local.appendingPathComponent("123/slot")
+        try fm.createDirectory(at: slot.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: slot)
+        _ = try AetherSaveSyncStore.upload(from: bank.local, to: remote, previous: nil)
+        try check(Data(contentsOf: remote.appendingPathComponent("123/slot")) == Data([1]))
+        try Data([2]).write(to: slot)
+        try AetherSaveSyncStore.replaceLocal(from: remote, to: bank.local)
+        try check(Data(contentsOf: slot) == Data([1]))
+        for folder in [saves, original] {
+            for file in files { try check(Data(contentsOf: folder.appendingPathComponent(file)) == Data([7])) }
+        }
+
+        let other = games.appendingPathComponent("Other", isDirectory: true)
+        try fm.createDirectory(at: other, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: other.appendingPathComponent("savedata"), withDestinationURL: saves)
+        let alias = games.appendingPathComponent("Alias/savedata", isDirectory: true)
+        try fm.createDirectory(at: alias, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: alias.appendingPathComponent("luca"), withDestinationURL: bank.local)
+        for invalid in ["Story/luca", "Story/savedata/other", "savedata/luca", "Other/savedata/luca", "Alias/savedata/luca"] {
+            do {
+                _ = try AetherSaveSyncStore.Bank(path: games.appendingPathComponent(invalid).path,
+                                                game: "Story", gamesDirectory: games)
+                preconditionFailure("Accepted invalid nested save bank")
+            } catch { check((error as NSError).domain == "AetherSaveSync") }
+        }
+    }
+
     static func main() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("AetherSaveSyncTests-" + UUID().uuidString)
@@ -97,6 +141,7 @@ import Foundation
         check(!fm.fileExists(atPath: abandoned.path))
         try check(fm.contentsOfDirectory(atPath: local.deletingLastPathComponent().path) == ["savedata"])
         try checkRealLiveBank(in: root.appendingPathComponent("RealLiveTests"))
+        try checkLucaBank(in: root.appendingPathComponent("LucaTests"))
         let siglusGame = root.appendingPathComponent("local/Games/CLANNAD")
         for name in ["savedata_zh", "save_chs"] {
             let bank = try AetherSaveSyncStore.Bank(path: siglusGame.appendingPathComponent(name).path,

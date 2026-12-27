@@ -291,6 +291,8 @@ The N2System submodule pins a commit from its `aether` integration branch. N2Sys
   build. Trusted CI uses the read-only `AETHER_NEXAS_DEPLOY_KEY` and checks
   the native image inside each package before upload.
 
+- **Luca runtime** — Native builds with `./build.sh` detect `packages/AetherLuca` or the checkout at `AETHERKIRI_LUCA_DIR` unless `AETHERKIRI_WITH_INTERNAL=false`. Set `AETHERKIRI_ENABLE_LUCA=OFF` to opt out. Direct CMake builds require `-DAETHERKIRI_ENABLE_LUCA=ON`. Keep the original EXE and the full `files` or `base/files` directory together. The experimental provider reads archive declarations from the EXE without running it. Leave the startup script blank for normal playback. An explicit script opens a diagnostic session. See [save transfer](doc/game_save_transfer.md#lucasystem) and [verification scope](doc/runtime_regression.md#lucasystem).
+
 - **QLIE runtime** — initialize `packages/AetherELIQ` with
   `git submodule update --init packages/AetherELIQ` for native builds. It
   is enabled by default when the package is present and default runtimes are

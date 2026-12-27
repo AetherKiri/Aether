@@ -27,12 +27,22 @@ func _run() -> void:
     var source := ProjectSettings.globalize_path("res://../../packages/AetherLiveMaker/tests/fixtures")
     DirAccess.make_dir_recursive_absolute(game)
     DirAccess.make_dir_recursive_absolute(writable)
-    # The synthetic archive supplies a main script. Override it with the
-    # two loose render fixtures so a successful frame also tests precedence.
-    for relative in ["game.exe", "render/ゲームメイン.lsb", "render/pic.gal"]:
+    # The archive contains a compiled entry script. The loose LSC wins.
+    for relative in ["game.exe", "render/pic.gal"]:
         if DirAccess.copy_absolute(source.path_join(relative), game.path_join(relative.get_file())) != OK:
             _fail("Cannot stage LiveMaker fixture")
             return
+    var entry := FileAccess.open(game.path_join("ゲームメイン.lsc"), FileAccess.WRITE)
+    if entry == null:
+        _fail("Cannot stage LiveMaker entry")
+        return
+    entry.store_string("""<?xml version="1.0" encoding="utf-8"?>
+<Page><Version>200</Version><Command>
+<Item Command="ImgNew"><Name>"sprite"</Name><Source>"pic.gal"</Source><PR_LEFT>10</PR_LEFT><PR_TOP>10</PR_TOP></Item>
+<Item Command="EditNew"><Name>"input"</Name><PR_LEFT>80</PR_LEFT><PR_TOP>50</PR_TOP><PR_WIDTH>200</PR_WIDTH><PR_HEIGHT>32</PR_HEIGHT></Item>
+<Item Command="Wait"><Calc>TRUE</Calc><Time>60000</Time></Item>
+</Command></Page>""")
+    entry.close()
     player = ClassDB.instantiate("AetherRuntimePlayer")
     root.add_child(player as Node)
     for host in ["native", "legacy"]:
@@ -62,6 +72,17 @@ func _run() -> void:
         var offset := (10 * 800 + 10) * 4
         if frame.get("width") != 800 or frame.get("height") != 600 or rgba.slice(offset, offset + 4) != PackedByteArray([255, 0, 0, 255]):
             _fail("Missing red sprite in LiveMaker frame")
+            return
+        var edit: Dictionary = player.get_text_input_state()
+        if not edit.get("ime_active") or not edit.get("attention_point_valid") or int(edit.attention_x) < 80:
+            _fail("Missing LiveMaker caret")
+            return
+        if player.send_text_input("春🌙") != OK or player.tick(1.0 / 60.0) != OK:
+            _fail("Cannot commit text")
+            return
+        edit = player.get_text_input_state()
+        if edit.get("text") != "春🌙" or edit.get("selection_start") != 2 or edit.get("selection_end") != 2:
+            _fail("LiveMaker selection must use Unicode scalar offsets")
             return
         player.destroy_engine()
         var bank := String(Locations.resolve(game, "livemaker", {}, writable).main.path)

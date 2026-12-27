@@ -244,6 +244,41 @@ engine_result_t Input(void *opaque, const engine_input_event_t *event) {
     }
 }
 
+engine_result_t EditDetails(void *opaque, engine_text_input_state_t *state) {
+    if (!state || state->struct_size < sizeof(*state)) return ENGINE_RESULT_INVALID_ARGUMENT;
+    auto &runtime = *static_cast<Runtime *>(opaque);
+    *state = {};
+    state->struct_size = sizeof(*state);
+    if (!runtime.game || runtime.paused) return ENGINE_RESULT_OK;
+    lm_edit edit{};
+    int active = runtime.api.edit(runtime.game, &edit, nullptr, 0);
+    if (active < 0) return ENGINE_RESULT_INTERNAL_ERROR;
+    if (active) {
+        state->ime_active = 1;
+        state->attention_point_valid = 1;
+        state->attention_x = edit.x;
+        state->attention_y = edit.y;
+        state->text_available = 1;
+        state->text_utf8_bytes = edit.length;
+        state->selection_start = edit.start;
+        state->selection_end = edit.end;
+    }
+    return ENGINE_RESULT_OK;
+}
+
+engine_result_t CopyEdit(void *opaque, char *out, uint32_t size, uint32_t *written) {
+    if (!out || !size || !written) return ENGINE_RESULT_INVALID_ARGUMENT;
+    auto &runtime = *static_cast<Runtime *>(opaque);
+    *written = 0;
+    out[0] = 0;
+    if (!runtime.game || runtime.paused) return ENGINE_RESULT_OK;
+    lm_edit edit{};
+    int status = runtime.api.edit(runtime.game, &edit, reinterpret_cast<uint8_t *>(out), size);
+    if (status < 0) return edit.length >= size ? ENGINE_RESULT_INVALID_ARGUMENT : ENGINE_RESULT_INTERNAL_ERROR;
+    *written = edit.length;
+    return ENGINE_RESULT_OK;
+}
+
 engine_runtime_provider_v1_t Provider() {
     engine_runtime_provider_v1_t provider{};
     provider.struct_size = sizeof(provider);
@@ -266,6 +301,8 @@ engine_runtime_provider_v1_t Provider() {
     provider.get_frame_desc = FrameDesc;
     provider.read_frame_rgba = Read;
     provider.send_input = Input;
+    provider.get_text_input_details = EditDetails;
+    provider.copy_text_input_text = CopyEdit;
     provider.get_frame_rendered_flag = [](void *opaque, uint32_t *out) {
         const auto &runtime = *static_cast<Runtime *>(opaque);
         if (!out) return ENGINE_RESULT_INVALID_ARGUMENT;

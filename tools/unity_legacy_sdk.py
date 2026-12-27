@@ -13,6 +13,7 @@ import struct
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
+from urllib.parse import unquote, urlsplit
 import zipfile
 import zlib
 
@@ -102,6 +103,32 @@ def verify_target_modules(directory, expected):
         raise ValueError(f"Unexpected Mac standalone engine modules in {directory}")
 
 
+def fetch_official_installer(url, installer):
+    # Ask curl for one hop at a time so we can reject a regional Location
+    # before making a request to that host or downloading its installer.
+    for _ in range(11):  # Initial request plus at most ten redirects.
+        target = urlsplit(url)
+        host = unquote(target.hostname or "").encode("idna").decode("ascii").lower().rstrip(".")
+        if target.scheme != "https" or not host or target.username is not None:
+            raise ValueError("Unity installer URL must use HTTPS with no credentials")
+        if host == "unitychina.cn" or host.endswith(".unitychina.cn"):
+            raise ValueError(f"Unity download redirected to the regional China mirror ({host})")
+        response = subprocess.run(
+            ["curl", "--disable", "--fail", "--retry", "3", "--retry-all-errors", "--proto", "=https",
+             "--write-out", "%{http_code}\\n%{redirect_url}", "--output", installer, url],
+            check=True, stdout=subprocess.PIPE, text=True,
+        )
+        status, _, redirect = response.stdout.partition("\n")
+        if status in {"301", "302", "303", "307", "308"} and redirect:
+            installer.unlink(missing_ok=True)
+            url = redirect
+        elif status == "200":
+            return
+        else:
+            raise ValueError(f"Unexpected Unity installer response (HTTP {status})")
+    raise ValueError("Too many redirects for the Unity installer")
+
+
 def cached_download(cache, url, checksum, *, release_fallback=False):
     directory = cache / "downloads"
     directory.mkdir(parents=True, exist_ok=True)
@@ -111,22 +138,18 @@ def cached_download(cache, url, checksum, *, release_fallback=False):
     with tempfile.TemporaryDirectory(dir=directory) as work:
         tmp = Path(work) / path.name
         try:
-            result = subprocess.run(
-                # A truncated SDK (curl 18) is not retried by --retry alone.
-                ["curl", "-fsSL", "--retry", "3", "--retry-all-errors", "--proto", "=https",
-                 "--proto-redir", "=https", "-w", "%{url_effective}", "-o", tmp, url],
-                check=True, capture_output=True, text=True,
-            )
-            effective = result.stdout.strip()
-            if "unitychina.cn" in effective:
-                raise ValueError(
-                    f"Unity download redirected to regional China mirror ({effective}), "
-                    "which ships incompatible f1c* binaries. Route download.unity3d.com through a global network."
+            if release_fallback:
+                fetch_official_installer(url, tmp)
+            else:
+                subprocess.run(
+                    ["curl", "-fsSL", "--retry", "3", "--retry-all-errors", "--proto", "=https",
+                     "--proto-redir", "=https", "-o", tmp, url],
+                    check=True, capture_output=True, text=True,
                 )
             if not matches_checksum(tmp, checksum):
                 raise ValueError(
                     f"Runtime download checksum mismatch: {path.name} "
-                    f"(url={effective}, size={tmp.stat().st_size}, md5={md5_sri(tmp)}, sha256={sha256(tmp)})"
+                    f"(source={url}, size={tmp.stat().st_size}, md5={md5_sri(tmp)}, sha256={sha256(tmp)})"
                 )
         except (OSError, subprocess.CalledProcessError, ValueError) as official_error:
             if not release_fallback:

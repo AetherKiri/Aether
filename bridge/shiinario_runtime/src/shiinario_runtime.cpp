@@ -348,6 +348,12 @@ private:
     }
 
     void OpenAudio() {
+#if defined(__ANDROID__)
+        // Godot owns the activity, so SDL_main never runs and SDLActivity's
+        // Java audio bindings are unavailable. Use the native OpenSL ES driver.
+        SDL_SetMainReady();
+        SDL_SetHintWithPriority(SDL_HINT_AUDIODRIVER, "openslES", SDL_HINT_OVERRIDE);
+#endif
         if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
             Log(ENGINE_RUNTIME_LOG_WARNING, SDL_GetError());
             return;

@@ -1,6 +1,6 @@
 ---
 name: runtime-development
-description: Use when adding an Aether runtime, investigating script or opcode semantics, or comparing engine behavior to the original game or across session hosts. Route individual KiriKiri game fixes to fix-aetherkiri-game-compatibility. Skip unrelated UI, CI, packaging and dependency maintenance.
+description: Use when adding an Aether runtime, investigating script or opcode semantics, fixing in-game UI, settings, input or replay behavior, or comparing engine behavior to the original game or across session hosts. Route individual KiriKiri game fixes to fix-aetherkiri-game-compatibility. Skip unrelated UI, CI, packaging and dependency maintenance.
 ---
 
 # Develop and verify an Aether runtime
@@ -18,11 +18,19 @@ description: Use when adding an Aether runtime, investigating script or opcode s
    claims. If a reference is missing, label the gap and continue only with
    independently testable work.
 
+Keep each reported symptom in the test plan as more arrive. Record the game
+revision, entry path, expected behavior, actual result and remaining gap for
+each. Group shared causes only after checking how each edition uses them.
+
 ## Trace the first divergence
 
 - Replay identical inputs. Narrow the interval between the last matching
   checkpoint and the first mismatch. See the [comparison guide](references/differential-testing.md)
   for visual, timing and session differences.
+- For in-game controls, settings, dialogue, transitions or galleries, use the
+  [interaction checks](references/interaction-checks.md). Follow an input
+  through hit testing, the state change, the visible or audible result and
+  the return path. Include the same screen opened from different parents.
 - For an instruction, track decoding and execution separately in the
   [opcode notes](templates/opcodes.md). A correct operand width does not
   establish a layer change, wait or jump.

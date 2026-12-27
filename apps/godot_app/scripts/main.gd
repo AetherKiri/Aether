@@ -658,6 +658,7 @@ const UI_TEXT := {
         "message.launch_unsupported_game": "无法识别此游戏的引擎。请确认游戏文件完整，且 Aether 支持该游戏的引擎。",
         "message.cover_file_missing": "无法读取所选封面图片：%s",
         "message.photo_picker_unavailable": "相册暂时无法打开，请稍后重试。",
+        "message.game_data_save_failed": "游戏数据保存失败。请检查可用空间和存档目录的写入权限。",
         "message.cover_save_failed": "封面保存失败，请检查游戏目录及其配置文件。",
         "message.game_exists": "游戏已存在：%s",
         "message.builtin_delete_failed": "删除内置 Demo 时发生错误：%s",
@@ -1156,6 +1157,7 @@ const UI_TEXT := {
         "message.launch_unsupported_game": "無法辨識此遊戲的引擎。請確認遊戲檔案完整，且 Aether 支援該遊戲的引擎。",
         "message.cover_file_missing": "無法讀取所選封面圖片：%s",
         "message.photo_picker_unavailable": "相簿暫時無法開啟，請稍後再試。",
+        "message.game_data_save_failed": "遊戲資料儲存失敗。請檢查可用空間及存檔目錄的寫入權限。",
         "message.cover_save_failed": "封面儲存失敗，請檢查遊戲目錄及其設定檔。",
         "message.game_exists": "遊戲已存在：%s",
         "message.builtin_delete_failed": "刪除內建 Demo 時發生錯誤：%s",
@@ -1656,6 +1658,7 @@ You can find it any time under Settings → QQ Group.",
         "message.launch_unsupported_game": "Could not identify this game's engine. Check that the game files are complete and that Aether supports its engine.",
         "message.cover_file_missing": "Could not read the selected cover image: %s",
         "message.photo_picker_unavailable": "The photo picker is unavailable. Please try again.",
+        "message.game_data_save_failed": "Could not save game data. Check available space and write access to the save folder.",
         "message.cover_save_failed": "Could not save the cover. Check the game folder and its configuration file.",
         "message.game_exists": "Game already exists: %s",
         "message.builtin_delete_failed": "Could not completely delete the built-in demo: %s",
@@ -2121,6 +2124,7 @@ You can find it any time under Settings → QQ Group.",
         "message.launch_unsupported_game": "このゲームのエンジンを識別できませんでした。ゲームのファイルが揃っていることと、Aether がそのエンジンに対応していることを確認してください。",
         "message.cover_file_missing": "選択したカバー画像を読み込めません：%s",
         "message.photo_picker_unavailable": "写真を開けません。もう一度お試しください。",
+        "message.game_data_save_failed": "ゲームデータを保存できません。空き容量と保存先の書き込み権限を確認してください。",
         "message.cover_save_failed": "カバーを保存できません。ゲームフォルダーと設定ファイルを確認してください。",
         "message.game_exists": "ゲームは既に存在します：%s",
         "message.builtin_delete_failed": "内蔵デモを完全に削除できませんでした：%s",
@@ -2586,6 +2590,7 @@ You can find it any time under Settings → QQ Group.",
         "message.launch_unsupported_game": "이 게임의 엔진을 식별할 수 없습니다. 게임 파일이 모두 있고 Aether가 해당 엔진을 지원하는지 확인하세요.",
         "message.cover_file_missing": "선택한 표지 이미지를 읽을 수 없습니다: %s",
         "message.photo_picker_unavailable": "사진 선택기를 열 수 없습니다. 다시 시도해 주세요.",
+        "message.game_data_save_failed": "게임 데이터를 저장하지 못했습니다. 남은 공간과 저장 폴더의 쓰기 권한을 확인해 주세요.",
         "message.cover_save_failed": "표지를 저장할 수 없습니다. 게임 폴더와 설정 파일을 확인해 주세요.",
         "message.game_exists": "게임이 이미 있습니다: %s",
         "message.builtin_delete_failed": "내장 데모를 완전히 삭제하지 못했습니다: %s",
@@ -3081,6 +3086,7 @@ You can find it any time under Settings → QQ Group.",
         "message.launch_unsupported_game": "No se pudo identificar el motor del juego. Comprueba que los archivos del juego estén completos y que Aether sea compatible con su motor.",
         "message.cover_file_missing": "No se ha podido leer la imagen de portada seleccionada: %s",
         "message.photo_picker_unavailable": "El selector de fotos no está disponible. Vuelve a intentarlo.",
+        "message.game_data_save_failed": "No se pudieron guardar los datos. Comprueba el espacio disponible y los permisos de escritura de la carpeta de guardado.",
         "message.cover_save_failed": "No se ha podido guardar la portada. Comprueba la carpeta del juego y su archivo de configuración.",
         "message.game_exists": "El juego ya existe: %s",
         "message.builtin_delete_failed": "No se ha podido eliminar por completo la demo integrada: %s",
@@ -3152,6 +3158,8 @@ const RUNTIME_N2SYSTEM := "n2system"
 const RUNTIME_YURIS := "yuris"
 const RUNTIME_SYSTEMC := "systemc"
 const RUNTIME_KAGUYA := "kaguya"
+const RUNTIME_SILKY := "silky"
+const RUNTIME_NEKOSDK := "nekosdk"
 const RUNTIME_MAJIRO := "majiro"
 const RUNTIME_EXHIBIT := "exhibit"
 const RUNTIME_PLAYER_CLASS := "AetherRuntimePlayer"
@@ -13379,6 +13387,10 @@ func _probe_game_runtime_kind(root: String, runtime_kind: String, startup_script
             return RUNTIME_MAJIRO
         if int(player.probe_runtime(RUNTIME_KAGUYA, root)) >= 90:
             return RUNTIME_KAGUYA
+        if int(player.probe_runtime(RUNTIME_SILKY, root)) >= 90:
+            return RUNTIME_SILKY
+        if int(player.probe_runtime(RUNTIME_NEKOSDK, root)) >= 90:
+            return RUNTIME_NEKOSDK
         if int(player.probe_runtime(RUNTIME_ESCUDE, root)) >= 90:
             return RUNTIME_ESCUDE
         if int(player.probe_runtime(RUNTIME_ENTISGLS, root)) >= 90:
@@ -15096,6 +15108,8 @@ func _switch_runtime_player(runtime_kind: String, route: Dictionary = {}) -> boo
         else "ExHIBIT"
         if normalized == RUNTIME_EXHIBIT
         else "KaGuYa" if normalized == RUNTIME_KAGUYA
+        else "Silky" if normalized == RUNTIME_SILKY
+        else "NekoSDK" if normalized == RUNTIME_NEKOSDK
         else "Majiro" if normalized == RUNTIME_MAJIRO
         else "SystemC"
         if normalized == RUNTIME_SYSTEMC
@@ -15280,6 +15294,20 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
     if operation == "runtime_open_url":
         if argument.begins_with("https://") or argument.begins_with("http://"):
             OS.shell_open(argument)
+        return
+    if operation == "runtime_audio_cache_failed" and active_runtime_kind in [RUNTIME_SILKY, RUNTIME_NEKOSDK]:
+        push_warning("Could not cache a game sound. Check free disk space and cache permissions.")
+        return
+    if operation == "runtime_save_failed" and active_runtime_kind in [RUNTIME_SILKY, RUNTIME_NEKOSDK]:
+        _show_system_alert(_t("message.game_data_save_failed"), _t("alert.warning_title"))
+        return
+    if operation == "nekosdk_version" and active_runtime_kind == RUNTIME_NEKOSDK:
+        _show_system_alert(argument, "Version")
+        return
+    if operation == "nekosdk_open_manual" and active_runtime_kind == RUNTIME_NEKOSDK:
+        var game_manual := active_game_path.path_join("manual/index.html").simplify_path()
+        if argument.simplify_path() == game_manual and FileAccess.file_exists(game_manual):
+            OS.shell_open(game_manual)
         return
     if operation == "majiro_open_manual" and active_runtime_kind == RUNTIME_MAJIRO:
         if argument.is_absolute_path() and FileAccess.file_exists(argument):
@@ -16329,6 +16357,8 @@ func _ensure_player_initialized(launch_root: String = "", route: Dictionary = {}
         if current_player_runtime_kind == RUNTIME_XSYSTEM4
         else "ExHIBIT" if current_player_runtime_kind == RUNTIME_EXHIBIT
         else "KaGuYa" if current_player_runtime_kind == RUNTIME_KAGUYA
+        else "Silky" if current_player_runtime_kind == RUNTIME_SILKY
+        else "NekoSDK" if current_player_runtime_kind == RUNTIME_NEKOSDK
         else "Majiro" if current_player_runtime_kind == RUNTIME_MAJIRO
         else "SystemC" if current_player_runtime_kind == RUNTIME_SYSTEMC
         else "YU-RIS" if current_player_runtime_kind == RUNTIME_YURIS
@@ -18943,6 +18973,15 @@ func _log_input_trace(delta: float, tick_ms: float, update_ms: float) -> void:
 func _notification(what: int) -> void:
     if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
         _send_siglus_joypad_events(siglus_joypad.release_all())
+    if what == NOTIFICATION_WM_MOUSE_EXIT or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+        # A held secondary button can drive skip. Captured moves are clamped
+        # to the viewport, so notify the runtime when capture is lost.
+        if (player != null and game_running and active_runtime_kind == RUNTIME_NEKOSDK
+                and active_mouse_buttons.has(MOUSE_BUTTON_RIGHT)):
+            var pos: Vector2 = active_mouse_buttons[MOUSE_BUTTON_RIGHT]
+            active_mouse_buttons.erase(MOUSE_BUTTON_RIGHT)
+            _send_game_pointer_event(POINTER_UP, 0, pos.x, pos.y, 0.0, 0.0,
+                _map_mouse_button(MOUSE_BUTTON_RIGHT), POINTER_MOD_CANCEL)
     if what == NOTIFICATION_WM_MOUSE_ENTER or what == NOTIFICATION_WM_MOUSE_EXIT:
         runtime_pointer_in_window = what == NOTIFICATION_WM_MOUSE_ENTER
         _sync_runtime_cursor()

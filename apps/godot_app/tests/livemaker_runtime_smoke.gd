@@ -84,8 +84,14 @@ func _run() -> void:
         if edit.get("text") != "春🌙" or edit.get("selection_start") != 2 or edit.get("selection_end") != 2:
             _fail("LiveMaker selection must use Unicode scalar offsets")
             return
-        player.destroy_engine()
         var bank := String(Locations.resolve(game, "livemaker", {}, writable).main.path)
+        if player.pause() != OK or not FileAccess.file_exists(bank.path_join("save.dat")):
+            _fail("Suspending LiveMaker must flush the status before close")
+            return
+        if player.resume() != OK:
+            _fail("LiveMaker could not resume")
+            return
+        player.destroy_engine()
         if not FileAccess.file_exists(bank.path_join("save.dat")) or FileAccess.file_exists(game.path_join("save.dat")):
             _fail("LiveMaker must use its own save bank")
             return

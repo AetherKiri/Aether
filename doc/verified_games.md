@@ -2,7 +2,7 @@
 
 [简体中文](verified_games.zh-CN.md)
 
-Last updated: 2026-12-18
+Last updated: 2026-12-27
 
 This document tracks games that have been manually smoke-tested with
 AetherKiri. It is a compatibility notebook, not a guarantee that every route,
@@ -20,7 +20,7 @@ movie, plugin path, or save state in a title has been exhaustively validated.
 
 | Game | Verified platforms / builds | Verified scope | Result | Verifier | Notes |
 | --- | --- | --- | --- | --- | --- |
-| 死月妖花～四月八日～ 2.0.0.4 (LiveMaker 3, Chinese patch) | macOS arm64 Debug, Godot 4.7.2 | First-run save check and restart, title, first scenario, Chinese dialogue, save in the native session, load in the Godot session and advance through the following choice | Flow verified | Local Godot probes and frame review | Standalone native probes on an iOS arm64 simulator and an Android 15 arm64 emulator with 16 KB pages also reached the title, loaded the desktop save and advanced dialogue. Physical devices, speaker output and later chapters remain unverified. |
+| 死月妖花～四月八日～ 2.0.0.4 (LiveMaker 3, Chinese patch) | macOS arm64 Debug, Godot 4.7.2 | First-run save check and restart, animated title, Chinese dialogue, native save and Godot load, choices, name entry, history, character profiles and return to the scenario map after 四月病 | Flow verified | Local Godot and native probes with frame review | Standalone native probes on an iOS arm64 simulator and an Android 15 arm64 emulator with 16 KB pages also reached the title, loaded a desktop save and advanced dialogue. Physical devices, speaker output and later chapters remain unverified. |
 | 悠久のカンパネラ (Unity Mono) | iOS Debug 10020, iPhone 15 Pro | Launch, start a new game and advance dialogue | Flow verified | @akitaSummer | The title menu responded immediately after launch without opening Control Center first. |
 | Summer Clover (Unity Mono) | iOS Debug 10015, iPhone 15 Pro | Launch from the library with an existing import | Smoke verified | @akitaSummer | The game displayed its opening screen with sound. The Unity 2020.3.48f1 player previously rendered behind a black view. |
 | カノジョの妹のあざと誘惑～純愛なんてゴミですよ先輩～ (SoftPal) | Standalone SoftPal QA on iPad mini (A17 Pro) for Japanese, macOS and iPad mini simulator for Simplified Chinese | Start, save and load, history, portrait and flowchart navigation | Flow verified | SoftPal QA device and simulator tests | Checked scrolling, cancellation, start and branch jumps, choice highlights and repeat jumps after loading. With the optional Kanoimo Lua loader, checked 418 distinct dialogue positions, Chinese choices and loading both Japanese and Chinese saves. |

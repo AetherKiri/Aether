@@ -86,9 +86,15 @@ struct Runtime {
     bool paused = false;
 
     ~Runtime() {
+        CloseAudio();
+        if (game) api.close(game);
+    }
+
+    void CloseAudio() {
         if (device) SDL_CloseAudioDevice(device);
         if (audio_initialized) SDL_QuitSubSystem(SDL_INIT_AUDIO);
-        if (game) api.close(game);
+        device = 0;
+        audio_initialized = false;
     }
 
     static void Log(void *context, int32_t level, const char *message) {
@@ -158,6 +164,7 @@ engine_result_t Open(void *opaque, const char *root, const char *startup) {
         return ENGINE_RESULT_IO_ERROR;
     }
     runtime.api = host.api;
+    runtime.error.clear();
     runtime.OpenAudio();
     lm_host callbacks{&runtime, Runtime::Log, MediaSymbol, nullptr};
 #ifdef __ANDROID__
@@ -168,7 +175,10 @@ engine_result_t Open(void *opaque, const char *root, const char *startup) {
     };
 #endif
     runtime.game = runtime.api.open(&callbacks, root, runtime.writable.c_str(), !runtime.device, &runtime.frame);
-    if (!runtime.game) return ENGINE_RESULT_IO_ERROR;
+    if (!runtime.game) {
+        runtime.CloseAudio();
+        return ENGINE_RESULT_IO_ERROR;
+    }
     if (runtime.device) SDL_PauseAudioDevice(runtime.device, 0);
     return ENGINE_RESULT_OK;
 }

@@ -92,8 +92,10 @@ if(TARGET aether_shiinario_runtime AND NOT (IOS OR ANDROID))
 endif()
 
 if(ENABLE_TESTS AND TARGET aether_livemaker_runtime AND NOT (IOS OR ANDROID))
+    find_package(SDL2 CONFIG REQUIRED)
     add_executable(livemaker-native-test "${CMAKE_SOURCE_DIR}/tests/livemaker_native/provider.cpp")
-    target_link_libraries(livemaker-native-test PRIVATE aether_native_host)
+    target_link_libraries(livemaker-native-test PRIVATE aether_native_host
+        $<IF:$<TARGET_EXISTS:SDL2::SDL2>,SDL2::SDL2,SDL2::SDL2-static>)
     add_custom_command(TARGET livemaker-native-test POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:aether_livemaker_host>"
             "$<TARGET_FILE_DIR:livemaker-native-test>" VERBATIM)

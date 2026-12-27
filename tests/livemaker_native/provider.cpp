@@ -2,9 +2,12 @@
 #include "aether/native_host/runtime_session.h"
 #include "engine_runtime_provider.h"
 
+#define SDL_MAIN_HANDLED
+#include <SDL.h>
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
@@ -45,6 +48,16 @@ void Play(const std::string &game, const std::string &saves, bool automatic) {
         option.key_utf8 = "runtime";
         option.value_utf8 = "livemaker";
         Check(handle, engine_set_option(handle, &option));
+        // A plausible header can pass detection while the VF index is
+        // unreadable. A retry on the same session must get a fresh device.
+        auto broken = fs::u8path(game).parent_path() / "broken";
+        fs::create_directory(broken);
+        const char header[32] = {'v', 'f', 102, 0, 0, 0, 1};
+        std::ofstream(broken / "game.dat", std::ios::binary).write(header, sizeof(header));
+        const auto before = SDL_WasInit(SDL_INIT_AUDIO);
+        Require(engine_open_game(handle, broken.u8string().c_str(), nullptr) == ENGINE_RESULT_IO_ERROR,
+                "Malformed archive should fail during startup");
+        Require(SDL_WasInit(SDL_INIT_AUDIO) == before, "Failed startup leaked SDL audio");
     }
     Check(handle, engine_open_game_async(handle, game.c_str(), nullptr));
     uint32_t state = ENGINE_STARTUP_STATE_RUNNING;

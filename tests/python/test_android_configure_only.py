@@ -125,10 +125,12 @@ class AndroidConfigureOnlyTests(unittest.TestCase):
         self.assertEqual(old_apk.read_bytes(), b"previous build")
         self.assertEqual(list(old_apk.parent.glob(".aether-export.*")), [])
 
-        def write_apk(extension):
+        def write_apk(extension, *, rfvp_core=False):
             with zipfile.ZipFile(fixture, "w") as apk:
                 apk.writestr("AndroidManifest.xml", b"manifest")
                 apk.writestr("lib/arm64-v8a/libaether_kiri_godot.so", b"\x7fELF" + extension)
+                if rfvp_core:
+                    apk.writestr("lib/arm64-v8a/libaether_rfvp_android.so", b"\x7fELFfixture")
                 for name in ("libengine_api.so", "libSDL2.so", "libomp.so"):
                     apk.writestr(f"lib/arm64-v8a/{name}", b"\x7fELFfixture")
 
@@ -142,13 +144,20 @@ class AndroidConfigureOnlyTests(unittest.TestCase):
 
         self.env["AETHERKIRI_ENABLE_RFVP"] = "ON"
         previous = old_apk.read_bytes()
-        write_apk(b"rfvp\0fvp-hcb\0")
+        provider = b"FVP (rfvp)\0rfvp Godot GPU Bridge\0"
+        write_apk(provider)
+        result = export()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("lib/arm64-v8a/libaether_rfvp_android.so", result.stderr)
+        self.assertEqual(old_apk.read_bytes(), previous)
+
+        write_apk(b"rfvp\0fvp-hcb\0", rfvp_core=True)
         result = export()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing the RFVP runtime", result.stderr)
         self.assertEqual(old_apk.read_bytes(), previous)
 
-        write_apk(b"FVP (rfvp)\0rfvp Godot GPU Bridge\0")
+        write_apk(provider, rfvp_core=True)
         result = export()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(old_apk.read_bytes(), fixture.read_bytes())

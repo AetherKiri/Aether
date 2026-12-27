@@ -13,7 +13,7 @@ import tempfile
 import zipfile
 
 import unity_effekseer
-from unity_mobile_il2cpp import write_ios_privacy_manifest
+from unity_mobile_il2cpp import LICENSES as IL2CPP_LICENSES, write_ios_privacy_manifest
 from build_legacy_unity_ios import stage_players
 from unity_legacy_sdk import (IOS_IPA, build_mac_presentation, install_mac_players, install_mac_presentation,
                               verify_managed_host)
@@ -142,7 +142,7 @@ def stage_mac(app, cache, arch):
         if (helpers / "IL2CPP").is_dir():
             shutil.rmtree(helpers / "IL2CPP")
         (resources / "il2cpp-players.plist").unlink(missing_ok=True)
-        for name in ("Blink-LICENSE.txt", "Dyncall-LICENSE.txt", "BearSSL-LICENSE.txt"):
+        for name in IL2CPP_LICENSES:
             (resources / name).unlink(missing_ok=True)
         (resources / "pack-id").unlink(missing_ok=True)
         if (helpers / "EmuHost.app").is_dir():

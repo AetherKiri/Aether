@@ -9,7 +9,7 @@ import tempfile
 
 RUNTIME = Path(__file__).resolve().parents[1] / "packages/AetherUnity/runtime"
 MANIFEST = RUNTIME / "il2cpp/sdk/players.json"
-LICENSES = ("Blink-LICENSE.txt", "Dyncall-LICENSE.txt", "BearSSL-LICENSE.txt")
+LICENSES = ("Blink-LICENSE.txt", "Dyncall-LICENSE.txt", "BearSSL-LICENSE.txt", "stb_vorbis-LICENSE.txt")
 VM_NAME = "AetherUnityIL2CPP"
 BRIDGE_NAME = "AetherUnityScripting"
 

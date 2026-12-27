@@ -154,9 +154,15 @@ void RunSyntheticChecks() {
     rt_opt.key_utf8 = "runtime";
     rt_opt.value_utf8 = "shiinario";
     Check(handle, engine_set_option(handle, &rt_opt));
+    // The launcher queues shared settings before the first open selects a provider.
+    engine_option_t shell_option{};
+    shell_option.key_utf8 = "fps_limit";
+    shell_option.value_utf8 = "0";
+    Check(handle, engine_set_option(handle, &shell_option));
     const std::string root_utf8 = fixture.u8string();
     const auto open_res = engine_open_game(handle, root_utf8.c_str(), nullptr);
-    Require(open_res != ENGINE_RESULT_OK, "Invalid ShiinaRio fixture should fail to open");
+    Require(open_res == ENGINE_RESULT_IO_ERROR,
+            "The first open must reach the invalid game fixture despite unrelated shell options");
     const std::string err = engine_get_last_error(handle);
     Require(!err.empty(), "Failed open must report a non-empty error");
     // Embedded Formats.Json and ScnOps should have been materialized under work/shiinario-data/.
@@ -169,6 +175,12 @@ void RunSyntheticChecks() {
     }
     Require(found_formats && found_scnops,
             "Embedded ShiinaRio data tables were not materialized during open");
+    Require(engine_set_option(handle, &shell_option) == ENGINE_RESULT_NOT_SUPPORTED,
+            "Direct calls must report unsupported shell options");
+    engine_option_t test_option{};
+    test_option.key_utf8 = "shiinario.test";
+    test_option.value_utf8 = "1";
+    Check(handle, engine_set_option(handle, &test_option));
     Check(handle, session.Close());
 }
 

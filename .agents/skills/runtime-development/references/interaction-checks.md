@@ -84,6 +84,10 @@ Include a second character, channel or prompt as an unchanged control.
 - Send a single wheel notch and a burst with an inertial tail. Check text
   reveal, advance, backlog, page scroll, zoom and image changes by mode.
   Verify that key repeat and residual events do not dismiss the next screen.
+- For inline history, go back two lines. Compare clicking the text or
+  background with the previous, next and voice controls. If the first click
+  dismisses history, verify it restores the live line and script position.
+  Check that the next click resumes normal reveal or advance.
 - Check gallery thumbnails, locked items and background-only resources.
   For music, test selection, play, pause, completion, repeat, volume and exit.
   Count visible items separately from entries in the resource index.

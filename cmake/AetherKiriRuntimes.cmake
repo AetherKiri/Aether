@@ -43,7 +43,8 @@ unset(_nexas_default)
 # These providers were opt-in before runtime selection was introduced.
 option(AETHERKIRI_ENABLE_RFVP "Enable the experimental RFVP runtime" OFF)
 set(_majiro_default OFF)
-if(APPLE AND NOT IOS AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+if((APPLE AND NOT IOS AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS") OR
+   (ANDROID AND CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a"))
     set(_majiro_default ${AETHERKIRI_RUNTIMES_DEFAULT})
 endif()
 option(AETHERKIRI_ENABLE_MAJIRO "Enable the native Majiro runtime" ${_majiro_default})

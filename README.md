@@ -237,7 +237,7 @@ host export binary during packaging. Source launches need this host as well.
 git submodule update --init \
   packages/AetherKrkr packages/AetherONScripterYuri packages/psdfile \
   packages/AetherSiglus packages/AetherMinori packages/ruffle \
-  packages/AetherN2System packages/AetherLiveMaker
+  packages/AetherN2System packages/ReMajiro packages/AetherLiveMaker
 ./build.sh macos debug        # or: macos release / ios debug --simulator /
                                # ios release / android debug --abi=arm64-v8a /
                                / web debug / linux release
@@ -249,11 +249,9 @@ degrade gracefully without a Rust toolchain, but the checkouts must be
 present; Flash requires current stable Rust and Java). Set
 `AETHERKIRI_ENABLE_FLASH=OFF` to build without Flash playback.
 `AetherInternal`, `AetherELIQ`, `AetherNeXAS`, `AetherSoftPal`, `tjs2Decompiler`, and `rfvp` are
-optional — see [Optional Components](#optional-components). `AetherKrkr`,
-`psdfile`, and
-`AetherMinori` are recorded with SSH URLs in `.gitmodules`; without SSH
-credentials, map them to HTTPS once, the same rewrite GitHub-hosted runners
-apply automatically:
+optional — see [Optional Components](#optional-components).
+
+macOS and Android arm64 builds enable `ReMajiro` by default. Its URL in `.gitmodules` uses SSH. Without SSH credentials, use the same HTTPS mapping as the GitHub-hosted runners.
 
 ```bash
 git config --global url."https://github.com/".insteadOf git@github.com:

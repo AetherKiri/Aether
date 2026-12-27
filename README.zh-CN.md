@@ -198,7 +198,7 @@ SWF 引用的本地相对路径资源从其所在目录读取，SharedObject 存
 git submodule update --init \
   packages/AetherKrkr packages/AetherONScripterYuri packages/psdfile \
   packages/AetherSiglus packages/AetherMinori packages/ruffle \
-  packages/AetherN2System packages/AetherLiveMaker
+  packages/AetherN2System packages/ReMajiro packages/AetherLiveMaker
 ./build.sh macos debug        # 或：macos release / ios debug --simulator /
                                # ios release / android debug --abi=arm64-v8a /
                                # web debug / linux release
@@ -209,9 +209,9 @@ git submodule update --init \
 Flash 需要最新 stable Rust 和 Java）。设置 `AETHERKIRI_ENABLE_FLASH=OFF`
 可构建不包含 Flash 播放的版本。
 `AetherInternal`、`AetherELIQ`、`AetherNeXAS`、`AetherSoftPal`、`tjs2Decompiler` 与 `rfvp` 为可选——见
-[可选组件](#可选组件)。`AetherKrkr`、`psdfile`、`AetherMinori` 在
-`.gitmodules` 中记录为 SSH URL；无 SSH 凭据时做一次 HTTPS 映射即可，与
-GitHub 托管 runner 自动应用的重写一致：
+[可选组件](#可选组件)。
+
+macOS 和 Android arm64 默认启用 `ReMajiro`，它在 `.gitmodules` 中使用 SSH 地址。没有 SSH 凭据时，可以使用与 GitHub 托管 runner 相同的 HTTPS 映射。
 
 ```bash
 git config --global url."https://github.com/".insteadOf git@github.com:

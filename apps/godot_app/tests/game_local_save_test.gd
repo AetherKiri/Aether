@@ -79,6 +79,16 @@ func _check_native(base: String, app: String) -> void:
     _expect(Locations.recover_minori_legacy(minori, app).error != "", "Recovery refuses to merge an existing bank")
     _expect(FileAccess.get_file_as_string(bank.path_join("save/slot-02.sav")) == "current progress", "Recovery does not overwrite local progress")
 
+func _check_local_savedata(base: String, app: String) -> void:
+    for engine in ["silky", "nekosdk"]:
+        var game := base.path_join(engine)
+        var bank := game.path_join("savedata")
+        _write(bank.path_join("progress.bin"), "progress")
+        var prepared := Locations.prepare_native_writable_root(game, engine, app)
+        _expect(prepared.error == "" and prepared.path == bank, engine + " uses the local savedata directory")
+        _expect(Locations.resolve(game, engine, {}, app).main.path == bank, engine + " exports the active bank")
+        _expect(FileAccess.get_file_as_string(bank.path_join("progress.bin")) == "progress", engine + " preserves local progress")
+
 func _check_kaguya(base: String, app: String) -> void:
     var game := base.path_join("kaguya")
     var legacy := app.path_join("kaguya").path_join(game.sha256_text())
@@ -196,6 +206,7 @@ func _initialize() -> void:
     var base := temp.get_current_dir()
     var app := base.path_join("app")
     _check_native(base, app)
+    _check_local_savedata(base, app)
     _check_kaguya(base, app)
     _check_tyrano(base, app)
     _check_blocked_and_wa2(base, app)

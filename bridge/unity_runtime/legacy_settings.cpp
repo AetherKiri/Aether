@@ -79,7 +79,11 @@ void SelectLegacyRenderer(const std::filesystem::path &path, std::string_view ve
     std::vector<uint8_t> table(metadata);
     if (!file.read(reinterpret_cast<char *>(table.data()), table.size())) Invalid();
     Reader types(table.data(), table.size());
-    if (types.cstring() != version) Invalid();
+    // 2017.3.1 has the same format-17 BuildSettings layout as 2017.4.8.
+    // Check the original revision against the object before the importer
+    // upgrades the staged data for the selected player.
+    const auto source = types.cstring();
+    if (source != version && !(version == "2017.4.8f1" && source == "2017.3.1f1")) Invalid();
     types.skip(4); // build target
     if (!types.remaining()) Invalid();
     const bool tree = table[types.position()] != 0;
@@ -115,7 +119,7 @@ void SelectLegacyRenderer(const std::filesystem::path &path, std::string_view ve
     std::vector<uint8_t> settings(size);
     file.seekg(offset);
     if (!file.read(reinterpret_cast<char *>(settings.data()), settings.size())) Invalid();
-    const auto position = RendererOffset(Reader(settings.data(), settings.size()), version);
+    const auto position = RendererOffset(Reader(settings.data(), settings.size()), source);
     const char value[4] = {static_cast<char>(renderer), 0, 0, 0};
     file.seekp(offset + position);
     if (!file.write(value, sizeof(value)).flush()) throw std::runtime_error("Could not set the Unity renderer.");

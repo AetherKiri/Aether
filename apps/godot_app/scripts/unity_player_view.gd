@@ -131,6 +131,8 @@ func open_entry(game_entry: Dictionary, route: Dictionary) -> String:
     var backend := UnityGame.backend(data)
     if backend.is_empty():
         return host._t("unity.data_missing")
+    if backend == "IL2CPP" and UnityGame.has_x86_game_assembly(data):
+        return host._t("unity.il2cpp_x86")
     var revision := UnityGame.version(data)
     if OS.get_name() == "Linux":
         native = preload("res://scripts/unity_linux_player.gd").new()

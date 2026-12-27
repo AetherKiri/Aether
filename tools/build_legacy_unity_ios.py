@@ -667,7 +667,8 @@ def stage_players(cache, frameworks, resources):
         shutil.copytree(managed_cached, destination / "Managed")
         record = {"framework": name, "architecture": "arm64", "backend": "mono-interpreter",
                   "sdk": sdk_checksum, "interpreter": interpreter_id, "defaults": sha256(defaults_cached)}
-        if (cached_res / ".modern").is_file() or version not in ("2017.4.8f1", "2018.2.19f1"):
+        # 2017 now uses the shared BuildSettings converter for both revisions.
+        if (cached_res / ".modern").is_file() or version != "2018.2.19f1":
             record["managed"] = version
         catalog[version] = record
     for alias, target in aliases.items():

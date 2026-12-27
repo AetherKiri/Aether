@@ -295,6 +295,7 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
     // Modern format-22 profiles convert BuildSettings together with their shaders in EmuImportLegacyMetal.
     if (profile.length || (il2cpp && ![version isEqual:@"2018.2.19f1"])) return nil;
 #else
+    if ([version isEqual:@"2017.4.8f1"]) return nil; // Format-17 conversion in emuimport.
     if (profile.length) {
         NSString *engine = Child(Child(Resources(), @"managed"), profile);
         NSArray<NSString *> *modules = [Files() contentsOfDirectoryAtPath:engine error:&error];

@@ -19,7 +19,7 @@ public final class UnityLauncher extends Fragment {
         return target(context, version, false) != null;
     }
     static String target(Context context, String version, boolean il2cpp) {
-        if (version == null || !version.matches("[0-9]+\\.[0-9]+\\.[0-9]+f[0-9]+")) return null;
+        if (version == null || !version.matches("[0-9]+\\.[0-9]+\\.[0-9]+f[0-9]+(?:c[0-9]+)?")) return null;
         try {
             String name = GameImport.assetText(context.getAssets(),
                     "aether-unity/" + version + (il2cpp ? "/il2cpp-sdk" : "/mono"));

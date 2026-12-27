@@ -13,6 +13,7 @@ import tempfile
 import zipfile
 
 import unity_effekseer
+from unity_mobile_il2cpp import write_ios_privacy_manifest
 from build_legacy_unity_ios import stage_players
 from unity_legacy_sdk import (IOS_IPA, build_mac_presentation, install_mac_players, install_mac_presentation,
                               verify_managed_host)
@@ -224,7 +225,7 @@ def importer_framework(build, directory):
         "-Wl,-u,_EmuImportLegacyMetalBundle", "-Wl,-exported_symbol,_EmuImportLegacyMetalBundle",
         "-Wl,-u,_EmuPrepareVersionResource", "-Wl,-exported_symbol,_EmuPrepareVersionResource",
         "-Wl,-install_name,@rpath/" + name + ".framework/" + name,
-        build / "libemuimport.a", build / "libhlslcc.a", build / "liblz4.a", "-lz", "-o", framework / name)
+        build / "libemuimport.a", build / "libhlslcc.a", build / "liblz4.a", "-lz", "-lobjc", "-o", framework / name)
     info = {"CFBundleIdentifier": "org.aetherkiri.unityimport", "CFBundleExecutable": name,
             "CFBundleName": name, "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0",
             "CFBundlePackageType": "FMWK", "CFBundleSupportedPlatforms": ["iPhoneOS"], "MinimumOSVersion": "16.0"}
@@ -264,9 +265,6 @@ def ios_cubism_framework(frameworks):
              "CFBundleName": name, "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0",
              "CFBundlePackageType": "FMWK", "CFBundleSupportedPlatforms": ["iPhoneOS"], "MinimumOSVersion": "16.0"}
     (framework / "Info.plist").write_bytes(plistlib.dumps(props))
-    (framework / "PrivacyInfo.xcprivacy").write_bytes(plistlib.dumps({
-        "NSPrivacyTracking": False, "NSPrivacyTrackingDomains": [],
-        "NSPrivacyCollectedDataTypes": [], "NSPrivacyAccessedAPITypes": []}))
     return framework / name
 
 
@@ -353,6 +351,9 @@ def stage_ios(project, cache):
             compatibility = ios_compatibility_framework(cache, frameworks)
             cubism = ios_cubism_framework(frameworks)
             effekseer = unity_effekseer.stage_ios(cache, frameworks, resources)
+            for helper in (binary, offline, compatibility, cubism, effekseer):
+                if helper:
+                    write_ios_privacy_manifest(helper.parent)
             stamp(resources, fingerprint + digest(binary) + digest(offline) + digest(compatibility)
                   + (digest(cubism) if cubism else "") + digest(effekseer))
             stage_players(cache, frameworks, resources)

@@ -193,7 +193,21 @@ final class GameImport {
         }
     }
 
-    private static void zip(File data, File dir, ZipOutputStream out, CountedStream sink, boolean il2cpp) throws IOException {
+    static void writeDataApk(File data, File target, boolean il2cpp, boolean loose, byte[] id) throws IOException {
+        try (CountedStream sink = new CountedStream(new BufferedOutputStream(new FileOutputStream(target)));
+             ZipOutputStream out = new ZipOutputStream(sink)) {
+            zip(data, data, out, sink, il2cpp, loose);
+            // Both backends use Unity's Android IL2CPP player. It checks this
+            // token before extracting resources for a different game or build.
+            String guid = UUID.nameUUIDFromBytes(id).toString().replace("-", "");
+            out.putNextEntry(new ZipEntry("assets/bin/Data/unity_app_guid"));
+            out.write(guid.getBytes(StandardCharsets.US_ASCII));
+            out.closeEntry();
+        }
+    }
+
+    private static void zip(File data, File dir, ZipOutputStream out, CountedStream sink,
+                            boolean il2cpp, boolean loose) throws IOException {
         byte[] buffer = new byte[BUFFER_SIZE];
         for (File file : list(dir)) {
             String relative = data.toPath().relativize(file.toPath()).toString();
@@ -201,7 +215,7 @@ final class GameImport {
                 if ((dir.equals(data) && (file.getName().equals("Resources") || file.getName().equals("Managed"))) ||
                     (il2cpp && (relative.equals("il2cpp_data") || relative.equals("il2cpp_data/Metadata") ||
                                relative.equals("il2cpp_data/Resources"))))
-                    zip(data, file, out, sink, il2cpp);
+                    zip(data, file, out, sink, il2cpp, loose);
                 continue;
             }
             String name = file.getName();
@@ -228,10 +242,10 @@ final class GameImport {
             out.putNextEntry(entry);
             try (InputStream in = new FileInputStream(file)) { copy(in, out); }
             out.closeEntry();
-            // Unity reads the scene from the mounted APK. Release only the private
-            // staging copy, or the link itself, never a file in the source game.
-            if ((il2cpp && sceneFile(data, file)) ||
-                (dir.equals(data) && sceneStream(name) && Files.isSymbolicLink(file.toPath())))
+            // Loose scene streams start as private staging links. The ASTC
+            // converter can replace the link with a regular file. Both are
+            // consumed by the mounted APK, and deletion never follows a link.
+            if ((il2cpp && sceneFile(data, file)) || (loose && dir.equals(data) && sceneStream(name)))
                 Files.delete(file.toPath());
         }
     }
@@ -324,7 +338,8 @@ final class GameImport {
             File data = new File(stage, "Game_Data");
             if (!new File(source, "globalgamemanagers").isFile()) check(unpack(new File(source,"data.unity3d").getPath(), data.getPath()));
             boolean loose = new File(source, "globalgamemanagers").isFile() &&
-                (il2cpp || version.startsWith("2020.") || version.startsWith("2021.") || version.startsWith("2022."));
+                (il2cpp || version.startsWith("2020.") || version.startsWith("2021.") ||
+                 version.startsWith("2022.") || version.startsWith("6000."));
             boolean streaming = !il2cpp && loose && version.equals("2020.3.48f1") &&
                 new File(source, "StreamingAssets/aa/catalog.json").isFile();
             tree(source, source, data, true, loose, streaming);
@@ -345,18 +360,7 @@ final class GameImport {
                         throw new IOException("Unresolved external Unity bundle");
                 }
             }
-            try (CountedStream sink = new CountedStream(new BufferedOutputStream(new FileOutputStream(new File(stage, "data.apk"))));
-                 ZipOutputStream out = new ZipOutputStream(sink)) {
-                zip(data, data, out, sink, il2cpp);
-                if (il2cpp) {
-                    // Android uses this token to invalidate extracted metadata
-                    // when switching games or importing an updated build.
-                    String guid = UUID.nameUUIDFromBytes(id).toString().replace("-", "");
-                    out.putNextEntry(new ZipEntry("assets/bin/Data/unity_app_guid"));
-                    out.write(guid.getBytes(StandardCharsets.US_ASCII));
-                    out.closeEntry();
-                }
-            }
+            writeDataApk(data, new File(stage, "data.apk"), il2cpp, loose, id);
             Files.write(new File(stage,"source-index").toPath(), id);
             remove(old);
             if (active.exists()) move(active, old);

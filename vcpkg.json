@@ -137,6 +137,10 @@
       "name": "oboe",
       "platform": "android"
     },
+    {
+      "name": "sqlite3",
+      "platform": "android"
+    },
     "oniguruma",
     "openal-soft",
     "openssl",

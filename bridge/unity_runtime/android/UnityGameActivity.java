@@ -189,6 +189,9 @@ public final class UnityGameActivity extends Activity {
             bridge = Class.forName("org.aetherkiri.unity.IL2CPPPlayer", true, playerLoader);
             engine = bridge.getMethod("create", Activity.class).invoke(null, this);
         } else {
+            // Some Windows scripts strip file:/// before using System.IO.
+            // Match the path spelling returned by Application.streamingAssetsPath.
+            Os.setenv("AETHER_UNITY_IMPORT_ROOT", root.getPath(), true);
             bridge = Class.forName("org.aetherkiri.unity.LegacyPlayerActivity",true,playerLoader);
             updatePointer = bridge.getMethod("updatePointer", int.class, int.class);
             updateWindow = bridge.getMethod("updateWindow", int.class, int.class, boolean.class, boolean.class);

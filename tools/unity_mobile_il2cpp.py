@@ -44,6 +44,25 @@ def build_vm(cache, resources, ndk=None):
     return build / ("libil2cpp.so" if ndk else "GameAssembly.dylib")
 
 
+def write_ios_privacy_manifest(framework):
+    # Only declare APIs the component uses. The scripting dispatcher only
+    # forwards calls to a backend, which ships its own required-reason entries.
+    name = framework.stem
+    privacy = {"NSPrivacyTracking": False}
+    reasons = []
+    if name in (VM_NAME, "AetherUnityImport", "AetherUnityEffekseer"):
+        reasons.append(("SystemBootTime", "35F9.1"))  # elapsed time
+    if name in (VM_NAME, "AetherUnityImport"):
+        reasons.extend([("DiskSpace", "E174.1"),  # capacity before writes
+                        ("FileTimestamp", "C617.1")])  # game files in the app container
+    if reasons:
+        privacy["NSPrivacyAccessedAPITypes"] = [
+            {"NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategory" + category,
+             "NSPrivacyAccessedAPITypeReasons": [reason]} for category, reason in reasons
+        ]
+    (framework / "PrivacyInfo.xcprivacy").write_bytes(plistlib.dumps(privacy))
+
+
 def framework(frameworks, name):
     path = frameworks / (name + ".framework")
     path.mkdir()
@@ -51,6 +70,7 @@ def framework(frameworks, name):
             "CFBundleExecutable": name, "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1",
             "CFBundlePackageType": "FMWK", "CFBundleSupportedPlatforms": ["iPhoneOS"], "MinimumOSVersion": "16.0"}
     (path / "Info.plist").write_bytes(plistlib.dumps(info))
+    write_ios_privacy_manifest(path)
     return path / name
 
 

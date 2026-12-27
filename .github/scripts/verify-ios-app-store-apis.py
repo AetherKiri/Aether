@@ -13,8 +13,10 @@ import zipfile
 
 APP = "Payload/Aether.app/"
 MACH_O = {b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"}
+ALICESOFT_BINARY = APP + "Frameworks/AetherAliceSoft.framework/AetherAliceSoft"
+CAMERA_IMPORT = b"_OBJC_CLASS_$_AVCaptureVideoDataOutput"
 REQUIRED_PURPOSES = {
-    b"_OBJC_CLASS_$_AVCaptureVideoDataOutput": "NSCameraUsageDescription",
+    CAMERA_IMPORT: "NSCameraUsageDescription",
     b"_OBJC_CLASS_$_CLLocationManager": "NSLocationWhenInUseUsageDescription",
 }
 REQUIRED_PRIVACY_MANIFEST_FRAMEWORKS = (
@@ -76,8 +78,14 @@ def verify(ipa):
             if b"_OBJC_CLASS_$_UIWebView" in imports:
                 failures.append(f"{item.filename} imports the deprecated UIWebView class")
             for symbol, key in REQUIRED_PURPOSES.items():
+                if symbol not in imports:
+                    continue
+                # Unity's app-wide purpose must not mask an unused SDL camera import.
+                if item.filename == ALICESOFT_BINARY and symbol == CAMERA_IMPORT:
+                    failures.append(f"{item.filename} imports an unused camera API; disable SDL_CAMERA")
+                    continue
                 description = info.get(key)
-                if symbol in imports and not (isinstance(description, str) and description.strip()):
+                if not (isinstance(description, str) and description.strip()):
                     failures.append(f"{item.filename} requires {key} in Aether.app/Info.plist")
     if failures:
         raise ValueError("\n".join(failures))

@@ -39,6 +39,12 @@ if ("macos-keyboard-grab" IN_LIST FEATURES)
     string(APPEND VCPKG_CXX_FLAGS " -DSDL_MAC_NO_SANDBOX")
 endif()
 
+if (VCPKG_TARGET_IS_IOS)
+    # Native runtimes do not use SDL's camera backend. Do not pull AVFoundation
+    # camera imports into the public iOS app via the AliceSoft framework.
+    list(APPEND FEATURE_OPTIONS -DSDL_CAMERA=OFF)
+endif()
+
 if (VCPKG_TARGET_IS_OSX OR VCPKG_TARGET_IS_IOS)
     # Godot embeds its own SDL3 on Apple platforms, and Objective-C class names
     # share one process-wide runtime namespace.

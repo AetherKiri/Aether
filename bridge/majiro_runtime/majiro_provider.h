@@ -13,3 +13,7 @@
 
 extern "C" AETHER_MAJIRO_API const engine_runtime_provider_v1_t *
 AetherMajiroProvider();
+
+#if defined(__ANDROID__)
+extern "C" AETHER_MAJIRO_API bool AetherMajiroInitializeAndroid(void *vm, void *application);
+#endif

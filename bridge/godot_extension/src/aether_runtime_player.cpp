@@ -1124,7 +1124,7 @@ jobject AndroidGetApplicationContextLocal(JNIEnv *env) {
     return app;
 }
 
-#if defined(AETHERKIRI_WITH_CMVS) || defined(AETHERKIRI_WITH_RFVP)
+#if defined(AETHERKIRI_WITH_CMVS) || defined(AETHERKIRI_WITH_RFVP) || defined(AETHERKIRI_WITH_MAJIRO)
 bool AndroidInitializeAudioContext(bool (*initialize)(void*, void*)) {
     static std::mutex mutex;
     std::lock_guard<std::mutex> lock(mutex);
@@ -10913,6 +10913,15 @@ public:
             !AndroidInitializeAudioContext(aetherkiri::rfvp::InitializeAndroidContext)) {
             last_result_ = "INVALID_STATE";
             last_error_ = "Unable to initialize the RFVP Android audio context";
+            return ENGINE_RESULT_INVALID_STATE;
+        }
+#endif
+#if defined(__ANDROID__) && defined(AETHERKIRI_WITH_MAJIRO)
+        if ((normalized_runtime == "majiro" ||
+             (normalized_runtime == "auto" && engine_probe_runtime_provider("majiro", path_utf8.get_data()) >= 90)) &&
+            !AndroidInitializeAudioContext(AetherMajiroInitializeAndroid)) {
+            last_result_ = "INVALID_STATE";
+            last_error_ = "Unable to initialize the Majiro Android audio context";
             return ENGINE_RESULT_INVALID_STATE;
         }
 #endif

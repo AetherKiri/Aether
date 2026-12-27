@@ -1,9 +1,11 @@
 import plistlib
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 
@@ -89,6 +91,33 @@ class IOSAppStoreComplianceTests(unittest.TestCase):
         result = self.run_verifier(entries)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("invalid CFBundleIdentifier", result.stderr)
+
+    def test_alicesoft_camera_import_is_rejected_even_with_a_camera_purpose(self):
+        verifier = runpy.run_path(str(VERIFIER))
+        app = "Payload/Aether.app/"
+        camera_import = b"_OBJC_CLASS_$_AVCaptureVideoDataOutput"
+        for framework, imports, should_pass in (
+            ("AetherAliceSoft", camera_import, False),
+            ("AetherAliceSoft", b"", True),
+            ("UnityFramework", camera_import, True),
+        ):
+            with self.subTest(framework=framework, imports=imports):
+                with tempfile.TemporaryDirectory() as tmp:
+                    ipa = Path(tmp) / "Aether.ipa"
+                    prefix = f"{app}Frameworks/{framework}.framework/"
+                    with zipfile.ZipFile(ipa, "w") as archive:
+                        archive.writestr(app + "Info.plist", plistlib.dumps({
+                            "NSCameraUsageDescription": "Used by Unity games.",
+                        }))
+                        archive.writestr(prefix + framework, b"\xcf\xfa\xed\xfe")
+                        if framework == "UnityFramework":
+                            archive.writestr(prefix + "PrivacyInfo.xcprivacy", minimal_privacy_manifest())
+                    with patch("subprocess.check_output", return_value=imports):
+                        if should_pass:
+                            verifier["verify"](ipa)
+                        else:
+                            with self.assertRaisesRegex(ValueError, "AetherAliceSoft.*unused camera API"):
+                                verifier["verify"](ipa)
 
     def test_upload_script_does_not_wait_on_build_status(self):
         text = UPLOAD_SCRIPT.read_text()

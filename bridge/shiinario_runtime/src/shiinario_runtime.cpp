@@ -348,6 +348,12 @@ private:
     }
 
     void OpenAudio() {
+#if defined(__ANDROID__)
+        // Godot owns the activity, so SDL_main never runs and SDLActivity's
+        // Java audio bindings are unavailable. Use the native OpenSL ES driver.
+        SDL_SetMainReady();
+        SDL_SetHintWithPriority(SDL_HINT_AUDIODRIVER, "openslES", SDL_HINT_OVERRIDE);
+#endif
         if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
             Log(ENGINE_RUNTIME_LOG_WARNING, SDL_GetError());
             return;
@@ -520,10 +526,16 @@ engine_runtime_provider_v1_t BuildProvider() {
         return Call(p, [](Runtime &r) { r.Pause(false); });
     };
     v.set_option = [](void *p, const engine_option_t *option) {
-        if (!p || !option || !option->key_utf8 || !option->value_utf8) {
+        if (!p || !option || !option->key_utf8 || !*option->key_utf8 || !option->value_utf8) {
             return ENGINE_RESULT_INVALID_ARGUMENT;
         }
-        return Call(p, [&](Runtime &r) { r.SetOption(option->key_utf8, option->value_utf8); });
+        // The dispatcher skips unrelated options queued before provider selection
+        // only when the provider reports NOT_SUPPORTED.
+        const std::string_view key = option->key_utf8;
+        if (key != "default_font" && !key.starts_with("shiinario.")) {
+            return ENGINE_RESULT_NOT_SUPPORTED;
+        }
+        return Call(p, [&](Runtime &r) { r.SetOption(key, option->value_utf8); });
     };
     v.set_surface_size = [](void *p, uint32_t w, uint32_t h) {
         return (p && w && h) ? ENGINE_RESULT_OK : ENGINE_RESULT_INVALID_ARGUMENT;

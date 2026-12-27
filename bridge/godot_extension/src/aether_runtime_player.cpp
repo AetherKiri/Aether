@@ -11,6 +11,7 @@ namespace godot { void RegisterAetherWebDAVRequest(); }
 #include "runtime_host_extension.h"
 #include "game_detection_adapter.h"
 #include "engine_options.h"
+#include "RuntimePcmWave.h"
 #include "engine_runtime_provider.h"
 #if defined(AETHERKIRI_WITH_EXHIBIT)
 #include "exhibit_runtime_provider.h"
@@ -14087,6 +14088,36 @@ private:
         return true;
     }
 
+    static Ref<AudioStreamWAV> load_runtime_wave(const String &path) {
+        // Godot imports WAVs through a floating-point intermediate. Large
+        // PCM16 streams can use the already interleaved samples directly.
+        using aetherkiri::godot_host::RuntimePcmWave;
+        Ref<FileAccess> file = FileAccess::open(path, FileAccess::READ);
+        if (file.is_valid()) {
+            RuntimePcmWave pcm;
+            const auto read_at = [&](uint32_t offset, uint8_t *out, uint32_t size) {
+                if (file->get_position() != offset) file->seek(offset);
+                return file->get_buffer(out, size) == size;
+            };
+            if (pcm.parse(file->get_length(), read_at)) {
+                file->seek(pcm.offset);
+                const auto samples = file->get_buffer(pcm.bytes);
+                if (samples.size() == pcm.bytes) {
+                    Ref<AudioStreamWAV> stream;
+                    stream.instantiate();
+                    stream->set_format(AudioStreamWAV::FORMAT_16_BITS);
+                    stream->set_mix_rate(pcm.rate);
+                    stream->set_stereo(pcm.channels == 2);
+                    stream->set_data(samples);
+                    stream->set_loop_begin(pcm.loop_begin);
+                    stream->set_loop_end(pcm.loop_end);
+                    return stream;
+                }
+            }
+        }
+        return AudioStreamWAV::load_from_file(path);
+    }
+
     bool update_runtime_audio(const PackedStringArray &fields, bool gain_only = false, bool multi_slot_audio = false) {
         if (fields.size() != 8) return false;
         const int32_t slot = fields[0].to_int();
@@ -14180,7 +14211,7 @@ private:
         Ref<AudioStream> stream;
         const String audio_path = fields[1].to_lower();
         if (audio_path.ends_with(".wav")) {
-            Ref<AudioStreamWAV> wav = AudioStreamWAV::load_from_file(fields[1]);
+            Ref<AudioStreamWAV> wav = load_runtime_wave(fields[1]);
             if (wav.is_valid()) {
                 wav->set_loop_mode(fields[2] == "1" ? AudioStreamWAV::LOOP_FORWARD
                                                     : AudioStreamWAV::LOOP_DISABLED);

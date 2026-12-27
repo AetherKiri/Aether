@@ -346,6 +346,10 @@ func _compare(app, path: String, expected: String, label: String, use_providers:
 
 
 func _test_unity_x86(app, header: PackedByteArray) -> void:
+    for revision in ["2022.3.26f1", "2022.3.62f3"]:
+        _expect(UnityGame.supports_x86_il2cpp(revision), "Use the 32-bit IL2CPP player for " + revision)
+    for revision in ["", "2017.4.8f1", "2022.3.17f1", "2022.3.62f3c1", "6000.3.18f1"]:
+        _expect(not UnityGame.supports_x86_il2cpp(revision), "Keep unsupported x86 versions gated " + revision)
     # The PE header is beyond the short probe used for Unity asset files.
     const PE := 0x120
     var dll := PackedByteArray()

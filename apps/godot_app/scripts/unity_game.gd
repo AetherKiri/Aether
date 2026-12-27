@@ -34,6 +34,12 @@ static func backend(data: String) -> String:
     return ""
 
 
+# The 32-bit ABI is validated against the 2022.3.26 player and its asset alias.
+# The host must still advertise the requested IL2CPP revision.
+static func supports_x86_il2cpp(revision: String) -> bool:
+    return revision in ["2022.3.26f1", "2022.3.62f3"]
+
+
 # Only inspect the selected player's sibling DLL. A 32-bit launcher or a
 # managed AnyCPU assembly says nothing about the native IL2CPP architecture.
 static func has_x86_game_assembly(data: String) -> bool:

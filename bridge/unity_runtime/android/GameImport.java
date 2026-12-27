@@ -2,6 +2,9 @@ package org.aether.unity;
 
 import android.content.res.AssetManager;
 import java.io.*;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.MessageDigest;
@@ -63,6 +66,50 @@ final class GameImport {
     static void remove(File path) throws IOException {
         if (path.isDirectory() && !Files.isSymbolicLink(path.toPath())) for (File file : list(path)) remove(file);
         Files.deleteIfExists(path.toPath());
+    }
+    // The IL2CPP process can be killed without executing native destructors.
+    // Reclaim only private, marked sessions whose owner has released its lock.
+    static void releaseOldAssets(File appData, File cache, File source, File saves, FileLock player) {
+        if (player == null || !player.isValid() || player.isShared()) return;
+        try {
+            Path home = appData.getCanonicalFile().toPath();
+            Path base = cache.getCanonicalFile().toPath();
+            Path game = source.getCanonicalFile().toPath(), save = saves.getCanonicalFile().toPath();
+            Path root = base.resolve("Player");
+            if (!base.startsWith(home) || base.equals(home) || Files.isSymbolicLink(cache.toPath()) ||
+                    base.startsWith(game) || game.startsWith(base) || base.startsWith(save) || save.startsWith(base) ||
+                    !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS) ||
+                    !Files.isRegularFile(root.resolve("source-index"), LinkOption.NOFOLLOW_LINKS) ||
+                    !Files.isRegularFile(root.resolve("data.apk"), LinkOption.NOFOLLOW_LINKS)) return;
+            for (File entry : list(root.toFile())) {
+                if (!entry.getName().matches("aether-assets-[a-zA-Z0-9]{6}") ||
+                        !Files.isDirectory(entry.toPath(), LinkOption.NOFOLLOW_LINKS)) continue;
+                Path marker = entry.toPath().resolve(".aether-session");
+                if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS)) continue;
+                try (FileChannel channel = FileChannel.open(marker, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+                     FileLock lease = channel.tryLock()) {
+                    if (lease == null || channel.size() != 0) continue;
+                    File[] assets = list(entry);
+                    boolean known = true;
+                    for (File asset : assets) {
+                        if (asset.toPath().equals(marker)) continue;
+                        if (!Files.isRegularFile(asset.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                                !asset.getName().matches("[0-9]+-[0-9]+[.]bundle([.]mobile-[0-9]+([.]part)?)?|capture-[0-9]+[.]png|[.]aether-copy-[0-9]+-[0-9]+")) {
+                            known = false;
+                            break;
+                        }
+                    }
+                    if (!known) continue;
+                    for (File asset : assets) if (!asset.toPath().equals(marker)) Files.delete(asset.toPath());
+                    Files.delete(marker);
+                    Files.delete(entry.toPath());
+                } catch (OverlappingFileLockException | IOException busy) {
+                    // A busy or inaccessible session can be retried on the next launch.
+                }
+            }
+        } catch (IOException | UnsupportedOperationException unavailable) {
+            // Cleanup is optional on filesystems without no-follow locks.
+        }
     }
     static void move(File from, File to) throws IOException {
         Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

@@ -1,6 +1,8 @@
 package org.aether.unity;
 
 import java.nio.file.*;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.util.Arrays;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -48,7 +50,61 @@ public final class GameImportTest {
         }
     }
 
+    private static Path session(Path player, String suffix) throws Exception {
+        Path dir = Files.createDirectory(player.resolve("aether-assets-" + suffix));
+        Files.createFile(dir.resolve(".aether-session"));
+        Files.createFile(dir.resolve("5-12.bundle.mobile-0"));
+        return dir;
+    }
+
+    private static void verifyReleasedAssets() throws Exception {
+        Path root = Files.createTempDirectory("unity-private");
+        try {
+            Path home = Files.createDirectory(root.resolve("app"));
+            Path cache = Files.createDirectory(home.resolve("cache"));
+            Path player = Files.createDirectory(cache.resolve("Player"));
+            Path game = Files.createDirectory(home.resolve("Game_Data"));
+            Path saves = Files.createDirectory(home.resolve("saves"));
+            Path original = Files.write(game.resolve("5-12.bundle"), new byte[]{7});
+            Path stale = session(player, "Mk1kZ2"), busy = session(player, "ABC345");
+            Path mixed = session(player, "AaBbCc"), linked = session(player, "a1b2c3");
+            Path unknown = Files.createDirectory(player.resolve("aether-assets-ZZZZZZ"));
+            Files.createFile(unknown.resolve("5-12.bundle"));
+            Files.createFile(mixed.resolve("unrelated.dat"));
+            Files.createSymbolicLink(linked.resolve("5-12.bundle"), original);
+            Path alias = Files.createSymbolicLink(player.resolve("aether-assets-xyxyxy"), game);
+            Files.createFile(game.resolve(".aether-session"));
+            try (FileChannel global = FileChannel.open(cache.resolve("player.lock"),
+                         StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                 FileLock held = global.lock()) {
+                GameImport.releaseOldAssets(home.toFile(), cache.toFile(), game.toFile(), saves.toFile(), held);
+                check(Files.exists(stale));
+                Files.createFile(player.resolve("source-index"));
+                Files.createFile(player.resolve("data.apk"));
+                GameImport.releaseOldAssets(home.toFile(), cache.toFile(), game.toFile(), saves.toFile(), null);
+                GameImport.releaseOldAssets(game.toFile(), cache.toFile(), game.toFile(), saves.toFile(), held);
+                GameImport.releaseOldAssets(home.toFile(), cache.toFile(), stale.toFile(), saves.toFile(), held);
+                GameImport.releaseOldAssets(home.toFile(), cache.toFile(), game.toFile(), player.toFile(), held);
+                check(Files.exists(stale));
+                try (FileChannel owner = FileChannel.open(busy.resolve(".aether-session"), StandardOpenOption.WRITE);
+                     FileLock live = owner.lock()) {
+                    GameImport.releaseOldAssets(home.toFile(), cache.toFile(), game.toFile(), saves.toFile(), held);
+                    check(!Files.exists(stale) && Files.exists(busy));
+                }
+                GameImport.releaseOldAssets(home.toFile(), cache.toFile(), game.toFile(), saves.toFile(), held);
+                check(!Files.exists(busy));
+            }
+            check(Files.isSymbolicLink(alias) && Files.isSymbolicLink(linked.resolve("5-12.bundle")));
+            check(Files.exists(unknown.resolve("5-12.bundle")) && Files.exists(mixed.resolve("5-12.bundle.mobile-0")));
+            check(Files.exists(mixed.resolve("unrelated.dat")) && Files.readAllBytes(original)[0] == 7);
+            check(Files.exists(player.resolve("source-index")) && Files.exists(player.resolve("data.apk")));
+        } finally {
+            GameImport.remove(root.toFile());
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        verifyReleasedAssets();
         verify(false, true);
         verify(false, false);
         verify(true, true);

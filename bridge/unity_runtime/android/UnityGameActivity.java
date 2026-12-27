@@ -104,6 +104,7 @@ public final class UnityGameActivity extends Activity {
                 boolean astc = (manager != null && manager.getDeviceConfigurationInfo().reqGlEsVersion >= 0x30002)
                     || getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_OPENGLES_EXTENSION_PACK);
                 File root = GameImport.prepare(assets, source, version, cache, saves, il2cpp, astc);
+                if (il2cpp) GameImport.releaseOldAssets(getDataDir(), cache, source, saves, lock);
                 String pack = CONTENT + version + "/";
                 File code = new File(getCodeCacheDir(), "aether-unity/" + (il2cpp ? "native-" : "mono-") + GameImport.assetText(assets, pack + "pack-id"));
                 GameImport.mkdir(code);

@@ -42,6 +42,8 @@ func _initialize() -> void:
         ["systemnnn-case", "systemnnn", {"SpT/SYS.SPT": "", "game.exe": ""}, "game.exe"],
         ["systemnnn-unrelated-script", "kirikiri", {"spt/intro.spt": ""}],
         ["shiinario-sjis", "shiinario", {"data.war": "WARC 1.7".to_ascii_buffer(), "RIO.INI": PackedByteArray([0x3b, 0x20, 0x63, 0x0d, 0x0a, 0x5b, 0x92, 0xc5, 0x96, 0xbc, 0x97, 0xa2, 0x8f, 0x8f, 0x20, 0x76, 0x32, 0x2e, 0x34, 0x37, 0x5d]), "game.exe": ""}, "game.exe"],
+        ["livemaker-bound", "livemaker", {"Novel.EXE": _livemaker_exe(), "patch.lsb": ""}, "Novel.EXE"],
+        ["livemaker-saves", "kirikiri", {"save.dat": _livemaker_exe().slice(2, 40), "live.dll": ""}],
         ["shiinario-renamed-ini", "shiinario", {"PACK.WAR": "WARC 1.5".to_ascii_buffer(), "CCH.ini": "[Rio Shiina v2.37]\r\n"}],
         ["shiinario-utf8-bom", "shiinario", {"data.war": "WARC 1.0".to_ascii_buffer(), "rio.ini": "\ufeff[椎名里緒 v2.49]\n"}],
         ["shiinario-bad-warc", "kirikiri", {"data.war": "NOTWARC!", "RIO.INI": "[Rio Shiina v2.37]\n"}],
@@ -429,3 +431,15 @@ func _expect(ok: bool, message: String) -> void:
     if not ok:
         failures += 1
         printerr(message)
+
+
+func _livemaker_exe() -> PackedByteArray:
+    var data := PackedByteArray()
+    data.resize(46)
+    data.encode_u16(0, 0x5a4d)
+    data.encode_u16(2, 0x6676)
+    data.encode_u32(4, 102)
+    data.encode_u32(8, 1)
+    data.encode_u32(40, 2)
+    data.encode_u16(44, 0x766c)
+    return data

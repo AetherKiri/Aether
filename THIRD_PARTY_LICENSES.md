@@ -97,6 +97,14 @@ OpenShiina is distributed under the GNU General Public License, version 3 or
 `packages/AetherShiinaRio/THIRD-PARTY-NOTICES.md`.
 
 ----------------------------------------------------------------------------
+AetherLiveMaker / LiveMaker 3 Player
+----------------------------------------------------------------------------
+Source: https://github.com/AetherKiri/AetherLiveMaker
+Upstream project: https://github.com/Tabing010102/livemaker_player
+
+LiveMaker 3 Player is distributed under GPL-3.0-or-later. See the [license](packages/AetherLiveMaker/LICENSE) and [dependency notices](packages/AetherLiveMaker/docs/decisions.md). The [synthetic test fixtures](packages/AetherLiveMaker/tests/fixtures/README.md) originate from [livenyan](https://github.com/GeMu404/livenyan) under GPL-3.0-or-later.
+
+----------------------------------------------------------------------------
 AetherN2System / NitroSharp
 ----------------------------------------------------------------------------
 Source: https://github.com/AetherKiri/AetherN2System

@@ -39,7 +39,7 @@ runs:
         plan="$(mktemp "$RUNNER_TEMP/aether-app-remotes.XXXXXX")"
         flags=()
         case "$MODE" in
-          updater) flags=(--exclude packages/rfvp --exclude packages/AetherNeXAS) ;;
+          updater) flags=(--exclude packages/rfvp) ;;
           build) flags=(--checkout-paths) ;;
           *) echo "Unknown runtime reader mode" >&2; exit 1 ;;
         esac

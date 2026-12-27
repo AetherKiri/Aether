@@ -18973,6 +18973,15 @@ func _log_input_trace(delta: float, tick_ms: float, update_ms: float) -> void:
 func _notification(what: int) -> void:
     if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
         _send_siglus_joypad_events(siglus_joypad.release_all())
+    if what == NOTIFICATION_WM_MOUSE_EXIT or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+        # A held secondary button can drive skip. Captured moves are clamped
+        # to the viewport, so notify the runtime when capture is lost.
+        if (player != null and game_running and active_runtime_kind == RUNTIME_NEKOSDK
+                and active_mouse_buttons.has(MOUSE_BUTTON_RIGHT)):
+            var pos: Vector2 = active_mouse_buttons[MOUSE_BUTTON_RIGHT]
+            active_mouse_buttons.erase(MOUSE_BUTTON_RIGHT)
+            _send_game_pointer_event(POINTER_UP, 0, pos.x, pos.y, 0.0, 0.0,
+                _map_mouse_button(MOUSE_BUTTON_RIGHT), POINTER_MOD_CANCEL)
     if what == NOTIFICATION_WM_MOUSE_ENTER or what == NOTIFICATION_WM_MOUSE_EXIT:
         runtime_pointer_in_window = what == NOTIFICATION_WM_MOUSE_ENTER
         _sync_runtime_cursor()

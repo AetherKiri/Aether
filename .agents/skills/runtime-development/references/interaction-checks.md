@@ -59,6 +59,24 @@ Include a second character, channel or prompt as an unchanged control.
   original design. Document unsupported host actions and use the authored
   disabled state when an option cannot take effect.
 
+## Verify save and unlock behavior
+
+- Compare an empty save folder, a copy of the current player profile and
+  any bundled completion save. Record which files the runtime actually read
+  or imported, then count unlocked and clickable items separately. Keep the
+  original files intact. Check chapter availability before and after the
+  script writes progress, returns to the title and starts a new process.
+- Make a quick save and a manual save on different lines. Test Quick Load,
+  Continue and the slot picker independently. Check the restored script
+  position and the next line, including a load of the current line.
+- Compare the thumbnail to the original capture source. Use a dark scene
+  with a visible message, then a scene with a character and an overlay.
+  Check an older save again after reopening the application.
+- Check the language of the mounted dialogue, menus, hover help and movies
+  separately. A translated launcher or help table does not establish the
+  language of the scenario. Test a translated file alongside an original
+  file and repeat after restoring a save.
+
 ## Inspect intermediate frames
 
 - Trace startup logos, title animation, line reveal and the animated wait
@@ -81,6 +99,10 @@ Include a second character, channel or prompt as an unchanged control.
   Enter a non-first item on a later page. Advance twice. Test right-click,
   Escape, platform Back, explicit Exit, Title and natural completion separately.
   Check confirmation, cancellation, hidden controls and restored selection.
+- Trace the replay exit path separately from the normal quit action, even
+  if both use the same button. Check the disabled buttons with pointer input
+  and host commands. Verify hold-to-skip stops on release, cancellation,
+  focus loss and pointer exit, including a delayed release on a new screen.
 - Send a single wheel notch and a burst with an inertial tail. Check text
   reveal, advance, backlog, page scroll, zoom and image changes by mode.
   Verify that key repeat and residual events do not dismiss the next screen.

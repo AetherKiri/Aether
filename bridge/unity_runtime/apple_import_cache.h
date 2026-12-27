@@ -4,6 +4,18 @@
 #include <sys/attr.h>
 #include <unistd.h>
 
+// IL2CPP runs in the interpreter after import. Rebuilding that executable
+// leaves converted assets unchanged. Keep the resolved SDK revision in the
+// key because different source versions can share a target player.
+static inline NSString *UnityIOSImportPackID(NSString *base, NSDictionary *player, NSString *stamp) {
+    NSString *binding = player[@"interpreter"];
+    if ([player[@"backend"] isEqual:@"il2cpp"]) {
+        base = [@"il2cpp-ios/3/" stringByAppendingString:base];
+        binding = player[@"version"];
+    }
+    return [base stringByAppendingFormat:@"/mobile-textures-2/%@/%@/%@", binding, player[@"defaults"], stamp ?: @""];
+}
+
 // File length includes the original game's entire APFS clone. Only extents
 // exclusive to this file are reclaimed when the user clears the cache.
 static int64_t UnityPrivateFileBytes(const char *path) {

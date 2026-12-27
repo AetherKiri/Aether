@@ -907,9 +907,8 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
             [self fail:@"The installed Unity player needs a matching scripting interpreter."]; return;
         }
         self.legacyFramework = legacy[@"framework"];
-        if (script) packID = [@"il2cpp-ios/2/" stringByAppendingString:packID];
-        packID = [packID stringByAppendingFormat:@"/mobile-textures-2/%@/%@/%@", legacy[@"interpreter"], legacy[@"defaults"],
-            [NSString stringWithContentsOfFile:Child(Resources(), @"pack-id") encoding:NSUTF8StringEncoding error:nil] ?: @""];
+        packID = UnityIOSImportPackID(packID, legacy,
+            [NSString stringWithContentsOfFile:Child(Resources(), @"pack-id") encoding:NSUTF8StringEncoding error:nil]);
     }
     NSString *host = Child(Resources(), @"Data");
     const BOOL coldLegacy = legacy && !runtime;

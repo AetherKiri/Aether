@@ -5,6 +5,23 @@
 
 int main() {
     @autoreleasepool {
+        NSMutableDictionary *pack = [@{@"version": @"2022.3.26f1", @"backend": @"il2cpp",
+            @"defaults": @"textures", @"interpreter": @"vm1"} mutableCopy];
+        NSString *key = UnityIOSImportPackID(@"base", pack, @"stamp");
+        pack[@"interpreter"] = @"vm2";
+        assert([key isEqual:UnityIOSImportPackID(@"base", pack, @"stamp")]);
+        assert(![key isEqual:UnityIOSImportPackID(@"different-sdk-and-importer", pack, @"stamp")]);
+        assert(![key isEqual:UnityIOSImportPackID(@"base", pack, @"updated")]);
+        for (NSString *field in @[@"version", @"defaults"]) {
+            NSMutableDictionary *changed = [pack mutableCopy];
+            changed[field] = @"changed";
+            assert(![key isEqual:UnityIOSImportPackID(@"base", changed, @"stamp")]);
+        }
+        pack[@"backend"] = @"mono-interpreter";
+        assert([UnityIOSImportPackID(@"base", pack, @"stamp") isEqual:@"base/mobile-textures-2/vm2/textures/stamp"]);
+        pack[@"interpreter"] = @"vm3";
+        assert([UnityIOSImportPackID(@"base", pack, nil) isEqual:@"base/mobile-textures-2/vm3/textures/"]);
+
         NSFileManager *fm = NSFileManager.defaultManager;
         NSString *base = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
         NSString *bank = [base stringByAppendingPathComponent:@"unity"];

@@ -166,15 +166,23 @@ public final class UnityGameActivity extends Activity {
         Thread.currentThread().setContextClassLoader(playerLoader);
         File data = new File(root,"Game_Data");
         Class<?> bridge;
+        File display = new File(root, "display.json");
+        org.json.JSONObject size = display.isFile()
+            ? new org.json.JSONObject(new String(Files.readAllBytes(display.toPath()), StandardCharsets.UTF_8))
+            : new org.json.JSONObject();
+        int width = scriptSource == null ? size.optInt("width") : 0;
+        int height = scriptSource == null ? size.optInt("height") : 0;
+        boolean fixedWindow = width > 0 && height > 0;
         if (scriptSource != null) {
-            File display = new File(root, "display.json");
-            double aspect = display.isFile()
-                ? new org.json.JSONObject(new String(Files.readAllBytes(display.toPath()), StandardCharsets.UTF_8))
-                    .optDouble("aspect", 16.0 / 9.0)
-                : 16.0 / 9.0;
+            double aspect = size.optDouble("aspect", 16.0 / 9.0);
             desktopOrientation = aspect >= 0.2 && aspect < 1.0
                 ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
-            setRequestedOrientation(desktopOrientation);
+        } else if (fixedWindow && width != height) {
+            desktopOrientation = width < height
+                ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
+        }
+        if (desktopOrientation != null) setRequestedOrientation(desktopOrientation);
+        if (scriptSource != null) {
             File temp = new File(root, "Temp");
             GameImport.mkdir(temp);
             Os.setenv("AETHER_UNITY_IL2CPP_DATA", scriptSource.getPath(), true);
@@ -231,10 +239,7 @@ public final class UnityGameActivity extends Activity {
             }
         };
         viewport.setBackgroundColor(android.graphics.Color.BLACK);
-        File display = new File(root, "display.json");
-        if (scriptSource == null && display.isFile()) {
-            org.json.JSONObject size = new org.json.JSONObject(new String(Files.readAllBytes(display.toPath()), StandardCharsets.UTF_8));
-            int width = size.getInt("width"), height = size.getInt("height");
+        if (fixedWindow) {
             // Scale the whole view so Android also transforms touch events into
             // the game's logical coordinates. Keep the surface centered.
             viewport.setClickable(true); // Absorb touches in the letterbox outside Unity.

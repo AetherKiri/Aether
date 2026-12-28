@@ -17,6 +17,8 @@ from urllib.parse import unquote, urlsplit
 import zipfile
 import zlib
 
+from unity_cubism import cubism_archive
+
 # Unity Editor release archive, macOS Mono playback support and iOS Build Support.
 IOS_IPA = "EmuLibrary-ios-arm64-unsigned.ipa"
 
@@ -232,10 +234,10 @@ def drawing_fingerprint(player):
     return hashlib.sha256("".join(p.name + ":" + sha256(p) for p in files).encode()).hexdigest()
 
 
-def build_mac_cubism(packages, build):
-    core = packages / "AetherInternal/third_party/cubism/Core/lib/macos/x86_64/libLive2DCubismCore.a"
+def build_mac_cubism(build):
+    core = cubism_archive("macos")
     library = build / "libLive2DCubismCore.dylib"
-    if not core.is_file():
+    if core is None:
         library.unlink(missing_ok=True)
         return
     # Unity SDKs for pre-offscreen models use the original drawable-only export.
@@ -269,7 +271,7 @@ def mac_compatibility(cache, drawing):
                     "-DCMAKE_OSX_ARCHITECTURES=x86_64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=10.15"], check=True)
     subprocess.run(["cmake", "--build", build, "--target", "AetherUnityCompatibility", "AetherUnityDrawing",
                     "--parallel", "6"], check=True)
-    build_mac_cubism(packages, build)
+    build_mac_cubism(build)
     return build
 
 

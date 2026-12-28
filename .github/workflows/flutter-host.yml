@@ -97,14 +97,14 @@ jobs:
             fi
           done
           git submodule update --init --depth 1 packages/AetherONScripterYuri
-          git submodule update --init --recursive --depth 1 packages/AetherSystem3
+          git submodule update --init --depth 1 packages/AetherSystem3
           "$FLUTTER_BIN" --version
           "$FLUTTER_BIN" precache --macos
           python3 .github/scripts/bootstrap-ci-vcpkg.py "$VCPKG_ROOT"
           "$VCPKG_ROOT/vcpkg" install --classic --triplet arm64-osx \
             --x-install-root="$VCPKG_INSTALLED_DIR" \
             --overlay-ports="$PWD/vcpkg/ports" --overlay-triplets="$PWD/vcpkg/triplets" \
-            boost-locale bzip2 libjpeg-turbo lua nlohmann-json openssl spdlog zlib zstd sdl2 sdl3 \
+            boost-locale bzip2 libjpeg-turbo lua nlohmann-json openssl spdlog ymfm zlib zstd sdl2 sdl3 \
             'sdl2-image[libjpeg-turbo,libwebp]' 'sdl2-mixer[mpg123]' 'sdl2-ttf[harfbuzz]' \
             'sdl3-ttf[harfbuzz]'
 

@@ -163,7 +163,7 @@ jobs:
         if: env.AETHERKIRI_WITH_INTERNAL != 'true'
         run: |
           git submodule update --init --depth 1 packages/AetherONScripterYuri
-          git submodule update --init --recursive --depth 1 packages/psdfile
+          git submodule update --init --depth 1 packages/psdfile
           git submodule update --init --depth 1 packages/AetherSiglus
           git submodule update --init --depth 1 packages/AetherMinori
           git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS
@@ -173,7 +173,7 @@ jobs:
           git submodule update --init --depth 1 packages/AetherMAGES
           git submodule update --init --recursive --depth 1 packages/AetherN2System
           git submodule update --init --depth 1 packages/ruffle
-          git submodule update --init --recursive --depth 1 packages/AetherSystem4 packages/AetherSystem35 packages/AetherSystem3
+          git submodule update --init --depth 1 packages/AetherSystem4 packages/AetherSystem35 packages/AetherSystem3
 
       - name: Verify private runtime packages
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'

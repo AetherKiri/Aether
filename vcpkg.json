@@ -62,6 +62,7 @@
     "dav1d",
     "libass",
     "glm",
+    "psdparse-source",
     "pugixml",
     "utfcpp",
     "unordered-dense",
@@ -210,6 +211,10 @@
     },
     {
       "name": "entis-sdl3-source",
+      "platform": "!emscripten"
+    },
+    {
+      "name": "ymfm",
       "platform": "!emscripten"
     },
     "zlib",

@@ -194,9 +194,13 @@ SWF 引用的本地相对路径资源从其所在目录读取，SharedObject 存
 
 ### 构建
 
+[单引擎构建示例、子模块清单和可选能力开关](doc/runtime_dependencies.md)。
+
 ```bash
 git submodule update --init \
-  packages/AetherKrkr packages/AetherONScripterYuri \
+  packages/AetherUnzip packages/AetherKrkr packages/AetherArtemis packages/AetherONScripterYuri \
+  packages/AetherMAGES packages/AetherCMVS packages/AetherEntisGLS packages/AetherShiinaRio \
+  packages/AetherSystem3 packages/AetherSystem35 packages/AetherSystem4 packages/AetherSystemNNN \
   packages/AetherSiglus packages/AetherMinori packages/ruffle \
   packages/AetherN2System packages/ReMajiro packages/AetherLiveMaker
 ./build.sh macos debug        # 或：macos release / ios debug --simulator /

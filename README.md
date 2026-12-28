@@ -233,14 +233,18 @@ host export binary during packaging. Source launches need this host as well.
 
 ### Build
 
+[Build a single runtime and check required packages](doc/runtime_dependencies.md).
+
 ```bash
 git submodule update --init \
-  packages/AetherKrkr packages/AetherONScripterYuri \
+  packages/AetherUnzip packages/AetherKrkr packages/AetherArtemis packages/AetherONScripterYuri \
+  packages/AetherMAGES packages/AetherCMVS packages/AetherEntisGLS packages/AetherShiinaRio \
+  packages/AetherSystem3 packages/AetherSystem35 packages/AetherSystem4 packages/AetherSystemNNN \
   packages/AetherSiglus packages/AetherMinori packages/ruffle \
   packages/AetherN2System packages/ReMajiro packages/AetherLiveMaker
 ./build.sh macos debug        # or: macos release / ios debug --simulator /
                                # ios release / android debug --abi=arm64-v8a /
-                               / web debug / linux release
+                               # web debug / linux release
 ```
 
 These public runtime submodules are used by the default build

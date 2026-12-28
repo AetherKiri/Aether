@@ -2,6 +2,11 @@ extends SceneTree
 
 const APP_UPDATER_SCRIPT = preload("res://scripts/app_updater.gd")
 
+var failed := false
+
+func _asset(filename: String, url: String) -> Dictionary:
+    return {"name": filename, "browser_download_url": url, "state": "uploaded", "size": 1024}
+
 func _init() -> void:
     call_deferred("_run")
 
@@ -22,12 +27,12 @@ func _run() -> void:
     _assert(APP_UPDATER_SCRIPT.compare_versions("1.0.6-beta", "1.0.6-alpha") == 1, "beta should be greater than alpha")
 
     # 1b. Android mirror URL construction and pre-mirror fallback
-    var expected_mirror := "https://dl.colorcard.cc/android/1.1.2/AetherKiri-1.1.2-android.apk"
+    var expected_mirror := "https://dl.colorcard.cc/android/1.1.2/Aether-1.1.2-android.apk"
     _assert(APP_UPDATER_SCRIPT.android_download_url("1.1.2") == expected_mirror, "1.1.2 should use the R2 mirror")
     _assert(APP_UPDATER_SCRIPT.android_download_url("v1.1.2") == expected_mirror, "v1.1.2 should normalize to the R2 mirror")
     _assert(APP_UPDATER_SCRIPT.android_download_url("1.1.1") == "", "1.1.1 should fall back to GitHub")
     _assert(
-        APP_UPDATER_SCRIPT.android_download_url("1.1.3-beta.1") == "https://dl.colorcard.cc/android/1.1.3-beta.1/AetherKiri-1.1.3-beta.1-android.apk",
+        APP_UPDATER_SCRIPT.android_download_url("1.1.3-beta.1") == "https://dl.colorcard.cc/android/1.1.3-beta.1/Aether-1.1.3-beta.1-android.apk",
         "Prereleases after the mirror cutoff should use the R2 mirror"
     )
 
@@ -84,17 +89,17 @@ func _run() -> void:
     probe_node.queue_free()
 
     # 2. Test release picking logic with prerelease filtering
-    var mock_releases: Array = [
-        {"tag_name": "v1.0.7-beta.1", "prerelease": true, "body": "Beta notes"},
-        {"tag_name": "v1.0.6", "prerelease": false, "body": "Stable notes"},
-        {"tag_name": "v1.0.5", "prerelease": false, "body": "Older stable notes"}
-    ]
+    var beta := {"tag_name": "v1.0.7-beta.1", "prerelease": true, "assets": [_asset("beta.apk", "https://example.com/beta.apk")]}
+    var stable := {"tag_name": "v1.0.6", "assets": [_asset("stable.apk", "https://example.com/stable.apk")]}
+    var mock_releases := [beta, stable]
 
-    var stable_picked: Dictionary = APP_UPDATER_SCRIPT._pick_release(mock_releases, false)
+    var stable_picked := APP_UPDATER_SCRIPT._pick_release(mock_releases, false, "Android")
     _assert(stable_picked.get("tag_name") == "v1.0.6", "Should pick stable v1.0.6 when include_prerelease is false")
 
-    var beta_picked: Dictionary = APP_UPDATER_SCRIPT._pick_release(mock_releases, true)
+    var beta_picked := APP_UPDATER_SCRIPT._pick_release(mock_releases, true, "Android")
     _assert(beta_picked.get("tag_name") == "v1.0.7-beta.1", "Should pick beta v1.0.7-beta.1 when include_prerelease is true")
+
+    _test_pending_release()
 
     # 3. Test markdown to bbcode conversion
     var sample_md := "### What's Changed\n* Added **cool feature** in `app.gd` by @developer\n[Link](https://github.com)"
@@ -108,9 +113,9 @@ func _run() -> void:
         "tag_name": "1.0.6",
         "body": "Test release",
         "assets": [
-            {"name": "AetherKiri-1.0.6-android.apk", "browser_download_url": "https://custom.com/apk"},
-            {"name": "AetherKiri-1.0.6-macos.zip", "browser_download_url": "https://custom.com/macos.zip"},
-            {"name": "AetherKiri-1.0.6-macos-app-store.pkg", "browser_download_url": "https://custom.com/pkg"}
+            _asset("AetherKiri-1.0.6-android.apk", "https://custom.com/apk"),
+            _asset("AetherKiri-1.0.6-macos.zip", "https://custom.com/macos.zip"),
+            _asset("AetherKiri-1.0.6-macos-app-store.pkg", "https://custom.com/pkg")
         ]
     }
     var res_tracker: Array = [false]
@@ -121,7 +126,7 @@ func _run() -> void:
         _assert(info.get("github_apk_url") == "https://custom.com/apk", "Should extract github_apk_url")
         _assert(info.get("android_download_url") == "", "Pre-mirror versions should not advertise a mirror URL")
 
-    APP_UPDATER_SCRIPT._finish_with_release_data(mock_release_data, "1.0.5", "github", test_cb)
+    APP_UPDATER_SCRIPT._finish_with_release_data(mock_release_data, "1.0.5", false, "macOS", test_cb)
     _assert(res_tracker[0], "Callback should be invoked")
 
     # 4b. Mirrored Android release advertises the R2 URL and keeps the GitHub fallback
@@ -129,17 +134,14 @@ func _run() -> void:
         "tag_name": "v1.1.2",
         "body": "Mirrored release",
         "assets": [
-            {
-                "name": "AetherKiri-1.1.2-android.apk",
-                "browser_download_url": "https://github.com/AetherKiri/Aether/releases/download/v1.1.2/AetherKiri-1.1.2-android.apk",
-            },
+            _asset("AetherKiri-1.1.2-android.apk", probe_fallback),
         ],
     }
     var mirror_tracker := [false]
-    APP_UPDATER_SCRIPT._finish_with_release_data(mirror_release_data, "1.1.1", "github", func(status: int, info: Dictionary):
+    APP_UPDATER_SCRIPT._finish_with_release_data(mirror_release_data, "1.1.1", false, "Android", func(status: int, info: Dictionary):
         mirror_tracker[0] = true
         _assert(status == APP_UPDATER_SCRIPT.CheckStatus.SUCCESS_HAS_UPDATE, "Mirrored release should report update")
-        _assert(info.get("android_download_url") == expected_mirror, "Mirrored release should use the R2 URL")
+        _assert(info.get("android_download_url") == "https://dl.colorcard.cc/android/1.1.2/AetherKiri-1.1.2-android.apk", "Legacy releases should keep their original R2 URL")
         _assert(
             info.get("github_apk_url") == "https://github.com/AetherKiri/Aether/releases/download/v1.1.2/AetherKiri-1.1.2-android.apk",
             "GitHub asset should remain the fallback"
@@ -190,12 +192,12 @@ func _run() -> void:
         "tag_name": "v1.0.7",
         "body": "Aether release",
         "assets": [
-            {"name": "Aether-1.0.7-android.apk", "browser_download_url": "https://github.com/Aether/apk"},
-            {"name": "Aether-1.0.7-macos.zip", "browser_download_url": "https://github.com/Aether/macos.zip"},
+            _asset("Aether-1.0.7-android.apk", "https://github.com/Aether/apk"),
+            _asset("Aether-1.0.7-macos.zip", "https://github.com/Aether/macos.zip"),
         ]
     }
     var aether_tracker := [false]
-    APP_UPDATER_SCRIPT._finish_with_release_data(mock_aether_assets, "1.0.6", "github", func(status: int, info: Dictionary):
+    APP_UPDATER_SCRIPT._finish_with_release_data(mock_aether_assets, "1.0.6", false, "Android", func(status: int, info: Dictionary):
         aether_tracker[0] = true
         _assert(status == APP_UPDATER_SCRIPT.CheckStatus.SUCCESS_HAS_UPDATE, "Should report update")
         _assert(info.get("github_macos_url") == "https://github.com/Aether/macos.zip", "Should extract Aether-1.0.7-macos.zip")
@@ -203,11 +205,53 @@ func _run() -> void:
     )
     _assert(aether_tracker[0], "Aether asset parsing callback should be invoked")
 
+    if failed:
+        quit(1)
+        return
     print("app_updater_test: PASS")
     quit(0)
+
+func _test_pending_release() -> void:
+    var pending := {"tag_name": "1.2.8", "assets": []}
+    var previous := {"tag_name": "1.2.7", "assets": [_asset("AetherKiri-1.2.7-android.apk", "https://example.com/old.apk")]}
+    var releases := [pending, previous]
+    var no_update := []
+    var on_checked := func(status: int, _info: Dictionary): no_update.append(status)
+    APP_UPDATER_SCRIPT._finish_with_release_data(pending, "1.2.7", false, "Android", on_checked)
+    APP_UPDATER_SCRIPT._finish_with_release_data(releases, "1.2.7", false, "Android", on_checked)
+    _assert(no_update == [APP_UPDATER_SCRIPT.CheckStatus.SUCCESS_NO_UPDATE, APP_UPDATER_SCRIPT.CheckStatus.SUCCESS_NO_UPDATE], "An empty release must not prompt users on the latest downloadable version")
+
+    var apk := _asset("Aether-1.2.8-android.apk", "https://example.com/new.apk")
+    var mac := _asset("Aether-1.2.8-macos.zip", "https://example.com/new.zip")
+    pending.assets = [mac, apk]
+    apk.state = "starter"
+    var android := APP_UPDATER_SCRIPT._pick_release(releases, false, "Android")
+    _assert(android.get("latest_version") == "1.2.7", "An unfinished APK must not hide a previous downloadable release")
+    _assert(android.get("github_apk_url") == "https://example.com/old.apk", "The download must match the selected release")
+    var macos := APP_UPDATER_SCRIPT._pick_release(releases, false, "macOS")
+    _assert(macos.get("latest_version") == "1.2.8", "macOS can update as soon as its ZIP is ready")
+    _assert(macos.get("github_apk_url") == "" and macos.get("android_download_url") == "", "Missing APKs must not generate GitHub or mirror links")
+    _assert(APP_UPDATER_SCRIPT._pick_release(releases, false, "Linux").is_empty(), "Linux must wait for its archive")
+    pending.assets.append(_asset("Aether-1.2.8-linux-x86_64.tar.gz", "https://example.com/linux.tar.gz"))
+    _assert(not APP_UPDATER_SCRIPT._pick_release(releases, false, "Linux").is_empty(), "Linux should recognize the published archive")
+
+    apk.state = "uploaded"
+    apk.size = 0
+    _assert(APP_UPDATER_SCRIPT._pick_release([pending], false, "Android").is_empty(), "Empty APKs must be ignored")
+    apk.size = 1024
+    apk.browser_download_url = " "
+    _assert(APP_UPDATER_SCRIPT._pick_release([pending], false, "Android").is_empty(), "An APK needs a real download URL")
+    apk.browser_download_url = "https://example.com/new.apk"
+    pending.draft = true
+    _assert(APP_UPDATER_SCRIPT._pick_release([pending], true, "Android").is_empty(), "Drafts must be ignored even with prereleases enabled")
+    pending.draft = false
+    pending.assets.append(_asset("AetherKiri-1.2.8-android.apk", "https://example.com/legacy.apk"))
+    android = APP_UPDATER_SCRIPT._pick_release(releases, false, "Android")
+    _assert(android.get("android_download_url") == "https://dl.colorcard.cc/android/1.2.8/Aether-1.2.8-android.apk", "Prefer the Aether APK when both names exist")
+    _assert(android.get("github_apk_url") == apk.browser_download_url, "A completed APK should become available on the next check")
 
 func _assert(condition: bool, msg: String) -> void:
     if not condition:
         push_error("Assertion failed: " + msg)
         printerr("app_updater_test: FAIL - " + msg)
-        quit(1)
+        failed = true

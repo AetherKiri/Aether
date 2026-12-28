@@ -62,6 +62,17 @@ namespace {
 
 } // namespace
 
+TEST_CASE("backends without output events leave playback on the current device",
+          "[openal][follower]") {
+    ScopedDevice output;
+    if(!output.device || aether_openal_default_device_events_available()) {
+        SKIP("requires an output without system events, such as the null backend");
+    }
+    aether_openal_track_device(output.device);
+    SimulateDefaultOutputChange();
+    CHECK(aether_openal_poll_device(output.device) == AETHER_OPENAL_POLL_IDLE);
+}
+
 TEST_CASE("devices are left alone until the default output changes",
           "[openal][follower]") {
     ScopedDevice output;

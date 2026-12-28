@@ -1,0 +1,118 @@
+name: Minimal runtime checkouts
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/minimal-runtimes.yml
+      - .gitmodules
+      - CMakeLists.txt
+      - cmake/**
+      - abi/**
+      - bridge/**
+      - packages/AetherMAGES
+      - packages/AetherSiglus
+      - packages/AetherUnzip
+      - packages/ruffle
+      - tests/cmake/**
+      - tests/python/test_runtime_selection.py
+      - tests/**/CMakeLists.txt
+      - tools/CMakeLists.txt
+      - vcpkg*.json
+      - vcpkg/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: minimal-runtimes-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.runtime }} without other engines
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtime: SIGLUS
+            package: AetherSiglus
+          - runtime: MAGES
+            package: AetherMAGES
+          - runtime: FLASH
+            package: ruffle
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: '0'
+      VCPKG_MAX_CONCURRENCY: 2
+      VCPKG_ROOT: ${{ github.workspace }}/.aetherkiri-cache/vcpkg
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.aetherkiri-cache/vcpkg-binaries
+      VCPKG_DOWNLOADS: ${{ github.workspace }}/.aetherkiri-cache/vcpkg-downloads
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Check out the selected engine and the host archive reader
+        run: git submodule update --init --depth 1 -- packages/AetherUnzip packages/${{ matrix.package }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-java@v6
+        if: matrix.runtime == 'FLASH'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check platform mapping and host diagnostics
+        run: |
+          cmake -P tests/cmake/rust_target.cmake
+          python3 tests/python/test_runtime_selection.py
+      - name: Install native build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential gobjc gobjc++ cmake ninja-build pkg-config autoconf autoconf-archive \
+            automake libtool gettext bison flex curl libcurl4-openssl-dev openssl unzip zip zstd nasm yasm patchelf 7zip \
+            ccache clang libclang-dev zlib1g-dev libgl1-mesa-dev libglu1-mesa-dev libegl-dev libgles-dev \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            libxext-dev libxfixes-dev libxrender-dev libxss-dev libxtst-dev \
+            libwayland-dev libxkbcommon-dev libdecor-0-dev \
+            libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
+      - name: Bootstrap the pinned registry
+        id: registry
+        run: |
+          python3 .github/scripts/bootstrap-ci-vcpkg.py "$VCPKG_ROOT"
+          python3 .github/scripts/configure-vcpkg-file-cache.py "$VCPKG_ROOT/vcpkg"
+      # Reuse only versioned third-party binaries from the Linux build.
+      # Never restore an engine checkout, build directory or CMake cache.
+      - uses: actions/cache/restore@v6
+        with:
+          path: .aetherkiri-cache/vcpkg-binaries
+          key: ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v4-${{ hashFiles('vcpkg-configuration.json', 'vcpkg.json', 'vcpkg/ports/**', 'vcpkg/triplets/**', 'tools/linux_env.sh', 'tools/setup_linux.sh', '.github/scripts/configure-vcpkg-file-cache.py') }}-${{ steps.registry.outputs.toolchain-key }}
+          restore-keys: |
+            ${{ runner.os }}-linux-x86_64-vcpkg-binaries-v4-
+      - name: Build the selected provider and link the host
+        env:
+          RUNTIME: ${{ matrix.runtime }}
+          ALSOFT_DRIVERS: 'null'
+        run: |
+          build="$(mktemp -d "$RUNNER_TEMP/runtime.XXXXXXXX")"
+          cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DLINUX=ON \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET=x64-linux -DVCPKG_OVERLAY_TRIPLETS="$PWD/vcpkg/triplets" \
+            -DAETHERKIRI_RUNTIMES_DEFAULT=OFF -DAETHERKIRI_ENABLE_INTERNAL=OFF \
+            "-DAETHERKIRI_ENABLE_${RUNTIME}=ON" -DBUILD_ENGINE_API=ON \
+            -DBUILD_GODOT_EXTENSION=ON -DENABLE_TESTS=ON -DBUILD_TOOLS=ON
+          export LD_LIBRARY_PATH="$build/abi:$build/vcpkg_installed/x64-linux/lib"
+          case "$RUNTIME" in
+            SIGLUS) targets=(aether_siglus_runtime openal-device-follower siglus-runtime-jpeg) ;;
+            MAGES) targets=(aether_mages_runtime openal-device-follower mages-host-events) ;;
+            FLASH) targets=(aether_flash_build) ;;
+          esac
+          cmake --build "$build" --parallel 2 --target "${targets[@]}" aether_kiri_godot
+          if [[ "$RUNTIME" != FLASH ]]; then
+            "$build/tests/openal/openal-device-follower"
+          fi
+          case "$RUNTIME" in
+            SIGLUS) "$build/tests/unit-tests/siglus_runtime/siglus-runtime-jpeg" ;;
+            MAGES) "$build/tests/unit-tests/mages_runtime/mages-host-events" ;;
+          esac

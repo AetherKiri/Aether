@@ -5,9 +5,7 @@ endif()
 if(NOT EXISTS "${AETHERKIRI_SYSTEM3_DIR}/src/embedded.cpp")
     message(FATAL_ERROR "Initialize packages/AetherSystem3 on its Aether embedding branch")
 endif()
-if(NOT EXISTS "${AETHERKIRI_SYSTEM3_DIR}/deps/ymfm/src/ymfm_opn.cpp")
-    message(FATAL_ERROR "Initialize packages/AetherSystem3 recursively (deps/ymfm)")
-endif()
+find_package(ymfm CONFIG REQUIRED)
 find_package(SDL3 CONFIG REQUIRED)
 find_package(SDL3_ttf CONFIG REQUIRED)
 find_package(Threads REQUIRED)
@@ -29,22 +27,20 @@ add_library(aether_system3_core STATIC
     "${core}/src/generic/nact_generic.cpp"
     "${core}/src/generic/mako_sdl3.cpp"
     "${core}/src/fm/makofm.cpp"
-    "${core}/src/fm/mako_ymfm.cpp"
-    "${core}/deps/ymfm/src/ymfm_opn.cpp"
-    "${core}/deps/ymfm/src/ymfm_adpcm.cpp"
-    "${core}/deps/ymfm/src/ymfm_ssg.cpp")
+    "${core}/src/fm/mako_ymfm.cpp")
 target_compile_features(aether_system3_core PRIVATE cxx_std_17)
 target_compile_definitions(aether_system3_core PRIVATE SYSTEM3_EMBEDDED
     SYSTEM3_SDL_VERSION=3 SDL_MAIN_HANDLED RESOURCE_PATH="")
 target_compile_options(aether_system3_core PRIVATE
     -include "${core}/src/embedded_symbols.h")
 target_include_directories(aether_system3_core PRIVATE
-    "${core}/src" "${core}/src/sys" "${core}/deps/ymfm/src"
+    "${core}/src" "${core}/src/sys"
     "${core}/deps/dr_libs" "${core}/deps/stb")
 set_source_files_properties("${core}/src/sys/music_decoder.cpp" PROPERTIES COMPILE_OPTIONS "-w")
 target_link_libraries(aether_system3_core PRIVATE
     SDL3::SDL3
-    SDL3_ttf::SDL3_ttf)
+    SDL3_ttf::SDL3_ttf
+    ymfm::ymfm)
 set_target_properties(aether_system3_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 option(AETHERKIRI_ALICESOFT_BUNDLE "Link provider into the shared AliceSoft SDL3 runtime image" OFF)

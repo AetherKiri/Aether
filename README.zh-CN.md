@@ -196,7 +196,7 @@ SWF 引用的本地相对路径资源从其所在目录读取，SharedObject 存
 
 ```bash
 git submodule update --init \
-  packages/AetherKrkr packages/AetherONScripterYuri packages/psdfile \
+  packages/AetherKrkr packages/AetherONScripterYuri \
   packages/AetherSiglus packages/AetherMinori packages/ruffle \
   packages/AetherN2System packages/ReMajiro packages/AetherLiveMaker
 ./build.sh macos debug        # 或：macos release / ios debug --simulator /

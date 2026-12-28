@@ -191,7 +191,6 @@ jobs:
         if: env.AETHERKIRI_WITH_INTERNAL != 'true'
         run: |
           git submodule update --init --depth 1 packages/AetherONScripterYuri
-          git submodule update --init --recursive --depth 1 packages/psdfile
           git submodule update --init --depth 1 packages/AetherSiglus
           git submodule update --init --depth 1 packages/rfvp
           git submodule update --init --depth 1 packages/AetherMinori
@@ -202,7 +201,7 @@ jobs:
           git submodule update --init --depth 1 packages/AetherMAGES
           git submodule update --init --recursive --depth 1 packages/AetherN2System
           git submodule update --init --depth 1 packages/ruffle
-          git submodule update --init --recursive --depth 1 packages/AetherSystem4 packages/AetherSystem35 packages/AetherSystem3
+          git submodule update --init --depth 1 packages/AetherSystem4 packages/AetherSystem35 packages/AetherSystem3
 
       - name: Set application release version
         if: env.AETHERKIRI_RELEASE_VERSION != ''
@@ -278,14 +277,14 @@ jobs:
       - name: Validate Gradle wrappers
         uses: gradle/actions/wrapper-validation@v6
         with:
-          # OnscripterYuri pins SDL at da19244f; that revision contains an
-          # upstream-generated wrapper which is not in Gradle's checksum list.
+          # AetherSystem3, AetherSystem35 and AetherEntisGLS still ship this
+          # Gradle wrapper, which is missing from the published checksum list.
           allow-checksums: 2c23278a62dc9f96ab11bee897d9f53e6479d6419135e4560ce822a6431df5e5
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          # Validation is performed explicitly above so the pinned SDL wrapper
+          # Validation is performed explicitly above so the shared wrapper
           # can be allowed without disabling checks for every other wrapper.
           validate-wrappers: false
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}

@@ -36,9 +36,9 @@ import {
   type Profile,
   type Profiles,
 } from "./virtualButtons";
-import leftMouse from "../../../apps/godot_app/assets/ui/virtual_controls/mouse_left.svg";
-import rightMouse from "../../../apps/godot_app/assets/ui/virtual_controls/mouse_right.svg";
-import tokens from "../../../apps/godot_app/assets/ui/astryx/tokens.json";
+import leftMouse from "../../../apps/shared_assets/lib/ui/virtual_controls/mouse_left.svg";
+import rightMouse from "../../../apps/shared_assets/lib/ui/virtual_controls/mouse_right.svg";
+import tokens from "../../../apps/shared_assets/lib/ui/astryx/tokens.json";
 import "./virtualButtons.css";
 
 type Props = {

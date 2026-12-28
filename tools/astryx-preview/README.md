@@ -35,7 +35,7 @@ native touch input and safe areas also require device validation.
 
 `npm run build` typechecks and builds both the preview frame and React app.
 `npm run tokens` exports the original Neutral light/dark semantic colors to
-`apps/godot_app/assets/ui/astryx/tokens.json` and the preloaded `tokens.gd`. CSS in `src/preview.css` only handles
+`apps/shared_assets/lib/ui/astryx/tokens.json` and the preloaded `tokens.gd`. CSS in `src/preview.css` only handles
 fonts, viewport sizing, and media geometry. Astryx's Vite plugin compiles the
 library source and its own component styles.
 The Vite plugin identifies the linked `astryx/packages/` source as library CSS,
@@ -252,4 +252,4 @@ layouts, omit `--headless` and set `AETHERKIRI_ASTRYX_CAPTURE_DIR` to an existin
 output directory.
 
 Astryx templates and theme are MIT licensed; see `ASTRYX-LICENSE`. Figtree's OFL
-license is in `apps/godot_app/assets/fonts/Figtree-OFL.txt`.
+license is in `apps/shared_assets/lib/fonts/Figtree-OFL.txt`.

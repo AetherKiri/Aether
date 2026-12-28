@@ -1,12 +1,12 @@
 /* Only media fill and root sizing live here. Components use Astryx's own CSS. */
 @font-face {
   font-family: Figtree;
-  src: url("../../../apps/godot_app/assets/fonts/Figtree-Regular.ttf");
+  src: url("../../../apps/shared_assets/lib/fonts/Figtree-Regular.ttf");
   font-weight: 400;
 }
 @font-face {
   font-family: Figtree;
-  src: url("../../../apps/godot_app/assets/fonts/Figtree-Semibold.ttf");
+  src: url("../../../apps/shared_assets/lib/fonts/Figtree-Semibold.ttf");
   font-weight: 500 800;
 }
 html,

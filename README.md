@@ -235,7 +235,7 @@ host export binary during packaging. Source launches need this host as well.
 
 ```bash
 git submodule update --init \
-  packages/AetherKrkr packages/AetherONScripterYuri packages/psdfile \
+  packages/AetherKrkr packages/AetherONScripterYuri \
   packages/AetherSiglus packages/AetherMinori packages/ruffle \
   packages/AetherN2System packages/ReMajiro packages/AetherLiveMaker
 ./build.sh macos debug        # or: macos release / ios debug --simulator /

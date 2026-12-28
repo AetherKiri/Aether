@@ -397,17 +397,13 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # The krkr2 engine runtime lives in its own repository (issue #241 Phase 2,
-# AetherKiri/AetherKrkr) and is embedded as the packages/AetherKrkr submodule. This consuming build
-# injects the two paths the engine repository needs: the engine_api ABI
-# headers (engine_gpu_bridge.h / TextTransform.h consumed by the core
-# visual/utils modules) and the psdfile adapter package.
+# AetherKiri/AetherKrkr) and is embedded as the packages/AetherKrkr submodule. The engine uses the
+# public ABI headers in its visual and utility modules.
 set(AETHERKIRI_KRKR_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}/packages/AetherKrkr"
     CACHE PATH "path to a krkr2 engine checkout")
 set(KRKR2_ENGINE_ABI_INCLUDE_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}/abi/include")
-set(KRKR2_PSDFILE_PACKAGE_ROOT
-    "${CMAKE_CURRENT_SOURCE_DIR}/packages/psdfile")
 
 if(MSVC)
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/EHsc>" "/MP" "/utf-8")

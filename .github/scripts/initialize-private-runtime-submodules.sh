@@ -71,7 +71,6 @@ for path in \
     packages/AetherSiglus \
     packages/ReMajiro \
     packages/AetherONScripterYuri \
-    packages/psdfile \
     packages/ruffle \
     packages/AetherSystem4 \
     packages/AetherSystem35 \

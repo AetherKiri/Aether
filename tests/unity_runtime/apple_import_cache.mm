@@ -44,19 +44,41 @@ int main() {
         assert([@"progress" writeToFile:save atomically:YES encoding:NSUTF8StringEncoding error:nil]);
         assert([fm createSymbolicLinkAtPath:[obsolete stringByAppendingPathComponent:@"SaveData"] withDestinationPath:save error:nil]);
         assert([@"runtime" writeToFile:[obsolete stringByAppendingPathComponent:@"mono_crash.mem.100.1.blob"] atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        // A failed IL2CPP session writes a diagnostic beside the converted data.
+        NSString *failed = create(@"7"), *linkedError = create(@"8"), *errorDir = create(@"9");
+        NSString *unidentified = create(@"0");
+        auto writeMetadata = ^(NSString *dir) {
+            NSString *metadata = [dir stringByAppendingPathComponent:@"Data/Managed/Metadata"];
+            assert([fm createDirectoryAtPath:metadata withIntermediateDirectories:YES attributes:nil error:nil]);
+            assert([@"test" writeToFile:[metadata stringByAppendingPathComponent:@"global-metadata.dat"]
+                atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        };
+        for (NSString *dir in @[failed, current, older, other, linkedError, errorDir]) writeMetadata(dir);
+        for (NSString *dir in @[failed, current, older, other, unidentified]) {
+            assert([@"runtime failure\n" writeToFile:[dir stringByAppendingPathComponent:@"script.error"]
+                atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        }
+        assert([fm createSymbolicLinkAtPath:[failed stringByAppendingPathComponent:@"SaveData"] withDestinationPath:save error:nil]);
+        assert([fm createSymbolicLinkAtPath:[linkedError stringByAppendingPathComponent:@"script.error"] withDestinationPath:save error:nil]);
+        assert([fm createDirectoryAtPath:[errorDir stringByAppendingPathComponent:@"script.error"] withIntermediateDirectories:NO attributes:nil error:nil]);
         NSString *linked = [bank stringByAppendingPathComponent:importName(@"e")];
         assert([fm createSymbolicLinkAtPath:linked withDestinationPath:current error:nil]);
         NSString *nested = create(@"2");
         assert([fm createDirectoryAtPath:[nested stringByAppendingPathComponent:@"Data/Saves"] withIntermediateDirectories:NO attributes:nil error:nil]);
         RemoveObsoleteUnityImports(bank, incomplete.lastPathComponent);
-        assert([fm fileExistsAtPath:obsolete]);
+        assert([fm fileExistsAtPath:obsolete] && [fm fileExistsAtPath:failed]);
+        assert([@"[]" writeToFile:[incomplete stringByAppendingPathComponent:@"complete.json"]
+            atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        RemoveObsoleteUnityImports(bank, incomplete.lastPathComponent);
+        assert([fm fileExistsAtPath:obsolete] && [fm fileExistsAtPath:failed]);
         RemoveObsoleteUnityImports(bank, current.lastPathComponent);
-        assert(![fm fileExistsAtPath:obsolete]);
-        for (NSString *path in @[current, older, other, unknown, linked, incomplete, nested, save])
+        assert(![fm fileExistsAtPath:obsolete] && ![fm fileExistsAtPath:failed]);
+        for (NSString *path in @[current, older, other, unknown, linked, incomplete, nested, linkedError, errorDir, unidentified, save])
             assert([fm fileExistsAtPath:path]);
         assert([[NSString stringWithContentsOfFile:save encoding:NSUTF8StringEncoding error:nil] isEqual:@"progress"]);
         auto makeMac = ^NSString *(NSString *digit) {
             NSString *dir = create(digit);
+            writeMetadata(dir);
             NSString *app = [dir stringByAppendingPathComponent:@"Player.app"];
             NSString *resources = [app stringByAppendingPathComponent:@"Contents/Resources"];
             assert([fm createDirectoryAtPath:resources withIntermediateDirectories:YES attributes:nil error:nil]);
@@ -67,9 +89,12 @@ int main() {
         NSString *mac = makeMac(@"3"), *running = makeMac(@"4"), *dead = makeMac(@"5"), *real = makeMac(@"6");
         assert([fm createSymbolicLinkAtPath:[dead stringByAppendingPathComponent:@"SaveData"] withDestinationPath:save error:nil]);
         assert([fm createDirectoryAtPath:[real stringByAppendingPathComponent:@"SaveData"] withIntermediateDirectories:NO attributes:nil error:nil]);
+        NSString *macError = makeMac(@"f");
+        assert([@"keep" writeToFile:[macError.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"script.error"]
+            atomically:YES encoding:NSUTF8StringEncoding error:nil]);
         RemoveObsoleteUnityImports(bank, importName(@"3"), [NSSet setWithObject:running.stringByResolvingSymlinksInPath]);
         assert(![fm fileExistsAtPath:dead]);
-        for (NSString *path in @[mac, running, real, save, current]) assert([fm fileExistsAtPath:path]);
+        for (NSString *path in @[mac, running, real, macError, save, current]) assert([fm fileExistsAtPath:path]);
         NSString *original = [base stringByAppendingPathComponent:@"original"];
         NSString *copy = [base stringByAppendingPathComponent:@"clone"];
         assert([[NSMutableData dataWithLength:1<<20] writeToFile:original atomically:NO]);

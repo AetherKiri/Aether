@@ -155,7 +155,13 @@ void Extract(const fs::path &source, const fs::path &dest) {
         if (node.size) end = node.offset + node.size;
         allocation += node.size;
     }
-    if (allocation > fs::space(dest).available) Invalid("Insufficient space to unpack UnityFS data");
+    const auto available = fs::space(dest).available;
+    if (allocation > available) {
+        constexpr uint64_t mib = 1u << 20;
+        throw std::runtime_error("Insufficient space to unpack UnityFS data. Need at least " +
+            std::to_string((allocation + mib - 1) / mib) + " MiB, " +
+            std::to_string(available / mib) + " MiB available.");
+    }
 
     // Create output files first so aliases on a case-insensitive volume are rejected.
     for (const auto &node : nodes) {

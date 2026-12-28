@@ -584,6 +584,23 @@ jobs:
           tools/bin/mac/dbg/xp3 --help >/dev/null
           tools/bin/mac/dbg/xp3_select --help >/dev/null
 
+      - name: Verify Artemis provider registration with and without the GPU bridge
+        run: |
+          set -euo pipefail
+          build_dir="${RUNNER_TEMP}/artemis-bridge"
+          cmake -S tests/artemis_bridge -B "$build_dir" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+            -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/.devtools/vcpkg/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET=arm64-osx \
+            -DVCPKG_MANIFEST_INSTALL=OFF \
+            -DVCPKG_INSTALLED_DIR="$GITHUB_WORKSPACE/out/macos/debug/vcpkg_installed" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build "$build_dir" --parallel 4
+          ctest --test-dir "$build_dir" --output-on-failure --no-tests=error
+
       - name: Verify KiriKiri Agent host
         env:
           ALSOFT_DRIVERS: 'null'

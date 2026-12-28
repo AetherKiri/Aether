@@ -53,6 +53,27 @@ engine_runtime_provider_v1_t TestProvider(const char *id, TestProbe &probe) {
 
 } // namespace
 
+TEST_CASE("LiveMaker needs a bounded VF directory and ignores save files and loose patch scripts") {
+    TestDirectory dir;
+    const auto game = dir.root / "Novel.EXE";
+    auto detect = [&] { return detection::DetectGame(dir.root.u8string()).engine; };
+    const std::string vf = std::string("vf", 2) + std::string("\x66\0\0\0\1\0\0\0", 8) + std::string(28, '\0');
+    std::ofstream(dir.root / "SAVE.DAT", std::ios::binary) << vf;
+    std::ofstream(dir.root / "INSTALL.DAT", std::ios::binary) << vf;
+    std::ofstream(dir.root / "patch.lsb") << "patch";
+    CHECK(detect() == "kirikiri");
+    std::ofstream(game, std::ios::binary) << "MZ" << vf << std::string("\xff\xff\xff\xfflv", 6);
+    CHECK(detect() == "kirikiri");
+    std::ofstream(game, std::ios::binary) << "MZ" << vf << std::string("\2\0\0\0lv", 6);
+    auto result = detection::DetectGame(game.u8string());
+    CHECK(result.engine == "livemaker");
+    CHECK(result.signals == std::vector<std::string>{"livemaker-vf"});
+    CHECK(result.launch_file.empty());
+    fs::remove(game);
+    std::ofstream(dir.root / "Game.ext", std::ios::binary) << vf;
+    CHECK(detect() == "livemaker");
+}
+
 TEST_CASE("Native detection matches the legacy provider routing matrix") {
     std::ifstream matrix(AETHER_DETECTION_PROBE_CASES);
     REQUIRE(matrix.good());
@@ -72,10 +93,44 @@ TEST_CASE("Native detection matches the legacy provider routing matrix") {
         CHECK(result.provider_score == test["score"]);
         const bool visualarts = result.engine == "avg32" || result.engine == "reallive" ||
                                 result.engine == "uk2";
-        CHECK(result.launch_file == (visualarts ? "" : "recorded.xp3"));
+        CHECK(result.launch_file == (visualarts || result.engine == "luca" ? "" : "recorded.xp3"));
         if (test.contains("direct") && test["direct"] != "siglus" && test["direct"] != "kirikiri") {
-            CHECK(calls == 1);
+            CHECK(calls == (test["direct"] == "n2system" && result.engine != "luca" ? 2 : 1));
         }
+    }
+}
+
+TEST_CASE("Luca library and launch probes use the chosen directory, not an old launcher") {
+    using namespace aether::native_host;
+    TestDirectory install;
+    const auto base = install.root / "base";
+    REQUIRE(fs::create_directories(base / "files"));
+    std::ofstream(install.root / "aether-n2system.json") << "{}";
+    const auto &files = detection::DiskFiles();
+    LaunchCapabilities capabilities{{"luca"}, {}, {}, true};
+    for (const auto &directory : {install.root, base}) {
+        const auto root = directory.generic_u8string();
+        CAPTURE(root);
+        std::ofstream(directory / "Game.exe") << "MZ";
+        std::ofstream(directory / "README.md") << "title=Fixture";
+        const auto inspect = [&](const std::string &path) {
+            auto result = detection::Inspect(files, path);
+            detection::ApplyProviderProbes(result, result.root, [&](const char *id, const char *candidate) {
+                return std::string_view(id) == "luca" && candidate == root ? 980 : 0;
+            });
+            return result;
+        };
+        const auto metadata = inspect((directory / "Game.exe").generic_u8string());
+        CHECK(metadata.engine == "luca");
+        CHECK(metadata.launch_file.empty());
+        CHECK(metadata.signals == std::vector<std::string>{"luca-script-index", "content:README.md"});
+        const LaunchEnvironment environment{files, capabilities, inspect, {}, {}};
+        LaunchRequest request{LaunchSource::Library, root, "old/missing.exe", "章_01"};
+        const auto route = ResolveLaunch(environment, request);
+        CHECK(route.provider == ProviderStatus::Registered);
+        CHECK(route.engine_option == "luca");
+        CHECK(route.entry == root);
+        CHECK(route.startup_script == "章_01");
     }
 }
 

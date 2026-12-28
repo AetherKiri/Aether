@@ -1,5 +1,8 @@
 #include "aether/native_host/runtime_session.h"
 #include "aether/native_host/launch_router.h"
+#if defined(AETHER_NATIVE_HOST_WITH_LUCA)
+extern "C" void AetherLucaRegisterRuntime();
+#endif
 
 #if defined(AETHER_NATIVE_HOST_WITH_ONSCRIPTER)
 #include "onscripter_runtime.h"
@@ -26,6 +29,9 @@ extern "C" engine_result_t aetherkiri_minori_register_runtime_provider();
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_SHIINARIO)
 #include "shiinario_runtime.h"
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_LIVEMAKER)
+#include "livemaker_runtime.h"
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_KRKR2)
 extern "C" engine_result_t aether_krkr2_install_legacy_services(void);
@@ -74,6 +80,9 @@ const std::vector<std::string> &RegisterProviders() {
 #if defined(AETHER_NATIVE_HOST_WITH_SHIINARIO)
         add("shiinario", aether::shiinario::RegisterProvider);
 #endif
+#if defined(AETHER_NATIVE_HOST_WITH_LIVEMAKER)
+        add("livemaker", aether::livemaker::RegisterProvider);
+#endif
         if (kirikiri_services_installed) ids.emplace_back("kirikiri");
 #if defined(AETHER_NATIVE_HOST_WITH_SYSTEM3)
         add("system3", [] {
@@ -89,6 +98,9 @@ const std::vector<std::string> &RegisterProviders() {
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_N2SYSTEM)
         add("n2system", aetherkiri::n2system::RegisterRuntimeProvider);
+#endif
+#if defined(AETHER_NATIVE_HOST_WITH_LUCA)
+        add("luca", AetherLucaRegisterRuntime);
 #endif
 #if defined(AETHER_NATIVE_HOST_WITH_MINORI)
         add("minori", aetherkiri_minori_register_runtime_provider);

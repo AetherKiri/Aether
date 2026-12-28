@@ -1,0 +1,4 @@
+{
+    global: aether_rfvp_*;
+    local: *;
+};

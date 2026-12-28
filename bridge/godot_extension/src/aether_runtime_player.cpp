@@ -11,6 +11,7 @@ namespace godot { void RegisterAetherWebDAVRequest(); }
 #include "runtime_host_extension.h"
 #include "game_detection_adapter.h"
 #include "engine_options.h"
+#include "RuntimePcmWave.h"
 #include "engine_runtime_provider.h"
 #if defined(AETHERKIRI_WITH_EXHIBIT)
 #include "exhibit_runtime_provider.h"
@@ -72,6 +73,9 @@ namespace godot { void RegisterAetherUnityPlayer(); }
 #if defined(AETHERKIRI_WITH_SHIINARIO)
 #include "shiinario_runtime.h"
 #endif
+#if defined(AETHERKIRI_WITH_LIVEMAKER)
+#include "livemaker_runtime.h"
+#endif
 #if defined(AETHERKIRI_WITH_SIGLUS)
 #include "siglus_runtime.h"
 #include "visualarts_runtime.h"
@@ -93,6 +97,9 @@ extern "C" engine_result_t aetherkiri_minori_register_runtime_provider();
 #endif
 #if defined(AETHERKIRI_WITH_SOFTPAL)
 extern "C" void AetherSoftPalRegisterRuntime(void);
+#endif
+#if defined(AETHERKIRI_WITH_LUCA)
+extern "C" void AetherLucaRegisterRuntime(void);
 #endif
 #if defined(AETHERKIRI_WITH_NEXAS)
 extern "C" void AetherNeXASRegisterRuntime(void);
@@ -1124,7 +1131,7 @@ jobject AndroidGetApplicationContextLocal(JNIEnv *env) {
     return app;
 }
 
-#if defined(AETHERKIRI_WITH_CMVS) || defined(AETHERKIRI_WITH_RFVP)
+#if defined(AETHERKIRI_WITH_CMVS) || defined(AETHERKIRI_WITH_RFVP) || defined(AETHERKIRI_WITH_MAJIRO)
 bool AndroidInitializeAudioContext(bool (*initialize)(void*, void*)) {
     static std::mutex mutex;
     std::lock_guard<std::mutex> lock(mutex);
@@ -10916,6 +10923,15 @@ public:
             return ENGINE_RESULT_INVALID_STATE;
         }
 #endif
+#if defined(__ANDROID__) && defined(AETHERKIRI_WITH_MAJIRO)
+        if ((normalized_runtime == "majiro" ||
+             (normalized_runtime == "auto" && engine_probe_runtime_provider("majiro", path_utf8.get_data()) >= 90)) &&
+            !AndroidInitializeAudioContext(AetherMajiroInitializeAndroid)) {
+            last_result_ = "INVALID_STATE";
+            last_error_ = "Unable to initialize the Majiro Android audio context";
+            return ENGINE_RESULT_INVALID_STATE;
+        }
+#endif
         artemis_logical_frame_pacing_ = normalized_runtime == "artemis" ||
             (normalized_runtime == "auto" &&
              engine_probe_runtime_provider("artemis", path_utf8.get_data()) > 0);
@@ -13304,6 +13320,10 @@ protected:
                              &AetherRuntimePlayer::get_startup_state);
         ClassDB::bind_method(D_METHOD("drain_startup_logs"),
                              &AetherRuntimePlayer::drain_startup_logs);
+#if defined(AETHERKIRI_WITH_KRKR2)
+        // The native diagnostic queue belongs to the legacy services
+        // installed at extension startup. DiagnosticSession checks these
+        // optional methods before enabling its native event source.
         ClassDB::bind_method(D_METHOD("set_diagnostic_config", "enabled",
                                       "session_id", "category_mask",
                                       "slow_frame_threshold_ms", "max_events"),
@@ -13313,6 +13333,7 @@ protected:
                              &AetherRuntimePlayer::mark_diagnostic_event);
         ClassDB::bind_method(D_METHOD("drain_diagnostic_events"),
                              &AetherRuntimePlayer::drain_diagnostic_events);
+#endif
         ClassDB::bind_method(D_METHOD("get_renderer_info"),
                              &AetherRuntimePlayer::get_renderer_info);
         ClassDB::bind_method(D_METHOD("get_memory_stats"),
@@ -14087,6 +14108,36 @@ private:
         return true;
     }
 
+    static Ref<AudioStreamWAV> load_runtime_wave(const String &path) {
+        // Godot imports WAVs through a floating-point intermediate. Large
+        // PCM16 streams can use the already interleaved samples directly.
+        using aetherkiri::godot_host::RuntimePcmWave;
+        Ref<FileAccess> file = FileAccess::open(path, FileAccess::READ);
+        if (file.is_valid()) {
+            RuntimePcmWave pcm;
+            const auto read_at = [&](uint32_t offset, uint8_t *out, uint32_t size) {
+                if (file->get_position() != offset) file->seek(offset);
+                return file->get_buffer(out, size) == size;
+            };
+            if (pcm.parse(file->get_length(), read_at)) {
+                file->seek(pcm.offset);
+                const auto samples = file->get_buffer(pcm.bytes);
+                if (samples.size() == pcm.bytes) {
+                    Ref<AudioStreamWAV> stream;
+                    stream.instantiate();
+                    stream->set_format(AudioStreamWAV::FORMAT_16_BITS);
+                    stream->set_mix_rate(pcm.rate);
+                    stream->set_stereo(pcm.channels == 2);
+                    stream->set_data(samples);
+                    stream->set_loop_begin(pcm.loop_begin);
+                    stream->set_loop_end(pcm.loop_end);
+                    return stream;
+                }
+            }
+        }
+        return AudioStreamWAV::load_from_file(path);
+    }
+
     bool update_runtime_audio(const PackedStringArray &fields, bool gain_only = false, bool multi_slot_audio = false) {
         if (fields.size() != 8) return false;
         const int32_t slot = fields[0].to_int();
@@ -14180,7 +14231,7 @@ private:
         Ref<AudioStream> stream;
         const String audio_path = fields[1].to_lower();
         if (audio_path.ends_with(".wav")) {
-            Ref<AudioStreamWAV> wav = AudioStreamWAV::load_from_file(fields[1]);
+            Ref<AudioStreamWAV> wav = load_runtime_wave(fields[1]);
             if (wav.is_valid()) {
                 wav->set_loop_mode(fields[2] == "1" ? AudioStreamWAV::LOOP_FORWARD
                                                     : AudioStreamWAV::LOOP_DISABLED);
@@ -14788,6 +14839,9 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
 #if defined(AETHERKIRI_WITH_SHIINARIO)
     aether::shiinario::RegisterProvider();
 #endif
+#if defined(AETHERKIRI_WITH_LIVEMAKER)
+    aether::livemaker::RegisterProvider();
+#endif
 #if defined(AETHERKIRI_WITH_SYSTEM3)
     if(engine_register_runtime_provider(aetherkiri_system3_get_runtime_provider()) != ENGINE_RESULT_OK) {
         UtilityFunctions::printerr("Failed to register System 1/2/3 runtime provider");
@@ -14842,6 +14896,9 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
 #endif
 #if defined(AETHERKIRI_WITH_SOFTPAL)
     AetherSoftPalRegisterRuntime();
+#endif
+#if defined(AETHERKIRI_WITH_LUCA)
+    AetherLucaRegisterRuntime();
 #endif
 #if defined(AETHERKIRI_WITH_NEXAS)
     AetherNeXASRegisterRuntime();

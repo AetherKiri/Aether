@@ -40,6 +40,7 @@ Godot App Shell
             ├─ EntisGLS Runtime ─── EntisGLS / Cotopha（公开 package）
             ├─ SystemNNN Runtime ─── AetherSystemNNN / Emberfall
             ├─ ShiinaRio Runtime ─── AetherShiinaRio / OpenShiina
+            ├─ LiveMaker 3 Runtime ─ AetherLiveMaker / LiveMaker 3 Player
             ├─ N2System Runtime ──── AetherN2System / NitroSharp（实验性 NativeAOT 接入）
             ├─ Artemis Runtime ──── AetherArtemis（运行时 package）
             ├─ CatSystem2 Runtime ─ CatSystem2（私有 package）
@@ -77,6 +78,7 @@ Godot App Shell
   [接入范围与验证说明](https://github.com/AetherKiri/AetherEntisGLS/blob/aether/aether_runtime/README.md)。
 - SystemNNN 游戏通过 `spt/sys.spt` 识别。Android 直接使用 Emberfall 播放器，桌面原生宿主调用同一套 C++ 引擎，PC 槽位保存在每款游戏自己的 `sav/`。见[接入与操作说明](bridge/systemnnn_runtime/README.md)。
 - ShiinaRio（椎名里緒）游戏通过公开 [AetherShiinaRio](https://github.com/AetherKiri/AetherShiinaRio) submodule 接入 OpenShiina C++20 核心，依据 `WARC 1.0`–`1.7` `.war` 归档和引擎 INI 标识识别。见[接入说明](bridge/shiinario_runtime/README.md)。
+- LiveMaker 3 通过 [AetherLiveMaker](https://github.com/AetherKiri/AetherLiveMaker) 运行。导入包含游戏 EXE 或独立 VF 资源包的目录。目录中的脚本和表格优先于包内资源。首次启动时只读导入原版 `save.dat`，后续写入 Aether 的独立存档目录。
 - 通过公开 [AetherN2System](https://github.com/AetherKiri/AetherN2System) submodule 实验性接入桌面、Android 和 iOS 的 NitroSharp / N2System 运行时，提供游戏目录识别、进程内 NativeAOT 宿主、普通及压缩 NPA 归档读取，以及早期 NPS/PAK 安装格式兼容。打包包含文字、音频和视频所需的原生依赖。Android 已完成真机启动与渲染验证；iOS 仅完成编译验证，尚未进行真机运行测试。持久化存读档可恢复脚本执行、对话、场景及媒体状态，优先写入游戏目录的 `savedata/AetherN2System/` 并按游戏和配置隔离，目录不可写时回退到应用存储；已有应用存档会迁入且不覆盖本地存档。支持公共设置、缩略图及原作存档菜单的说明文件。旧版游戏可使用触摸和键盘操作的存读档菜单，F5/F9 用于快速存档和读档；存档采用 Aether 自有格式。部分旧版系统菜单操作尚未实现，具体游戏兼容性仍在完善。Web 尚未支持。
 - 覆盖 macOS、iOS/iPadOS、Android、Web 与 Linux 的导出配置。
 - 独立的 Flash 分类，使用原生 Ruffle 播放，支持声音、键鼠、触摸以及视觉小说的虚拟按钮。
@@ -116,6 +118,7 @@ Aether 使用了以下引擎 fork。表中分别提供 Aether 接入仓库和原
 | EntisGLS / Cotopha | [AetherKiri/EntisGLS-SDL3](https://github.com/AetherKiri/AetherEntisGLS) | [nL6DHZc3RhMnC/EntisGLS-SDL3](https://github.com/nL6DHZc3RhMnC/EntisGLS-SDL3) |
 | SystemNNN / Emberfall | [AetherKiri/AetherSystemNNN](https://github.com/AetherKiri/AetherSystemNNN) | [PorisRora/SystemNNN-Emberfall](https://github.com/PorisRora/SystemNNN-Emberfall) |
 | ShiinaRio / OpenShiina | [AetherKiri/AetherShiinaRio](https://github.com/AetherKiri/AetherShiinaRio) | [kagaminehaku/OpenShiina](https://github.com/kagaminehaku/OpenShiina) |
+| LiveMaker 3 | [AetherKiri/AetherLiveMaker](https://github.com/AetherKiri/AetherLiveMaker) | [Tabing010102/livemaker_player](https://github.com/Tabing010102/livemaker_player) |
 | N2System / NitroSharp | [AetherKiri/AetherN2System](https://github.com/AetherKiri/AetherN2System) | [CommitteeOfZero/nitrosharp](https://github.com/CommitteeOfZero/nitrosharp) |
 
 ## Flash 播放
@@ -153,6 +156,7 @@ SWF 引用的本地相对路径资源从其所在目录读取，SharedObject 存
 | | `bridge/siglus_runtime/` | Siglus provider 与应用到 pristine `siglus_rs` 的构建期 overlay。 |
 | | `bridge/flash_runtime/` | Ruffle 静态库与原生画面、输入、音频桥接。 |
 | | `bridge/entisgls_runtime/` | 公开 EntisGLS / Cotopha provider 的构建接入。 |
+| | `bridge/livemaker_runtime/` | LiveMaker 3 Provider、音频设备与 FFmpeg 接入。 |
 | | `bridge/n2system_runtime/` | 实验性 N2System provider 与桌面、移动端 NativeAOT 宿主桥接。 |
 | 引擎 | `packages/AetherKrkr/` | KiriKiri2 引擎运行时 submodule。 |
 | | `packages/AetherONScripterYuri/` | 公开 OnscripterYuri submodule。 |
@@ -162,6 +166,7 @@ SWF 引用的本地相对路径资源从其所在目录读取，SharedObject 存
 | | `packages/AetherNeXAS/` | 可选私有原生 NeXAS 运行时 submodule。 |
 | | `packages/AetherSoftPal/` | 可选私有原生 SoftPal 运行时 submodule。 |
 | | `packages/AetherEntisGLS/` | 公开 EntisGLS / Cotopha 运行时 submodule 及 provider。 |
+| | `packages/AetherLiveMaker/` | 公开 LiveMaker 3 运行时与 NativeAOT 宿主。 |
 | | `packages/AetherN2System/` | 公开 NitroSharp / N2System 运行时 submodule。 |
 | 支撑 | `demos/aetherkiri-kag3/` | 内置 KAG3 Demo 源码。 |
 | | `tests/` | 单元测试、fixture 与可移植 probe profile。 |
@@ -179,7 +184,7 @@ SWF 引用的本地相对路径资源从其所在目录读取，SharedObject 存
 | vcpkg | 所有构建 | `.devtools/vcpkg` 或 `VCPKG_ROOT` |
 | Godot 4.7 | 导出 | `/Applications/Godot.app` 或 `GODOT_BIN=/path/to/Godot` |
 | 最新 stable Rust（rustup） | Flash、Siglus、Minori | `rustup update stable`；原生运行时统一使用 `RUSTUP_TOOLCHAIN=stable` |
-| .NET 10+ SDK | N2System NativeAOT 宿主 | 启用 N2System 时需要；同时需要目标平台的原生编译工具链 |
+| .NET 10+ SDK | N2System 与 LiveMaker NativeAOT 宿主 | 启用任一运行时都需要 .NET SDK 及目标平台的原生编译工具链 |
 | Java 17+ | Flash 内建类 | `java` 需在 PATH 中；macOS 可用 `brew install openjdk@17`，再将其 `bin` 目录加入 PATH |
 | Xcode | macOS / iOS | 标签发布的 iOS 构建需要 iOS 26 SDK |
 | Android SDK/NDK | Android | NDK `28.1.13356709`；`ANDROID_HOME` 或 `$HOME/Library/Android/sdk` |
@@ -191,9 +196,9 @@ SWF 引用的本地相对路径资源从其所在目录读取，SharedObject 存
 
 ```bash
 git submodule update --init \
-  packages/AetherKrkr packages/AetherONScripterYuri packages/psdfile \
+  packages/AetherKrkr packages/AetherONScripterYuri \
   packages/AetherSiglus packages/AetherMinori packages/ruffle \
-  packages/AetherN2System
+  packages/AetherN2System packages/ReMajiro packages/AetherLiveMaker
 ./build.sh macos debug        # 或：macos release / ios debug --simulator /
                                # ios release / android debug --abi=arm64-v8a /
                                # web debug / linux release
@@ -204,9 +209,9 @@ git submodule update --init \
 Flash 需要最新 stable Rust 和 Java）。设置 `AETHERKIRI_ENABLE_FLASH=OFF`
 可构建不包含 Flash 播放的版本。
 `AetherInternal`、`AetherELIQ`、`AetherNeXAS`、`AetherSoftPal`、`tjs2Decompiler` 与 `rfvp` 为可选——见
-[可选组件](#可选组件)。`AetherKrkr`、`psdfile`、`AetherMinori` 在
-`.gitmodules` 中记录为 SSH URL；无 SSH 凭据时做一次 HTTPS 映射即可，与
-GitHub 托管 runner 自动应用的重写一致：
+[可选组件](#可选组件)。
+
+macOS 和 Android arm64 默认启用 `ReMajiro`，它在 `.gitmodules` 中使用 SSH 地址。没有 SSH 凭据时，可以使用与 GitHub 托管 runner 相同的 HTTPS 映射。
 
 ```bash
 git config --global url."https://github.com/".insteadOf git@github.com:
@@ -217,6 +222,8 @@ git config --global url."https://github.com/".insteadOf git@github.com:
 脚本会构建 native engine 与 Godot host library，将产物放到
 `apps/godot_app/bin/`，并在 Godot 可用时运行对应的导出 preset。Linux 导出
 会把所需的 vcpkg 共享库放在可执行文件旁边。
+
+执行 `git submodule update --init packages/AetherLiveMaker` 后，默认原生构建会从 `aether` 分支固定的提交编译 LiveMaker。CMake 选项 `AETHERKIRI_ENABLE_LIVEMAKER` 可单独控制此运行时，`AETHERKIRI_LIVEMAKER_DIR` 可指定本地源码目录。Web 构建不支持 NativeAOT。
 
 N2System submodule 固定到其 `aether` 接入分支上的提交。N2System 在支持的桌面、Android ARM64 和 iOS 构建中遵循 `AETHERKIRI_RUNTIMES_DEFAULT`，默认启用；Web 默认禁用。可用 `git submodule update --init --recursive packages/AetherN2System` 单独初始化其源码，并在 CMake 中设置 `AETHERKIRI_ENABLE_N2SYSTEM=OFF` 关闭此运行时及其 .NET 构建依赖。
 
@@ -238,6 +245,8 @@ N2System submodule 固定到其 `aether` 接入分支上的提交。N2System 在
   `-DAETHERKIRI_ENABLE_INTERNAL=OFF` 显式验证公开 fallback。
 
 - **NeXAS 运行时** 随正式原生发行版构建。导入游戏数据目录后，Aether 会用运行时识别游戏。维护者可用 `git submodule update --init packages/AetherNeXAS` 检出指定版本，或用 `AETHERKIRI_NEXAS_DIR` 指定本地仓库。影片依赖 KiriKiri 的共享播放器。公开源码构建可设 `AETHERKIRI_ENABLE_NEXAS=OFF`。可信 CI 使用只读的 `AETHER_NEXAS_DEPLOY_KEY`，并在上传前检查安装包内的原生程序。
+
+- **Luca 运行时** 使用 `./build.sh` 构建原生版本时，默认检测 `packages/AetherLuca` 或 `AETHERKIRI_LUCA_DIR` 指定的目录。设置 `AETHERKIRI_WITH_INTERNAL=false` 可跳过自动检测，设置 `AETHERKIRI_ENABLE_LUCA=OFF` 可关闭该运行时。直接使用 CMake 时需用 `-DAETHERKIRI_ENABLE_LUCA=ON` 启用。请将原版 EXE 和完整的 `files` 或 `base/files` 目录保存在一起。实验性运行时会读取 EXE 中的资源包声明，不执行 EXE。正常游玩时请将启动脚本留空，指定脚本会进入诊断模式。另见[存档迁移](doc/game_save_transfer.md#lucasystem)和[验证范围](doc/runtime_regression.md#lucasystem)。
 
 - **QLIE 运行时**——有私仓读取权限的维护者可用
   `git submodule update --init packages/AetherELIQ` 初始化固定版本。启用默认运行时时，

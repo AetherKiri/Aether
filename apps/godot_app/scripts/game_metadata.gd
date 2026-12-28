@@ -21,6 +21,7 @@ const RUNTIME_YURIS := "yuris"
 const RUNTIME_SYSTEMC := "systemc"
 const RUNTIME_EXHIBIT := "exhibit"
 const RUNTIME_SHIINARIO := "shiinario"
+const RUNTIME_LIVEMAKER := "livemaker"
 
 static func inspect(path: String) -> Dictionary:
     var root := path
@@ -150,6 +151,9 @@ static func inspect(path: String) -> Dictionary:
         # directory to the embedded MAGES provider instead.
         result.engine = RUNTIME_MAGES
         result.signals.append("mages-mpk-marker")
+    elif is_livemaker_directory(root):
+        result.engine = RUNTIME_LIVEMAKER
+        result.signals.append("livemaker-vf")
     else:
         result.signals.append("kirikiri-xp3-or-default")
 
@@ -559,6 +563,34 @@ static func is_shiinario_directory(root: String) -> bool:
         elif not has_ini and ext == "ini":
             has_ini = _is_shiinario_ini(root.path_join(name))
         if has_warc and has_ini:
+            return true
+    return false
+
+
+static func is_livemaker_directory(root: String) -> bool:
+    for name in DirAccess.get_files_at(root):
+        var ext := name.get_extension().to_lower()
+        if ext not in ["exe", "dat", "ext"] or name.to_lower() in ["save.dat", "install.dat"]:
+            continue
+        var file := FileAccess.open(root.path_join(name), FileAccess.READ)
+        if file == null or file.get_length() < 32:
+            continue
+        var limit := file.get_length()
+        var start := 0
+        if ext == "exe":
+            if file.get_16() != 0x5a4d: # MZ
+                continue
+            limit -= 6
+            file.seek(limit)
+            start = file.get_32()
+            if file.get_16() != 0x766c or start < 2 or start + 32 > limit: # lv
+                continue
+        file.seek(start)
+        if file.get_16() != 0x6676: # vf
+            continue
+        var version := file.get_32()
+        var count := file.get_32()
+        if version >= 100 and version <= 103 and count > 0 and count <= 1000000 and count * 22 <= limit - start - 10:
             return true
     return false
 

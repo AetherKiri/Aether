@@ -18,9 +18,9 @@ bool Includes(const std::vector<std::string> &items, const std::string &value) {
 bool DirectoryRuntime(std::string_view runtime) {
     constexpr std::string_view directory_runtimes[] = {
         "advhd", "unity", "renpy", "artemis", "exhibit", "bgi", "escude", "entisgls",
-        "catsystem2", "mages", "n2system", "minori", "cmvs", "onscripter",
+        "catsystem2", "mages", "n2system", "luca", "minori", "cmvs", "onscripter",
         "yuris", "siglus", "avg32", "reallive", "uk2", "nexas", "softpal", "tyranoscript", "wa2", "xsystem4",
-        "xsystem35", "system3", "systemc", "systemnnn", "shiinario", "kaguya", "majiro", "qlie",
+        "xsystem35", "system3", "systemc", "systemnnn", "shiinario", "livemaker", "kaguya", "silky", "nekosdk", "majiro", "qlie",
     };
     return std::find(std::begin(directory_runtimes), std::end(directory_runtimes), runtime)
         != std::end(directory_runtimes);
@@ -151,7 +151,9 @@ std::string StartupScript(const LaunchEnvironment &environment, const LaunchRequ
         script = relative;
     }
     if (!script.empty()) {
-        return route.runtime == "qlie" || AbsolutePath(script) ? script : Join(route.entry, script);
+        // Luca looks up the logical script name in SCRIPT.PAK.
+        if (route.runtime == "luca" || route.runtime == "qlie" || AbsolutePath(script)) return script;
+        return Join(route.entry, script);
     }
     if (request.source == LaunchSource::Probe || route.runtime != "yuris") return {};
     constexpr std::string_view candidates[] = {

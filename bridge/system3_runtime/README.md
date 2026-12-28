@@ -5,7 +5,7 @@
 The fork’s `master` branch is reserved for upstream synchronization.
 
 ```sh
-git submodule update --init --recursive packages/AetherSystem3
+git submodule update --init packages/AetherSystem3
 ```
 
 Import the complete DAT game directory into the visual-novel library. Detection
@@ -27,7 +27,7 @@ queue. Held presses and releases remain separate between interpreter polls.
 Pause suspends the VM and its SDL audio device and clears held inputs. Closing
 joins the worker and releases graphics, fonts, archives and audio. C++ exceptions
 contain fatal VM errors without terminating Aether. One System3 VM can run at a
-time. Dependencies are SDL3, SDL3_ttf and the fork’s pinned ymfm; the existing
+time. Dependencies are SDL3, SDL3_ttf and the pinned ymfm vcpkg port; the existing
 native MP3/Ogg/WAV decoders and FM emulation provide audio without an external
 MIDI device.
 

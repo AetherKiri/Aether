@@ -56,7 +56,7 @@ root:
 
 ```sh
 git submodule update --init packages/AetherONScripterYuri
-git submodule update --init --recursive packages/AetherSystem3
+git submodule update --init packages/AetherSystem3
 apps/flutter_app/build_macos.sh
 open 'apps/flutter_app/build/macos/Build/Products/Debug/Aether Flutter Preview.app'
 ```

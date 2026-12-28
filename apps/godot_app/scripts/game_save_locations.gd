@@ -2,14 +2,14 @@ extends RefCounted
 
 const SaveStorage := preload("res://scripts/game_save_storage.gd")
 const LaunchEntry := preload("res://scripts/game_launch_entry.gd")
-const LOCAL_WRITABLE_RUNTIMES := ["system3", "xsystem35", "xsystem4", "mages", "minori", "kaguya"]
+const LOCAL_WRITABLE_RUNTIMES := ["system3", "xsystem35", "xsystem4", "mages", "minori", "silky", "nekosdk", "kaguya"]
 ## Keep this mapping aligned with runtime storage contracts. Never scan the
 ## whole application user directory: it contains other games and credentials.
 
 static func launch_location(root: String, engine: String, route: Dictionary) -> Dictionary:
     # Use the active runtime for games imported before these engines were detected.
     var runtime := String(route.get("runtime", ""))
-    if runtime in ["avg32", "reallive", "siglus", "uk2", "qlie"]:
+    if runtime in ["avg32", "reallive", "siglus", "uk2", "qlie", "livemaker", "luca"]:
         return {"root": String(route.get("root", root)), "engine": runtime}
     if engine == "reallive" and not runtime.is_empty():
         engine = runtime
@@ -131,6 +131,10 @@ static func save_engine(host: Node, game: Dictionary) -> String:
     return engine
 
 static func game_root_save_dir(root: String, engine: String) -> String:
+    # Keep original PC saves in the parent outside the provider's archive
+    # and outside the directory replaced by automatic cloud downloads.
+    if engine == "luca":
+        return root.path_join("savedata/luca")
     return root.path_join("SaveData" if engine == "qlie" else "savedata")
 
 static func qlie_legacy_directory(root: String, base: String) -> String:
@@ -163,6 +167,8 @@ static func _native_bank(root: String, engine: String, base: String) -> Dictiona
             if not profile.is_empty():
                 var bank := "saves".path_join(profile)
                 return {"bank": "savedata/mages".path_join(bank), "legacy": base.path_join(bank), "writable": "savedata/mages"}
+        "silky", "nekosdk":
+            return {"bank": "savedata", "legacy": "", "writable": "savedata"}
         "kaguya":
             var legacy := base.path_join("kaguya").path_join(root.sha256_text())
             var game_dir := DirAccess.open(root)
@@ -362,7 +368,7 @@ static func prepare_import(root: String, engine: String, game: Dictionary, base:
             return String(prepare_tyrano(root, base).error)
         "wa2":
             return String(prepare_wa2_flags(root, base).error)
-        "softpal", "rfvp":
+        "softpal", "rfvp", "luca":
             var bank := resolve(root, engine, game, base, true)
             if bank.is_empty() or not DirAccess.dir_exists_absolute(String(bank.main.path)):
                 # Let the provider migrate its own bank before creating any
@@ -404,6 +410,10 @@ static func resolve(root: String, engine: String, game: Dictionary, user_root: S
             banks.main = _migrated_bank(local.path_join("tyranoscript"), tyrano_legacy_directory(root, base), for_write, ["local_storage.json"])
         "yuris":
             banks.main = _bank(_existing(local, base.path_join("yuris").path_join(root.sha256_text())))
+        "livemaker":
+            # NativeAOT imports the original save.dat read-only on first use.
+            var bank := base.path_join("livemaker/saves").path_join(root.sha256_text().left(20))
+            banks.main = _bank(bank, ["save.dat"])
         "majiro":
             banks.main = _bank(base.path_join("majiro").path_join(root.sha256_text()).path_join("savedata"))
         "systemc":
@@ -426,7 +436,7 @@ static func resolve(root: String, engine: String, game: Dictionary, user_root: S
             banks.main = _bank(_existing(local, base.path_join("catsystem2/savedata").path_join(key)))
         "bgi":
             banks.main = _bank(_existing(local, base.path_join("bgi").path_join("%x" % _fnv(root.to_utf8_buffer()))))
-        "xsystem4", "xsystem35", "system3", "mages", "minori", "kaguya":
+        "xsystem4", "xsystem35", "system3", "mages", "minori", "silky", "nekosdk", "kaguya":
             var layout := _native_bank(root, engine, base)
             if layout.is_empty():
                 return {}

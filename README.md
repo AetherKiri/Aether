@@ -42,6 +42,7 @@ Godot App Shell
             ├─ EntisGLS Runtime ─── EntisGLS / Cotopha (public package)
             ├─ SystemNNN Runtime ─── AetherSystemNNN / Emberfall
             ├─ ShiinaRio Runtime ─── AetherShiinaRio / OpenShiina
+            ├─ LiveMaker 3 Runtime ─ AetherLiveMaker / LiveMaker 3 Player
             ├─ N2System Runtime ──── AetherN2System / NitroSharp (experimental NativeAOT integration)
             ├─ Artemis Runtime ──── AetherArtemis (runtime package)
             ├─ CatSystem2 Runtime ─ CatSystem2 (private package)
@@ -85,6 +86,7 @@ and **Debug CPU** is a diagnostic fallback only.
   [provider scope and validation](https://github.com/AetherKiri/AetherEntisGLS/blob/aether/aether_runtime/README.md).
 - SystemNNN games use the Emberfall runtime, the upstream Android player and game-local PC save slots in `sav/`. See [native playback and controls](bridge/systemnnn_runtime/README.md).
 - ShiinaRio (椎名里緒) games use the OpenShiina C++20 runtime via the public [AetherShiinaRio](https://github.com/AetherKiri/AetherShiinaRio) submodule, recognized by a `WARC 1.0`–`1.7` `.war` archive alongside an engine INI header. See [integration notes](bridge/shiinario_runtime/README.md).
+- LiveMaker 3 runs through [AetherLiveMaker](https://github.com/AetherKiri/AetherLiveMaker). Import the directory containing the bound EXE or separate VF archive. Loose scripts and tables take precedence over archived resources. Aether reads the original `save.dat` on first use and writes its own per-game save file.
 - Experimental NitroSharp / N2System runtime for desktop, Android, and iOS through the public [AetherN2System](https://github.com/AetherKiri/AetherN2System) submodule, with game-directory detection, an in-process NativeAOT host, plain and compressed NPA archives, and early NPS/PAK installations. Packaging includes native text, audio and video dependencies. Android startup and rendering have been tested on a device; iOS has compile verification only and has not been tested on a device. Persistent saves restore script execution, dialogue, scene and media state, with separate game/profile storage under the game’s `savedata/AetherN2System/` directory, shared settings, thumbnails and authored save-menu metadata. Read-only game directories fall back to app storage; existing app-private saves migrate without overwriting game-local saves. Legacy games can use the touch and keyboard save menu; F5/F9 provide quicksave and quickload. Saves use Aether’s own format. Some legacy system-menu operations remain unimplemented; individual game compatibility is still evolving. Web is not supported.
 - Export presets for macOS, iOS/iPadOS, Android, Web, and Linux.
 - A separate Flash library powered by native Ruffle, with sound, keyboard,
@@ -136,6 +138,7 @@ integration repository and the original upstream project.
 | EntisGLS / Cotopha | [AetherKiri/EntisGLS-SDL3](https://github.com/AetherKiri/AetherEntisGLS) | [nL6DHZc3RhMnC/EntisGLS-SDL3](https://github.com/nL6DHZc3RhMnC/EntisGLS-SDL3) |
 | SystemNNN / Emberfall | [AetherKiri/AetherSystemNNN](https://github.com/AetherKiri/AetherSystemNNN) | [PorisRora/SystemNNN-Emberfall](https://github.com/PorisRora/SystemNNN-Emberfall) |
 | ShiinaRio / OpenShiina | [AetherKiri/AetherShiinaRio](https://github.com/AetherKiri/AetherShiinaRio) | [kagaminehaku/OpenShiina](https://github.com/kagaminehaku/OpenShiina) |
+| LiveMaker 3 | [AetherKiri/AetherLiveMaker](https://github.com/AetherKiri/AetherLiveMaker) | [Tabing010102/livemaker_player](https://github.com/Tabing010102/livemaker_player) |
 | N2System / NitroSharp | [AetherKiri/AetherN2System](https://github.com/AetherKiri/AetherN2System) | [CommitteeOfZero/nitrosharp](https://github.com/CommitteeOfZero/nitrosharp) |
 
 ## Flash Library
@@ -192,6 +195,7 @@ host export binary during packaging. Source launches need this host as well.
 | | `bridge/siglus_runtime/` | Siglus provider and build-time integration patches. |
 | | `bridge/flash_runtime/` | Ruffle static library and native playback/input/audio bridge. |
 | | `bridge/entisgls_runtime/` | Build integration for the public EntisGLS / Cotopha provider. |
+| | `bridge/livemaker_runtime/` | LiveMaker 3 provider, audio device and FFmpeg integration. |
 | | `bridge/n2system_runtime/` | Experimental N2System provider and desktop/mobile NativeAOT host bridge. |
 | Engines | `packages/AetherKrkr/` | KiriKiri2 engine runtime submodule. |
 | | `packages/AetherONScripterYuri/` | Public OnscripterYuri submodule. |
@@ -201,6 +205,7 @@ host export binary during packaging. Source launches need this host as well.
 | | `packages/AetherNeXAS/` | Optional private native NeXAS runtime submodule. |
 | | `packages/AetherSoftPal/` | Optional private native SoftPal runtime submodule. |
 | | `packages/AetherEntisGLS/` | Public EntisGLS / Cotopha runtime submodule and provider. |
+| | `packages/AetherLiveMaker/` | Public LiveMaker 3 runtime and NativeAOT host. |
 | | `packages/AetherN2System/` | Public NitroSharp / N2System runtime submodule. |
 | Support | `demos/aetherkiri-kag3/` | Source of the built-in KAG3 demo. |
 | | `tests/` | Unit tests, fixtures, and portable probe profiles. |
@@ -218,7 +223,7 @@ host export binary during packaging. Source launches need this host as well.
 | vcpkg | All builds | `.devtools/vcpkg` or `VCPKG_ROOT` |
 | Godot 4.7 | Exports | `/Applications/Godot.app` or `GODOT_BIN=/path/to/Godot` |
 | Current stable Rust (rustup) | Flash, Siglus, Minori | `rustup update stable`; use `RUSTUP_TOOLCHAIN=stable` consistently for all native runtimes |
-| .NET 10+ SDK | N2System NativeAOT host | Required when N2System is enabled, together with the target platform’s native compiler toolchain |
+| .NET 10+ SDK | N2System and LiveMaker NativeAOT hosts | Both require the SDK and a native compiler toolchain for the target platform |
 | Java 17+ | Flash player builtins | `java` on PATH; on macOS, e.g. `brew install openjdk@17` and add its `bin` directory to PATH |
 | Xcode | macOS / iOS | CI pins Xcode 27.1 on the `xcode-27` ARM64 runner; see [release toolchain](doc/release.md) |
 | Android SDK/NDK | Android | NDK `28.1.13356709`; `ANDROID_HOME` or `$HOME/Library/Android/sdk` |
@@ -230,9 +235,9 @@ host export binary during packaging. Source launches need this host as well.
 
 ```bash
 git submodule update --init \
-  packages/AetherKrkr packages/AetherONScripterYuri packages/psdfile \
+  packages/AetherKrkr packages/AetherONScripterYuri \
   packages/AetherSiglus packages/AetherMinori packages/ruffle \
-  packages/AetherN2System
+  packages/AetherN2System packages/ReMajiro packages/AetherLiveMaker
 ./build.sh macos debug        # or: macos release / ios debug --simulator /
                                # ios release / android debug --abi=arm64-v8a /
                                / web debug / linux release
@@ -244,11 +249,9 @@ degrade gracefully without a Rust toolchain, but the checkouts must be
 present; Flash requires current stable Rust and Java). Set
 `AETHERKIRI_ENABLE_FLASH=OFF` to build without Flash playback.
 `AetherInternal`, `AetherELIQ`, `AetherNeXAS`, `AetherSoftPal`, `tjs2Decompiler`, and `rfvp` are
-optional — see [Optional Components](#optional-components). `AetherKrkr`,
-`psdfile`, and
-`AetherMinori` are recorded with SSH URLs in `.gitmodules`; without SSH
-credentials, map them to HTTPS once, the same rewrite GitHub-hosted runners
-apply automatically:
+optional — see [Optional Components](#optional-components).
+
+macOS and Android arm64 builds enable `ReMajiro` by default. Its URL in `.gitmodules` uses SSH. Without SSH credentials, use the same HTTPS mapping as the GitHub-hosted runners.
 
 ```bash
 git config --global url."https://github.com/".insteadOf git@github.com:
@@ -262,6 +265,8 @@ available. Linux exports bundle the required vcpkg shared libraries beside the
 executable.
 The four native platform build scripts also prepare and bundle the pinned
 Ren’Py runtime; their first build requires downloading the upstream SDK inputs.
+
+Run `git submodule update --init packages/AetherLiveMaker` to include the pinned `aether` branch revision in default native builds. Use the CMake option `AETHERKIRI_ENABLE_LIVEMAKER` to select this runtime explicitly or `AETHERKIRI_LIVEMAKER_DIR` to use a local checkout. Web builds do not support NativeAOT.
 
 The N2System submodule pins a commit from its `aether` integration branch. N2System follows `AETHERKIRI_RUNTIMES_DEFAULT` on supported desktop, Android ARM64, and iOS builds and is enabled by default; Web defaults to disabled. Initialize its sources separately with `git submodule update --init --recursive packages/AetherN2System`, or set `AETHERKIRI_ENABLE_N2SYSTEM=OFF` in CMake to omit the runtime and its .NET build dependency.
 
@@ -290,6 +295,8 @@ The N2System submodule pins a commit from its `aether` integration branch. N2Sys
   KiriKiri media backend. Set `AETHERKIRI_ENABLE_NEXAS=OFF` for a public
   build. Trusted CI uses the read-only `AETHER_NEXAS_DEPLOY_KEY` and checks
   the native image inside each package before upload.
+
+- **Luca runtime** — Native builds with `./build.sh` detect `packages/AetherLuca` or the checkout at `AETHERKIRI_LUCA_DIR` unless `AETHERKIRI_WITH_INTERNAL=false`. Set `AETHERKIRI_ENABLE_LUCA=OFF` to opt out. Direct CMake builds require `-DAETHERKIRI_ENABLE_LUCA=ON`. Keep the original EXE and the full `files` or `base/files` directory together. The experimental provider reads archive declarations from the EXE without running it. Leave the startup script blank for normal playback. An explicit script opens a diagnostic session. See [save transfer](doc/game_save_transfer.md#lucasystem) and [verification scope](doc/runtime_regression.md#lucasystem).
 
 - **QLIE runtime** — initialize `packages/AetherELIQ` with
   `git submodule update --init packages/AetherELIQ` for native builds. It

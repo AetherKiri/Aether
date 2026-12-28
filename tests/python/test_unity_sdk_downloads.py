@@ -147,27 +147,41 @@ class UnitySDKDownloadTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "script bindings"):
                 unity_mobile_il2cpp.verify_ios_dispatch(binary)
 
-    def test_cached_download_rejects_unitychina_redirect(self):
+    def test_global_redirect_sequence_stops_before_regional_request(self):
         with tempfile.TemporaryDirectory() as tmp:
-            cache = Path(tmp)
-            payload = b"china-edition-binary"
-            expected = "md5-" + base64.b64encode(hashlib.md5(payload).digest()).decode("ascii")
-
-            def fake_curl(cmd, check, capture_output, text):
-                Path(cmd[cmd.index("-o") + 1]).write_bytes(payload)
-                return mock.Mock(
-                    returncode=0,
-                    stdout="https://download.unitychina.cn/download_unity/0da89fac8e79/MacEditorTargetInstaller/UnitySetup-iOS-Support-for-Editor-2021.3.45f1.pkg",
-                    stderr="",
-                )
-
-            with mock.patch.object(unity_legacy_sdk.subprocess, "run", side_effect=fake_curl):
+            out = Path(tmp) / "Unity.pkg"
+            url = "https://download.unity3d.com/Unity.pkg"
+            hop = "https://cdn.unity.com/Unity.pkg"
+            with mock.patch.object(unity_legacy_sdk.subprocess, "run", side_effect=[
+                mock.Mock(stdout=f"302\n{hop}"),
+                mock.Mock(stdout="307\nhttps://Download.UnityChina.CN./Unity.pkg"),
+            ]) as run:
                 with self.assertRaisesRegex(ValueError, "unitychina.cn"):
-                    unity_legacy_sdk.cached_download(
-                        cache,
-                        "https://download.unity3d.com/download_unity/0da89fac8e79/MacEditorTargetInstaller/UnitySetup-iOS-Support-for-Editor-2021.3.45f1.pkg",
-                        expected,
-                    )
+                    unity_legacy_sdk.fetch_official_installer(url, out)
+                self.assertEqual([c.args[0][-1] for c in run.call_args_list], [url, hop])
+                for c in run.call_args_list:
+                    self.assertNotIn("-L", c.args[0])
+                    self.assertNotIn("--location", c.args[0])
+
+    def test_declines_http_and_credential_redirects_before_request(self):
+        for hop in ("http://cdn.unity.com/Unity.pkg", "https://user@cdn.unity.com/Unity.pkg"):
+            with self.subTest(hop=hop), tempfile.TemporaryDirectory() as tmp:
+                with mock.patch.object(unity_legacy_sdk.subprocess, "run",
+                                       return_value=mock.Mock(stdout=f"302\n{hop}")) as run:
+                    with self.assertRaisesRegex(ValueError, "HTTPS with no credentials"):
+                        unity_legacy_sdk.fetch_official_installer(
+                            "https://download.unity3d.com/Unity.pkg", Path(tmp) / "Unity.pkg"
+                        )
+                    run.assert_called_once()
+
+    def test_bounds_redirect_loop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            url = "https://download.unity3d.com/Unity.pkg"
+            with mock.patch.object(unity_legacy_sdk.subprocess, "run",
+                                   return_value=mock.Mock(stdout=f"302\n{url}")) as run:
+                with self.assertRaisesRegex(ValueError, "Too many redirects"):
+                    unity_legacy_sdk.fetch_official_installer(url, Path(tmp) / "Unity.pkg")
+                self.assertEqual(run.call_count, 11)
 
     def test_cached_download_accepts_matching_global_sri(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -176,14 +190,14 @@ class UnitySDKDownloadTests(unittest.TestCase):
             expected = "md5-" + base64.b64encode(hashlib.md5(payload).digest()).decode("ascii")
             url = "https://download.unity3d.com/download_unity/0da89fac8e79/MacEditorTargetInstaller/UnitySetup-iOS-Support-for-Editor-2021.3.45f1.pkg"
 
-            def fake_curl(cmd, check, capture_output, text):
+            def fake_curl(cmd, **kwargs):
                 self.assertIn("--retry-all-errors", cmd)
                 self.assertGreater(int(cmd[cmd.index("--retry") + 1]), 0)
-                Path(cmd[cmd.index("-o") + 1]).write_bytes(payload)
-                return mock.Mock(returncode=0, stdout=url, stderr="")
+                Path(cmd[cmd.index("--output") + 1]).write_bytes(payload)
+                return mock.Mock(returncode=0, stdout="200\n", stderr="")
 
             with mock.patch.object(unity_legacy_sdk.subprocess, "run", side_effect=fake_curl):
-                downloaded = unity_legacy_sdk.cached_download(cache, url, expected)
+                downloaded = unity_legacy_sdk.cached_download(cache, url, expected, release_fallback=True)
             self.assertTrue(downloaded.is_file())
             self.assertEqual(downloaded.read_bytes(), payload)
 
@@ -203,8 +217,8 @@ class UnitySDKDownloadTests(unittest.TestCase):
             def fake_run(cmd, **kwargs):
                 commands.append(cmd)
                 if cmd[0] == "curl":
-                    Path(cmd[cmd.index("-o") + 1]).write_bytes(b"regional")
-                    return mock.Mock(stdout="https://download.unitychina.cn/" + asset)
+                    Path(cmd[cmd.index("--output") + 1]).write_bytes(b"regional")
+                    return mock.Mock(stdout="302\nhttps://download.unitychina.cn/" + asset)
                 out = Path(cmd[cmd.index("--output") + 1])
                 self.assertFalse(out.exists())
                 self.assertIn("github.com/AetherKiri/AetherUnity", cmd)

@@ -1,0 +1,11 @@
+{
+  "name": "ymfm",
+  "version-date": "2024-09-06",
+  "description": "Yamaha OPN family FM emulation for AliceSoft System 3",
+  "homepage": "https://github.com/aaronsgiles/ymfm",
+  "license": "BSD-3-Clause",
+  "dependencies": [
+    { "name": "vcpkg-cmake", "host": true },
+    { "name": "vcpkg-cmake-config", "host": true }
+  ]
+}

@@ -119,7 +119,7 @@ jobs:
           xcrun --sdk macosx --show-sdk-version
           xcrun --sdk iphoneos --show-sdk-version
 
-      - name: Set up .NET for N2System NativeAOT
+      - name: Set up .NET for NativeAOT runtimes
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
@@ -209,18 +209,17 @@ jobs:
         if: env.AETHERKIRI_WITH_INTERNAL != 'true'
         run: |
           git submodule update --init --depth 1 packages/AetherONScripterYuri
-          git submodule update --init --recursive --depth 1 packages/psdfile
           git submodule update --init --depth 1 packages/AetherSiglus
           git submodule update --init --depth 1 packages/AetherMinori
           git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS packages/ReMajiro
-          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN packages/AetherShiinaRio
+          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN packages/AetherShiinaRio packages/AetherLiveMaker
           git submodule update --init --depth 1 packages/AetherKrkr
           git submodule update --init --depth 1 packages/AetherArtemis
           git submodule update --init --depth 1 packages/AetherMAGES
           git submodule update --init --recursive --depth 1 packages/AetherN2System
           git submodule update --init --depth 1 packages/rfvp
           git submodule update --init --depth 1 packages/ruffle
-          git submodule update --init --recursive --depth 1 packages/AetherSystem4 packages/AetherSystem35 packages/AetherSystem3
+          git submodule update --init --depth 1 packages/AetherSystem4 packages/AetherSystem35 packages/AetherSystem3
 
       - name: Set application release version
         if: env.AETHERKIRI_RELEASE_VERSION != ''
@@ -430,6 +429,9 @@ jobs:
           "$GODOT_BIN" --headless --path apps/godot_app \
             --script res://tests/game_detection_parity_test.gd 2>&1 | tee "$log"
           grep -E '^game_detection_parity_test: [0-9]+ filesystem cases, [0-9]+ provider cases, 0 failures$' "$log"
+          SDL_AUDIODRIVER=dummy "$GODOT_BIN" --headless --path apps/godot_app \
+            --script res://tests/livemaker_runtime_smoke.gd 2>&1 | tee "$RUNNER_TEMP/livemaker.log"
+          grep -q '^LIVEMAKER_RUNTIME_SMOKE_OK$' "$RUNNER_TEMP/livemaker.log"
           fixture="$(mktemp -d "$RUNNER_TEMP/launch-routing.XXXXXX")"
           cp -R tests/fixtures/onscripter_smoke "$fixture/native"
           cp -R tests/fixtures/onscripter_smoke "$fixture/legacy"

@@ -1,0 +1,8 @@
+{
+  "name": "psdparse-source",
+  "version": "0.10.0",
+  "description": "Pinned C++ PSD parser sources for the KiriKiri plugin overlays",
+  "homepage": "https://github.com/wamsoft/psdparse",
+  "license": "MIT",
+  "dependencies": ["zlib"]
+}

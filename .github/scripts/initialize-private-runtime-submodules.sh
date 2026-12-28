@@ -65,12 +65,12 @@ for path in \
     packages/AetherCMVS \
     packages/AetherSystemNNN \
     packages/AetherShiinaRio \
+    packages/AetherLiveMaker \
     packages/AetherEntisGLS \
     packages/AetherUnzip \
     packages/AetherSiglus \
     packages/ReMajiro \
     packages/AetherONScripterYuri \
-    packages/psdfile \
     packages/ruffle \
     packages/AetherSystem4 \
     packages/AetherSystem35 \
@@ -96,6 +96,10 @@ test "$(git -C packages/AetherExHIBIT rev-parse HEAD)" = "$(git rev-parse HEAD:p
 
 app_checkout packages/AetherNeXAS
 test "$(git -C packages/AetherNeXAS rev-parse HEAD)" = "$(git rev-parse HEAD:packages/AetherNeXAS)"
+
+if app_selects packages/AetherLuca; then
+    app_checkout packages/AetherLuca
+fi
 
 app_checkout packages/AetherELIQ --recursive
 

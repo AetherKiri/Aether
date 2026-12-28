@@ -375,7 +375,9 @@ build_abi() {
         -D "AETHERKIRI_ENABLE_FLASH=${AETHERKIRI_ENABLE_FLASH:-ON}"
         -D "AETHERKIRI_ENABLE_RFVP=$rfvp_enabled"
         -D "AETHERKIRI_RFVP_DIR=$rfvp_dir"
+        -D "AETHERKIRI_ENABLE_LUCA=${AETHERKIRI_ENABLE_LUCA:-OFF}"
         -D "AETHERKIRI_ENABLE_NEXAS=${AETHERKIRI_ENABLE_NEXAS:-OFF}"
+        -D "AETHERKIRI_LUCA_DIR=${AETHERKIRI_LUCA_DIR:-$PROJECT_ROOT/packages/AetherLuca}"
         -D "AETHERKIRI_NEXAS_DIR=${AETHERKIRI_NEXAS_DIR:-$PROJECT_ROOT/packages/AetherNeXAS}"
         -D "AETHERKIRI_ENABLE_SOFTPAL_RUNTIME=${AETHERKIRI_ENABLE_SOFTPAL_RUNTIME:-OFF}"
         -D "AETHERKIRI_SOFTPAL_DIR=${AETHERKIRI_SOFTPAL_DIR:-$PROJECT_ROOT/packages/AetherSoftPal}"
@@ -523,6 +525,8 @@ for abi in abis:
     required.update(f"lib/{abi}/{name}" for name in (
         "libaether_kiri_godot.so", "libengine_api.so", "libSDL2.so", "libomp.so",
     ))
+    if rfvp_enabled == "ON":
+        required.add(f"lib/{abi}/libaether_rfvp_android.so")
 try:
     with ZipFile(apk) as archive:
         missing = required - {entry.filename for entry in archive.infolist() if entry.file_size}

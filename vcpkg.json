@@ -62,6 +62,7 @@
     "dav1d",
     "libass",
     "glm",
+    "psdparse-source",
     "pugixml",
     "utfcpp",
     "unordered-dense",
@@ -126,10 +127,7 @@
       "name": "libogg",
       "platform": "android"
     },
-    {
-      "name": "libpng",
-      "platform": "!linux"
-    },
+    "libpng",
     "libvorbis",
     "libwebp",
     "lz4",
@@ -207,6 +205,22 @@
       "platform": "linux & !android"
     },
     "stb",
+    {
+      "name": "tinygltf",
+      "platform": "!emscripten"
+    },
+    {
+      "name": "entis-loquaty-source",
+      "platform": "!emscripten"
+    },
+    {
+      "name": "entis-sdl3-source",
+      "platform": "!emscripten"
+    },
+    {
+      "name": "ymfm",
+      "platform": "!emscripten"
+    },
     "zlib",
     "zstd"
   ],

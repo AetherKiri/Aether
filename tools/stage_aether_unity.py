@@ -15,8 +15,8 @@ import zipfile
 import unity_effekseer
 from unity_mobile_il2cpp import LICENSES as IL2CPP_LICENSES, write_ios_privacy_manifest
 from build_legacy_unity_ios import stage_players
-from unity_legacy_sdk import (IOS_IPA, build_mac_presentation, install_mac_players, install_mac_presentation,
-                              verify_managed_host)
+from unity_legacy_sdk import (IOS_IPA, apple_codec_options, build_mac_presentation, install_mac_players,
+                              install_mac_presentation, verify_managed_host)
 from stage_ios_game_import import app_target, read_project, write_project
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -270,10 +270,9 @@ def ios_cubism_framework(frameworks):
 
 
 def ios_compatibility_framework(cache, frameworks):
-    build = cache / "runtime-ios-compat"
-    codecs = ROOT / "packages/AetherONScripterYuri/src/onsyuri_libretro/deps"
+    build = cache / "runtime-apple" / "arm64-ios"
     run("cmake", "-S", PACKAGE / "runtime", "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
-        "-DAETHER_UNITY_COMPONENT=ios-compat", "-DAETHER_UNITY_CODEC_SOURCES=" + str(codecs),
+        "-DAETHER_UNITY_COMPONENT=ios-compat", *apple_codec_options("arm64-ios"),
         "-DCMAKE_SYSTEM_NAME=iOS", "-DCMAKE_OSX_SYSROOT=iphoneos", "-DCMAKE_OSX_ARCHITECTURES=arm64",
         "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0", "-DBUILD_SHARED_LIBS=OFF")
     run("cmake", "--build", build, "--target", "AetherUnityCompatibility", "--parallel", "6")

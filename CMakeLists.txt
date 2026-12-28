@@ -160,6 +160,27 @@ set(AETHERKIRI_ELIQ_DIR "${_aetherkiri_eliq_default_dir}"
     CACHE PATH "path to an AetherELIQ runtime checkout")
 unset(_aetherkiri_eliq_default_dir)
 
+# vcpkg SDL2::SDL2-static marks GameController, Metal, and QuartzCore as
+# WEAK_FRAMEWORK while SDL3::SDL3-static (AetherLuca) marks them as FRAMEWORK.
+# CMake forbids linking both forms into the same Apple target, so promote and
+# normalize SDL2::SDL2-static before any subdirectory calls find_package(SDL2).
+if(AETHERKIRI_ENABLE_LUCA AND APPLE AND NOT (WEB OR EMSCRIPTEN))
+    find_package(SDL2 CONFIG QUIET)
+    if(TARGET SDL2::SDL2-static)
+        set_target_properties(SDL2::SDL2-static PROPERTIES IMPORTED_GLOBAL TRUE)
+        get_target_property(_aether_sdl2_libs SDL2::SDL2-static INTERFACE_LINK_LIBRARIES)
+        if(_aether_sdl2_libs)
+            foreach(_aether_fw GameController Metal QuartzCore)
+                string(REPLACE
+                    "$<LINK_LIBRARY:WEAK_FRAMEWORK,${_aether_fw}>"
+                    "$<LINK_LIBRARY:FRAMEWORK,${_aether_fw}>"
+                    _aether_sdl2_libs "${_aether_sdl2_libs}")
+            endforeach()
+            set_property(TARGET SDL2::SDL2-static PROPERTY
+                INTERFACE_LINK_LIBRARIES "${_aether_sdl2_libs}")
+        endif()
+    endif()
+endif()
 set(AETHERKIRI_ARTEMIS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/packages/AetherArtemis"
     CACHE PATH "path to an AetherArtemis runtime checkout")
 if(EXISTS "${AETHERKIRI_ARTEMIS_DIR}/CMakeLists.txt")
@@ -376,17 +397,13 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # The krkr2 engine runtime lives in its own repository (issue #241 Phase 2,
-# AetherKiri/AetherKrkr) and is embedded as the packages/AetherKrkr submodule. This consuming build
-# injects the two paths the engine repository needs: the engine_api ABI
-# headers (engine_gpu_bridge.h / TextTransform.h consumed by the core
-# visual/utils modules) and the psdfile adapter package.
+# AetherKiri/AetherKrkr) and is embedded as the packages/AetherKrkr submodule. The engine uses the
+# public ABI headers in its visual and utility modules.
 set(AETHERKIRI_KRKR_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}/packages/AetherKrkr"
     CACHE PATH "path to a krkr2 engine checkout")
 set(KRKR2_ENGINE_ABI_INCLUDE_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}/abi/include")
-set(KRKR2_PSDFILE_PACKAGE_ROOT
-    "${CMAKE_CURRENT_SOURCE_DIR}/packages/psdfile")
 
 if(MSVC)
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/EHsc>" "/MP" "/utf-8")
@@ -513,6 +530,9 @@ endif()
 if(BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST OR AETHERKIRI_BUILD_NATIVE_RUNTIME_TESTS)
     add_subdirectory(bridge/game_detection)
 endif()
+if(AETHERKIRI_ENABLE_LIVEMAKER AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST))
+    add_subdirectory(bridge/livemaker_runtime)
+endif()
 set(AETHERKIRI_ALICESOFT_BUNDLE ON)
 if(AETHERKIRI_ENABLE_SYSTEM3 AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST OR ENABLE_TESTS) AND
    (APPLE OR ANDROID OR UNIX) AND NOT (WEB OR EMSCRIPTEN))
@@ -562,6 +582,14 @@ if(AETHERKIRI_ENABLE_EXHIBIT AND (BUILD_GODOT_EXTENSION OR ENABLE_TESTS))
         message(STATUS "ExHIBIT package unavailable in this checkout")
     endif()
 endif()
+# Resolve Luca's packaged SDL3 before EntisGLS defines its private SDL3 aliases.
+# Linking that embedded copy twice registers duplicate Cocoa classes on macOS.
+if(AETHERKIRI_ENABLE_LUCA)
+    if(NOT TARGET engine_api OR NOT EXISTS "${AETHERKIRI_LUCA_DIR}/CMakeLists.txt")
+        message(FATAL_ERROR "Luca requires engine_api and packages/AetherLuca or AETHERKIRI_LUCA_DIR")
+    endif()
+    add_subdirectory("${AETHERKIRI_LUCA_DIR}" "${CMAKE_BINARY_DIR}/luca")
+endif()
 if(AETHERKIRI_ENABLE_ENTISGLS AND (BUILD_GODOT_EXTENSION OR ENABLE_TESTS) AND
    NOT (WEB OR EMSCRIPTEN))
     option(AETHERKIRI_BUILD_ENTISGLS_TESTS "Build asset-free EntisGLS regression tests" ${ENABLE_TESTS})
@@ -608,7 +636,8 @@ if(BUILD_GODOT_EXTENSION AND
    (TARGET aether_krkr2_runtime OR TARGET aether_onscripter_runtime OR
     TARGET aether_system3_runtime OR TARGET aether_xsystem35_runtime OR
     TARGET aetherkiri_wa2_runtime OR TARGET aether_minori_runtime OR TARGET aether_n2system_runtime OR
-    TARGET aether_systemnnn_runtime OR TARGET aether_shiinario_runtime) AND
+    TARGET aether_systemnnn_runtime OR TARGET aether_shiinario_runtime OR TARGET aether_livemaker_runtime OR
+    TARGET aether_luca_runtime) AND
    CMAKE_SYSTEM_NAME MATCHES "^(Darwin|iOS|Android|Linux)$")
     set(AETHERKIRI_NATIVE_HOST_FOR_GODOT ON)
 endif()

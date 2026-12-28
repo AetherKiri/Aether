@@ -75,10 +75,11 @@ class AppleBuildCleanupTests(unittest.TestCase):
         self.assertEqual(intermediate.read_bytes(), b"fixture")
         self.assertEqual(cache.read_bytes(), b"fixture")
 
-    def test_ios_debug_objects_are_freed_before_export(self):
+    def test_ios_debug_objects_are_freed_after_staging_before_sdl_isolation(self):
         script = (SCRIPT.parents[2] / "scripts/build_ios.sh").read_text()
         cleanup = script.index("clean-apple-build-intermediates.py ios-debug-preexport")
-        self.assertLess(script.index('isolate_ios_runtime_sdl "$GODOT_BIN_DIR"'), cleanup)
+        self.assertLess(script.index('combine_ios_static_extension "$GODOT_BIN_DIR/'), cleanup)
+        self.assertLess(cleanup, script.index('isolate_ios_runtime_sdl "$GODOT_BIN_DIR"'))
         self.assertLess(cleanup, script.index('tools/stage_godot_guest.py"'))
 
     def test_ios_debug_preexport_keeps_archives_and_rejects_unstaged_builds(self):

@@ -850,6 +850,11 @@ build_ios_sdk_compat_archive "$GODOT_BIN_DIR/$IOS_SDK_COMPAT_ARCHIVE" "$VCPKG_TR
 stage_force_load_plugin_archives "$GODOT_BIN_DIR"
 if [[ -f "$CMAKE_BUILD_DIR/bridge/godot_extension/libaether_kiri_godot.a" ]]; then
     combine_ios_static_extension "$GODOT_BIN_DIR/libaether_kiri_godot.a" "$VCPKG_TRIPLET_DIR"
+    # llvm-objcopy writes a second copy of the combined Debug archive. Release
+    # compiled objects once libtool has staged it, before that disk usage peak.
+    if [[ "$PACKAGE_IPA" == true && "${GITHUB_ACTIONS:-}" == "true" && "$BUILD_TYPE_LOWER" == "debug" && "$SIMULATOR" == false ]]; then
+        (cd "$PROJECT_ROOT" && python3 .github/scripts/clean-apple-build-intermediates.py ios-debug-preexport)
+    fi
 fi
 isolate_ios_runtime_sdl "$GODOT_BIN_DIR"
 if [[ "$SIMULATOR" == true ]]; then
@@ -867,10 +872,6 @@ if [[ ! -x "$GODOT_BIN" ]]; then
 elif [[ ! -f "$GODOT_EXPORT_TEMPLATE" ]]; then
     echo "Warning: Godot iOS export template missing at $GODOT_EXPORT_TEMPLATE; native libraries were staged only." >&2
 else
-    # The Debug export can fill the hosted runner before prelink cleanup runs.
-    if [[ "$PACKAGE_IPA" == true && "${GITHUB_ACTIONS:-}" == "true" && "$BUILD_TYPE_LOWER" == "debug" && "$SIMULATOR" == false ]]; then
-        (cd "$PROJECT_ROOT" && python3 .github/scripts/clean-apple-build-intermediates.py ios-debug-preexport)
-    fi
     python3 "$PROJECT_ROOT/tools/stage_godot_guest.py"
     echo "==> Exporting Godot iOS project"
     mkdir -p "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER"

@@ -246,6 +246,8 @@ N2System submodule 固定到其 `aether` 接入分支上的提交。N2System 在
 
 - **NeXAS 运行时** 随正式原生发行版构建。导入游戏数据目录后，Aether 会用运行时识别游戏。维护者可用 `git submodule update --init packages/AetherNeXAS` 检出指定版本，或用 `AETHERKIRI_NEXAS_DIR` 指定本地仓库。影片依赖 KiriKiri 的共享播放器。公开源码构建可设 `AETHERKIRI_ENABLE_NEXAS=OFF`。可信 CI 使用只读的 `AETHER_NEXAS_DEPLOY_KEY`，并在上传前检查安装包内的原生程序。
 
+- **Luca 运行时** 使用 `./build.sh` 构建原生版本时，默认检测 `packages/AetherLuca` 或 `AETHERKIRI_LUCA_DIR` 指定的目录。设置 `AETHERKIRI_WITH_INTERNAL=false` 可跳过自动检测，设置 `AETHERKIRI_ENABLE_LUCA=OFF` 可关闭该运行时。直接使用 CMake 时需用 `-DAETHERKIRI_ENABLE_LUCA=ON` 启用。请将原版 EXE 和完整的 `files` 或 `base/files` 目录保存在一起。实验性运行时会读取 EXE 中的资源包声明，不执行 EXE。正常游玩时请将启动脚本留空，指定脚本会进入诊断模式。另见[存档迁移](doc/game_save_transfer.md#lucasystem)和[验证范围](doc/runtime_regression.md#lucasystem)。
+
 - **QLIE 运行时**——有私仓读取权限的维护者可用
   `git submodule update --init packages/AetherELIQ` 初始化固定版本。启用默认运行时时，
   CMake 在原生目标上检测到该包后会自动启用 QLIE。用 `AETHERKIRI_ELIQ_DIR`

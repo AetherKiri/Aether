@@ -13,6 +13,12 @@ of the process launch arguments. Every run gets a new writable directory beneath
 `--seed` optionally copies an existing writable-state tree into the isolated
 directory; it never passes the original save directory to the engine.
 
+## LucaSystem
+
+A Godot probe checks provider routing, input and frame delivery. For normal playback, leave the startup script blank. Use an isolated installation root, link only its `files` directory and copy the original EXE into that root. Give each run its own writable profile. Keep captures, logs and saves outside version control.
+
+With the optional `packages/AetherLuca` checkout, build the standalone test suite with `BUILD_TESTING=ON`. Use `luca-host-test` for the host contract and `luca-diff-harness` for synthetic comparator checks. For a same-build comparison, follow **Original recordings** in the package README. Match the executable, assets, patch set, language and initial state, then compare input, frames and timing at the same logic steps. A skipped recording or a startup resource lookup leaves playback unverified. Record device audio and real-time movie timing separately.
+
 ## Run a case
 
 macOS, with a built native extension in the project:

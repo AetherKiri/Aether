@@ -98,6 +98,9 @@ extern "C" engine_result_t aetherkiri_minori_register_runtime_provider();
 #if defined(AETHERKIRI_WITH_SOFTPAL)
 extern "C" void AetherSoftPalRegisterRuntime(void);
 #endif
+#if defined(AETHERKIRI_WITH_LUCA)
+extern "C" void AetherLucaRegisterRuntime(void);
+#endif
 #if defined(AETHERKIRI_WITH_NEXAS)
 extern "C" void AetherNeXASRegisterRuntime(void);
 #endif
@@ -13317,6 +13320,10 @@ protected:
                              &AetherRuntimePlayer::get_startup_state);
         ClassDB::bind_method(D_METHOD("drain_startup_logs"),
                              &AetherRuntimePlayer::drain_startup_logs);
+#if defined(AETHERKIRI_WITH_KRKR2)
+        // The native diagnostic queue belongs to the legacy services
+        // installed at extension startup. DiagnosticSession checks these
+        // optional methods before enabling its native event source.
         ClassDB::bind_method(D_METHOD("set_diagnostic_config", "enabled",
                                       "session_id", "category_mask",
                                       "slow_frame_threshold_ms", "max_events"),
@@ -13326,6 +13333,7 @@ protected:
                              &AetherRuntimePlayer::mark_diagnostic_event);
         ClassDB::bind_method(D_METHOD("drain_diagnostic_events"),
                              &AetherRuntimePlayer::drain_diagnostic_events);
+#endif
         ClassDB::bind_method(D_METHOD("get_renderer_info"),
                              &AetherRuntimePlayer::get_renderer_info);
         ClassDB::bind_method(D_METHOD("get_memory_stats"),
@@ -14888,6 +14896,9 @@ void InitializeAetherRuntime(ModuleInitializationLevel level) {
 #endif
 #if defined(AETHERKIRI_WITH_SOFTPAL)
     AetherSoftPalRegisterRuntime();
+#endif
+#if defined(AETHERKIRI_WITH_LUCA)
+    AetherLucaRegisterRuntime();
 #endif
 #if defined(AETHERKIRI_WITH_NEXAS)
     AetherNeXASRegisterRuntime();

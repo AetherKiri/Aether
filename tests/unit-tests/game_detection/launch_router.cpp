@@ -51,7 +51,7 @@ TEST_CASE("Shared launch routing preserves all runtime families and engine auto 
     for (const std::string id : {
         "kirikiri", "artemis", "onscripter", "renpy", "tyranoscript", "flash",
         "advhd", "exhibit", "bgi", "escude", "entisgls", "catsystem2", "mages", "n2system",
-        "minori", "cmvs", "yuris", "siglus", "avg32", "reallive", "uk2", "nexas", "softpal", "wa2", "xsystem4", "xsystem35",
+        "minori", "cmvs", "yuris", "siglus", "avg32", "reallive", "uk2", "nexas", "luca", "softpal", "wa2", "xsystem4", "xsystem35",
         "system3", "systemc", "rfvp", "systemnnn", "shiinario", "livemaker", "kaguya", "silky", "nekosdk", "majiro",
     }) {
         CAPTURE(id);
@@ -162,6 +162,22 @@ TEST_CASE("Shared launch routing preserves provider startup script rules") {
     CHECK(fixture.Resolve().startup_script == fixture.files.files[1]);
     fixture.request.source = LaunchSource::Probe;
     CHECK(fixture.Resolve().startup_script.empty());
+}
+
+TEST_CASE("Luca preserves the logical PAK script name across launch sources") {
+    RouteFixture fixture;
+    fixture.detected = "luca";
+    fixture.capabilities.providers = {"luca"};
+    for (const auto source : {LaunchSource::Library, LaunchSource::Direct, LaunchSource::Probe}) {
+        fixture.request.source = source;
+        fixture.request.startup_script = " 章_01 ";
+        const auto route = fixture.Resolve();
+        CHECK(route.entry == fixture.request.path);
+        CHECK(route.engine_option == "luca");
+        CHECK(route.startup_script == "章_01");
+        fixture.request.startup_script.clear();
+        CHECK(fixture.Resolve().startup_script.empty());
+    }
 }
 
 TEST_CASE("QLIE uses its game directory and an archive-relative startup") {

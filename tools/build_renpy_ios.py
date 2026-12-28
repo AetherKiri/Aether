@@ -5,7 +5,6 @@ Inputs are the unmodified official 8.5.3 SDK/Renios ZIP, greenlet 3.5.6 source,
 and matching CPython 3.12.8 headers/config. All modifications happen in output.
 """
 import argparse
-import importlib.util
 import os
 from pathlib import Path
 import plistlib
@@ -13,6 +12,8 @@ import re
 import shutil
 import subprocess
 import zipfile
+
+from renpy_copy import clone
 
 REPO = Path(__file__).resolve().parents[1]
 # Match the deployment target of the Aether iOS app.
@@ -61,12 +62,6 @@ def main():
     sdk = args.sdk.resolve()
     if "8.5.3.26051504" not in (sdk / "renpy/vc_version.py").read_text():
         parser.error("Use the matching Ren'Py 8.5.3 SDK")
-    spec = importlib.util.spec_from_file_location("renpy_copy", REPO / "apps/godot_app/renpy_runtime/host.py")
-    copy = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(copy)
-    def clone(source, target):
-        copy.copy_file(Path(source), Path(target))
-        return target
     libraries = output / "link-inputs"
     libraries.mkdir(exist_ok=True)
     platform = "release" if args.device else "debug"

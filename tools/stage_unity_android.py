@@ -11,6 +11,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
+from unity_cubism import cubism_archive
 import unity_mobile_il2cpp as mobile
 import unity_effekseer
 from stage_aether_unity import compiler_source, digest
@@ -214,8 +215,8 @@ def native(cache, ndk, prefix, libs):
         run(tools / "llvm-strip", "--strip-unneeded", "-o", libs / library, build / library)
     run(sys.executable, RUNTIME / "android/build_mono.py", "--cache", cache, "--ndk", ndk,
         "--api", RUNTIME / "android/sdk-api", "--importer", libs / "libemuimport.so", "--output", libs / "libil2cpp.so")
-    cubism = ROOT / "packages/AetherInternal/third_party/cubism/Core/lib/android/arm64-v8a/libLive2DCubismCore.a"
-    if cubism.is_file():
+    cubism = cubism_archive("android")
+    if cubism is not None:
         with tempfile.TemporaryDirectory(dir=cache) as tmp:
             shim = Path(tmp) / "cubism_alias.c"
             shim.write_text(

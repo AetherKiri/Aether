@@ -10410,6 +10410,13 @@ public:
             BridgeImportAndroidHardwareBuffer;
         external_texture_callbacks.publish_native_write =
             BridgePublishNativeWrite;
+#if defined(AETHERKIRI_WITH_SIGLUS) && defined(__APPLE__)
+        aetherkiri::siglus::RegisterSharedFrameCallbacks({
+            callbacks.release_texture,
+            external_texture_callbacks.import_apple_pixel_buffer,
+            external_texture_callbacks.prepare_for_native_write,
+            external_texture_callbacks.publish_native_write});
+#endif
 #if defined(AETHERKIRI_WITH_KRKR2)
         engine_register_godot_gpu_external_texture_bridge(
             &external_texture_callbacks);
@@ -14943,6 +14950,9 @@ void DeinitializeAetherRuntime(ModuleInitializationLevel level) {
     BridgeFlush();
     ReleaseRemainingGodotGpuTextures();
     ReleaseGodotGpuPipeline();
+#if defined(AETHERKIRI_WITH_SIGLUS) && defined(__APPLE__)
+    aetherkiri::siglus::RegisterSharedFrameCallbacks({});
+#endif
 #if defined(AETHERKIRI_WITH_KRKR2)
     engine_register_godot_gpu_batch_bridge(nullptr);
     engine_register_godot_gpu_external_texture_bridge(nullptr);

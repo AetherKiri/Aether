@@ -1,0 +1,7 @@
+{
+  "name": "entis-sdl3-source",
+  "version": "3.4.16",
+  "description": "Pinned SDL sources for EntisGLS platform overlays and isolated Objective-C classes",
+  "homepage": "https://github.com/libsdl-org/SDL",
+  "license": "Zlib"
+}

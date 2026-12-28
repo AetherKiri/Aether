@@ -1,0 +1,7 @@
+{
+  "name": "entis-loquaty-source",
+  "version-string": "1.02",
+  "description": "Loquaty SDK sources for the EntisGLS portability overlays",
+  "homepage": "https://github.com/leshade/loquaty",
+  "license": "Apache-2.0"
+}

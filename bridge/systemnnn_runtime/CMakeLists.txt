@@ -6,7 +6,6 @@ endif()
 # Limit the upstream test and tool configuration to this directory.
 set(BUILD_TESTING OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-set(NNN_USE_SYSTEM_IMAGE_LIBS ON)
 add_subdirectory("${_systemnnn_dir}/platform/scene" emberfall EXCLUDE_FROM_ALL)
 add_subdirectory("${_systemnnn_dir}/platform/sdl" sdl EXCLUDE_FROM_ALL)
 find_package(nlohmann_json CONFIG REQUIRED)

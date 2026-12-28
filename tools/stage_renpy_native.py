@@ -6,13 +6,12 @@ which already embeds another SDL. Equal-length metadata renaming preserves
 Mach-O offsets. The staged library is re-signed after modification.
 """
 import argparse
-import importlib.util
 from pathlib import Path
 import re
 import shutil
 import subprocess
 
-REPO = Path(__file__).resolve().parents[1]
+from renpy_copy import clone
 
 
 def main():
@@ -27,12 +26,6 @@ def main():
         parser.error("Use a fresh output directory")
     if not (sdk / "renpy/vc_version.py").is_file() or "8.5.3.26051504" not in (sdk / "renpy/vc_version.py").read_text():
         parser.error("The prototype requires the matching Ren'Py 8.5.3 SDK")
-    spec = importlib.util.spec_from_file_location("renpy_stage_copy", REPO / "apps/godot_app/renpy_runtime/host.py")
-    copy = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(copy)
-    def clone(source, target):
-        copy.copy_file(Path(source), Path(target))
-        return target
     output.mkdir(parents=True)
     for name in ("renpy", "lib/python3.12", "lib/py3-mac-universal"):
         shutil.copytree(sdk / name, output / name, copy_function=clone,

@@ -1,18 +1,14 @@
 #!/usr/bin/env python3
 """Copy a prepared desktop runtime into an exported Aether application."""
 import argparse
-import importlib.util
 import os
 from pathlib import Path
 import shutil
 
+from renpy_copy import clone
+
 
 def stage(platform, runtime, destination):
-    repo = Path(__file__).resolve().parents[1]
-    spec = importlib.util.spec_from_file_location("renpy_copy", repo / "apps/godot_app/renpy_runtime/host.py")
-    copy = importlib.util.module_from_spec(spec); spec.loader.exec_module(copy)
-    def clone(src, dst):
-        copy.copy_file(Path(src), Path(dst)); return dst
     if not (runtime / "renpy.py").is_file():
         raise ValueError("Not a prepared Ren'Py runtime")
     def reset(target):

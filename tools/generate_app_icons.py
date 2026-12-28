@@ -6,8 +6,8 @@ import shutil
 
 from PIL import Image, PngImagePlugin
 
-ROOT = Path(__file__).resolve().parents[1]
-ASSETS = ROOT / "apps/godot_app/assets"
+from sync_shared_assets import ASSETS, ROOT, sync
+
 COMPOSER = ROOT / "tools/branding/AetherAppIcon.icon"
 ASTRYX_SIZES = (40, 58, 60, 76, 80, 87, 114, 120, 128, 136, 152, 167, 180, 192)
 CLASSIC_SIZES = (*ASTRYX_SIZES, 20, 29, 1024)
@@ -67,3 +67,4 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("branding", type=Path, help="path to the Aether-Branding checkout")
     generate(parser.parse_args().branding)
+    sync()

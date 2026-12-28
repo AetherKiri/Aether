@@ -15,8 +15,8 @@ import {
   loadProfileBooks,
   type Profiles,
 } from "./virtualButtons";
-import appIcon from "../../../apps/godot_app/assets/icons/astryx/icon.png";
-import darkAppIcon from "../../../apps/godot_app/assets/icons/astryx/dark/icon.png";
+import appIcon from "../../../apps/shared_assets/lib/icons/astryx/icon.png";
+import darkAppIcon from "../../../apps/shared_assets/lib/icons/astryx/dark/icon.png";
 import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { AppShell } from "@astryxdesign/core/AppShell";

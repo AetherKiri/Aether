@@ -12,4 +12,4 @@ for library in libaether_native_host.dylib libaether_alicesoft_runtime.dylib lib
     fi
 done
 
-cp "$AETHER_ROOT/apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf" "$resources_dir/"
+cp "$AETHER_ROOT/apps/shared_assets/lib/fonts/aetherkiri-runtime-cjk.otf" "$resources_dir/"

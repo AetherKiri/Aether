@@ -11,7 +11,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSETS = ROOT / "apps/godot_app/assets"
+ASSETS = ROOT / "apps/shared_assets/lib"
 COMPOSER = ROOT / "tools/branding/AetherAppIcon.icon"
 IOS_ALTERNATES = {"Classic": ASSETS / "icons", "AstryxDark": ASSETS / "icons/astryx/dark"}
 ANDROID = "http://schemas.android.com/apk/res/android"

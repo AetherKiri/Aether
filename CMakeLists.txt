@@ -451,6 +451,14 @@ if(AETHERKIRI_ENABLE_KRKR2 AND NOT WIN32)
 endif()
 add_subdirectory(bridge/game_hooks)
 
+# ALC_SOFT_system_events has a single process-wide callback. Supply the
+# follower before any renderer can register a listener of its own.
+if(AETHERKIRI_ENABLE_KRKR2 OR (NOT (WEB OR EMSCRIPTEN) AND
+   ((AETHERKIRI_ENABLE_SIGLUS AND BUILD_GODOT_EXTENSION) OR
+    (AETHERKIRI_ENABLE_MAGES AND (BUILD_GODOT_EXTENSION OR AETHERKIRI_BUILD_NATIVE_RUNTIME_TESTS)))))
+    add_subdirectory(bridge/openal)
+endif()
+
 # The krkr2 engine repository defines the engine targets (external/, core/,
 # plugins/); its integration glue stays in bridge/krkr2_runtime.
 if(AETHERKIRI_ENABLE_KRKR2)

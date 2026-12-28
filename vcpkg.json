@@ -62,7 +62,7 @@
     "dav1d",
     "libass",
     "glm",
-    "psdparse-source",
+    "psdfile-source",
     "pugixml",
     "utfcpp",
     "unordered-dense",

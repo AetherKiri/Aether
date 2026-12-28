@@ -183,15 +183,20 @@ if(AETHERKIRI_ENABLE_LUCA AND APPLE AND NOT (WEB OR EMSCRIPTEN))
 endif()
 set(AETHERKIRI_ARTEMIS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/packages/AetherArtemis"
     CACHE PATH "path to an AetherArtemis runtime checkout")
-if(EXISTS "${AETHERKIRI_ARTEMIS_DIR}/CMakeLists.txt")
+include(cmake/AetherKiriRuntimes.cmake)
+if(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME OR AETHERARTEMIS_BUILD_TESTS)
+    if(NOT EXISTS "${AETHERKIRI_ARTEMIS_DIR}/CMakeLists.txt")
+        message(FATAL_ERROR
+            "Artemis requires packages/AetherArtemis. Initialize the submodule, "
+            "set AETHERKIRI_ARTEMIS_DIR or disable AETHERKIRI_ENABLE_ARTEMIS_RUNTIME "
+            "and AETHERARTEMIS_BUILD_TESTS.")
+    endif()
     if(NOT DEFINED AETHERARTEMIS_BUILD_TESTS)
         set(AETHERARTEMIS_BUILD_TESTS OFF)
     endif()
     add_subdirectory("${AETHERKIRI_ARTEMIS_DIR}"
         "${CMAKE_BINARY_DIR}/packages/AetherArtemis")
 endif()
-
-include(cmake/AetherKiriRuntimes.cmake)
 if(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
     add_compile_definitions(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
 endif()
@@ -346,6 +351,18 @@ if(AETHERKIRI_ENABLE_INTERNAL)
 endif()
 
 if(AETHERKIRI_INTERNAL_ENABLED)
+    # Other providers can consume the public bridge headers and Lua 5.1
+    # without configuring the Artemis runtime or its KiriKiri host.
+    if(NOT TARGET aether_emote_bridge AND
+       EXISTS "${AETHERKIRI_ARTEMIS_DIR}/include/CMakeLists.txt")
+        add_subdirectory("${AETHERKIRI_ARTEMIS_DIR}/include"
+            "${CMAKE_BINARY_DIR}/packages/AetherArtemis/include")
+    endif()
+    if(AETHERKIRI_ENABLE_ADVHD AND NOT TARGET aetherartemis_lua AND
+       EXISTS "${AETHERKIRI_ARTEMIS_DIR}/third_party/lua/CMakeLists.txt")
+        add_subdirectory("${AETHERKIRI_ARTEMIS_DIR}/third_party/lua"
+            "${CMAKE_BINARY_DIR}/packages/AetherArtemis/third_party/lua" EXCLUDE_FROM_ALL)
+    endif()
     message(STATUS "AetherInternal E-mote/Live2D package: enabled")
 else()
     message(STATUS "AetherInternal package: unavailable; using public fallbacks")

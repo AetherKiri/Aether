@@ -1,0 +1,33 @@
+--- a/psdparse/psdfile.cpp
++++ b/psdparse/psdfile.cpp
+@@ -113,2 +113,23 @@
+ void PSDFile::clearData() {
++  // Drop layer and resource readers before releasing their backing storage.
++  layerList.clear();
++  imageResourceList.clear();
++  layersDirty = false;
++  mergedAlpha = false;
++  header = Header{};
++  colorModeSize = 0;
++  globalLayerMaskInfo = GlobalLayerMaskInfo{};
++  slice.isEnabled = false;
++  slice.slices.clear();
++  slice.groupName.clear();
++  gridGuide.isEnabled = false;
++  gridGuide.guides.clear();
++  colorTable = ColorTable{};
++  layerComps.clear();
++  lastAppliedCompId = -1;
++  savedPaths.clear();
++  linkedFiles.clear();
++  patterns.clear();
++  alphaChannels.clear();
++  annotations.clear();
+   Data::clearData();
+--- a/psdparse/psdparse.cpp
++++ b/psdparse/psdparse.cpp
+@@ -530,3 +530,3 @@
+     if (s > 0) parseLayerBlendingRange(blk.reader(), ex.layerBlendingRange);
+-    else       std::memset(&ex.layerBlendingRange, 0, sizeof(LayerBlendingRange));
++    else       ex.layerBlendingRange = LayerBlendingRange{};
+   }

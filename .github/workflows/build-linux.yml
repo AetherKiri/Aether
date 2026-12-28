@@ -414,19 +414,21 @@ jobs:
             -D CMAKE_C_COMPILER_LAUNCHER=ccache \
             -D CMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build "$agent_build_dir" --parallel 2 \
-            --target krkr-agent-host krkr2-native-host-contract tjs2-missing layer-accessibility-tree
+            --target krkr-agent-host krkr2-native-host-contract tjs2-missing layer-accessibility-tree psdfile-contract
           export LD_LIBRARY_PATH="${agent_build_dir}/abi:${GITHUB_WORKSPACE}/out/linux/vcpkg_installed/x64-linux/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           inventory_file="${RUNNER_TEMP}/aetherkiri-krkr-agent-inventory.json"
           ctest --test-dir "$agent_build_dir" --show-only=json-v1 > "$inventory_file"
           python3 tools/check_ctest_inventory.py "$inventory_file" \
             --require-executable krkr2-native-host-contract \
             --require-executable tjs2-missing \
-            --require-executable layer-accessibility-tree
+            --require-executable layer-accessibility-tree \
+            --require-executable psdfile-contract
           ctest --test-dir "$agent_build_dir" \
             -R '^(krkr2-native-host-contract|krkr-agent-protocol-contract)$' \
             --output-on-failure --no-tests=error
           "$agent_build_dir/packages/AetherKrkr/tests/tjs2/tjs2-missing"
           "$agent_build_dir/packages/AetherKrkr/tests/plugins/layer-accessibility-tree"
+          "$agent_build_dir/packages/AetherKrkr/tests/plugins/psdfile-contract"
 
       - name: Run native QLIE library import test
         if: env.AETHERKIRI_WITH_INTERNAL == 'true'

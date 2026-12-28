@@ -545,6 +545,7 @@ jobs:
             --require-executable aetherartemis-runtime-tests
             --require-executable tjs2-missing
             --require-executable layer-accessibility-tree
+            --require-executable psdfile-contract
           )
           if [[ "$AETHERKIRI_WITH_INTERNAL" == "true" ]]; then
             required_suites+=(

@@ -65,6 +65,7 @@ for path in \
     packages/AetherCMVS \
     packages/AetherSystemNNN \
     packages/AetherShiinaRio \
+    packages/AetherLiveMaker \
     packages/AetherEntisGLS \
     packages/AetherUnzip \
     packages/AetherSiglus \

@@ -7,6 +7,10 @@ list(APPEND CMAKE_MODULE_PATH "${Catch2_DIR}")
 include(CTest)
 include(Catch)
 
+add_executable(aether_runtime_pcm_wave_test godot_extension/runtime_pcm_wave.cpp)
+target_include_directories(aether_runtime_pcm_wave_test PRIVATE "${CMAKE_SOURCE_DIR}/bridge/godot_extension/src")
+add_test(NAME runtime-pcm-wave COMMAND aether_runtime_pcm_wave_test)
+
 set(TEST_CONFIG_DIR "${CMAKE_CURRENT_BINARY_DIR}")
 set(TEST_FILES_PATH ${CMAKE_CURRENT_SOURCE_DIR}/test_files)
 configure_file(test_config.h.in test_config.h)

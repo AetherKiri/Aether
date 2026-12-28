@@ -37,6 +37,13 @@ bool mj_answer_dialog(MajiroGame *, const char *, char *, size_t);
 size_t mj_debug(const MajiroGame *, char *, size_t);
 }
 
+#if defined(__ANDROID__)
+extern "C" bool mj_initialize_android(void *, void *);
+bool AetherMajiroInitializeAndroid(void *vm, void *application) {
+    return mj_initialize_android(vm, application);
+}
+#endif
+
 namespace {
     struct Instance {
         engine_runtime_host_v1_t host{};

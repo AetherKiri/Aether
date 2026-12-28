@@ -63,6 +63,7 @@ if(TARGET aether_luca_runtime AND NOT IOS)
 endif()
 aether_native_host_use_provider(aether_systemnnn_runtime SYSTEMNNN)
 aether_native_host_use_provider(aether_shiinario_runtime SHIINARIO)
+aether_native_host_use_provider(aether_livemaker_runtime LIVEMAKER)
 
 if(AETHERKIRI_BUILD_KRKR_AGENT_HOST)
     if(NOT TARGET aether_krkr2_runtime)
@@ -99,4 +100,17 @@ if(TARGET aether_shiinario_runtime AND NOT (IOS OR ANDROID))
     if(ENABLE_TESTS)
         add_test(NAME shiinario-native-routing COMMAND shiinario-native-probe)
     endif()
+endif()
+
+if(ENABLE_TESTS AND TARGET aether_livemaker_runtime AND NOT (IOS OR ANDROID))
+    find_package(SDL2 CONFIG REQUIRED)
+    add_executable(livemaker-native-test "${CMAKE_SOURCE_DIR}/tests/livemaker_native/provider.cpp")
+    target_link_libraries(livemaker-native-test PRIVATE aether_native_host
+        $<IF:$<TARGET_EXISTS:SDL2::SDL2>,SDL2::SDL2,SDL2::SDL2-static>)
+    add_custom_command(TARGET livemaker-native-test POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:aether_livemaker_host>"
+            "$<TARGET_FILE_DIR:livemaker-native-test>" VERBATIM)
+    set_property(TARGET livemaker-native-test APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:aether_livemaker_host>")
+    add_test(NAME livemaker-native-session COMMAND livemaker-native-test "${AETHERKIRI_LIVEMAKER_DIR}/tests/fixtures")
+    set_tests_properties(livemaker-native-session PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIMEOUT 60)
 endif()

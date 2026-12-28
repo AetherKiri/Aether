@@ -669,6 +669,36 @@ std::string GodotPackEntry(const Files &files, const std::string &root, const st
     return {};
 }
 
+bool IsLiveMakerDirectory(const Files &files, const std::string &root) {
+    // A VF archive can be appended to the player EXE or shipped separately.
+    // Save files also contain VF data. Never treat one as a game archive.
+    for (const auto &entry : files.List(root, false)) {
+        if (entry.directory) continue;
+        const auto name = files.Lower(entry.name);
+        const auto ext = Extension(name);
+        if ((ext != "exe" && ext != "dat" && ext != "ext") ||
+            name == "save.dat" || name == "install.dat") continue;
+        const auto path = Join(root, entry.name);
+        if (!files.FileExists(path)) continue;
+        auto file = files.Open(path);
+        if (!file || file->Size() < 32) continue;
+        uint64_t end = file->Size();
+        uint64_t start = 0;
+        if (ext == "exe") {
+            if (file->Read(0, 2) != "MZ" || file->Read(end - 2, 2) != "lv") continue;
+            end -= 6;
+            start = UnsignedLE(*file, end, 4).value_or(0);
+            if (start < 2 || start + 32 > end) continue;
+        }
+        if (file->Read(start, 2) != "vf") continue;
+        const auto version = UnsignedLE(*file, start + 2, 4).value_or(0);
+        const auto count = UnsignedLE(*file, start + 6, 4).value_or(0);
+        if (version >= 100 && version <= 103 && count > 0 && count <= 1000000 &&
+            count <= (end - start - 10) / 22) return true;
+    }
+    return false;
+}
+
 Result Inspect(const Files &files, const std::string &path) {
     Result result;
     result.root = files.FileExists(path) ? Parent(path) : path;
@@ -754,6 +784,8 @@ Result Inspect(const Files &files, const std::string &path) {
     } else if (Has(names, "script.mpk") && Has(names, "system.mpk") &&
                (Has(names, "bg1.mpk") || Has(names, "chara.mpk") || Has(names, "model.mpk"))) {
         Match(result, "mages", "mages-mpk-marker");
+    } else if (IsLiveMakerDirectory(files, root)) {
+        Match(result, "livemaker", "livemaker-vf");
     } else {
         Match(result, "kirikiri", "kirikiri-xp3-or-default");
         result.launch_file = KiriKiriLaunchFile(files, root, names);
@@ -821,7 +853,8 @@ void ApplyProviderProbes(Result &result, const std::string &root, const Provider
     // Preserve the Godot fallback order and thresholds, independently of the
     // engine API's auto dispatch order.
     constexpr std::pair<const char *, int32_t> order[] = {
-        {"exhibit", 1}, {"systemc", 1}, {"kaguya", 90}, {"majiro", 90}, {"escude", 90}, {"entisgls", 90},
+        {"exhibit", 1}, {"systemc", 1}, {"kaguya", 90}, {"majiro", 90},
+        {"silky", 90}, {"nekosdk", 90}, {"escude", 90}, {"entisgls", 90},
         {"shiinario", 90}, {"advhd", 90}, {"bgi", 90}, {"yuris", 1}, {"catsystem2", 1},
         {"nexas", 100}, {"softpal", 1}, {"minori", 1}, {"wa2", 1}, {"mages", 1}, {"n2system", 1},
     };

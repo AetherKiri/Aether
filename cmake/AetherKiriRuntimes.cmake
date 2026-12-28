@@ -17,6 +17,16 @@ endif()
 option(AETHERKIRI_ENABLE_N2SYSTEM "Enable the N2System NativeAOT runtime" ${_aetherkiri_n2system_default})
 unset(_aetherkiri_n2system_default)
 
+set(AETHERKIRI_LIVEMAKER_DIR "${CMAKE_SOURCE_DIR}/packages/AetherLiveMaker"
+    CACHE PATH "Path to the AetherLiveMaker integration checkout")
+set(_livemaker_default OFF)
+if(AETHERKIRI_RUNTIMES_DEFAULT AND NOT (WEB OR EMSCRIPTEN) AND
+   EXISTS "${AETHERKIRI_LIVEMAKER_DIR}/aether_runtime/AetherLiveMaker.Host.csproj")
+    set(_livemaker_default ON)
+endif()
+option(AETHERKIRI_ENABLE_LIVEMAKER "Enable LiveMaker 3 NativeAOT playback" ${_livemaker_default})
+unset(_livemaker_default)
+
 # An authorized checkout enables NeXAS in full native builds. Public and
 # selective builds remain independent of the private package.
 set(AETHERKIRI_NEXAS_DIR "${CMAKE_SOURCE_DIR}/packages/AetherNeXAS"
@@ -35,7 +45,8 @@ set(AETHERKIRI_LUCA_DIR "${CMAKE_SOURCE_DIR}/packages/AetherLuca" CACHE PATH "Ae
 # These providers were opt-in before runtime selection was introduced.
 option(AETHERKIRI_ENABLE_RFVP "Enable the experimental RFVP runtime" OFF)
 set(_majiro_default OFF)
-if(APPLE AND NOT IOS AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+if((APPLE AND NOT IOS AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS") OR
+   (ANDROID AND CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a"))
     set(_majiro_default ${AETHERKIRI_RUNTIMES_DEFAULT})
 endif()
 option(AETHERKIRI_ENABLE_MAJIRO "Enable the native Majiro runtime" ${_majiro_default})
@@ -70,7 +81,7 @@ set(_aetherkiri_enabled_runtimes "")
 foreach(_aetherkiri_runtime IN ITEMS
         KRKR2 ARTEMIS_RUNTIME CATSYSTEM2 WA2 ONSCRIPTER SYSTEMNNN SHIINARIO SYSTEM3 XSYSTEM35
         XSYSTEM4 SIGLUS MAGES CMVS MINORI ENTISGLS BGI SYSTEMC KAGUYA ESCUDE YURIS ADVHD
-        EXHIBIT FLASH TYRANO RENPY N2SYSTEM RFVP SOFTPAL_RUNTIME MAJIRO NEXAS QLIE LUCA)
+        EXHIBIT FLASH TYRANO RENPY N2SYSTEM LIVEMAKER RFVP SOFTPAL_RUNTIME MAJIRO NEXAS QLIE LUCA)
     if(AETHERKIRI_ENABLE_${_aetherkiri_runtime})
         list(APPEND _aetherkiri_enabled_runtimes ${_aetherkiri_runtime})
     endif()

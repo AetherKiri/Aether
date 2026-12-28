@@ -43,6 +43,7 @@ in the order below. The dedicated Flash library has its own matching context.
 | 13 | `artemis` | `_is_artemis_package` checks the INI name or the PFS/BOOT combination. PFS without XP3 is the archive-only fallback. | Loose INI, IET boot, PFS-only and PFS mixed with XP3 matched. |
 | 14 | `siglus` | `gameexe.ini`, `gameexe.dat`, or `scene.pck`. | Each marker matched. |
 | 15 | `mages` | Script and system MPKs plus a background, character or model MPK. This ID also has a Provider fallback. | Valid and partial MPK sets matched. |
+| 16 | `livemaker` | Read the bounded VF directory header in a DAT or EXT, or use the offset in the EXE's `lv` trailer. Ignore `save.dat` and `INSTALL.DAT`. Launch the containing folder. | A synthetic bound EXE with a loose script and a save-only negative case matched. |
 | Fallback | `kirikiri` | Prefer loose startup scripts without a file hint. Otherwise prefer `data.xp3`, another XP3, then an EXE in directory enumeration order. Unknown and missing paths keep the KiriKiri ID. | Loose scripts, XP3 priority and enumeration, launcher-only, unknown directory, and missing paths matched. |
 | Flash library | `flash` | `VideoLibrary.entry_info` accepts an existing case-insensitive `.swf` file in the Flash catalog. The Flash player receives that file. | Mixed-case SWF, SWC rejection and the same SWF in the visual-novel catalog matched. |
 

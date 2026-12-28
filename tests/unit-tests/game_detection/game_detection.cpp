@@ -53,6 +53,27 @@ engine_runtime_provider_v1_t TestProvider(const char *id, TestProbe &probe) {
 
 } // namespace
 
+TEST_CASE("LiveMaker needs a bounded VF directory and ignores save files and loose patch scripts") {
+    TestDirectory dir;
+    const auto game = dir.root / "Novel.EXE";
+    auto detect = [&] { return detection::DetectGame(dir.root.u8string()).engine; };
+    const std::string vf = std::string("vf", 2) + std::string("\x66\0\0\0\1\0\0\0", 8) + std::string(28, '\0');
+    std::ofstream(dir.root / "SAVE.DAT", std::ios::binary) << vf;
+    std::ofstream(dir.root / "INSTALL.DAT", std::ios::binary) << vf;
+    std::ofstream(dir.root / "patch.lsb") << "patch";
+    CHECK(detect() == "kirikiri");
+    std::ofstream(game, std::ios::binary) << "MZ" << vf << std::string("\xff\xff\xff\xfflv", 6);
+    CHECK(detect() == "kirikiri");
+    std::ofstream(game, std::ios::binary) << "MZ" << vf << std::string("\2\0\0\0lv", 6);
+    auto result = detection::DetectGame(game.u8string());
+    CHECK(result.engine == "livemaker");
+    CHECK(result.signals == std::vector<std::string>{"livemaker-vf"});
+    CHECK(result.launch_file.empty());
+    fs::remove(game);
+    std::ofstream(dir.root / "Game.ext", std::ios::binary) << vf;
+    CHECK(detect() == "livemaker");
+}
+
 TEST_CASE("Native detection matches the legacy provider routing matrix") {
     std::ifstream matrix(AETHER_DETECTION_PROBE_CASES);
     REQUIRE(matrix.good());

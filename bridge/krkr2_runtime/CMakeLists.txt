@@ -82,13 +82,11 @@ endif()
 # engine_api dispatch target. Mirror the build gates that used to live in
 # engine_api so krkr2_legacy_services.cpp declares exactly the registration
 # symbols the extension objects provide.
-if(AETHERKIRI_INTERNAL_ENABLED)
-    if(COMMAND aetherinternal_extend_catsystem2)
-        aetherinternal_extend_catsystem2(aether_krkr2_runtime)
-        target_compile_definitions(aether_krkr2_runtime PRIVATE
-            AETHERKIRI_INTERNAL_CATSYSTEM2=1)
-    endif()
-
+if(AETHERKIRI_ENABLE_CATSYSTEM2 AND AETHERKIRI_INTERNAL_ENABLED AND
+   COMMAND aetherinternal_extend_catsystem2)
+    aetherinternal_extend_catsystem2(aether_krkr2_runtime)
+    target_compile_definitions(aether_krkr2_runtime PRIVATE
+        AETHERKIRI_INTERNAL_CATSYSTEM2=1)
 endif()
 
 if(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)

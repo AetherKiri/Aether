@@ -1,10 +1,14 @@
+set(revision a85a9eee5b6bc7fc4ea6d3b05e77d35484b3c7a1)
 vcpkg_from_github(
     OUT_SOURCE_PATH source
     REPO wamsoft/psdparse
-    REF f521d2fcf23ca77260d8bbdf97dcd24447e5a97e
-    SHA512 c8dd68ac5021c5ad18df2fd9a139353290cf56d733ff2df427477e07e7f8f8d90d42341ae668d60362dd4befda11b4066ec0ae041207ae53fe37c1dc321388bf
+    REF "${revision}"
+    SHA512 ebce300b90b3a00b448bdb6d2f6eb6c5d025115c166bcd428d7006900ecd9b21673d2dc36b5680ca0673fac761c37a2af1f698045d1efaf0e789e1e0d9876fa1
+    PATCHES reset-document.patch
 )
-# KiriKiri applies its compatibility fixes to a build-tree copy of two sources.
-file(COPY "${source}/CMakeLists.txt" "${source}/psdparse" DESTINATION "${CURRENT_PACKAGES_DIR}/share/${PORT}")
+file(COPY "${source}/CMakeLists.txt" "${source}/psdparse" DESTINATION "${CURRENT_PACKAGES_DIR}/share/${PORT}/${revision}")
 vcpkg_install_copyright(FILE_LIST "${source}/LICENSE")
 set(VCPKG_POLICY_EMPTY_INCLUDE_FOLDER enabled)
+# Changing the source path invalidates stale objects even with archive timestamps.
+file(WRITE "${CURRENT_PACKAGES_DIR}/share/${PORT}/${PORT}-config.cmake"
+    "set(PSDPARSE_SOURCE_DIR \"\${CMAKE_CURRENT_LIST_DIR}/${revision}\")\n")

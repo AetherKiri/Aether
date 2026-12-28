@@ -255,9 +255,8 @@ public final class UnityGameActivity extends Activity {
         }
         setContentView(viewport);
         Messenger host = getIntent().getParcelableExtra("controls");
-        // Only the Mono bridge provides the virtual input JNI methods.
-        if (host != null && scriptSource == null) {
-            controls = new UnityControlsView(this, player, bridge, host);
+        if (host != null) {
+            controls = new UnityControlsView(this, player, bridge, host, updatePointer);
             addContentView(controls, new ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }

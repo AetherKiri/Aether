@@ -16,6 +16,7 @@ class MobilePlayer extends RefCounted:
     var pending := []
     var keys := []
     var buttons := []
+    var button_positions: Array[Vector2] = []
     var keyboards := 0
 
     func get_overlay_metrics() -> Dictionary:
@@ -29,9 +30,10 @@ class MobilePlayer extends RefCounted:
     func send_key_event(pressed: bool, code: int, _modifiers: int) -> void:
         keys.append([code, pressed])
 
-    func send_pointer_event(kind: int, _x, _y, _dx, _dy, code: int, pressed: bool) -> void:
+    func send_pointer_event(kind: int, x, y, _dx, _dy, code: int, pressed: bool) -> void:
         if kind == 1:
             buttons.append([code, pressed])
+            button_positions.append(Vector2(x, y))
 
     func show_keyboard() -> void:
         keyboards += 1
@@ -85,6 +87,26 @@ func _check_controls() -> void:
     assert(not controls.mouse_left_button.button_pressed)
     assert(native.keys == [[13, true], [13, false]])
     assert(native.buttons == [[0, true], [0, false]])
+    # Moving the trackpad must not click. A subsequent tap and the left
+    # button both target the cursor, even with two edges in one poll.
+    var start: Vector2 = controls.cursor_screen_position()
+    native.pending = [
+        {"index": 0, "phase": 0, "x": 0.5, "y": 0.3},
+        {"index": 0, "phase": 1, "x": 0.6, "y": 0.3},
+        {"index": 0, "phase": 2, "x": 0.6, "y": 0.3},
+    ]
+    player._process(0.0)
+    var cursor: Vector2 = controls.cursor_screen_position()
+    assert(cursor.x > start.x and native.buttons.size() == 2)
+    native.pending = [
+        {"index": 0, "phase": 0, "x": 0.45, "y": 0.3},
+        {"index": 0, "phase": 2, "x": 0.45, "y": 0.3},
+    ]
+    player._process(0.0)
+    _tap(controls.mouse_left_button)
+    assert(native.buttons.slice(2) == [[0, true], [0, false], [0, true], [0, false]])
+    for pos in native.button_positions.slice(2):
+        assert(pos.is_equal_approx(cursor / player.controls_viewport.view_size))
     _tap(controls.menu_button)
     assert(controls.is_menu_open() and not controls.is_panel_open())
     host.free()

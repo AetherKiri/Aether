@@ -568,6 +568,14 @@ static NSString *ScriptingPath(NSString *name) {
     return Child(Child(NSBundle.mainBundle.privateFrameworksPath, [name stringByAppendingString:@".framework"]), name);
 }
 
+static void BindUnityControls(void *handle) {
+    unityInjectKey = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnityInjectKey"));
+    unityInjectMouseButton = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnityInjectMouseButton"));
+    unityInjectMousePosition = reinterpret_cast<void (*)(float, float, int)>(dlsym(handle, "AetherUnityInjectMousePosition"));
+    unityInjectScroll = reinterpret_cast<void (*)(float)>(dlsym(handle, "AetherUnityInjectScroll"));
+    unityClearInjectedInput = reinterpret_cast<void (*)(void)>(dlsym(handle, "AetherUnityClearInjectedInput"));
+}
+
 static NSString *BindScripting(AetherUnitySession *session, NSString *directory) {
     BOOL native = session.scriptVersion.length > 0;
     if (!native && !session.sharedScripting) return nil;
@@ -579,6 +587,7 @@ static NSString *BindScripting(AetherUnitySession *session, NSString *directory)
         auto configure = reinterpret_cast<Configure>(dlsym(handle, "AetherUnityConfigureIL2CPP"));
         if (!configure || !configure(session.source.fileSystemRepresentation))
             return @"The Unity IL2CPP interpreter could not be configured.";
+        BindUnityControls(handle);
         setenv("AETHER_UNITY_IL2CPP_DATA", session.source.fileSystemRepresentation, 1);
         setenv("AETHER_UNITY_IL2CPP_OVERLAY", Child(directory, @"Data").fileSystemRepresentation, 1);
         setenv("AETHER_UNITY_IL2CPP_SDK", session.scriptVersion.UTF8String, 1);
@@ -660,11 +669,7 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
                 dlclose(windowAPI);
             }
         }
-        unityInjectKey = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnityInjectKey"));
-        unityInjectMouseButton = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnityInjectMouseButton"));
-        unityInjectMousePosition = reinterpret_cast<void (*)(float, float, int)>(dlsym(handle, "AetherUnityInjectMousePosition"));
-        unityInjectScroll = reinterpret_cast<void (*)(float)>(dlsym(handle, "AetherUnityInjectScroll"));
-        unityClearInjectedInput = reinterpret_cast<void (*)(void)>(dlsym(handle, "AetherUnityClearInjectedInput"));
+        BindUnityControls(handle);
         unitySetViewportSize = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnitySetViewportSize"));
     }
     dlclose(handle);

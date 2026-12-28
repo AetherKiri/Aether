@@ -40,6 +40,20 @@ class RuntimeSelectionTests(unittest.TestCase):
             with self.subTest(platform=platform):
                 self.check_runtime("CMVS", True, f"-DCMAKE_SYSTEM_NAME={platform}")
 
+    def test_livemaker_uses_initialized_native_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory) / "aether_runtime/AetherLiveMaker.Host.csproj"
+            checkout = f"-DAETHERKIRI_LIVEMAKER_DIR={directory}"
+            self.check_runtime("LIVEMAKER", False, checkout)
+            project.parent.mkdir()
+            project.touch()
+            self.check_runtime("LIVEMAKER", True, checkout)
+            self.check_runtime("LIVEMAKER", False, checkout, "-DWEB=ON")
+            self.check_runtime("LIVEMAKER", False, checkout, "-DAETHERKIRI_RUNTIMES_DEFAULT=OFF")
+            self.check_runtime("LIVEMAKER", False, checkout, "-DAETHERKIRI_ENABLE_LIVEMAKER=OFF")
+            self.check_runtime("LIVEMAKER", True, checkout, "-DAETHERKIRI_RUNTIMES_DEFAULT=OFF",
+                               "-DAETHERKIRI_ENABLE_LIVEMAKER=ON")
+
     def test_exhibit_selection(self):
         for platform in ("Darwin", "iOS", "Android", "Linux", "Windows", "Emscripten"):
             with self.subTest(platform=platform):

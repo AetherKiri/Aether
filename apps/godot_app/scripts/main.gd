@@ -3154,6 +3154,7 @@ const RUNTIME_TYRANO := "tyranoscript"
 const RUNTIME_MAGES := "mages"
 const RUNTIME_SYSTEMNNN := "systemnnn"
 const RUNTIME_SHIINARIO := "shiinario"
+const RUNTIME_LIVEMAKER := "livemaker"
 const RUNTIME_N2SYSTEM := "n2system"
 const RUNTIME_YURIS := "yuris"
 const RUNTIME_SYSTEMC := "systemc"
@@ -15136,6 +15137,8 @@ func _switch_runtime_player(runtime_kind: String, route: Dictionary = {}) -> boo
         if normalized == RUNTIME_SYSTEMNNN
         else "ShiinaRio / OpenShiina"
         if normalized == RUNTIME_SHIINARIO
+        else "LiveMaker 3"
+        if normalized == RUNTIME_LIVEMAKER
         else "N2System / NitroSharp"
         if normalized == RUNTIME_N2SYSTEM
         else "QLIE"
@@ -16381,6 +16384,8 @@ func _ensure_player_initialized(launch_root: String = "", route: Dictionary = {}
         if current_player_runtime_kind == RUNTIME_SYSTEMNNN
         else "ShiinaRio / OpenShiina"
         if current_player_runtime_kind == RUNTIME_SHIINARIO
+        else "LiveMaker 3"
+        if current_player_runtime_kind == RUNTIME_LIVEMAKER
         else "N2System / NitroSharp"
         if current_player_runtime_kind == RUNTIME_N2SYSTEM
         else "QLIE"
@@ -19297,6 +19302,8 @@ func _renderer_summary(renderer: String) -> String:
         summary = "SystemNNN / Emberfall (RGBA)"
     elif renderer.contains("backend=shiinario"):
         summary = "ShiinaRio / OpenShiina (RGBA)"
+    elif renderer.contains("backend=livemaker"):
+        summary = "LiveMaker 3 (RGBA)"
     elif renderer.contains("backend=n2system"):
         summary = "N2System / NitroSharp (Godot Texture)"
     elif renderer.contains("backend=godot_native"):

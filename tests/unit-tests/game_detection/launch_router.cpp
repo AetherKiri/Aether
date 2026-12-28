@@ -52,7 +52,7 @@ TEST_CASE("Shared launch routing preserves all runtime families and engine auto 
         "kirikiri", "artemis", "onscripter", "renpy", "tyranoscript", "flash",
         "advhd", "exhibit", "bgi", "escude", "entisgls", "catsystem2", "mages", "n2system",
         "minori", "cmvs", "yuris", "siglus", "avg32", "reallive", "uk2", "nexas", "softpal", "wa2", "xsystem4", "xsystem35",
-        "system3", "systemc", "rfvp", "systemnnn", "shiinario", "kaguya", "silky", "nekosdk", "majiro",
+        "system3", "systemc", "rfvp", "systemnnn", "shiinario", "livemaker", "kaguya", "silky", "nekosdk", "majiro",
     }) {
         CAPTURE(id);
         fixture.detected = id;

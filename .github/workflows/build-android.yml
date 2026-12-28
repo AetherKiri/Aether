@@ -114,7 +114,7 @@ jobs:
           submodules: false
           persist-credentials: false
 
-      - name: Set up .NET for N2System NativeAOT
+      - name: Set up .NET for NativeAOT runtimes
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
@@ -196,7 +196,7 @@ jobs:
           git submodule update --init --depth 1 packages/rfvp
           git submodule update --init --depth 1 packages/AetherMinori
           git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/AetherCMVS packages/ReMajiro
-          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN packages/AetherShiinaRio
+          git submodule update --init --depth 1 packages/AetherEntisGLS packages/AetherUnzip packages/AetherSystemNNN packages/AetherShiinaRio packages/AetherLiveMaker
           git submodule update --init --depth 1 packages/AetherKrkr
           git submodule update --init --depth 1 packages/AetherArtemis
           git submodule update --init --depth 1 packages/AetherMAGES

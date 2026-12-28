@@ -42,6 +42,14 @@ func _check_native(base: String, app: String) -> void:
         Locations.prepare_native_writable_root(game, engine, app)
         _expect(FileAccess.get_file_as_string(bank.path_join("slot.sav")) == "local progress", engine + " reopen preserves local progress")
 
+    var live := base.path_join("LiveMaker")
+    _write(live.path_join("save.dat"), "original")
+    var live_bank: Dictionary = Locations.resolve(live + "/", "livemaker", {}, app).main
+    _expect(live_bank.path == app.path_join("livemaker/saves").path_join(live.sha256_text().left(20)), "Locate the per-game LiveMaker bank")
+    _expect(live_bank.files == ["save.dat"], "Export only the player-owned LiveMaker archive")
+    _expect(Locations.resolve(live, "livemaker", {}, app, true).main.path == live_bank.path, "Import and export use the same LiveMaker bank")
+    _expect(FileAccess.get_file_as_string(live.path_join("save.dat")) == "original", "Keep the original LiveMaker save")
+
     var mages := base.path_join("mages")
     for name in ["script.mpk", "system.mpk", "bg1.mpk"]:
         _write(mages.path_join(String(name)), "fixture")

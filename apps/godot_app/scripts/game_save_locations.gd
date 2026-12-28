@@ -9,7 +9,7 @@ const LOCAL_WRITABLE_RUNTIMES := ["system3", "xsystem35", "xsystem4", "mages", "
 static func launch_location(root: String, engine: String, route: Dictionary) -> Dictionary:
     # Use the active runtime for games imported before these engines were detected.
     var runtime := String(route.get("runtime", ""))
-    if runtime in ["avg32", "reallive", "siglus", "uk2", "qlie"]:
+    if runtime in ["avg32", "reallive", "siglus", "uk2", "qlie", "livemaker"]:
         return {"root": String(route.get("root", root)), "engine": runtime}
     if engine == "reallive" and not runtime.is_empty():
         engine = runtime
@@ -406,6 +406,10 @@ static func resolve(root: String, engine: String, game: Dictionary, user_root: S
             banks.main = _migrated_bank(local.path_join("tyranoscript"), tyrano_legacy_directory(root, base), for_write, ["local_storage.json"])
         "yuris":
             banks.main = _bank(_existing(local, base.path_join("yuris").path_join(root.sha256_text())))
+        "livemaker":
+            # NativeAOT imports the original save.dat read-only on first use.
+            var bank := base.path_join("livemaker/saves").path_join(root.sha256_text().left(20))
+            banks.main = _bank(bank, ["save.dat"])
         "majiro":
             banks.main = _bank(base.path_join("majiro").path_join(root.sha256_text()).path_join("savedata"))
         "systemc":

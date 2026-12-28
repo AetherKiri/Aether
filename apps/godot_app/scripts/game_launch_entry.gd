@@ -25,6 +25,7 @@ const DIRECTORY_RUNTIME_KINDS := [
     "n2system",
     "systemnnn",
     "shiinario",
+    "livemaker",
     "minori",
     "cmvs",
     "onscripter",

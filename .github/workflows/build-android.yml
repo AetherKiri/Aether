@@ -277,10 +277,16 @@ jobs:
 
       - name: Validate Gradle wrappers
         uses: gradle/actions/wrapper-validation@v6
+        with:
+          # AetherSystem3, AetherSystem35 and AetherEntisGLS still ship this
+          # Gradle wrapper, which is missing from the published checksum list.
+          allow-checksums: 2c23278a62dc9f96ab11bee897d9f53e6479d6419135e4560ce822a6431df5e5
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
+          # Validation is performed explicitly above so the shared wrapper
+          # can be allowed without disabling checks for every other wrapper.
           validate-wrappers: false
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 

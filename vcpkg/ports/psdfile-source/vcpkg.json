@@ -1,0 +1,7 @@
+{
+  "name": "psdfile-source",
+  "version-string": "66de5fa",
+  "description": "wamsoft PSD bindings for the KiriKiri plugin host",
+  "homepage": "https://github.com/wamsoft/psdfile",
+  "dependencies": ["psdparse-source"]
+}

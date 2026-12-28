@@ -1,6 +1,6 @@
 #include "siglus_shared_frame.h"
 #include "siglus_ffi.h"
-#include "engine_gpu_bridge.h"
+#include "siglus_runtime.h"
 #import <CoreVideo/CoreVideo.h>
 #import <Metal/Metal.h>
 #include <array>
@@ -8,6 +8,12 @@
 #include <cstring>
 
 namespace aetherkiri::siglus {
+static SharedFrameCallbacks host{};
+
+void RegisterSharedFrameCallbacks(SharedFrameCallbacks callbacks) {
+    host = callbacks;
+}
+
 struct SharedFrame::Impl {
     struct Target {
         CVPixelBufferRef buffer = nullptr;
@@ -24,10 +30,9 @@ struct SharedFrame::Impl {
     bool unavailable = false;
 
     void release() {
-        const auto *bridge = TVPGodotGpuBridgeGet();
         for (auto &target : targets) {
-            if (target.godot != 0 && bridge != nullptr && bridge->release_texture != nullptr)
-                bridge->release_texture(target.godot);
+            if (target.godot != 0 && host.release_texture != nullptr)
+                host.release_texture(target.godot);
             if (target.native != nil) [target.native release];
             if (target.buffer != nullptr) CVPixelBufferRelease(target.buffer);
             target = {};
@@ -55,11 +60,8 @@ bool SharedFrame::begin(void *runtime, uint32_t width, uint32_t height) {
         if (state.unavailable) return false;
         const char *override = std::getenv("SIGLUS_SHARED_METAL");
         if (override != nullptr && std::strcmp(override, "0") == 0) return false;
-        const auto *external = TVPGodotGpuExternalTextureGet();
-        const auto *bridge = TVPGodotGpuBridgeGet();
-        if (external == nullptr || external->import_apple_pixel_buffer == nullptr ||
-            external->prepare_for_native_write == nullptr || bridge == nullptr ||
-            bridge->release_texture == nullptr) return false;
+        if (!host.import_apple_pixel_buffer || !host.prepare_for_native_write ||
+            !host.release_texture) return false;
         if (state.width != width || state.height != height) {
             reset(runtime);
             id<MTLDevice> device = (__bridge id<MTLDevice>)siglus_ak_metal_device(runtime);
@@ -96,7 +98,7 @@ bool SharedFrame::begin(void *runtime, uint32_t width, uint32_t height) {
                 if (ok) target.native = [CVMetalTextureGetTexture(wrapped) retain];
                 if (wrapped != nullptr) CFRelease(wrapped);
                 if (!ok || target.native == nil) { ok = false; break; }
-                target.godot = external->import_apple_pixel_buffer(target.buffer, width, height);
+                target.godot = host.import_apple_pixel_buffer(target.buffer, width, height);
                 if (target.godot == 0) { ok = false; break; }
             }
             if (cache != nullptr) CFRelease(cache);
@@ -120,7 +122,7 @@ bool SharedFrame::begin(void *runtime, uint32_t width, uint32_t height) {
             // sampling it, and the producer WGPU queue may still be writing
             // it. Checking only the former can race a just-submitted target
             // when all three IOSurfaces are in flight.
-            if (target.used && (!external->prepare_for_native_write(target.godot) ||
+            if (target.used && (!host.prepare_for_native_write(target.godot) ||
                 siglus_ak_metal_target_ready(runtime, (__bridge void *)target.native) == 0)) continue;
             if (siglus_ak_select_metal_target(runtime, (__bridge void *)target.native,
                     width, height) < 0) {
@@ -162,9 +164,8 @@ bool SharedFrame::publish(uint64_t serial) {
     }
     if (publish_index < 0) return state.presented >= 0;
     auto &target = state.targets[publish_index];
-    const auto *external = TVPGodotGpuExternalTextureGet();
-    if (external == nullptr || (external->publish_native_write != nullptr &&
-        !external->publish_native_write(target.godot))) return false;
+    if (!host.import_apple_pixel_buffer || (host.publish_native_write &&
+        !host.publish_native_write(target.godot))) return false;
     target.used = true;
     // `publish_index` may be the previous completed target when the current
     // WGPU submission is still in flight. Expose the target actually handed

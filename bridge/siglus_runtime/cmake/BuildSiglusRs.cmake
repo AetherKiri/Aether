@@ -287,7 +287,7 @@ function(aetherkiri_add_siglus_rs imported_target)
                 CoreGraphics CoreAudio AudioToolbox)
         else()
             list(APPEND SIGLUS_APPLE_FRAMEWORKS
-                AppKit Foundation ApplicationServices Metal QuartzCore IOKit Security
+                AppKit Carbon Foundation ApplicationServices Metal QuartzCore IOKit Security
                 CoreGraphics CoreAudio AudioToolbox AudioUnit)
         endif()
         set(siglus_framework_flags "")

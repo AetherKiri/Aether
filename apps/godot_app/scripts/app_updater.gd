@@ -121,15 +121,13 @@ static func is_prerelease(v: String) -> bool:
 ## Returns the Android APK URL on the Cloudflare R2 mirror. Releases older than
 ## the first mirrored version return an empty string so callers can fall back to
 ## the GitHub release asset.
-static func android_download_url(version: String) -> String:
+static func android_download_url(version: String, apk_name: String = "") -> String:
     var clean := version.strip_edges().trim_prefix("v").trim_prefix("V")
     if clean.is_empty() or compare_versions(clean, ANDROID_DOWNLOAD_MIN_VERSION) < 0:
         return ""
-    return "%s/android/%s/AetherKiri-%s-android.apk" % [
-        ANDROID_DOWNLOAD_BASE_URL,
-        clean,
-        clean,
-    ]
+    # Existing releases still use their original mirror keys.
+    var prefix := "AetherKiri" if apk_name.begins_with("AetherKiri-") else "Aether"
+    return "%s/android/%s/%s-%s-android.apk" % [ANDROID_DOWNLOAD_BASE_URL, clean, prefix, clean]
 
 ## Decides which URL to use after probing the mirror. A 2xx/3xx response keeps
 ## the mirror; redirects are followed by HTTPRequest, so the final code is used.
@@ -415,20 +413,7 @@ static func _check_github(
             callback.call(CheckStatus.PARSE_ERROR, {})
             return
 
-        var data = json.get_data()
-        var target_release: Dictionary = {}
-        if data is Array and not data.is_empty():
-            target_release = _pick_release(data, include_prerelease)
-        elif data is Dictionary and data.has("tag_name"):
-            var is_pre := bool(data.get("prerelease", false))
-            if include_prerelease or not is_pre:
-                target_release = data
-
-        if target_release.is_empty():
-            callback.call(CheckStatus.SUCCESS_NO_UPDATE, {})
-            return
-
-        _finish_with_release_data(target_release, current_version, "github", callback)
+        _finish_with_release_data(json.get_data(), current_version, include_prerelease, OS.get_name(), callback)
     )
 
     var headers := PackedStringArray(["User-Agent: AetherKiri-Updater"])
@@ -437,72 +422,79 @@ static func _check_github(
         req.queue_free()
         callback.call(CheckStatus.NETWORK_ERROR, {"error": err})
 
-static func _pick_release(releases: Array, include_prerelease: bool) -> Dictionary:
-    for item in releases:
-        if not (item is Dictionary):
+# A release can be public for hours before CI uploads the packages. Only use
+# URLs from completed uploads, including the GitHub fallback for the R2 mirror.
+static func _github_downloads(release: Dictionary) -> Dictionary:
+    var downloads := {}
+    if not (release.get("assets") is Array):
+        return downloads
+    for asset in release["assets"]:
+        if not (asset is Dictionary) or asset.get("state") != "uploaded":
             continue
-        var is_pre: bool = bool(item.get("prerelease", false))
+        var size = asset.get("size")
+        if not (size is int or size is float) or size <= 0:
+            continue
+        var url := str(asset.get("browser_download_url", "")).strip_edges()
+        if not url.begins_with("https://"):
+            continue
+        var filename := str(asset.get("name", ""))
+        if filename.ends_with(".apk"):
+            if downloads.has("Android") and not filename.begins_with("Aether-"):
+                continue
+            downloads["Android"] = url
+            downloads["apk_name"] = filename
+        elif (filename.ends_with("-macos.zip") or filename.ends_with(".dmg")) and not filename.contains("app-store"):
+            downloads["macOS"] = url
+        elif filename.ends_with("-linux-x86_64.tar.gz"):
+            downloads["Linux"] = url
+    return downloads
+
+static func _pick_release(releases: Array, include_prerelease: bool, platform: String) -> Dictionary:
+    for item in releases:
+        if not (item is Dictionary) or item.get("draft", false):
+            continue
+        var is_pre := bool(item.get("prerelease", false))
         if not include_prerelease and is_pre:
             continue
-        return item
+        var tag_name := str(item.get("tag_name", "")).strip_edges()
+        var latest_ver := tag_name.trim_prefix("v").trim_prefix("V")
+        if latest_ver.is_empty():
+            continue
+
+        var downloads := _github_downloads(item)
+        if downloads.is_empty() or (platform in ["Android", "macOS", "Linux"] and not downloads.has(platform)):
+            continue
+
+        var html_url := str(item.get("html_url", ""))
+        return {
+            "latest_version": latest_ver,
+            "tag_name": tag_name,
+            "release_notes": str(item.get("body", "")),
+            "github_url": html_url if not html_url.is_empty() else GITHUB_REPO_RELEASES_PAGE + "/tag/" + tag_name,
+            "github_apk_url": downloads.get("Android", ""),
+            "github_macos_url": downloads.get("macOS", ""),
+            "android_download_url": android_download_url(latest_ver, downloads["apk_name"]) if downloads.has("Android") else "",
+            "is_app_store": false,
+            "is_prerelease": is_pre,
+            "source": "github",
+        }
     return {}
 
 static func _finish_with_release_data(
-    release_data: Dictionary,
+    data: Variant,
     current_version: String,
-    source: String,
+    include_prerelease: bool,
+    platform: String,
     callback: Callable
 ) -> void:
-    var tag_name: String = str(release_data.get("tag_name", "")).strip_edges()
-    var latest_ver := tag_name.trim_prefix("v").trim_prefix("V")
-    var body_notes: String = str(release_data.get("body", ""))
-    var is_pre := bool(release_data.get("prerelease", false))
+    var releases: Array = data if data is Array else [data]
+    var info := _pick_release(releases, include_prerelease, platform)
+    if info.is_empty():
+        callback.call(CheckStatus.SUCCESS_NO_UPDATE, {})
+        return
 
-    var github_url := ""
-    var github_apk_url := ""
-    var github_macos_url := ""
-
-    var expected_apk_name_1 := "Aether-%s-android.apk" % latest_ver
-    var expected_apk_name_2 := "AetherKiri-%s-android.apk" % latest_ver
-    var expected_macos_name_1 := "Aether-%s-macos.zip" % latest_ver
-    var expected_macos_name_2 := "AetherKiri-%s-macos.zip" % latest_ver
-
-    # Parse assets to find direct APK and macOS zip links if available
-    var assets: Array = release_data.get("assets", []) if (release_data.get("assets") is Array) else []
-    for asset in assets:
-        if asset is Dictionary:
-            var aname: String = str(asset.get("name", ""))
-            var dl_url: String = str(asset.get("browser_download_url", ""))
-            if aname == expected_apk_name_1 or aname == expected_apk_name_2 or aname.ends_with("-android.apk") or aname.ends_with(".apk"):
-                github_apk_url = dl_url
-            elif aname == expected_macos_name_1 or aname == expected_macos_name_2 or ((aname.ends_with("-macos.zip") or aname.ends_with(".dmg")) and not aname.contains("app-store")):
-                github_macos_url = dl_url
-
-    # Construct direct download URLs if not explicitly found in assets list
-    if github_apk_url.is_empty():
-        github_apk_url = "%s/download/%s/%s" % [GITHUB_REPO_RELEASES_PAGE, tag_name, expected_apk_name_1]
-
-    if github_macos_url.is_empty():
-        github_macos_url = "%s/download/%s/%s" % [GITHUB_REPO_RELEASES_PAGE, tag_name, expected_macos_name_1]
-
-    var html_url: String = str(release_data.get("html_url", ""))
-    github_url = html_url if not html_url.is_empty() else (GITHUB_REPO_RELEASES_PAGE + "/tag/" + tag_name)
-
-    var info := {
-        "current_version": current_version,
-        "latest_version": latest_ver,
-        "tag_name": tag_name,
-        "release_notes": body_notes,
-        "github_url": github_url,
-        "github_apk_url": github_apk_url,
-        "github_macos_url": github_macos_url,
-        "android_download_url": android_download_url(latest_ver),
-        "is_app_store": false,
-        "is_prerelease": is_pre,
-        "source": source,
-    }
-
-    if compare_versions(latest_ver, current_version) > 0:
+    info["current_version"] = current_version
+    if compare_versions(info["latest_version"], current_version) > 0:
         callback.call(CheckStatus.SUCCESS_HAS_UPDATE, info)
     else:
         callback.call(CheckStatus.SUCCESS_NO_UPDATE, info)

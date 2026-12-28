@@ -58,7 +58,7 @@ And these repository secrets:
 - `R2_ACCESS_KEY_ID`: R2 access key ID.
 - `R2_SECRET_ACCESS_KEY`: R2 secret access key.
 
-Stable tags publish `android/<version>/AetherKiri-<version>-android.apk` with a
+Stable tags publish `android/<version>/Aether-<version>-android.apk` with a
 `SHA256SUMS.txt`, plus `android/latest/*` and `latest.json` pointers. Prerelease
 tags publish only their versioned directory. Re-running an older stable tag does
 not move `latest` backwards. Versioned objects use a one-year immutable cache;
@@ -69,6 +69,8 @@ path for 1.1.2 and newer. It probes that URL with a short HEAD request and falls
 back to the GitHub release asset when the object is missing, the request fails,
 or the probe times out. Older versions always use GitHub, and the dialog keeps a
 separate GitHub backup action.
+
+The stable APK link is `android/latest/Aether-android-latest.apk`. During the transition, R2 also serves a copy at `android/<version>/AetherKiri-<version>-android.apk` for older clients. Only the versioned APK has a compatibility copy. Remove the copy step manually after the transition.
 
 After a successful publish the script keeps the five newest `android/<version>/`
 directories and deletes older ones. Override the count with the

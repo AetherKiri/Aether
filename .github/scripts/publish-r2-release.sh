@@ -2,9 +2,10 @@
 # Publish the Android release APK and its metadata to Cloudflare R2.
 #
 # Layout:
-#   android/<version>/AetherKiri-<version>-android.apk
+#   android/<version>/Aether-<version>-android.apk
+#   android/<version>/AetherKiri-<version>-android.apk (temporary for older clients)
 #   android/<version>/SHA256SUMS.txt
-#   android/latest/AetherKiri-android-latest.apk   (stable tags only)
+#   android/latest/Aether-android-latest.apk   (stable tags only)
 #   android/latest/version.txt                     (stable tags only)
 #   latest.json                                    (stable tags only)
 #
@@ -91,7 +92,7 @@ prefix="${prefix#/}"
 prefix="${prefix%/}"
 [[ -n "$prefix" ]] && prefix="${prefix}/"
 
-filename="AetherKiri-${version}-android.apk"
+filename="Aether-${version}-android.apk"
 apk_mime="application/vnd.android.package-archive"
 immutable_cache="public, max-age=31536000, immutable"
 mutable_cache="public, max-age=300, must-revalidate"
@@ -312,7 +313,7 @@ base = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")
 
 android = {
     "file": f"{prefix}android/{version}/{filename}",
-    "latest_file": f"{prefix}android/latest/AetherKiri-android-latest.apk",
+    "latest_file": f"{prefix}android/latest/Aether-android-latest.apk",
     "size_bytes": int(os.environ["SIZE"]),
     "sha256": os.environ["SHA256"],
     "content_type": "application/vnd.android.package-archive",
@@ -338,7 +339,7 @@ with open(sys.argv[1], "w", encoding="utf-8") as output:
 PY
 }
 
-echo "Publishing AetherKiri ${version} (${size} bytes, sha256 ${sha256}) to s3://${R2_BUCKET}/${prefix}"
+echo "Publishing Aether ${version} (${size} bytes, sha256 ${sha256}) to s3://${R2_BUCKET}/${prefix}"
 
 upload_object \
   "$apk_path" \
@@ -353,6 +354,19 @@ upload_object \
   "text/plain; charset=utf-8" \
   "$immutable_cache"
 verify_object "${prefix}android/${version}/${filename}" "$size" "$sha256"
+
+# Temporary during the filename transition. Installed clients probe only the
+# versioned key. Keep the Aether download name and checksum metadata on the copy.
+legacy_key="${prefix}android/${version}/AetherKiri-${version}-android.apk"
+if [[ "$dry_run" == "1" ]]; then
+  echo "[dry-run] copy ${prefix}android/${version}/${filename} -> ${legacy_key}"
+else
+  "${s3[@]}" cp \
+    "s3://${R2_BUCKET}/${prefix}android/${version}/${filename}" \
+    "s3://${R2_BUCKET}/${legacy_key}" \
+    --metadata-directive COPY --only-show-errors
+fi
+verify_object "$legacy_key" "$size" "$sha256"
 
 current_version=""
 if [[ "$dry_run" != "1" ]]; then
@@ -396,12 +410,12 @@ if ((should_publish_latest)); then
 
   upload_object \
     "$apk_path" \
-    "${prefix}android/latest/AetherKiri-android-latest.apk" \
+    "${prefix}android/latest/Aether-android-latest.apk" \
     "$apk_mime" \
     "$mutable_cache" \
-    'attachment; filename="AetherKiri-android-latest.apk"' \
+    'attachment; filename="Aether-android-latest.apk"' \
     "sha256=${sha256}"
-  verify_object "${prefix}android/latest/AetherKiri-android-latest.apk" "$size" "$sha256"
+  verify_object "${prefix}android/latest/Aether-android-latest.apk" "$size" "$sha256"
   upload_object \
     "$tmp_dir/version.txt" \
     "${prefix}android/latest/version.txt" \
@@ -439,7 +453,7 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     echo "- APK: \`${prefix}android/${version}/${filename}\` (${size} bytes)"
     echo "- SHA256: \`${sha256}\`"
     if ((should_publish_latest)); then
-      echo "- Latest: \`${prefix}android/latest/AetherKiri-android-latest.apk\`"
+      echo "- Latest: \`${prefix}android/latest/Aether-android-latest.apk\`"
       echo "- Pointer: \`${prefix}latest.json\`"
     else
       echo "- Latest pointers: unchanged"

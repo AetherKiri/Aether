@@ -79,6 +79,11 @@ endif()
 
 project(AetherKiri)
 
+# Apple runtime libraries and test targets use Objective-C++ across directories.
+if(APPLE)
+    enable_language(OBJCXX)
+endif()
+
 if(APPLE AND NOT IOS)
     # Imported targets and pkg-config paths can name the same archive, which
     # CMake cannot merge. Apple ld ignores those duplicate inputs safely.

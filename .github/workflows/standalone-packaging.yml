@@ -1,0 +1,39 @@
+name: Standalone packaging
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/standalone-packaging.yml'
+      - 'tools/*.py'
+      - 'tests/python/test_renpy_packaging.py'
+      - 'tests/python/test_unity_cubism.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/standalone-packaging.yml'
+      - 'tools/*.py'
+      - 'tests/python/test_renpy_packaging.py'
+      - 'tests/python/test_unity_cubism.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  packaging:
+    name: Package without app shells or engine checkouts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            tests/python
+      - name: Exercise Ren’Py staging and optional Unity SDK discovery
+        run: |
+          test ! -e apps
+          test ! -e packages
+          python3 tests/python/test_renpy_packaging.py
+          python3 tests/python/test_unity_cubism.py

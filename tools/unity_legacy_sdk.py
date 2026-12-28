@@ -245,13 +245,26 @@ def build_mac_cubism(packages, build):
                     "-install_name", "@rpath/" + library.name, "-o", library], check=True)
 
 
+def apple_codec_options(triplet):
+    # The Intel player and iOS framework build independently of the host app.
+    root = Path(__file__).resolve().parents[1]
+    vcpkg = root / ".devtools/vcpkg"
+    if not (vcpkg / ".vcpkg-root").is_file() and os.environ.get("VCPKG_ROOT"):
+        vcpkg = Path(os.environ["VCPKG_ROOT"]).resolve()
+    return [
+        f"-DCMAKE_TOOLCHAIN_FILE={vcpkg}/scripts/buildsystems/vcpkg.cmake",
+        f"-DVCPKG_MANIFEST_DIR={root}/vcpkg/unity-apple",
+        f"-DVCPKG_OVERLAY_TRIPLETS={root}/vcpkg/triplets",
+        f"-DVCPKG_TARGET_TRIPLET={triplet}",
+    ]
+
+
 def mac_compatibility(cache, drawing):
     packages = Path(__file__).resolve().parents[1] / "packages"
     source = packages / "AetherUnity/runtime"
-    codecs = packages / "AetherONScripterYuri/src/onsyuri_libretro/deps"
-    build = cache / "runtime-desktop-x86_64"
+    build = cache / "runtime-apple" / "x64-osx-unity"
     subprocess.run(["cmake", "-S", source, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
-                    "-DAETHER_UNITY_COMPONENT=desktop-compat", f"-DAETHER_UNITY_CODEC_SOURCES={codecs}",
+                    "-DAETHER_UNITY_COMPONENT=desktop-compat", *apple_codec_options("x64-osx-unity"),
                     f"-DAETHER_UNITY_GDIPLUS={drawing / 'Drawing/libgdiplus.0.dylib'}",
                     "-DCMAKE_OSX_ARCHITECTURES=x86_64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=10.15"], check=True)
     subprocess.run(["cmake", "--build", build, "--target", "AetherUnityCompatibility", "AetherUnityDrawing",

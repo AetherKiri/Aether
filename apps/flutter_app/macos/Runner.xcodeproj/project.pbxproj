@@ -398,7 +398,7 @@
 				"$(AETHER_NATIVE_LIB_DIR)/libaether_native_host.dylib",
 				"$(AETHER_NATIVE_LIB_DIR)/libaether_alicesoft_runtime.dylib",
 				"$(AETHER_NATIVE_LIB_DIR)/libengine_api.dylib",
-				"$(AETHER_ROOT)/apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf",
+				"$(AETHER_ROOT)/apps/shared_assets/lib/fonts/aetherkiri-runtime-cjk.otf",
 			);
 			name = "Stage Aether libraries and font";
 			outputPaths = (

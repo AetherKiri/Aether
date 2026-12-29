@@ -8,6 +8,9 @@ import tempfile
 import unittest
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "tools"))
+
+from renpy_copy import clone
 
 
 def module(name):
@@ -18,6 +21,28 @@ def module(name):
 
 
 class RenpyPackagingTests(unittest.TestCase):
+    def test_packagers_copy_independent_writable_files_without_a_game_host(self):
+        for script in ("build_renpy_android", "build_renpy_ios", "stage_renpy_bundle", "stage_renpy_native"):
+            with self.subTest(script=script):
+                self.assertIs(module(script).clone, clone)
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "sdk"
+            source.mkdir()
+            entry = source / "renpy.py"
+            entry.write_text("original")
+            entry.chmod(0o555)
+            target = Path(directory) / "app"
+            module("stage_renpy_bundle").stage("linux", source, target)
+            copy = target / "renpy-runtime/renpy.py"
+            self.assertEqual(copy.stat().st_mode & 0o777, 0o755)
+            self.assertFalse(copy.samefile(entry))
+            copy.write_text("modified")
+            self.assertEqual(entry.read_text(), "original")
+            self.assertEqual(entry.stat().st_mode & 0o777, 0o555)
+            # Existing destinations force the copy2 fallback on APFS.
+            self.assertEqual(clone(str(entry), str(copy)), str(copy))
+            self.assertEqual(copy.read_text(), "original")
+
     def test_ios_review_adapter_preserves_method_and_rejects_sdk_drift(self):
         adapt = module("build_renpy_ios").adapt_review_request
         original = "- (void) requestReview {\n    [SKStoreReviewController requestReview];\n}\n"

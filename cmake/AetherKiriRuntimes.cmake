@@ -65,15 +65,30 @@ if(NOT "$ENV{AETHERKIRI_ENABLE_QLIE}" STREQUAL "")
 endif()
 option(AETHERKIRI_ENABLE_QLIE "Enable the AetherELIQ QLIE runtime" ${_aetherkiri_qlie_default})
 unset(_aetherkiri_qlie_default)
-if(AETHERKIRI_ENABLE_QLIE AND (WEB OR EMSCRIPTEN))
-    message(FATAL_ERROR "QLIE requires a native target. Disable AETHERKIRI_ENABLE_QLIE for Web.")
-endif()
-
-# WA2 has an independent provider target and does not require KiriKiri.
-foreach(_aetherkiri_runtime IN ITEMS ARTEMIS_RUNTIME CATSYSTEM2)
+# These providers share the KiriKiri host. NeXAS uses its movie backend.
+foreach(_aetherkiri_runtime IN ITEMS ARTEMIS_RUNTIME CATSYSTEM2 NEXAS)
     if(AETHERKIRI_ENABLE_${_aetherkiri_runtime} AND NOT AETHERKIRI_ENABLE_KRKR2)
+        set(_capability "the KiriKiri host")
+        if(_aetherkiri_runtime STREQUAL "NEXAS")
+            set(_capability "KiriKiri movie playback")
+        endif()
         message(FATAL_ERROR
-            "${_aetherkiri_runtime} requires KRKR2; disable it or enable KRKR2")
+            "${_aetherkiri_runtime} requires ${_capability}. Set AETHERKIRI_ENABLE_KRKR2=ON "
+            "or AETHERKIRI_ENABLE_${_aetherkiri_runtime}=OFF.")
+    endif()
+endforeach()
+
+# QLIE has its own text renderer and can run without KiriKiri.
+foreach(_aetherkiri_runtime IN ITEMS QLIE NEXAS)
+    if(AETHERKIRI_ENABLE_${_aetherkiri_runtime})
+        if(WEB OR EMSCRIPTEN)
+            message(FATAL_ERROR "${_aetherkiri_runtime} requires a native target. "
+                "Set AETHERKIRI_ENABLE_${_aetherkiri_runtime}=OFF for Web.")
+        endif()
+        if(NOT BUILD_GODOT_EXTENSION OR NOT BUILD_ENGINE_API)
+            message(FATAL_ERROR "${_aetherkiri_runtime} requires BUILD_GODOT_EXTENSION=ON and BUILD_ENGINE_API=ON. "
+                "Alternatively set AETHERKIRI_ENABLE_${_aetherkiri_runtime}=OFF.")
+        endif()
     endif()
 endforeach()
 

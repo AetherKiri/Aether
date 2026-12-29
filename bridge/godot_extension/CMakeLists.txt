@@ -264,6 +264,14 @@ if(AETHERKIRI_ENABLE_RENPY AND UNIX AND NOT APPLE AND NOT ANDROID AND NOT (WEB O
 endif()
 
 if(APPLE AND NOT IOS)
+    # Match the macOS Debug preset for direct CMake builds. This file can
+    # supply libc++ vector operations shared by the frame readback paths.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang$"
+       AND NOT "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_DEBUG}" MATCHES "(^|[ \t])-O")
+        set_property(SOURCE src/aether_runtime_player.cpp APPEND PROPERTY
+            COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Og>")
+    endif()
+
     find_package(VulkanHeaders CONFIG REQUIRED)
     target_sources(aether_kiri_godot PRIVATE
         src/apple_vulkan_external_texture.mm)
@@ -376,7 +384,11 @@ endif()
 # QLIE can also link krkr2core directly. Keep that link after the runtime
 # glue so its Linux RESCAN group retains the core modules' dependencies.
 if(AETHERKIRI_ENABLE_QLIE)
-    aethereliq_extend_qlie(aether_kiri_godot "${CMAKE_SOURCE_DIR}")
+    if(AETHERKIRI_ENABLE_KRKR2)
+        aethereliq_extend_qlie(aether_kiri_godot "${CMAKE_SOURCE_DIR}")
+    else()
+        aethereliq_extend_qlie(aether_kiri_godot "${CMAKE_SOURCE_DIR}" NO_KRKR2CORE)
+    endif()
     aetherkiri_sanitize_openal_link()
     target_compile_definitions(aether_kiri_godot PRIVATE AETHERKIRI_WITH_QLIE=1)
 endif()

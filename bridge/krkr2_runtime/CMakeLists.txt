@@ -82,16 +82,21 @@ endif()
 # engine_api dispatch target. Mirror the build gates that used to live in
 # engine_api so krkr2_legacy_services.cpp declares exactly the registration
 # symbols the extension objects provide.
-if(AETHERKIRI_INTERNAL_ENABLED)
-    if(COMMAND aetherinternal_extend_catsystem2)
-        aetherinternal_extend_catsystem2(aether_krkr2_runtime)
-        target_compile_definitions(aether_krkr2_runtime PRIVATE
-            AETHERKIRI_INTERNAL_CATSYSTEM2=1)
-    endif()
-
+if(AETHERKIRI_ENABLE_CATSYSTEM2 AND AETHERKIRI_INTERNAL_ENABLED AND
+   COMMAND aetherinternal_extend_catsystem2)
+    aetherinternal_extend_catsystem2(aether_krkr2_runtime)
+    target_compile_definitions(aether_krkr2_runtime PRIVATE
+        AETHERKIRI_INTERNAL_CATSYSTEM2=1)
 endif()
 
 if(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
+    # KiriKiri's visual module always supplies the native texture callbacks,
+    # independently of BUILD_GPU_BRIDGE (the legacy external renderer).
+    add_library(aether_krkr2_gpu_bridge INTERFACE)
+    target_include_directories(aether_krkr2_gpu_bridge INTERFACE
+        "${KRKR2_ENGINE_ABI_INCLUDE_DIR}")
+    target_link_libraries(aether_krkr2_gpu_bridge INTERFACE krkr2core)
+
     if(AETHERKIRI_INTERNAL_ENABLED AND
        COMMAND aetherinternal_extend_artemis)
         aetherinternal_extend_artemis(aether_krkr2_runtime)
@@ -122,18 +127,6 @@ if(APPLE)
         list(REMOVE_ITEM _krkr2_runtime_interface "$<LINK_ONLY:-pthread>")
         set_target_properties(aether_krkr2_runtime PROPERTIES
             INTERFACE_LINK_LIBRARIES "${_krkr2_runtime_interface}")
-    endif()
-endif()
-
-if(TARGET aetherartemis_lua)
-    set(AETHERKIRI_ARTEMIS_LUA_PREFIX_HEADER
-        "${AETHERKIRI_ARTEMIS_DIR}/third_party/lua/artemis_lua_symbol_prefix.h")
-    if(MSVC)
-        target_compile_options(aether_krkr2_runtime PRIVATE
-            "/FI${AETHERKIRI_ARTEMIS_LUA_PREFIX_HEADER}")
-    else()
-        target_compile_options(aether_krkr2_runtime PRIVATE
-            -include "${AETHERKIRI_ARTEMIS_LUA_PREFIX_HEADER}")
     endif()
 endif()
 

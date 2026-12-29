@@ -6,10 +6,11 @@ on:
       - '.github/workflows/flutter-host.yml'
       - '.github/scripts/bootstrap-ci-vcpkg.py'
       - 'apps/flutter_app/**'
-      - 'apps/godot_app/assets/icons/astryx/**'
-      - 'apps/godot_app/assets/ui/astryx/**'
-      - 'apps/godot_app/assets/fonts/Figtree-*.ttf'
-      - 'apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf'
+      - 'apps/shared_assets/**'
+      - 'tools/sync_shared_assets.py'
+      - 'tools/generate_app_icons.py'
+      - 'tools/astryx-preview/scripts/export-godot-*.mjs'
+      - 'apps/godot_app/assets/**'
       - 'abi/**'
       - 'bridge/alicesoft_runtime/**'
       - 'bridge/game_detection/**'
@@ -32,10 +33,11 @@ on:
       - '.github/workflows/flutter-host.yml'
       - '.github/scripts/bootstrap-ci-vcpkg.py'
       - 'apps/flutter_app/**'
-      - 'apps/godot_app/assets/icons/astryx/**'
-      - 'apps/godot_app/assets/ui/astryx/**'
-      - 'apps/godot_app/assets/fonts/Figtree-*.ttf'
-      - 'apps/godot_app/assets/fonts/aetherkiri-runtime-cjk.otf'
+      - 'apps/shared_assets/**'
+      - 'tools/sync_shared_assets.py'
+      - 'tools/generate_app_icons.py'
+      - 'tools/astryx-preview/scripts/export-godot-*.mjs'
+      - 'apps/godot_app/assets/**'
       - 'abi/**'
       - 'bridge/alicesoft_runtime/**'
       - 'bridge/game_detection/**'
@@ -107,6 +109,9 @@ jobs:
             boost-locale bzip2 libjpeg-turbo lua nlohmann-json openssl spdlog ymfm zlib zstd sdl2 sdl3 \
             'sdl2-image[libjpeg-turbo,libwebp]' 'sdl2-mixer[mpg123]' 'sdl2-ttf[harfbuzz]' \
             'sdl3-ttf[harfbuzz]'
+
+      - name: Check the Godot imports against the shared resources
+        run: python3 tools/sync_shared_assets.py --check
 
       - name: Analyze Flutter and run widget tests
         working-directory: apps/flutter_app
@@ -189,6 +194,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          sparse-checkout: |
+            apps/flutter_app
+            apps/shared_assets
 
       - uses: actions/setup-java@v6
         with:
@@ -209,7 +217,12 @@ jobs:
           sdkmanager_bin=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort | tail -1)
           "$sdkmanager_bin" --install 'ndk;28.2.13676358'
           "$FLUTTER_BIN" pub get --enforce-lockfile
+          test ! -e ../godot_app
           "$FLUTTER_BIN" build apk --debug --no-pub
+          apk=build/app/outputs/flutter-apk/app-debug.apk
+          for asset in fonts/Figtree-{Regular,Semibold}.ttf icons/astryx/{,dark/}icon_80x80.png ui/astryx/library.svg; do
+            unzip -p "$apk" "assets/flutter_assets/packages/aether_assets/$asset" | cmp - "../shared_assets/lib/$asset"
+          done
 
       - uses: actions/upload-artifact@v7
         with:

@@ -12,23 +12,16 @@ endif()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_CURRENT_SOURCE_DIR}/bin/${OS_PLATFORM}/rel")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_CURRENT_SOURCE_DIR}/bin/${OS_PLATFORM}/dbg")
 
-# The xp3 tool resolves TVPTransformText/TVPPrefetchText from the
-# runtime-neutral transform hook TU owned by this checkout's engine_api
-# (Phase 2d); pass its path down to the tool, mirroring the standalone
-# krkr2 test suites in tests/CMakeLists.txt.
-set(KRKR2_TEXT_TRANSFORM_SOURCE
-    "${CMAKE_SOURCE_DIR}/abi/src/TextTransform.cpp")
+if(AETHERKIRI_ENABLE_KRKR2)
+    # The out-of-tree XP3 tools share the runtime-neutral text transform hook.
+    set(KRKR2_TEXT_TRANSFORM_SOURCE "${CMAKE_SOURCE_DIR}/abi/src/TextTransform.cpp")
+    add_subdirectory("${AETHERKIRI_KRKR_DIR}/tools/xp3"
+        "${CMAKE_BINARY_DIR}/packages/AetherKrkr/tools/xp3")
+    add_subdirectory("${AETHERKIRI_KRKR_DIR}/tools/xp3_select"
+        "${CMAKE_BINARY_DIR}/packages/AetherKrkr/tools/xp3_select")
+endif()
 
-# The xp3 archive tools live in the krkr2 engine repository (issue #241
-# Phase 2); this checkout owns their wiring and the binary output paths.
-# Out-of-tree sources need an explicit binary directory; keep it mirroring
-# the engine submodule location.
-add_subdirectory("${AETHERKIRI_KRKR_DIR}/tools/xp3"
-    "${CMAKE_BINARY_DIR}/packages/AetherKrkr/tools/xp3")
-add_subdirectory("${AETHERKIRI_KRKR_DIR}/tools/xp3_select"
-    "${CMAKE_BINARY_DIR}/packages/AetherKrkr/tools/xp3_select")
-
-if(AETHERKIRI_INTERNAL_ENABLED AND TARGET engine_api AND
+if(AETHERKIRI_ENABLE_CATSYSTEM2 AND AETHERKIRI_INTERNAL_ENABLED AND TARGET engine_api AND
    COMMAND aetherinternal_add_catsystem2_probe)
     aetherinternal_add_catsystem2_probe()
 endif()
@@ -41,15 +34,15 @@ if(AETHERKIRI_BUILD_KRKR_AGENT_HOST)
     add_executable(krkr-agent-host krkr_agent_host.cpp krkr_dap_server.cpp)
     target_compile_features(krkr-agent-host PRIVATE cxx_std_17)
     target_include_directories(krkr-agent-host PRIVATE
-        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/common"
-        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/base"
-        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/tjs2"
+        "${AETHERKIRI_KRKR_DIR}/core/common"
+        "${AETHERKIRI_KRKR_DIR}/core/base"
+        "${AETHERKIRI_KRKR_DIR}/core/tjs2"
         "${CMAKE_BINARY_DIR}/packages/AetherKrkr/core/tjs2/gen"
-        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/visual"
-        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/visual/impl"
-        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/utils"
-        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/environ"
-        "${CMAKE_SOURCE_DIR}/packages/AetherKrkr/core/environ/win32")
+        "${AETHERKIRI_KRKR_DIR}/core/visual"
+        "${AETHERKIRI_KRKR_DIR}/core/visual/impl"
+        "${AETHERKIRI_KRKR_DIR}/core/utils"
+        "${AETHERKIRI_KRKR_DIR}/core/environ"
+        "${AETHERKIRI_KRKR_DIR}/core/environ/win32")
     target_link_libraries(krkr-agent-host PRIVATE
         aether_native_host nlohmann_json::nlohmann_json ZLIB::ZLIB
         spdlog::spdlog Threads::Threads)

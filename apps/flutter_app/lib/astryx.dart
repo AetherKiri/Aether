@@ -9,7 +9,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 String tr(BuildContext context, String en, String zh) =>
     Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
 
-const _iconDir = '../godot_app/assets/ui/astryx/';
+const _iconDir = 'packages/aether_assets/ui/astryx/';
 
 class AstryxPalette {
   const AstryxPalette(this.dark);
@@ -19,7 +19,7 @@ class AstryxPalette {
 
   final bool dark;
 
-  // The neutral palette comes from apps/godot_app/assets/ui/astryx/tokens.json.
+  // The neutral palette comes from apps/shared_assets/lib/ui/astryx/tokens.json.
   Color get canvas => Color(dark ? 0xFF1B1B1B : 0xFFF1F1F1);
   Color get surface => Color(dark ? 0xFF262626 : 0xFFFFFFFF);
   Color get subtle => Color(dark ? 0x1AFFFFFF : 0x0F000000);

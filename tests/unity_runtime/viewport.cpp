@@ -49,3 +49,24 @@ TEST_CASE("Unity centers a wide game on iPad and respects desktop aspect") {
     double x = 512, y = 30;
     REQUIRE_FALSE(wide.normalize(x, y));
 }
+
+TEST_CASE("Unity limits landscape phone drawable pixels independently of the input area") {
+    const Viewport phone{0, 0, 852, 393};
+    const auto fit = phone.fitGame({59, 0, 734, 372}, 16.0 / 9, 3, true);
+    const double scale = fit.drawableScale(3, true);
+    REQUIRE(std::round(fit.width * scale) == 1600);
+    REQUIRE(std::round(fit.height * scale) == 900);
+    REQUIRE(static_cast<int>(fit.height * static_cast<float>(scale)) == 900);
+    double x = 426, y = 392;
+    REQUIRE(fit.normalize(x, y));
+    REQUIRE(std::round(x * fit.width * scale) == 800);
+    REQUIRE(std::round(y * fit.height * scale) == 898);
+
+    const auto classic = phone.fit(4.0 / 3, 3);
+    REQUIRE(std::round(classic.width * classic.drawableScale(3, true)) == 1200);
+    REQUIRE(fit.drawableScale(2, true) == 2);
+    REQUIRE(fit.drawableScale(3, false) == 3);
+    const Viewport portrait{0, 0, 393, 852}, empty{};
+    REQUIRE(portrait.drawableScale(3, true) == 3);
+    REQUIRE(empty.drawableScale(3, true) == 3);
+}

@@ -60,12 +60,23 @@ TTL。Android 更新弹窗对 1.1.2 及之后版本使用同一 R2 版本路径�
 前会用短超时 HEAD 请求探测，对象缺失、请求失败或超时会自动回退到 GitHub Release
 资源。更早版本始终使用 GitHub，弹窗中同时保留独立的 GitHub 备用下载入口。
 
-稳定版 APK 的固定链接为 `android/latest/Aether-android-latest.apk`。过渡期间，R2 额外保留一份 `android/<version>/AetherKiri-<version>-android.apk`，供旧版客户端按版本号下载。固定链接只使用新文件名。过渡结束后手动移除复制步骤。
+稳定版 APK 的固定链接为 `android/latest/Aether-android-latest.apk`。过渡期间，R2 额外保留一份 `android/<version>/AetherKiri-<version>-android.apk`，供旧版客户端按版本号下载。两个文件名都使用同一份 APK，上传时分别设置下载响应头和 SHA-256 元数据，校验两份文件的大小和元数据后才能更新固定链接。
 
 每次成功发布后，脚本只保留最新的 5 个 `android/<version>/` 目录，删除更早的
 版本目录。可通过仓库 variable `R2_RETAIN_VERSIONS` 调整数量；设为 `0` 可关闭
 自动清理。`android/latest/*` 别名、`latest.json` 以及该文件当前指向的版本不会
 被删除。
+
+### 补发已发布版本的 Android 镜像
+
+在 `main` 上执行以下命令，将标签替换为 GitHub Release 的完整标签。
+
+```sh
+gh workflow run publish-r2.yml --repo AetherKiri/Aether --ref main -f release_tag=1.2.8-alpha.3
+```
+
+工作流会根据 GitHub Release 上的摘要校验 APK，只写入对应版本目录下的两个 APK 和
+`SHA256SUMS.txt`。补发不会重新构建应用、上传到商店、更新稳定版指针或清理历史版本。
 
 ## 商店打包
 

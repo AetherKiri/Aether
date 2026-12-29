@@ -22,6 +22,7 @@
 # Optional environment:
 #   R2_PUBLIC_BASE_URL    Public base URL used for absolute links in latest.json
 #   R2_PREFIX             Optional key prefix, e.g. staging
+#   R2_VERSION_ONLY=1     Only repair versioned files, skipping promotion and pruning
 #   R2_RETAIN_VERSIONS    Number of versioned directories to keep (default: 5,
 #                         0 disables pruning)
 #   GITHUB_REPOSITORY     owner/repo, used for release_url
@@ -341,32 +342,34 @@ PY
 
 echo "Publishing Aether ${version} (${size} bytes, sha256 ${sha256}) to s3://${R2_BUCKET}/${prefix}"
 
-upload_object \
-  "$apk_path" \
-  "${prefix}android/${version}/${filename}" \
-  "$apk_mime" \
-  "$immutable_cache" \
-  "attachment; filename=\"${filename}\"" \
-  "sha256=${sha256}"
+# R2 can drop checksum metadata and Content-Disposition on multipart
+# server-side copies. Use the same source and explicit headers for both keys.
+publish_versioned_apk() {
+  local key="$1"
+  upload_object \
+    "$apk_path" \
+    "$key" \
+    "$apk_mime" \
+    "$immutable_cache" \
+    "attachment; filename=\"${filename}\"" \
+    "sha256=${sha256}"
+  verify_object "$key" "$size" "$sha256"
+}
+
+publish_versioned_apk "${prefix}android/${version}/${filename}"
+# Older clients still probe this name during the filename transition.
+publish_versioned_apk "${prefix}android/${version}/AetherKiri-${version}-android.apk"
 upload_object \
   "$tmp_dir/SHA256SUMS.txt" \
   "${prefix}android/${version}/SHA256SUMS.txt" \
   "text/plain; charset=utf-8" \
   "$immutable_cache"
-verify_object "${prefix}android/${version}/${filename}" "$size" "$sha256"
 
-# Temporary during the filename transition. Installed clients probe only the
-# versioned key. Keep the Aether download name and checksum metadata on the copy.
-legacy_key="${prefix}android/${version}/AetherKiri-${version}-android.apk"
-if [[ "$dry_run" == "1" ]]; then
-  echo "[dry-run] copy ${prefix}android/${version}/${filename} -> ${legacy_key}"
-else
-  "${s3[@]}" cp \
-    "s3://${R2_BUCKET}/${prefix}android/${version}/${filename}" \
-    "s3://${R2_BUCKET}/${legacy_key}" \
-    --metadata-directive COPY --only-show-errors
+# A manual repair must never promote an old build or remove newer releases.
+if [[ "${R2_VERSION_ONLY:-0}" == "1" ]]; then
+  echo "Verified both versioned APKs for ${raw_tag}. Latest pointers and retention left unchanged."
+  exit 0
 fi
-verify_object "$legacy_key" "$size" "$sha256"
 
 current_version=""
 if [[ "$dry_run" != "1" ]]; then

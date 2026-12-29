@@ -12,6 +12,7 @@ import sys
 import tempfile
 import zipfile
 
+from unity_cubism import cubism_archive
 import unity_effekseer
 from unity_mobile_il2cpp import LICENSES as IL2CPP_LICENSES, write_ios_privacy_manifest
 from build_legacy_unity_ios import stage_players
@@ -251,8 +252,8 @@ def offline_steam_framework(directory):
 
 
 def ios_cubism_framework(frameworks):
-    core = ROOT / "packages/AetherInternal/third_party/cubism/Core/lib/ios/Release-iphoneos/libLive2DCubismCore.a"
-    if not core.is_file():
+    core = cubism_archive("ios")
+    if core is None:
         return None
     name = "AetherUnityCubism"
     framework = frameworks / (name + ".framework")

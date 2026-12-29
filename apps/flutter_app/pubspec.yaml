@@ -14,6 +14,8 @@ dependencies:
     sdk: flutter
 
   flutter_svg: ^2.2.3
+  aether_assets:
+    path: ../shared_assets
   aether_ios_tab_bar:
     path: plugins/aether_ios_tab_bar
 
@@ -27,36 +29,36 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - ../godot_app/assets/icons/astryx/icon_80x80.png
-    - ../godot_app/assets/icons/astryx/dark/icon_80x80.png
-    - ../godot_app/assets/ui/astryx/about.svg
-    - ../godot_app/assets/ui/astryx/back.svg
-    - ../godot_app/assets/ui/astryx/cards.svg
-    - ../godot_app/assets/ui/astryx/chevron_right.svg
-    - ../godot_app/assets/ui/astryx/community.svg
-    - ../godot_app/assets/ui/astryx/compatibility.svg
-    - ../godot_app/assets/ui/astryx/delete.svg
-    - ../godot_app/assets/ui/astryx/diagnostics.svg
-    - ../godot_app/assets/ui/astryx/flash.svg
-    - ../godot_app/assets/ui/astryx/flash_selected.svg
-    - ../godot_app/assets/ui/astryx/folder.svg
-    - ../godot_app/assets/ui/astryx/interface.svg
-    - ../godot_app/assets/ui/astryx/library.svg
-    - ../godot_app/assets/ui/astryx/library_selected.svg
-    - ../godot_app/assets/ui/astryx/list.svg
-    - ../godot_app/assets/ui/astryx/play.svg
-    - ../godot_app/assets/ui/astryx/plus.svg
-    - ../godot_app/assets/ui/astryx/render.svg
-    - ../godot_app/assets/ui/astryx/search.svg
-    - ../godot_app/assets/ui/astryx/settings.svg
-    - ../godot_app/assets/ui/astryx/settings_selected.svg
-    - ../godot_app/assets/ui/astryx/star.svg
-    - ../godot_app/assets/ui/astryx/telegram.svg
-    - ../godot_app/assets/ui/astryx/video.svg
-    - ../godot_app/assets/ui/astryx/video_selected.svg
+    - packages/aether_assets/icons/astryx/icon_80x80.png
+    - packages/aether_assets/icons/astryx/dark/icon_80x80.png
+    - packages/aether_assets/ui/astryx/about.svg
+    - packages/aether_assets/ui/astryx/back.svg
+    - packages/aether_assets/ui/astryx/cards.svg
+    - packages/aether_assets/ui/astryx/chevron_right.svg
+    - packages/aether_assets/ui/astryx/community.svg
+    - packages/aether_assets/ui/astryx/compatibility.svg
+    - packages/aether_assets/ui/astryx/delete.svg
+    - packages/aether_assets/ui/astryx/diagnostics.svg
+    - packages/aether_assets/ui/astryx/flash.svg
+    - packages/aether_assets/ui/astryx/flash_selected.svg
+    - packages/aether_assets/ui/astryx/folder.svg
+    - packages/aether_assets/ui/astryx/interface.svg
+    - packages/aether_assets/ui/astryx/library.svg
+    - packages/aether_assets/ui/astryx/library_selected.svg
+    - packages/aether_assets/ui/astryx/list.svg
+    - packages/aether_assets/ui/astryx/play.svg
+    - packages/aether_assets/ui/astryx/plus.svg
+    - packages/aether_assets/ui/astryx/render.svg
+    - packages/aether_assets/ui/astryx/search.svg
+    - packages/aether_assets/ui/astryx/settings.svg
+    - packages/aether_assets/ui/astryx/settings_selected.svg
+    - packages/aether_assets/ui/astryx/star.svg
+    - packages/aether_assets/ui/astryx/telegram.svg
+    - packages/aether_assets/ui/astryx/video.svg
+    - packages/aether_assets/ui/astryx/video_selected.svg
   fonts:
     - family: Figtree
       fonts:
-        - asset: ../godot_app/assets/fonts/Figtree-Regular.ttf
-        - asset: ../godot_app/assets/fonts/Figtree-Semibold.ttf
+        - asset: packages/aether_assets/fonts/Figtree-Regular.ttf
+        - asset: packages/aether_assets/fonts/Figtree-Semibold.ttf
           weight: 600

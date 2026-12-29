@@ -32,7 +32,7 @@ if(WIN32)
     target_link_libraries(engine-api-diagnostics PRIVATE dbghelp)
 endif()
 
-if(AETHERKIRI_INTERNAL_ENABLED AND
+if(AETHERKIRI_ENABLE_CATSYSTEM2 AND AETHERKIRI_INTERNAL_ENABLED AND
    COMMAND aetherinternal_extend_catsystem2_tests)
     aetherinternal_extend_catsystem2_tests(engine-api-diagnostics)
 endif()

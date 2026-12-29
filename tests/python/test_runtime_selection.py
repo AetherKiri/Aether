@@ -35,6 +35,32 @@ class RuntimeSelectionTests(unittest.TestCase):
         )
         self.assertEqual(runtime in inventory.split(";"), enabled)
 
+    def test_qlie_does_not_require_krkr2(self):
+        self.check_runtime("QLIE", True, "-DAETHERKIRI_RUNTIMES_DEFAULT=OFF",
+                           "-DAETHERKIRI_ENABLE_QLIE=ON", "-DBUILD_ENGINE_API=ON",
+                           "-DBUILD_GODOT_EXTENSION=ON")
+
+    def test_missing_host_diagnostics(self):
+        selection = REPO / "cmake/AetherKiriRuntimes.cmake"
+        for runtime, missing in [
+            ("ARTEMIS_RUNTIME", "AETHERKIRI_ENABLE_KRKR2"),
+            ("CATSYSTEM2", "AETHERKIRI_ENABLE_KRKR2"),
+            ("NEXAS", "AETHERKIRI_ENABLE_KRKR2"),
+            ("NEXAS", "BUILD_GODOT_EXTENSION"),
+            ("QLIE", "BUILD_ENGINE_API"),
+        ]:
+            with self.subTest(runtime=runtime, missing=missing):
+                result = subprocess.run(
+                    [CMAKE, "-DAETHERKIRI_RUNTIMES_DEFAULT=OFF",
+                     "-DAETHERKIRI_ENABLE_KRKR2=ON", "-DBUILD_GODOT_EXTENSION=ON",
+                     "-DBUILD_ENGINE_API=ON", f"-DAETHERKIRI_ENABLE_{runtime}=ON",
+                     f"-D{missing}=OFF", "-P", str(selection)],
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{missing}=ON", result.stderr)
+                self.assertIn(f"AETHERKIRI_ENABLE_{runtime}=OFF", result.stderr)
+
     def test_luca_is_opt_in_without_krkr2(self):
         self.check_runtime("LUCA", False)
         self.check_runtime("LUCA", True, "-DAETHERKIRI_RUNTIMES_DEFAULT=OFF",

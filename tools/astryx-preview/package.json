@@ -5,8 +5,8 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 8766 --strictPort",
     "build": "tsc --noEmit && vite build",
-    "tokens": "node scripts/export-godot-tokens.mjs",
-    "icons": "node scripts/export-godot-icons.mjs"
+    "tokens": "node scripts/export-godot-tokens.mjs && python3 ../sync_shared_assets.py",
+    "icons": "node scripts/export-godot-icons.mjs && python3 ../sync_shared_assets.py"
   },
   "dependencies": {
     "@astryxdesign/core": "file:../../../astryx/packages/core",

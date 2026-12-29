@@ -79,6 +79,11 @@ endif()
 
 project(AetherKiri)
 
+# Apple runtime libraries and test targets use Objective-C++ across directories.
+if(APPLE)
+    enable_language(OBJCXX)
+endif()
+
 if(APPLE AND NOT IOS)
     # Imported targets and pkg-config paths can name the same archive, which
     # CMake cannot merge. Apple ld ignores those duplicate inputs safely.
@@ -183,21 +188,28 @@ if(AETHERKIRI_ENABLE_LUCA AND APPLE AND NOT (WEB OR EMSCRIPTEN))
 endif()
 set(AETHERKIRI_ARTEMIS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/packages/AetherArtemis"
     CACHE PATH "path to an AetherArtemis runtime checkout")
-if(EXISTS "${AETHERKIRI_ARTEMIS_DIR}/CMakeLists.txt")
+include(cmake/AetherKiriRuntimes.cmake)
+if(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME OR AETHERARTEMIS_BUILD_TESTS)
+    if(NOT EXISTS "${AETHERKIRI_ARTEMIS_DIR}/CMakeLists.txt")
+        message(FATAL_ERROR
+            "Artemis requires packages/AetherArtemis. Initialize the submodule, "
+            "set AETHERKIRI_ARTEMIS_DIR or disable AETHERKIRI_ENABLE_ARTEMIS_RUNTIME "
+            "and AETHERARTEMIS_BUILD_TESTS.")
+    endif()
     if(NOT DEFINED AETHERARTEMIS_BUILD_TESTS)
         set(AETHERARTEMIS_BUILD_TESTS OFF)
     endif()
     add_subdirectory("${AETHERKIRI_ARTEMIS_DIR}"
         "${CMAKE_BINARY_DIR}/packages/AetherArtemis")
 endif()
-
-include(cmake/AetherKiriRuntimes.cmake)
 if(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
     add_compile_definitions(AETHERKIRI_ENABLE_ARTEMIS_RUNTIME)
 endif()
 
 option(ENABLE_TESTS "enable tests execute build(exclude android)" ON)
+set(AETHERKIRI_BUILD_NATIVE_RUNTIME_TESTS OFF)
 if(ENABLE_TESTS AND NOT (IOS OR ANDROID OR WEB OR EMSCRIPTEN))
+    set(AETHERKIRI_BUILD_NATIVE_RUNTIME_TESTS ON)
     # Enable CTest before provider subdirectories register their tests.
     enable_testing()
 endif()
@@ -218,9 +230,6 @@ if(AETHERKIRI_BUILD_KRKR_AGENT_HOST)
     set(BUILD_TOOLS ON)
 endif()
 option(AETHERKIRI_BUILD_QLIE_TESTS "Build the extracted QLIE test suites" OFF)
-if(AETHERKIRI_ENABLE_QLIE AND (NOT BUILD_GODOT_EXTENSION OR NOT BUILD_ENGINE_API))
-    message(FATAL_ERROR "QLIE requires BUILD_GODOT_EXTENSION and BUILD_ENGINE_API")
-endif()
 if(AETHERKIRI_BUILD_QLIE_TESTS AND (NOT ENABLE_TESTS OR IOS OR ANDROID OR WEB OR EMSCRIPTEN))
     message(FATAL_ERROR "QLIE test suites require ENABLE_TESTS and a desktop build")
 endif()
@@ -347,6 +356,18 @@ if(AETHERKIRI_ENABLE_INTERNAL)
 endif()
 
 if(AETHERKIRI_INTERNAL_ENABLED)
+    # Other providers can consume the public bridge headers and Lua 5.1
+    # without configuring the Artemis runtime or its KiriKiri host.
+    if(NOT TARGET aether_emote_bridge AND
+       EXISTS "${AETHERKIRI_ARTEMIS_DIR}/include/CMakeLists.txt")
+        add_subdirectory("${AETHERKIRI_ARTEMIS_DIR}/include"
+            "${CMAKE_BINARY_DIR}/packages/AetherArtemis/include")
+    endif()
+    if(AETHERKIRI_ENABLE_ADVHD AND NOT TARGET aetherartemis_lua AND
+       EXISTS "${AETHERKIRI_ARTEMIS_DIR}/third_party/lua/CMakeLists.txt")
+        add_subdirectory("${AETHERKIRI_ARTEMIS_DIR}/third_party/lua"
+            "${CMAKE_BINARY_DIR}/packages/AetherArtemis/third_party/lua" EXCLUDE_FROM_ALL)
+    endif()
     message(STATUS "AetherInternal E-mote/Live2D package: enabled")
 else()
     message(STATUS "AetherInternal package: unavailable; using public fallbacks")
@@ -363,12 +384,6 @@ if(AETHERKIRI_ENABLE_WA2)
 endif()
 
 if(AETHERKIRI_ENABLE_NEXAS)
-    if(NOT BUILD_ENGINE_API OR NOT BUILD_GODOT_EXTENSION)
-        message(FATAL_ERROR "NeXAS requires BUILD_ENGINE_API and BUILD_GODOT_EXTENSION")
-    endif()
-    if(NOT AETHERKIRI_ENABLE_KRKR2)
-        message(FATAL_ERROR "NeXAS movie playback requires AETHERKIRI_ENABLE_KRKR2")
-    endif()
     set(AetherNeXAS_DIR "${AETHERKIRI_NEXAS_DIR}/cmake")
     if(NOT EXISTS "${AetherNeXAS_DIR}/AetherNeXASConfig.cmake")
         message(FATAL_ERROR "Initialize packages/AetherNeXAS or set AETHERKIRI_NEXAS_DIR")
@@ -451,9 +466,28 @@ if(AETHERKIRI_ENABLE_KRKR2 AND NOT WIN32)
 endif()
 add_subdirectory(bridge/game_hooks)
 
+# Keep the conditions for the audio consumers and their single process-wide
+# ALC_SOFT_system_events callback in sync, including test-only builds.
+set(_build_siglus OFF)
+set(_build_mages OFF)
+if(NOT (WEB OR EMSCRIPTEN))
+    if(AETHERKIRI_ENABLE_SIGLUS AND BUILD_GODOT_EXTENSION)
+        set(_build_siglus ON)
+    endif()
+    if(AETHERKIRI_ENABLE_MAGES AND (BUILD_GODOT_EXTENSION OR AETHERKIRI_BUILD_NATIVE_RUNTIME_TESTS))
+        set(_build_mages ON)
+    endif()
+endif()
+if(AETHERKIRI_ENABLE_KRKR2 OR _build_siglus OR _build_mages)
+    add_subdirectory(bridge/openal)
+endif()
+
 # The krkr2 engine repository defines the engine targets (external/, core/,
 # plugins/); its integration glue stays in bridge/krkr2_runtime.
 if(AETHERKIRI_ENABLE_KRKR2)
+    if(NOT EXISTS "${AETHERKIRI_KRKR_DIR}/CMakeLists.txt")
+        message(FATAL_ERROR "Initialize packages/AetherKrkr or set AETHERKIRI_KRKR_DIR to a KiriKiri checkout.")
+    endif()
     add_subdirectory("${AETHERKIRI_KRKR_DIR}" "${CMAKE_BINARY_DIR}/packages/AetherKrkr")
     # PSD's vendored parser uses multicharacter literals for its FourCC tags.
     foreach(psd_target psdparse psdfile)
@@ -491,10 +525,6 @@ if(IOS AND AETHERKIRI_INTERNAL_ENABLED AND AETHERKIRI_ENABLE_CODE_OBFUSCATION)
 endif()
 
 set(AETHERKIRI_BUILD_NATIVE_ONSCRIPTER_TESTS OFF)
-set(AETHERKIRI_BUILD_NATIVE_RUNTIME_TESTS OFF)
-if(ENABLE_TESTS AND NOT (IOS OR ANDROID OR WEB OR EMSCRIPTEN))
-    set(AETHERKIRI_BUILD_NATIVE_RUNTIME_TESTS ON)
-endif()
 if(ENABLE_TESTS AND AETHERKIRI_ENABLE_ONSCRIPTER AND
    NOT (IOS OR ANDROID OR WEB OR EMSCRIPTEN))
     # The provider contract links the real ONS runtime and runtime registry.
@@ -549,19 +579,11 @@ if(AETHERKIRI_ENABLE_XSYSTEM4 AND (BUILD_GODOT_EXTENSION OR ENABLE_TESTS) AND
    (APPLE OR ANDROID OR UNIX) AND NOT (WEB OR EMSCRIPTEN))
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/xsystem4_runtime)
 endif()
-if(AETHERKIRI_ENABLE_SIGLUS AND BUILD_GODOT_EXTENSION AND
-   NOT (WEB OR EMSCRIPTEN))
-    # Web stays excluded until the wasm host path is designed (phase 5).
-    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/siglus_runtime)
+if(_build_siglus)
+    add_subdirectory(bridge/siglus_runtime)
 endif()
-if(AETHERKIRI_ENABLE_MAGES AND
-    (BUILD_GODOT_EXTENSION OR AETHERKIRI_BUILD_NATIVE_RUNTIME_TESTS) AND
-    NOT (WEB OR EMSCRIPTEN))
-    # The MAGES. runtime renders offscreen inside the embedded impacto host
-    # library (compiled from the packages/AetherMAGES submodule). Built on
-    # every product platform the Godot extension targets, like the other
-    # runtime submodules.
-    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/bridge/mages_runtime)
+if(_build_mages)
+    add_subdirectory(bridge/mages_runtime)
 endif()
 if(AETHERKIRI_ENABLE_CMVS AND (BUILD_GODOT_EXTENSION OR ENABLE_TESTS) AND
    (APPLE OR ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND NOT (WEB OR EMSCRIPTEN))
@@ -576,6 +598,9 @@ if(AETHERKIRI_ENABLE_MINORI AND (BUILD_GODOT_EXTENSION OR BUILD_NATIVE_HOST) AND
 endif()
 if(AETHERKIRI_ENABLE_EXHIBIT AND (BUILD_GODOT_EXTENSION OR ENABLE_TESTS))
     if(EXISTS "${AETHERKIRI_EXHIBIT_DIR}/integrations/aether/CMakeLists.txt")
+        if(AETHERKIRI_INTERNAL_ENABLED AND COMMAND aetherinternal_get_archive_target)
+            aetherinternal_get_archive_target(AETHER_EXHIBIT_ARCHIVE_TARGET)
+        endif()
         add_subdirectory("${AETHERKIRI_EXHIBIT_DIR}" packages/exhibit-core)
         add_subdirectory("${AETHERKIRI_EXHIBIT_DIR}/integrations/aether" bridge/exhibit)
     else()

@@ -585,7 +585,7 @@ class _AetherPlayerAppState extends State<AetherPlayerApp> {
           child: Row(
             children: [
               Image.asset(
-                '../godot_app/assets/icons/astryx/${palette.dark ? 'dark/' : ''}icon_80x80.png',
+                'packages/aether_assets/icons/astryx/${palette.dark ? 'dark/' : ''}icon_80x80.png',
                 width: logoSize,
                 height: logoSize,
               ),

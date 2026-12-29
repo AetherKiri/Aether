@@ -70,10 +70,10 @@ const icons = {
   chevron_down: ChevronDownIcon,
 };
 const target = new URL(
-  "../../../apps/godot_app/assets/ui/astryx/",
+  "../../../apps/shared_assets/lib/ui/astryx/",
   import.meta.url,
 );
-// Keep the committed .svg.import settings alongside these 24-unit vectors:
+// Godot keeps the .svg.import settings next to its mirrored 24-unit vectors:
 // 4x rasterization supplies high-DPI pixels; mipmaps handle smaller UI sizes.
 for (const [name, component] of Object.entries(icons)) {
   const svg = renderToStaticMarkup(createElement(component)).replaceAll(
@@ -86,4 +86,4 @@ copyFileSync(
   new URL("../node_modules/@heroicons/react/LICENSE", import.meta.url),
   new URL("HEROICONS-LICENSE", target),
 );
-console.log(`Exported ${Object.keys(icons).length} shared Heroicons to Godot.`);
+console.log(`Exported ${Object.keys(icons).length} shared Heroicons.`);

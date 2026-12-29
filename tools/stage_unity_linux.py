@@ -9,6 +9,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from stage_aether_unity import compiler_source, digest
+from unity_cubism import cubism_archive
 from unity_legacy_sdk import checksum_id, download, extract_pkg
 from unity_linux_guest import install_guest
 
@@ -153,8 +154,8 @@ def stage(destination, cache, prefix=None):
         build_component(PACKAGE / "runtime", ["AetherUnityCompatibility", "AetherUnityDrawing"], compat,
                         [*flags, "-DAETHER_UNITY_COMPONENT=desktop-compat"], env)
         binaries.extend(sorted(compat.glob("libAetherUnity*.so")))
-        cubism = ROOT / "packages/AetherInternal/third_party/cubism/Core/lib/linux/x86_64/libLive2DCubismCore.a"
-        if cubism.is_file():
+        cubism = cubism_archive("linux")
+        if cubism is not None:
             shim = compat / "cubism_alias.c"
             shim.write_text(
                 "extern const int *csmGetRenderOrders(const void *model);\n"

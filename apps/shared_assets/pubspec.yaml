@@ -1,0 +1,7 @@
+name: aether_assets
+description: Fonts and artwork shared by Aether application shells.
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.11.4

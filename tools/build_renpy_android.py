@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Prepare a native Ren'Py Android runtime, private SDL Java host and JNI bridge."""
 import argparse
-import importlib.util
 import hashlib
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import zipfile
+
+from renpy_copy import clone
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -27,10 +28,6 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     if "8.5.3.26051504" not in (sdk / "renpy/vc_version.py").read_text():
         parser.error("Use the matching Ren'Py 8.5.3 SDK")
-    spec = importlib.util.spec_from_file_location("renpy_copy", REPO / "apps/godot_app/renpy_runtime/host.py")
-    copy = importlib.util.module_from_spec(spec); spec.loader.exec_module(copy)
-    def clone(src, dst):
-        copy.copy_file(Path(src), Path(dst)); return dst
     runtime = output / "runtime"
     for name in ("renpy", "lib/python3.12"):
         shutil.copytree(sdk / name, runtime / name, copy_function=clone, dirs_exist_ok=True,

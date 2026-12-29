@@ -138,6 +138,26 @@ func _run() -> void:
     if controls.routes_pointer(hidden_menu_touch):
         _fail("disabled edge Menu retained an invisible input target")
         return
+    controls.dismiss_keyboard_button.text = "Hide keyboard"
+    controls.set_keyboard_top(208.0)
+    await process_frame
+    var dismiss_rect: Rect2 = controls.dismiss_keyboard_button.get_global_rect()
+    var dismiss_touch := InputEventScreenTouch.new()
+    dismiss_touch.pressed = true
+    dismiss_touch.position = dismiss_rect.get_center()
+    if (
+        not controls.dismiss_keyboard_button.is_visible_in_tree()
+        or not safe_rect.encloses(dismiss_rect)
+        or dismiss_rect.end.y > 208.0
+        or not controls.routes_pointer(dismiss_touch)
+        or controls.menu_button.visible
+    ):
+        _fail("keyboard dismissal must remain reachable above the keyboard without the edge menu")
+        return
+    controls.set_keyboard_top(-1.0)
+    if controls.visible or controls.routes_pointer(dismiss_touch):
+        _fail("keyboard dismissal left an invisible input target")
+        return
     controls.set_menu_button_enabled(true)
     await process_frame
     if not controls.visible or not controls.menu_button.visible:

@@ -23,6 +23,16 @@ struct Viewport {
         return safe.fit(aspect, scale);
     }
 
+    // Keep the full, pixel-aligned touch area. A separate Metal drawable
+    // scale bounds the cost of every full-screen pass on high-density phones.
+    double drawableScale(double scale, bool phone) const {
+        if (!phone || !(width > height && height > 0)) return scale;
+        // Older players multiply by a float then truncate. Round the scale
+        // up by one float step so a 900-pixel drawable cannot become 899.
+        const double target = std::nextafter(900.0f / static_cast<float>(height), 901.0f);
+        return std::min(scale, target);
+    }
+
     bool normalize(double &px, double &py) const {
         if (width <= 0 || height <= 0) return false;
         px = (px - x) / width;

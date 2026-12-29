@@ -682,6 +682,7 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
 @interface AetherUnityViewport : UIView
 @property(nonatomic, strong) UIView *game;
 @property(nonatomic) CGFloat aspect;
+@property(nonatomic) CGFloat drawableScale;
 @end
 
 @implementation AetherUnityViewport
@@ -713,8 +714,16 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
     const bool phone = host.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
     const auto fit = window.fitGame(available, self.aspect, scale, phone);
     CGRect frame = CGRectMake(fit.x, fit.y, fit.width, fit.height);
+    // Unity caches the backbuffer size when it receives the fitted frame.
+    // Changing scale afterwards can leave it using the pre-rotation bounds.
+    const CGFloat drawableScale = fit.drawableScale(scale, phone);
+    const bool restore = self.drawableScale > 0;
+    self.drawableScale = drawableScale < scale ? drawableScale : 0;
+    if ((self.drawableScale > 0 || restore) && std::abs(game.contentScaleFactor - drawableScale) > 1e-6)
+        game.contentScaleFactor = drawableScale;
     if (!CGRectEqualToRect(game.frame, frame)) game.frame = frame;
-    if (unitySetViewportSize) unitySetViewportSize(std::lround(fit.width * scale), std::lround(fit.height * scale));
+    if (unitySetViewportSize) unitySetViewportSize(std::lround(fit.width * drawableScale),
+                                                   std::lround(fit.height * drawableScale));
 }
 - (void)safeAreaInsetsDidChange {
     [super safeAreaInsetsDidChange];
@@ -726,6 +735,21 @@ static void FitLegacyUnityView(CGFloat aspect) {
     Class controller = objc_getClass("UnityViewControllerBase");
     Class gameClass = objc_getClass("UnityView");
     if (!controller || !gameClass) return;
+    // Some players reset the view to the screen scale after the first
+    // layout. That leaves touch conversion out of sync with the drawable.
+    SEL setScale = @selector(setContentScaleFactor:);
+    Method scaleMethod = class_getInstanceMethod(gameClass, setScale);
+    using SetScale = void (*)(UIView *, SEL, CGFloat);
+    auto applyScale = reinterpret_cast<SetScale>(method_getImplementation(scaleMethod));
+    IMP scaleSetter = imp_implementationWithBlock(^(UIView *view, CGFloat scale) {
+        if ([view.superview isKindOfClass:AetherUnityViewport.class]) {
+            AetherUnityViewport *parent = (AetherUnityViewport *)view.superview;
+            if (parent.game == view && parent.drawableScale > 0) scale = std::min(scale, parent.drawableScale);
+        }
+        applyScale(view, setScale, scale);
+    });
+    class_replaceMethod(gameClass, setScale, scaleSetter, method_getTypeEncoding(scaleMethod));
+
     // A player can replace its controller on rotation. Override only the
     // Unity controller's setter, before the SDK installs its initial view.
     Method setter = class_getInstanceMethod(controller, @selector(setView:));

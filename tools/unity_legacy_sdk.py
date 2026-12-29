@@ -40,6 +40,7 @@ IOS_RELEASES = {
     "2022.3.26f1": ("ec6cd8118806", "md5-sMuv9+OpzU+5BB3kaDsg7A=="),
     "6000.0.31f1": ("a206c360e2a8", "md5-gfBQM46z6ohG2EoRaT4F7A=="),
     "6000.1.7f1": ("13a8ffad9172", "md5-3KbLEGV3YF/VNXTMKO1X5Q=="),
+    "6000.3.12f1": ("fca03ac9b0d5", "md5-jsewIMLTDBGA+Ku8akwPAw=="),
 }
 
 
@@ -301,6 +302,8 @@ def install_mono_window_api(player, build, drawing):
         if not config.is_file():
             continue
         doc = ET.parse(config)
+        for name in ("gilzoide-sqlite-net", "gilzoide-sqlite-net.dll"):
+            ET.SubElement(doc.getroot(), "dllmap", dll="i:" + name, target="/usr/lib/libsqlite3.dylib")
         for name in ("gdiplus", "gdiplus.dll", "libgdiplus", "libgdiplus.dylib", "libgdiplus.so.0"):
             mapping = ET.SubElement(doc.getroot(), "dllmap", dll="i:" + name,
                                     target="@executable_path/../Frameworks/Drawing/libgdiplus.0.dylib")
@@ -906,7 +909,7 @@ def verify_package(app=None, ipa=None):
                       "defaults": hashlib.sha256(defaults).hexdigest()}
             if mono:
                 record = dict(common, backend="mono-interpreter", interpreter=interpreter)
-                if version not in ("2017.4.8f1", "2018.2.19f1"):
+                if version != "2018.2.19f1":
                     record["managed"] = version
                 if catalog[version] != record:
                     raise ValueError(f"Unexpected iOS Mono player record for {version}")

@@ -15,7 +15,7 @@ final class UnityControlsView extends SurfaceView implements SurfaceHolder.Callb
     private final Method key, position, button, scroll, clear, updatePointer;
     private float[] regions = new float[0];
 
-    UnityControlsView(UnityGameActivity activity, View player, Class<?> bridge, Messenger host)
+    UnityControlsView(UnityGameActivity activity, View player, Class<?> bridge, Messenger host, Method updatePointer)
             throws ReflectiveOperationException {
         super(activity);
         this.host = host;
@@ -25,7 +25,7 @@ final class UnityControlsView extends SurfaceView implements SurfaceHolder.Callb
         button = bridge.getMethod("injectMouseButton", int.class, boolean.class);
         scroll = bridge.getMethod("injectScroll", float.class);
         clear = bridge.getMethod("clearInjectedInput");
-        updatePointer = bridge.getMethod("updatePointer", int.class, int.class);
+        this.updatePointer = updatePointer; // Only Mono has a second, Win32 cursor API.
         setZOrderOnTop(true);
         getHolder().setFormat(PixelFormat.TRANSLUCENT);
         getHolder().addCallback(this);
@@ -107,7 +107,7 @@ final class UnityControlsView extends SurfaceView implements SurfaceHolder.Callb
             // Suppress presses in the letterbox, but never lose a drag release.
             if (inside || kind == 0) {
                 position.invoke(null, px / player.getWidth(), py / player.getHeight(), true);
-                updatePointer.invoke(null, (int)px, (int)py);
+                if (updatePointer != null) updatePointer.invoke(null, (int)px, (int)py);
             } else if (pressed) return;
         }
         if (kind == 1) button.invoke(null, code, pressed);

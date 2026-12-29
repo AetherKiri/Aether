@@ -136,6 +136,11 @@ func _initialize() -> void:
         var info := Metadata.inspect(selection)
         _expect(info.title == "Fixture Title" and info.unityVersion == "2017.4.8f1" and info.unityBackend == "Mono", "Unity metadata")
     var players := PackedStringArray(["2020.3.48f1", "2021.3.45f1", "2018.3.10f1"])
+    players.append_array(PackedStringArray(["2017.4.8f1", "6000.3.12f1", "2022.3.26f1"]))
+    for pair in [["2017.3.1f1", "2017.4.8f1"], ["2021.3.5f1", "2021.3.45f1"], ["6000.2.6f2", "6000.3.12f1"],
+            ["2022.3.0f1", "2022.3.26f1"], ["2022.3.62f2", "2022.3.26f1"]]:
+        _expect(UnityGame.mono_player_version(pair[0], players) == pair[1], "Unity migration " + pair[0])
+        _expect(UnityGame.mono_player_version(pair[0], PackedStringArray()).is_empty(), "Missing Unity player " + pair[1])
     for patch in range(5, 49):
         var revision := "2020.3.%df1" % patch
         _expect(UnityGame.mono_player_version(revision, players) == "2020.3.48f1", "Unity LTS conversion " + revision)
@@ -172,6 +177,7 @@ func _initialize() -> void:
     _compare(app, collection, "kirikiri", "Ambiguous Unity collection")
     _compare(app, collection.path_join("One.exe"), "unity", "Explicit Unity player in a collection")
     _expect(Metadata.inspect(collection.path_join("Two_Data")).unityBackend == "IL2CPP", "IL2CPP backend metadata")
+    _test_unity_x86(app, header)
 
     var hcb := _make_case("rfvp", {"0.txt": ""})
     _write_hcb(hcb.path_join("Visible.HCB"), 7)
@@ -340,6 +346,73 @@ func _compare(app, path: String, expected: String, label: String, use_providers:
     _expect(legacy_kind == app._game_runtime_kind(path), label + " installed Provider fallback")
     _expect(legacy_tyrano == app._tyrano_entry_file(root_path), label + " dedicated Tyrano path")
     _expect(legacy_renpy == app._renpy_game_directory(root_path), label + " dedicated RenPy path")
+
+
+func _test_unity_x86(app, header: PackedByteArray) -> void:
+    for revision in ["2022.3.26f1", "2022.3.62f3"]:
+        _expect(UnityGame.supports_x86_il2cpp(revision), "Use the 32-bit IL2CPP player for " + revision)
+    for revision in ["", "2017.4.8f1", "2022.3.17f1", "2022.3.62f3c1", "6000.3.18f1"]:
+        _expect(not UnityGame.supports_x86_il2cpp(revision), "Keep unsupported x86 versions gated " + revision)
+    # The PE header is beyond the short probe used for Unity asset files.
+    const PE := 0x120
+    var dll := PackedByteArray()
+    dll.resize(1536)
+    dll.encode_u16(0, 0x5a4d)
+    dll.encode_u32(60, PE)
+    dll.encode_u32(PE, 0x4550)
+    dll.encode_u16(PE + 4, 0x014c)
+    dll.encode_u16(PE + 6, 1)
+    dll.encode_u16(PE + 20, 224)
+    dll.encode_u16(PE + 22, 0x2102)
+    dll.encode_u16(PE + 24, 0x10b)
+    dll.encode_u32(PE + 24 + 56, 8192)
+    dll.encode_u32(PE + 24 + 60, 1024)
+    dll.encode_u16(PE + 24 + 68, 2)
+    dll.encode_u32(PE + 24 + 92, 16)
+    var folder := _make_case("unity-中文 目录", {"游戏_Data/globalgamemanagers": header,
+        "游戏_Data/il2cpp_data/Metadata/global-metadata.dat": "", "gAmEaSsEmBlY.DlL": dll})
+    var data := folder.path_join("游戏_Data")
+    var path := folder.path_join("gAmEaSsEmBlY.DlL")
+    _expect(UnityGame.has_x86_game_assembly(data), "Identify a native x86 DLL regardless of filename case")
+    var view := Main.UnityPlayerView.new()
+    view.host = app
+    var previous: String = app.active_language
+    for language in Main.UI_TEXT:
+        app.active_language = language
+        var expected := String(Main.UI_TEXT[language].get("unity.il2cpp_x86", ""))
+        var message := view.open_entry({}, {"root": folder, "entry": "游戏_Data"})
+        _expect(not expected.is_empty() and message == expected and view.native == null,
+            "Report unsupported IL2CPP before player selection in " + language)
+    app.active_language = previous
+    var direct := view.open_entry({}, {"root": data, "entry": "."})
+    _expect(direct == app._t("unity.il2cpp_x86") and view.native == null, "Open the selected _Data directory directly")
+    view.free()
+
+    for change in [[0, 0, "DOS signature"], [PE, 0, "PE signature"], [PE + 4, 0x8664, "AMD64"],
+            [PE + 4, 0x1c4, "ARM"], [PE + 6, 0, "no sections"], [PE + 6, 40, "section table overflow"],
+            [PE + 20, 0, "missing optional header"], [PE + 22, 2, "EXE"], [PE + 24, 0x20b, "PE32+"],
+            [PE + 24 + 56, 0, "missing image"], [PE + 24 + 68, 10, "EFI"],
+            [PE + 24 + 92, 0, "missing data directories"], [PE + 24 + 96 + 14 * 8, 4096, "managed AnyCPU"]]:
+        var changed := dll.duplicate()
+        changed.encode_u16(change[0], change[1])
+        _write(path, changed)
+        _expect(not UnityGame.has_x86_game_assembly(data), "Reject " + change[2])
+    for offset in [0, 63, dll.size() - 24, 0xffffffff]:
+        var changed := dll.duplicate()
+        changed.encode_u32(60, offset)
+        _write(path, changed)
+        _expect(not UnityGame.has_x86_game_assembly(data), "Reject invalid PE offset %d" % offset)
+    for length in [0, 63, PE + 23, PE + 247, PE + 248, 1023]:
+        _write(path, dll.slice(0, length))
+        _expect(not UnityGame.has_x86_game_assembly(data), "Reject truncated DLL of %d bytes" % length)
+    var mono := _make_case("unity-mono-x86", {"Game.exe": dll, "Game_Data/Managed/Assembly-CSharp.dll": dll})
+    _expect(not UnityGame.has_x86_game_assembly(mono.path_join("Game_Data")), "Ignore Mono scripts and launchers")
+    var mobile := _make_case("unity-mobile", {"libil2cpp.so": dll, "Game_Data/il2cpp_data/Metadata/global-metadata.dat": ""})
+    _expect(not UnityGame.has_x86_game_assembly(mobile.path_join("Game_Data")), "Ignore non-Windows libraries")
+    if not FileAccess.file_exists(folder.path_join("GAMEASSEMBLY.DLL")):
+        _write(path, dll)
+        _write(folder.path_join("GAMEASSEMBLY.DLL"), dll)
+        _expect(not UnityGame.has_x86_game_assembly(data), "Ambiguous assembly names on a case-sensitive volume")
 
 
 func _make_case(name: String, entries: Dictionary) -> String:

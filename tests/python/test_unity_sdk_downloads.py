@@ -1,6 +1,9 @@
 import base64
 import hashlib
 from pathlib import Path
+import os
+import shutil
+import subprocess
 import sys
 import runpy
 import tempfile
@@ -88,6 +91,37 @@ class UnitySDKDownloadTests(unittest.TestCase):
             lib.write_bytes(lib.read_bytes() + b"il2cpp_runtime_invoke\0")
             with self.assertRaisesRegex(ValueError, "il2cpp_runtime_invoke"):
                 stage_unity_android.verify_scripting_exports(lib.parent, "llvm-nm")
+
+    def test_android_data_apk_consumes_imported_scene_streams(self):
+        sdk = os.environ.get("ANDROID_SDK_ROOT") or os.environ.get("ANDROID_HOME")
+        if not sdk or not shutil.which("java") or not shutil.which("javac"):
+            self.skipTest("Android SDK and JDK required")
+        platforms = {int(path.parent.name[8:]): path for path in (Path(sdk) / "platforms").glob("android-*/android.jar")
+                     if path.parent.name[8:].isdigit()}
+        if not platforms:
+            self.skipTest("No installed Android platform")
+        android = platforms[max(platforms)]
+        with tempfile.TemporaryDirectory() as classes:
+            subprocess.run(["javac", "-encoding", "UTF-8", "-cp", android, "-d", classes,
+                            REPO / "bridge/unity_runtime/android/GameImport.java",
+                            REPO / "tests/unity_runtime/android/GameImportTest.java"], check=True)
+            subprocess.run(["java", "-cp", os.pathsep.join((classes, str(android))),
+                            "org.aether.unity.GameImportTest"], check=True)
+
+    def test_android_unity6_mono_requires_player_debug_api(self):
+        version = "6000.3.12f1"
+        player = stage_unity_android.PLAYERS[version]
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(stage_unity_android, "PLAYERS", {version: player}), \
+                mock.patch.object(stage_unity_android.subprocess, "check_output") as nm:
+            libs = Path(tmp)
+            (libs / "libaetherunity6000_3_12unity.so").write_bytes(b"\0il2cpp_init\0il2cpp_debug_foreach_method\0")
+            nm.return_value = b"il2cpp_init\n"
+            with self.assertRaisesRegex(ValueError, "il2cpp_debug_foreach_method"):
+                stage_unity_android.verify_scripting_exports(libs, "llvm-nm", mono=True)
+            self.assertEqual(nm.call_args.args[0][-1], libs / "libil2cpp.so")
+            nm.return_value += b"il2cpp_debug_foreach_method\n"
+            stage_unity_android.verify_scripting_exports(libs, "llvm-nm", mono=True)
 
     def test_ios_unity6_mono_shares_the_exact_il2cpp_player(self):
         for version in ("6000.0.31f1", "6000.1.7f1"):

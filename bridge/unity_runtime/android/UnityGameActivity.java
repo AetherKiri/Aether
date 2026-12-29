@@ -104,6 +104,7 @@ public final class UnityGameActivity extends Activity {
                 boolean astc = (manager != null && manager.getDeviceConfigurationInfo().reqGlEsVersion >= 0x30002)
                     || getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_OPENGLES_EXTENSION_PACK);
                 File root = GameImport.prepare(assets, source, version, cache, saves, il2cpp, astc);
+                if (il2cpp) GameImport.releaseOldAssets(getDataDir(), cache, source, saves, lock);
                 String pack = CONTENT + version + "/";
                 File code = new File(getCodeCacheDir(), "aether-unity/" + (il2cpp ? "native-" : "mono-") + GameImport.assetText(assets, pack + "pack-id"));
                 GameImport.mkdir(code);
@@ -166,15 +167,23 @@ public final class UnityGameActivity extends Activity {
         Thread.currentThread().setContextClassLoader(playerLoader);
         File data = new File(root,"Game_Data");
         Class<?> bridge;
+        File display = new File(root, "display.json");
+        org.json.JSONObject size = display.isFile()
+            ? new org.json.JSONObject(new String(Files.readAllBytes(display.toPath()), StandardCharsets.UTF_8))
+            : new org.json.JSONObject();
+        int width = scriptSource == null ? size.optInt("width") : 0;
+        int height = scriptSource == null ? size.optInt("height") : 0;
+        boolean fixedWindow = width > 0 && height > 0;
         if (scriptSource != null) {
-            File display = new File(root, "display.json");
-            double aspect = display.isFile()
-                ? new org.json.JSONObject(new String(Files.readAllBytes(display.toPath()), StandardCharsets.UTF_8))
-                    .optDouble("aspect", 16.0 / 9.0)
-                : 16.0 / 9.0;
+            double aspect = size.optDouble("aspect", 16.0 / 9.0);
             desktopOrientation = aspect >= 0.2 && aspect < 1.0
                 ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
-            setRequestedOrientation(desktopOrientation);
+        } else if (fixedWindow && width != height) {
+            desktopOrientation = width < height
+                ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
+        }
+        if (desktopOrientation != null) setRequestedOrientation(desktopOrientation);
+        if (scriptSource != null) {
             File temp = new File(root, "Temp");
             GameImport.mkdir(temp);
             Os.setenv("AETHER_UNITY_IL2CPP_DATA", scriptSource.getPath(), true);
@@ -189,6 +198,9 @@ public final class UnityGameActivity extends Activity {
             bridge = Class.forName("org.aetherkiri.unity.IL2CPPPlayer", true, playerLoader);
             engine = bridge.getMethod("create", Activity.class).invoke(null, this);
         } else {
+            // Some Windows scripts strip file:/// before using System.IO.
+            // Match the path spelling returned by Application.streamingAssetsPath.
+            Os.setenv("AETHER_UNITY_IMPORT_ROOT", root.getPath(), true);
             bridge = Class.forName("org.aetherkiri.unity.LegacyPlayerActivity",true,playerLoader);
             updatePointer = bridge.getMethod("updatePointer", int.class, int.class);
             updateWindow = bridge.getMethod("updateWindow", int.class, int.class, boolean.class, boolean.class);
@@ -228,10 +240,7 @@ public final class UnityGameActivity extends Activity {
             }
         };
         viewport.setBackgroundColor(android.graphics.Color.BLACK);
-        File display = new File(root, "display.json");
-        if (scriptSource == null && display.isFile()) {
-            org.json.JSONObject size = new org.json.JSONObject(new String(Files.readAllBytes(display.toPath()), StandardCharsets.UTF_8));
-            int width = size.getInt("width"), height = size.getInt("height");
+        if (fixedWindow) {
             // Scale the whole view so Android also transforms touch events into
             // the game's logical coordinates. Keep the surface centered.
             viewport.setClickable(true); // Absorb touches in the letterbox outside Unity.
@@ -246,9 +255,8 @@ public final class UnityGameActivity extends Activity {
         }
         setContentView(viewport);
         Messenger host = getIntent().getParcelableExtra("controls");
-        // Only the Mono bridge provides the virtual input JNI methods.
-        if (host != null && scriptSource == null) {
-            controls = new UnityControlsView(this, player, bridge, host);
+        if (host != null) {
+            controls = new UnityControlsView(this, player, bridge, host, updatePointer);
             addContentView(controls, new ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }

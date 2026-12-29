@@ -295,6 +295,7 @@ static NSString *PrepareLegacyData(NSString *source, BOOL move, NSString *tempor
     // Modern format-22 profiles convert BuildSettings together with their shaders in EmuImportLegacyMetal.
     if (profile.length || (il2cpp && ![version isEqual:@"2018.2.19f1"])) return nil;
 #else
+    if ([version isEqual:@"2017.4.8f1"]) return nil; // Format-17 conversion in emuimport.
     if (profile.length) {
         NSString *engine = Child(Child(Resources(), @"managed"), profile);
         NSArray<NSString *> *modules = [Files() contentsOfDirectoryAtPath:engine error:&error];
@@ -567,6 +568,14 @@ static NSString *ScriptingPath(NSString *name) {
     return Child(Child(NSBundle.mainBundle.privateFrameworksPath, [name stringByAppendingString:@".framework"]), name);
 }
 
+static void BindUnityControls(void *handle) {
+    unityInjectKey = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnityInjectKey"));
+    unityInjectMouseButton = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnityInjectMouseButton"));
+    unityInjectMousePosition = reinterpret_cast<void (*)(float, float, int)>(dlsym(handle, "AetherUnityInjectMousePosition"));
+    unityInjectScroll = reinterpret_cast<void (*)(float)>(dlsym(handle, "AetherUnityInjectScroll"));
+    unityClearInjectedInput = reinterpret_cast<void (*)(void)>(dlsym(handle, "AetherUnityClearInjectedInput"));
+}
+
 static NSString *BindScripting(AetherUnitySession *session, NSString *directory) {
     BOOL native = session.scriptVersion.length > 0;
     if (!native && !session.sharedScripting) return nil;
@@ -578,6 +587,7 @@ static NSString *BindScripting(AetherUnitySession *session, NSString *directory)
         auto configure = reinterpret_cast<Configure>(dlsym(handle, "AetherUnityConfigureIL2CPP"));
         if (!configure || !configure(session.source.fileSystemRepresentation))
             return @"The Unity IL2CPP interpreter could not be configured.";
+        BindUnityControls(handle);
         setenv("AETHER_UNITY_IL2CPP_DATA", session.source.fileSystemRepresentation, 1);
         setenv("AETHER_UNITY_IL2CPP_OVERLAY", Child(directory, @"Data").fileSystemRepresentation, 1);
         setenv("AETHER_UNITY_IL2CPP_SDK", session.scriptVersion.UTF8String, 1);
@@ -659,11 +669,7 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
                 dlclose(windowAPI);
             }
         }
-        unityInjectKey = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnityInjectKey"));
-        unityInjectMouseButton = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnityInjectMouseButton"));
-        unityInjectMousePosition = reinterpret_cast<void (*)(float, float, int)>(dlsym(handle, "AetherUnityInjectMousePosition"));
-        unityInjectScroll = reinterpret_cast<void (*)(float)>(dlsym(handle, "AetherUnityInjectScroll"));
-        unityClearInjectedInput = reinterpret_cast<void (*)(void)>(dlsym(handle, "AetherUnityClearInjectedInput"));
+        BindUnityControls(handle);
         unitySetViewportSize = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnitySetViewportSize"));
     }
     dlclose(handle);
@@ -906,9 +912,8 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
             [self fail:@"The installed Unity player needs a matching scripting interpreter."]; return;
         }
         self.legacyFramework = legacy[@"framework"];
-        if (script) packID = [@"il2cpp-ios/2/" stringByAppendingString:packID];
-        packID = [packID stringByAppendingFormat:@"/mobile-textures-2/%@/%@/%@", legacy[@"interpreter"], legacy[@"defaults"],
-            [NSString stringWithContentsOfFile:Child(Resources(), @"pack-id") encoding:NSUTF8StringEncoding error:nil] ?: @""];
+        packID = UnityIOSImportPackID(packID, legacy,
+            [NSString stringWithContentsOfFile:Child(Resources(), @"pack-id") encoding:NSUTF8StringEncoding error:nil]);
     }
     NSString *host = Child(Resources(), @"Data");
     const BOOL coldLegacy = legacy && !runtime;

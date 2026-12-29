@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from xml.parsers.expat import ExpatError
 import zipfile
 
 
@@ -19,17 +20,19 @@ REQUIRED_PURPOSES = {
     CAMERA_IMPORT: "NSCameraUsageDescription",
     b"_OBJC_CLASS_$_CLLocationManager": "NSLocationWhenInUseUsageDescription",
 }
-REQUIRED_PRIVACY_MANIFEST_FRAMEWORKS = (
-    "UnityFramework.framework",
-    "AetherUnityManaged.framework",
-)
+# These helpers don't call required-reason APIs themselves. TN3181 requires
+# omitting NSPrivacyAccessedAPITypes in that case, not emitting an empty list.
+NO_REQUIRED_REASON_APIS = {
+    "AetherUnityCompatibility.framework",
+    "AetherUnityCubism.framework",
+    "AetherUnityScripting.framework",
+    "AetherUnitySteam.framework",
+}
 
 
 def _needs_privacy_manifest(framework):
-    if framework in REQUIRED_PRIVACY_MANIFEST_FRAMEWORKS:
-        return True
-    return (framework.startswith("AetherUnity") and framework.endswith(".framework")
-            and len(framework) > len("AetherUnity.framework") and framework[len("AetherUnity")].isdigit())
+    return (framework == "UnityFramework.framework" or
+            (framework.startswith("AetherUnity") and framework.endswith(".framework")))
 
 
 def verify(ipa):
@@ -57,10 +60,36 @@ def verify(ipa):
             if manifest_path not in names:
                 failures.append(f"{prefix} is missing PrivacyInfo.xcprivacy")
                 continue
-            manifest = plistlib.loads(archive.read(manifest_path))
+            try:
+                manifest = plistlib.loads(archive.read(manifest_path))
+            except (plistlib.InvalidFileException, ValueError, ExpatError):
+                failures.append(f"{manifest_path} is not a valid plist")
+                continue
+            if not isinstance(manifest, dict):
+                failures.append(f"{manifest_path} must be a dictionary")
+                continue
+            if framework in NO_REQUIRED_REASON_APIS:
+                if manifest.get("NSPrivacyTracking") is not False:
+                    failures.append(f"{manifest_path} must declare NSPrivacyTracking as false")
+                if "NSPrivacyAccessedAPITypes" not in manifest:
+                    continue
             api_types = manifest.get("NSPrivacyAccessedAPITypes")
-            if not isinstance(manifest, dict) or not isinstance(api_types, list) or not api_types:
+            if not isinstance(api_types, list) or not api_types:
                 failures.append(f"{manifest_path} must declare NSPrivacyAccessedAPITypes")
+                continue
+            for index, entry in enumerate(api_types):
+                field = f"{manifest_path} NSPrivacyAccessedAPITypes[{index}]"
+                if not isinstance(entry, dict):
+                    failures.append(f"{field} must be a dictionary")
+                    continue
+                category = entry.get("NSPrivacyAccessedAPIType")
+                reasons = entry.get("NSPrivacyAccessedAPITypeReasons")
+                if not isinstance(category, str) or not category.strip():
+                    failures.append(f"{field} must declare a nonempty NSPrivacyAccessedAPIType")
+                if not isinstance(reasons, list) or not reasons or not all(
+                    isinstance(reason, str) and reason.strip() for reason in reasons
+                ):
+                    failures.append(f"{field} must declare NSPrivacyAccessedAPITypeReasons as a nonempty list of strings")
         binary = Path(scratch) / "executable"
         for item in archive.infolist():
             if not item.filename.startswith(APP) or item.file_size < 4:

@@ -30,6 +30,7 @@ PLAYERS = {
     "2020.3.48f1": ("2020.3.48f1", "b805b124c6b7", "md5-so3iPkPDJO5yesYeJG/EVQ==", "pkg"),
     "2021.3.45f1": ("2021.3.45f1", "0da89fac8e79", "md5-C4EvUprQm4pwOtjWcqXVWA==", "pkg"),
     "2022.3.26f1": ("2022.3.26f1", "ec6cd8118806", "md5-8ZdxXE2ZyYYfFbKI8G8Tww==", "pkg"),
+    "6000.3.12f1": ("6000.3.12f1", "fca03ac9b0d5", "md5-L08lxfO4FFO1hSv30PN5EQ==", "pkg"),
 }
 
 
@@ -52,12 +53,13 @@ def android_lib_tag(version):
     return version.split("f", 1)[0].replace(".", "_")
 
 
-def verify_scripting_exports(libs, nm):
+def verify_scripting_exports(libs, nm, *, mono=False):
     # Android players resolve the C API by name at startup. Missing entries
     # would otherwise only be noticed after launching this particular SDK.
-    symbols = subprocess.check_output([nm, "-D", "--defined-only", "-j", libs / "libaetherunityil2cpp.so"])
+    library = "libil2cpp.so" if mono else "libaetherunityil2cpp.so"
+    symbols = subprocess.check_output([nm, "-D", "--defined-only", "-j", libs / library])
     exports = set(symbols.splitlines())
-    releases, _ = mobile.players()
+    releases = PLAYERS if mono else mobile.players()[0]
     for version in releases:
         player = libs / f"libaetherunity{android_lib_tag(version)}unity.so"
         required = set(re.findall(rb"\0(il2cpp_[a-zA-Z0-9_]+)(?=\0)", player.read_bytes()))
@@ -66,7 +68,7 @@ def verify_scripting_exports(libs, nm):
             raise ValueError(f"Missing Android scripting API for Unity {version}")
         missing = sorted(name.decode("ascii") for name in required - exports)
         if missing:
-            raise ValueError(f"Missing Android interpreter exports for Unity {version}: {', '.join(missing)}")
+            raise ValueError(f"Missing Android interpreter exports for Unity {version} in {library}: {', '.join(missing)}")
 
 
 LIBRARIES = ["libaetherunityil2cpp.so", "libemuimport.so", "libil2cpp.so", "libaetherunitycompat.so", "libaethereffekseer.so"]
@@ -153,7 +155,11 @@ def sdk_pack(cache, assets, libs, sdk, name, recipe):
         compiled.mkdir()
         bridge_sources = [HOST / "android/bitter/jnibridge/JNIBridge.java", RUNTIME / "android/bridge/IL2CPPPlayer.java"]
         if name in PLAYERS:
-            bridge_sources.append(RUNTIME / "android/bridge/LegacyPlayerActivity.java")
+            # Unity 6 separates the player from its FrameLayout. Build the
+            # appropriate Java adapter together with each SDK's own classes.
+            adapter = "unity6" if name.startswith("6000.") else "legacy"
+            bridge_sources.extend([RUNTIME / "android/bridge/LegacyPlayerActivity.java",
+                                   RUNTIME / "android/bridge" / adapter / "MonoPlayer.java"])
         if name == "2020.3.48f1":
             bridge_sources.append(RUNTIME / "android/bridge/HFPStatus.java")
         run("javac", "-encoding", "UTF-8", "-source", "8", "-target", "8", "-classpath", os.pathsep.join(map(str, (platform, patched_classes))),
@@ -292,6 +298,7 @@ def stage(build, cache, sdk, ndk, prefix):
             print("Staging Unity Android", version, flush=True)
             sdk_pack(cache, assets, libs, sdk, version, recipe)
         verify_scripting_exports(libs, tools / "llvm-nm")
+        verify_scripting_exports(libs, tools / "llvm-nm", mono=True)
         write_il2cpp_catalog(assets)
         if dest.exists(): dest.rename(Path(tmp) / "previous")
         next_pack.rename(dest)

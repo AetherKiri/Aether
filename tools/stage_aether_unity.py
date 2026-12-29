@@ -13,6 +13,7 @@ import tempfile
 import zipfile
 
 import unity_effekseer
+from unity_mobile_il2cpp import LICENSES as IL2CPP_LICENSES, write_ios_privacy_manifest
 from build_legacy_unity_ios import stage_players
 from unity_legacy_sdk import (IOS_IPA, apple_codec_options, build_mac_presentation, install_mac_players,
                               install_mac_presentation, verify_managed_host)
@@ -141,7 +142,7 @@ def stage_mac(app, cache, arch):
         if (helpers / "IL2CPP").is_dir():
             shutil.rmtree(helpers / "IL2CPP")
         (resources / "il2cpp-players.plist").unlink(missing_ok=True)
-        for name in ("Blink-LICENSE.txt", "Dyncall-LICENSE.txt", "BearSSL-LICENSE.txt"):
+        for name in IL2CPP_LICENSES:
             (resources / name).unlink(missing_ok=True)
         (resources / "pack-id").unlink(missing_ok=True)
         if (helpers / "EmuHost.app").is_dir():
@@ -222,9 +223,10 @@ def importer_framework(build, directory):
         "-isysroot", sdk, "-dynamiclib", "-Wl,-u,_EmuImportApple", "-Wl,-exported_symbol,_EmuImportApple",
         "-Wl,-u,_EmuImportLegacyMetal", "-Wl,-exported_symbol,_EmuImportLegacyMetal",
         "-Wl,-u,_EmuImportLegacyMetalBundle", "-Wl,-exported_symbol,_EmuImportLegacyMetalBundle",
+        "-Wl,-u,_EmuImportMobileBundleFile", "-Wl,-exported_symbol,_EmuImportMobileBundleFile",
         "-Wl,-u,_EmuPrepareVersionResource", "-Wl,-exported_symbol,_EmuPrepareVersionResource",
         "-Wl,-install_name,@rpath/" + name + ".framework/" + name,
-        build / "libemuimport.a", build / "libhlslcc.a", build / "liblz4.a", "-lz", "-o", framework / name)
+        build / "libemuimport.a", build / "libhlslcc.a", build / "liblz4.a", "-lz", "-lobjc", "-o", framework / name)
     info = {"CFBundleIdentifier": "org.aetherkiri.unityimport", "CFBundleExecutable": name,
             "CFBundleName": name, "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0",
             "CFBundlePackageType": "FMWK", "CFBundleSupportedPlatforms": ["iPhoneOS"], "MinimumOSVersion": "16.0"}
@@ -264,9 +266,6 @@ def ios_cubism_framework(frameworks):
              "CFBundleName": name, "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0",
              "CFBundlePackageType": "FMWK", "CFBundleSupportedPlatforms": ["iPhoneOS"], "MinimumOSVersion": "16.0"}
     (framework / "Info.plist").write_bytes(plistlib.dumps(props))
-    (framework / "PrivacyInfo.xcprivacy").write_bytes(plistlib.dumps({
-        "NSPrivacyTracking": False, "NSPrivacyTrackingDomains": [],
-        "NSPrivacyCollectedDataTypes": [], "NSPrivacyAccessedAPITypes": []}))
     return framework / name
 
 
@@ -352,6 +351,9 @@ def stage_ios(project, cache):
             compatibility = ios_compatibility_framework(cache, frameworks)
             cubism = ios_cubism_framework(frameworks)
             effekseer = unity_effekseer.stage_ios(cache, frameworks, resources)
+            for helper in (binary, offline, compatibility, cubism, effekseer):
+                if helper:
+                    write_ios_privacy_manifest(helper.parent)
             stamp(resources, fingerprint + digest(binary) + digest(offline) + digest(compatibility)
                   + (digest(cubism) if cubism else "") + digest(effekseer))
             stage_players(cache, frameworks, resources)

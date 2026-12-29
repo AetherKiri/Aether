@@ -2,6 +2,9 @@ package org.aether.unity;
 
 import android.content.res.AssetManager;
 import java.io.*;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.MessageDigest;
@@ -63,6 +66,50 @@ final class GameImport {
     static void remove(File path) throws IOException {
         if (path.isDirectory() && !Files.isSymbolicLink(path.toPath())) for (File file : list(path)) remove(file);
         Files.deleteIfExists(path.toPath());
+    }
+    // The IL2CPP process can be killed without executing native destructors.
+    // Reclaim only private, marked sessions whose owner has released its lock.
+    static void releaseOldAssets(File appData, File cache, File source, File saves, FileLock player) {
+        if (player == null || !player.isValid() || player.isShared()) return;
+        try {
+            Path home = appData.getCanonicalFile().toPath();
+            Path base = cache.getCanonicalFile().toPath();
+            Path game = source.getCanonicalFile().toPath(), save = saves.getCanonicalFile().toPath();
+            Path root = base.resolve("Player");
+            if (!base.startsWith(home) || base.equals(home) || Files.isSymbolicLink(cache.toPath()) ||
+                    base.startsWith(game) || game.startsWith(base) || base.startsWith(save) || save.startsWith(base) ||
+                    !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS) ||
+                    !Files.isRegularFile(root.resolve("source-index"), LinkOption.NOFOLLOW_LINKS) ||
+                    !Files.isRegularFile(root.resolve("data.apk"), LinkOption.NOFOLLOW_LINKS)) return;
+            for (File entry : list(root.toFile())) {
+                if (!entry.getName().matches("aether-assets-[a-zA-Z0-9]{6}") ||
+                        !Files.isDirectory(entry.toPath(), LinkOption.NOFOLLOW_LINKS)) continue;
+                Path marker = entry.toPath().resolve(".aether-session");
+                if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS)) continue;
+                try (FileChannel channel = FileChannel.open(marker, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+                     FileLock lease = channel.tryLock()) {
+                    if (lease == null || channel.size() != 0) continue;
+                    File[] assets = list(entry);
+                    boolean known = true;
+                    for (File asset : assets) {
+                        if (asset.toPath().equals(marker)) continue;
+                        if (!Files.isRegularFile(asset.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                                !asset.getName().matches("[0-9]+-[0-9]+[.]bundle([.]mobile-[0-9]+([.]part)?)?|capture-[0-9]+[.]png|[.]aether-copy-[0-9]+-[0-9]+")) {
+                            known = false;
+                            break;
+                        }
+                    }
+                    if (!known) continue;
+                    for (File asset : assets) if (!asset.toPath().equals(marker)) Files.delete(asset.toPath());
+                    Files.delete(marker);
+                    Files.delete(entry.toPath());
+                } catch (OverlappingFileLockException | IOException busy) {
+                    // A busy or inaccessible session can be retried on the next launch.
+                }
+            }
+        } catch (IOException | UnsupportedOperationException unavailable) {
+            // Cleanup is optional on filesystems without no-follow locks.
+        }
     }
     static void move(File from, File to) throws IOException {
         Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -193,7 +240,21 @@ final class GameImport {
         }
     }
 
-    private static void zip(File data, File dir, ZipOutputStream out, CountedStream sink, boolean il2cpp) throws IOException {
+    static void writeDataApk(File data, File target, boolean il2cpp, boolean loose, byte[] id) throws IOException {
+        try (CountedStream sink = new CountedStream(new BufferedOutputStream(new FileOutputStream(target)));
+             ZipOutputStream out = new ZipOutputStream(sink)) {
+            zip(data, data, out, sink, il2cpp, loose);
+            // Both backends use Unity's Android IL2CPP player. It checks this
+            // token before extracting resources for a different game or build.
+            String guid = UUID.nameUUIDFromBytes(id).toString().replace("-", "");
+            out.putNextEntry(new ZipEntry("assets/bin/Data/unity_app_guid"));
+            out.write(guid.getBytes(StandardCharsets.US_ASCII));
+            out.closeEntry();
+        }
+    }
+
+    private static void zip(File data, File dir, ZipOutputStream out, CountedStream sink,
+                            boolean il2cpp, boolean loose) throws IOException {
         byte[] buffer = new byte[BUFFER_SIZE];
         for (File file : list(dir)) {
             String relative = data.toPath().relativize(file.toPath()).toString();
@@ -201,7 +262,7 @@ final class GameImport {
                 if ((dir.equals(data) && (file.getName().equals("Resources") || file.getName().equals("Managed"))) ||
                     (il2cpp && (relative.equals("il2cpp_data") || relative.equals("il2cpp_data/Metadata") ||
                                relative.equals("il2cpp_data/Resources"))))
-                    zip(data, file, out, sink, il2cpp);
+                    zip(data, file, out, sink, il2cpp, loose);
                 continue;
             }
             String name = file.getName();
@@ -228,10 +289,10 @@ final class GameImport {
             out.putNextEntry(entry);
             try (InputStream in = new FileInputStream(file)) { copy(in, out); }
             out.closeEntry();
-            // Unity reads the scene from the mounted APK. Release only the private
-            // staging copy, or the link itself, never a file in the source game.
-            if ((il2cpp && sceneFile(data, file)) ||
-                (dir.equals(data) && sceneStream(name) && Files.isSymbolicLink(file.toPath())))
+            // Loose scene streams start as private staging links. The ASTC
+            // converter can replace the link with a regular file. Both are
+            // consumed by the mounted APK, and deletion never follows a link.
+            if ((il2cpp && sceneFile(data, file)) || (loose && dir.equals(data) && sceneStream(name)))
                 Files.delete(file.toPath());
         }
     }
@@ -324,7 +385,8 @@ final class GameImport {
             File data = new File(stage, "Game_Data");
             if (!new File(source, "globalgamemanagers").isFile()) check(unpack(new File(source,"data.unity3d").getPath(), data.getPath()));
             boolean loose = new File(source, "globalgamemanagers").isFile() &&
-                (il2cpp || version.startsWith("2020.") || version.startsWith("2021.") || version.startsWith("2022."));
+                (il2cpp || version.startsWith("2020.") || version.startsWith("2021.") ||
+                 version.startsWith("2022.") || version.startsWith("6000."));
             boolean streaming = !il2cpp && loose && version.equals("2020.3.48f1") &&
                 new File(source, "StreamingAssets/aa/catalog.json").isFile();
             tree(source, source, data, true, loose, streaming);
@@ -345,18 +407,7 @@ final class GameImport {
                         throw new IOException("Unresolved external Unity bundle");
                 }
             }
-            try (CountedStream sink = new CountedStream(new BufferedOutputStream(new FileOutputStream(new File(stage, "data.apk"))));
-                 ZipOutputStream out = new ZipOutputStream(sink)) {
-                zip(data, data, out, sink, il2cpp);
-                if (il2cpp) {
-                    // Android uses this token to invalidate extracted metadata
-                    // when switching games or importing an updated build.
-                    String guid = UUID.nameUUIDFromBytes(id).toString().replace("-", "");
-                    out.putNextEntry(new ZipEntry("assets/bin/Data/unity_app_guid"));
-                    out.write(guid.getBytes(StandardCharsets.US_ASCII));
-                    out.closeEntry();
-                }
-            }
+            writeDataApk(data, new File(stage, "data.apk"), il2cpp, loose, id);
             Files.write(new File(stage,"source-index").toPath(), id);
             remove(old);
             if (active.exists()) move(active, old);

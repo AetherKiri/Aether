@@ -22,6 +22,7 @@
 # Optional environment:
 #   R2_PUBLIC_BASE_URL    Public base URL used for absolute links in latest.json
 #   R2_PREFIX             Optional key prefix, e.g. staging
+#   R2_VERSION_ONLY=1     Only repair versioned files, skipping promotion and pruning
 #   R2_RETAIN_VERSIONS    Number of versioned directories to keep (default: 5,
 #                         0 disables pruning)
 #   GITHUB_REPOSITORY     owner/repo, used for release_url
@@ -363,6 +364,12 @@ upload_object \
   "${prefix}android/${version}/SHA256SUMS.txt" \
   "text/plain; charset=utf-8" \
   "$immutable_cache"
+
+# A manual repair must never promote an old build or remove newer releases.
+if [[ "${R2_VERSION_ONLY:-0}" == "1" ]]; then
+  echo "Verified both versioned APKs for ${raw_tag}. Latest pointers and retention left unchanged."
+  exit 0
+fi
 
 current_version=""
 if [[ "$dry_run" != "1" ]]; then

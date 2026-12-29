@@ -70,13 +70,25 @@ back to the GitHub release asset when the object is missing, the request fails,
 or the probe times out. Older versions always use GitHub, and the dialog keeps a
 separate GitHub backup action.
 
-The stable APK link is `android/latest/Aether-android-latest.apk`. During the transition, R2 also serves a copy at `android/<version>/AetherKiri-<version>-android.apk` for older clients. Only the versioned APK has a compatibility copy. Remove the copy step manually after the transition.
+The stable APK link is `android/latest/Aether-android-latest.apk`. During the transition, R2 also serves a copy at `android/<version>/AetherKiri-<version>-android.apk` for older clients. Both names use the same APK with explicit download headers and SHA-256 metadata. Each upload must pass the size and metadata checks before promotion.
 
 After a successful publish the script keeps the five newest `android/<version>/`
 directories and deletes older ones. Override the count with the
 `R2_RETAIN_VERSIONS` repository variable; `0` disables pruning. The
 `android/latest/*` aliases, `latest.json`, and the version referenced by
 `latest.json` are never pruned.
+
+### Repair a published Android mirror
+
+To repair an existing release, run the mirror workflow on `main` with the exact tag.
+
+```sh
+gh workflow run publish-r2.yml --repo AetherKiri/Aether --ref main -f release_tag=1.2.8-alpha.3
+```
+
+The workflow checks the APK against the digest on the published GitHub Release,
+then writes both APK names and `SHA256SUMS.txt` under that version only.
+It skips builds, store uploads, stable pointer updates, and retention cleanup.
 
 ## Store Packaging
 

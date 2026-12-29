@@ -1,0 +1,108 @@
+name: Publish Android mirror
+
+on:
+  workflow_call:
+    secrets:
+      R2_ENDPOINT:
+        required: false
+      R2_ACCESS_KEY_ID:
+        required: false
+      R2_SECRET_ACCESS_KEY:
+        required: false
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published release tag to repair (versioned files only)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    name: Verify and mirror APK
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag') ||
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publish-r2
+      cancel-in-progress: false
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+      R2_VERSION_ONLY: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
+
+    steps:
+      - name: Check R2 configuration
+        id: config
+        env:
+          R2_ENDPOINT: ${{ vars.R2_ENDPOINT || secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          [[ -n "$R2_ENDPOINT" ]] || missing+=("R2_ENDPOINT")
+          [[ -n "$R2_ACCESS_KEY_ID" ]] || missing+=("R2_ACCESS_KEY_ID")
+          [[ -n "$R2_SECRET_ACCESS_KEY" ]] || missing+=("R2_SECRET_ACCESS_KEY")
+          if (( ${#missing[@]} > 0 )); then
+            if [[ "$R2_VERSION_ONLY" == 1 ]]; then
+              echo "::error::Cannot repair R2 without ${missing[*]}"
+              exit 1
+            fi
+            echo "::notice::Skipping R2 publishing; configure ${missing[*]} to enable it."
+            exit 0
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout publishing script
+        if: steps.config.outputs.enabled == 'true'
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Download and verify published Android APK
+        if: steps.config.outputs.enabled == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]
+          asset="Aether-${RELEASE_TAG}-android.apk"
+          mkdir -p r2-apk
+          for attempt in 1 2 3 4 5; do
+            if gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --pattern "$asset" --dir r2-apk --clobber; then
+              break
+            fi
+            if (( attempt == 5 )); then exit 1; fi
+            sleep 10
+          done
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json tagName,isDraft,publishedAt,assets > "$RUNNER_TEMP/r2-release.json"
+          digest="$(jq -er --arg tag "$RELEASE_TAG" --arg apk "$asset" '
+            select(.tagName == $tag and .isDraft == false and .publishedAt != null)
+            | .assets[] | select(.name == $apk and .state == "uploaded") | .digest
+          ' "$RUNNER_TEMP/r2-release.json")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "${digest#sha256:}  r2-apk/$asset" | sha256sum --check
+          echo "RELEASE_PUBLISHED_AT=$(jq -er .publishedAt "$RUNNER_TEMP/r2-release.json")" >> "$GITHUB_ENV"
+
+      - name: Publish release to R2
+        if: steps.config.outputs.enabled == 'true'
+        shell: bash
+        env:
+          R2_ENDPOINT: ${{ vars.R2_ENDPOINT || secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ vars.R2_BUCKET || 'aether' }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL }}
+          R2_RETAIN_VERSIONS: ${{ vars.R2_RETAIN_VERSIONS }}
+        run: |
+          set -euo pipefail
+          .github/scripts/publish-r2-release.sh "r2-apk/Aether-${RELEASE_TAG}-android.apk"

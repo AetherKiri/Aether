@@ -50,14 +50,20 @@ func _run() -> void:
         if not catalog.has(profile_name) or int(catalog[profile_name].get("category_mask", -1)) != int(DiagnosticSession.PROFILE_MASK[profile_name]):
             _fail("shared diagnostic profile mask drifted: %s" % profile_name)
             return
-    var session_id := "godot-test-%d" % Time.get_ticks_usec()
-    OS.set_environment("AETHERKIRI_DIAGNOSTIC_SESSION", session_id)
-    OS.set_environment("AETHERKIRI_DIAGNOSTIC_PROFILE", "baseline")
-
     var fake := FakePlayer.new()
     root.add_child(fake)
     var diagnostics = DiagnosticSession.new()
     root.add_child(diagnostics)
+    if diagnostics.preferred_profile != "off" or diagnostics.profile != "off":
+        _fail("new sessions must default to off")
+        return
+    if not DiagnosticSession.external_request_present() and diagnostics.start(fake, "test-renderer"):
+        _fail("a default session started without a capture request")
+        return
+
+    var session_id := "godot-test-%d" % Time.get_ticks_usec()
+    OS.set_environment("AETHERKIRI_DIAGNOSTIC_SESSION", session_id)
+    OS.set_environment("AETHERKIRI_DIAGNOSTIC_PROFILE", "baseline")
     var previous_flag := OS.get_environment("AETHERKIRI_DIAGNOSTICS")
     OS.set_environment("AETHERKIRI_DIAGNOSTICS", "0")
     diagnostics.configure_preference("baseline")
@@ -68,6 +74,7 @@ func _run() -> void:
         OS.unset_environment("AETHERKIRI_DIAGNOSTICS")
     else:
         OS.set_environment("AETHERKIRI_DIAGNOSTICS", previous_flag)
+    diagnostics.configure_preference("off")
     diagnostics.set_translator(func(key: String):
         return {"debug.action.mark": "Mark issue", "debug.result.marked": "Marked %s", "debug.result.marker_limit": "Marker limit %s", "debug.result.unavailable": "Unavailable"}.get(key, key)
     )

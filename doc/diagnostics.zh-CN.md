@@ -2,7 +2,7 @@
 
 [English](diagnostics.md) | 简体中文
 
-统一诊断会话用于替代手工拼接 Godot 输出、C++ 日志、平台日志和临时性能探针。Debug 构建默认使用低开销 `baseline`，Release 默认关闭；Release 可在应用设置中显式开启，主机采集也会为本次会话覆盖该设置。
+统一诊断会话用于替代手工拼接 Godot 输出、C++ 日志、平台日志和临时性能探针。Debug 和 Release 构建均默认关闭诊断。可在「设置 → 诊断」中选择并保存诊断模式。主机发起的采集请求只对本次会话生效。
 
 ## 维护者快速选择
 
@@ -87,7 +87,7 @@ Android 会在采集前运行设备预检。请先用 `adb devices` 确认设备
 
 | 等级 | 重点 | 开销 |
 | --- | --- | --- |
-| `baseline` | 生命周期、Warning/Error、每秒帧统计、20 ms 慢帧 | 低，默认 |
+| `baseline` | 生命周期、Warning/Error、每秒帧统计、20 ms 慢帧 | 低 |
 | `input` | 输入接收、转发、抑制和慢输入窗口 | 低到中 |
 | `render` | GPU fallback、tick/draw/upload/present | 中 |
 | `storage` | 存储、归档、图片加载与缓存 | 中 |

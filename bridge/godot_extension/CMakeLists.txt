@@ -264,6 +264,14 @@ if(AETHERKIRI_ENABLE_RENPY AND UNIX AND NOT APPLE AND NOT ANDROID AND NOT (WEB O
 endif()
 
 if(APPLE AND NOT IOS)
+    # Match the macOS Debug preset for direct CMake builds. This file can
+    # supply libc++ vector operations shared by the frame readback paths.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang$"
+       AND NOT "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_DEBUG}" MATCHES "(^|[ \t])-O")
+        set_property(SOURCE src/aether_runtime_player.cpp APPEND PROPERTY
+            COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Og>")
+    endif()
+
     find_package(VulkanHeaders CONFIG REQUIRED)
     target_sources(aether_kiri_godot PRIVATE
         src/apple_vulkan_external_texture.mm)

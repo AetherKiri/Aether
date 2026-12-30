@@ -84,7 +84,7 @@ jobs:
             sleep 10
           done
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-            --json tagName,isDraft,publishedAt,assets > "$RUNNER_TEMP/r2-release.json"
+            --json tagName,isDraft,isPrerelease,publishedAt,body,assets > "$RUNNER_TEMP/r2-release.json"
           digest="$(jq -er --arg tag "$RELEASE_TAG" --arg apk "$asset" '
             select(.tagName == $tag and .isDraft == false and .publishedAt != null)
             | .assets[] | select(.name == $apk and .state == "uploaded") | .digest
@@ -98,6 +98,7 @@ jobs:
         shell: bash
         env:
           R2_ENDPOINT: ${{ vars.R2_ENDPOINT || secrets.R2_ENDPOINT }}
+          RELEASE_METADATA: ${{ runner.temp }}/r2-release.json
           R2_BUCKET: ${{ vars.R2_BUCKET || 'aether' }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}

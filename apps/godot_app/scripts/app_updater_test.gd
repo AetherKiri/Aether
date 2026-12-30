@@ -100,6 +100,7 @@ func _run() -> void:
     _assert(beta_picked.get("tag_name") == "v1.0.7-beta.1", "Should pick beta v1.0.7-beta.1 when include_prerelease is true")
 
     _test_pending_release()
+    _test_manifest()
 
     # 3. Test markdown to bbcode conversion
     var sample_md := "### What's Changed\n* Added **cool feature** in `app.gd` by @developer\n[Link](https://github.com)"
@@ -255,3 +256,51 @@ func _assert(condition: bool, msg: String) -> void:
         push_error("Assertion failed: " + msg)
         printerr("app_updater_test: FAIL - " + msg)
         failed = true
+
+func _manifest_entry(version: String, prefix := "Aether") -> Dictionary:
+    var base := APP_UPDATER_SCRIPT.GITHUB_REPO_RELEASES_PAGE + "/download/" + version + "/"
+    var name := prefix + "-" + version + "-android.apk"
+    return {
+        "version": version,
+        "tag": version,
+        "channel": "prerelease" if version.contains("-") else "stable",
+        "android": {"file": "android/%s/%s" % [version, name], "size_bytes": 1024, "github_url": base + name},
+        "macos": {"github_url": base + "Aether-" + version + "-macos.zip"},
+        "linux": {"github_url": base + "Aether-" + version + "-linux-x86_64.tar.gz"},
+        "release_notes": "Notes " + version,
+    }
+
+func _test_manifest() -> void:
+    var legacy := _manifest_entry("1.2.7", "AetherKiri")
+    legacy.android.erase("github_url")
+    legacy.erase("release_notes")
+    legacy.erase("macos")
+    var old := APP_UPDATER_SCRIPT._pick_manifest(legacy, false, "Android")
+    _assert(old.get("android_download_url") == "https://dl.colorcard.cc/android/1.2.7/AetherKiri-1.2.7-android.apk", "Legacy APK names survive the migration")
+    _assert(old.get("github_url") == APP_UPDATER_SCRIPT.GITHUB_REPO_RELEASES_PAGE + "/tag/1.2.7", "Legacy manifests keep a GitHub backup")
+    _assert(APP_UPDATER_SCRIPT._pick_manifest(legacy, true, "Android").is_empty(), "Consult GitHub for previews on legacy manifests")
+    _assert(APP_UPDATER_SCRIPT._pick_manifest(legacy, false, "macOS").is_empty(), "Missing desktop metadata triggers fallback")
+
+    var manifest := _manifest_entry("1.2.8")
+    manifest.schema_version = 2
+    manifest.prerelease = _manifest_entry("1.2.9-alpha.10")
+    manifest = JSON.parse_string(JSON.stringify(manifest))
+    var stable := APP_UPDATER_SCRIPT._pick_manifest(manifest, false, "Android")
+    var preview := APP_UPDATER_SCRIPT._pick_manifest(manifest, true, "Android")
+    _assert(stable.get("latest_version") == "1.2.8", "Stable users ignore previews")
+    _assert(preview.get("release_notes") == "Notes 1.2.9-alpha.10", "Preview notes follow the selected release")
+    _assert(preview.get("github_apk_url") == manifest.prerelease.android.github_url, "Preserve the matching GitHub asset")
+    _assert(APP_UPDATER_SCRIPT._pick_manifest(manifest, true, "macOS").get("github_macos_url") == manifest.prerelease.macos.github_url, "Desktop releases include a macOS zip")
+    _assert(APP_UPDATER_SCRIPT._pick_manifest(manifest, true, "Linux").get("source") == "r2", "Linux checks R2 for a published archive")
+    manifest.prerelease = _manifest_entry("1.2.8-rc.1")
+    _assert(APP_UPDATER_SCRIPT._pick_manifest(manifest, true, "Android") == stable, "Stable supersedes its release candidate")
+    manifest.prerelease = null
+    _assert(APP_UPDATER_SCRIPT._pick_manifest(manifest, true, "Android").is_empty(), "Invalid preview falls back")
+    _assert(APP_UPDATER_SCRIPT._pick_manifest(manifest, false, "Android") == stable, "Invalid preview cannot hide stable updates")
+    manifest.android.file = "android/1.2.7/Aether-1.2.7-android.apk"
+    for invalid in [manifest, [], null, {}, {"version": "unknown"}, {"android": 1}, {"schema_version": 99}]:
+        _assert(APP_UPDATER_SCRIPT._pick_manifest(invalid, false, "Android").is_empty(), "Malformed manifest triggers GitHub")
+    _assert(APP_UPDATER_SCRIPT.auto_check_due(0, 100), "First launch checks")
+    _assert(not APP_UPDATER_SCRIPT.auto_check_due(100, 86499), "Successful automatic checks are throttled")
+    _assert(APP_UPDATER_SCRIPT.auto_check_due(100, 86500), "Check again after one day")
+    _assert(APP_UPDATER_SCRIPT.auto_check_due(100, 99), "Clock rollback must not suppress checks")

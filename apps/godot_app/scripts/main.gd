@@ -556,7 +556,7 @@ const UI_TEXT := {
         "update.open_app_store": "前往 App Store 更新",
         "update.open_testflight": "前往 TestFlight 更新",
         "update.later": "稍后提醒",
-        "update.skip_version": "跳过此版本",
+        "update.snooze_day": "1天内不再提醒",
         "update.already_latest": "当前已是最新版本 (%s)",
         "update.testflight_notice": "当前为 TestFlight 测试版本，更新请在 TestFlight 应用中查看",
         "update.check_failed": "检查更新失败，请稍后重试",
@@ -1062,7 +1062,7 @@ const UI_TEXT := {
         "update.open_app_store": "前往 App Store 更新",
         "update.open_testflight": "前往 TestFlight 更新",
         "update.later": "稍後提醒",
-        "update.skip_version": "跳過此版本",
+        "update.snooze_day": "1 天內不再提醒",
         "update.already_latest": "目前已是最新版本 (%s)",
         "update.testflight_notice": "目前為 TestFlight 測試版本，更新請在 TestFlight 應用程式中查看",
         "update.check_failed": "檢查更新失敗，請稍後重試",
@@ -1566,7 +1566,7 @@ You can find it any time under Settings → QQ Group.",
         "update.open_app_store": "Update in App Store",
         "update.open_testflight": "Open TestFlight",
         "update.later": "Remind Me Later",
-        "update.skip_version": "Skip This Version",
+        "update.snooze_day": "Don’t Remind Me for 1 Day",
         "update.already_latest": "You are on the latest version (%s)",
         "update.testflight_notice": "This is a TestFlight beta build. Please check for updates in the TestFlight app.",
         "update.check_failed": "Failed to check for updates. Please try again later.",
@@ -2039,7 +2039,7 @@ You can find it any time under Settings → QQ Group.",
         "update.open_app_store": "App Store でアップデート",
         "update.open_testflight": "TestFlight を開く",
         "update.later": "あとで",
-        "update.skip_version": "このバージョンをスキップ",
+        "update.snooze_day": "1日間通知しない",
         "update.already_latest": "最新バージョンを使用しています (%s)",
         "update.testflight_notice": "現在 TestFlight ベータ版を使用しています。アップデートは TestFlight アプリでご確認ください",
         "update.check_failed": "アップデートの確認に失敗しました。後でもう一度お試しください",
@@ -2510,7 +2510,7 @@ You can find it any time under Settings → QQ Group.",
         "update.open_app_store": "App Store에서 업데이트",
         "update.open_testflight": "TestFlight 열기",
         "update.later": "나중에 알림",
-        "update.skip_version": "이 버전 건너뛰기",
+        "update.snooze_day": "하루 동안 알리지 않기",
         "update.already_latest": "최신 버전을 사용 중입니다 (%s)",
         "update.testflight_notice": "현재 TestFlight 베타 버전을 사용 중입니다. 업데이트는 TestFlight 앱에서 확인해 주세요",
         "update.check_failed": "업데이트 확인 실패. 잠시 후 다시 시도해 주세요",
@@ -3009,7 +3009,7 @@ You can find it any time under Settings → QQ Group.",
         "update.open_app_store": "Actualizar en el App Store",
         "update.open_testflight": "Abrir TestFlight",
         "update.later": "Recordármelo más tarde",
-        "update.skip_version": "Omitir esta versión",
+        "update.snooze_day": "No avisar durante 1 día",
         "update.already_latest": "Ya tienes la última versión (%s)",
         "update.testflight_notice": "Esta es una compilación beta de TestFlight. Busca actualizaciones en la app TestFlight.",
         "update.check_failed": "No se han podido buscar actualizaciones. Vuelve a intentarlo más tarde.",
@@ -3432,7 +3432,7 @@ var ios_statement_accepted_at := 0
 var legal_gate_completed := false
 var include_prerelease := false
 var update_checking := false
-var skipped_update_version := ""
+var update_reminder_time := 0
 var secret_iap_unlocked := false
 var secret_coffee_until_unix := 0
 var secret_version_tap_count := 0
@@ -5305,7 +5305,7 @@ func _load_shell_settings() -> void:
     secret_coffee_until_unix = int(cfg.get_value("unlock", "secret_coffee_until_unix", 0))
     var default_prerelease := AppUpdater.is_prerelease(_application_version_text())
     include_prerelease = bool(cfg.get_value("update", "include_prerelease", default_prerelease))
-    skipped_update_version = String(cfg.get_value("update", "skipped_version", ""))
+    update_reminder_time = int(cfg.get_value("update", "last_check_or_snooze", 0))
 
 func _configure_runtime_diagnostics() -> void:
     diagnostics_enabled = _runtime_flag("AETHERKIRI_DIAGNOSTICS") or DiagnosticSession.effective_profile(diagnostic_profile) != "off"
@@ -5394,7 +5394,7 @@ func _save_shell_settings() -> void:
     cfg.set_value("unlock", "secret_iap_unlocked", secret_iap_unlocked)
     cfg.set_value("unlock", "secret_coffee_until_unix", secret_coffee_until_unix)
     cfg.set_value("update", "include_prerelease", include_prerelease)
-    cfg.set_value("update", "skipped_version", skipped_update_version)
+    cfg.set_value("update", "last_check_or_snooze", update_reminder_time)
     cfg.save(SETTINGS_FILE)
     ProjectSettings.set_setting(SETTINGS_KEY, selected_backend)
     _apply_engine_options()
@@ -9344,9 +9344,11 @@ func _on_setting_toggle(key: String, value: bool) -> void:
         _set_settings_draft_value("error_dialog_logs", value)
     elif key == "include_prerelease":
         include_prerelease = value
+        update_reminder_time = 0
         var cfg := ConfigFile.new()
         cfg.load(SETTINGS_FILE)
         cfg.set_value("update", "include_prerelease", include_prerelease)
+        cfg.set_value("update", "last_check_or_snooze", update_reminder_time)
         cfg.save(SETTINGS_FILE)
     elif key.begins_with("advanced_"):
         var option: String = String({
@@ -10350,25 +10352,41 @@ func _open_coffee_sponsorship() -> void:
             _t("support.coffee.title")
         )
 
+func _record_update_check(status: int, is_store: bool, checked_previews: bool) -> void:
+    if is_store or checked_previews != include_prerelease:
+        return
+    if status not in [AppUpdater.CheckStatus.SUCCESS_HAS_UPDATE, AppUpdater.CheckStatus.SUCCESS_NO_UPDATE]:
+        return
+    _defer_automatic_update_check()
+
+func _defer_automatic_update_check() -> void:
+    update_reminder_time = int(Time.get_unix_time_from_system())
+    var cfg := ConfigFile.new()
+    var err := cfg.load(SETTINGS_FILE)
+    if err == OK or err == ERR_FILE_NOT_FOUND:
+        cfg.set_value("update", "last_check_or_snooze", update_reminder_time)
+        cfg.save(SETTINGS_FILE)
+
 func _check_app_update_silently() -> void:
     if update_checking:
         return
     var current_ver := _application_version_text()
     if AppUpdater.is_apple_testflight(current_ver):
         return
-    update_checking = true
     var is_store := _is_apple_app_store_build()
+    if not is_store and not AppUpdater.auto_check_due(update_reminder_time, int(Time.get_unix_time_from_system())):
+        return
+    update_checking = true
+    var checked_previews := include_prerelease
     AppUpdater.check_for_updates(
         self,
         current_ver,
         is_store,
-        include_prerelease,
+        checked_previews,
         func(status: int, info: Dictionary):
             update_checking = false
+            _record_update_check(status, is_store, checked_previews)
             if status == AppUpdater.CheckStatus.SUCCESS_HAS_UPDATE:
-                var latest_ver: String = str(info.get("latest_version", ""))
-                if not skipped_update_version.is_empty() and AppUpdater.compare_versions(latest_ver, skipped_update_version) <= 0:
-                    return
                 # If a modal dialog is currently showing (e.g. startup notice), wait until it is dismissed
                 if modal_layer != null and modal_layer.visible:
                     while modal_layer != null and modal_layer.visible:
@@ -10386,13 +10404,15 @@ func _check_app_update_manually() -> void:
 
     var current_ver := _application_version_text()
     var is_store := _is_apple_app_store_build()
+    var checked_previews := include_prerelease
     AppUpdater.check_for_updates(
         self,
         current_ver,
         is_store,
-        include_prerelease,
+        checked_previews,
         func(status: int, info: Dictionary):
             update_checking = false
+            _record_update_check(status, is_store, checked_previews)
             call_deferred("_rebuild_settings_view")
             if status == AppUpdater.CheckStatus.SUCCESS_HAS_UPDATE:
                 _show_app_update_dialog(info)
@@ -10572,37 +10592,18 @@ func _show_app_update_dialog(info: Dictionary) -> void:
             )
             action_box.add_child(backup_btn)
 
-    var secondary_row := HBoxContainer.new()
-    secondary_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    secondary_row.add_theme_constant_override("separation", 8)
-    action_box.add_child(secondary_row)
-
-    var skip_btn := _pill_button(_t("update.skip_version"))
-    skip_btn.clip_text = false
-    skip_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    skip_btn.custom_minimum_size = Vector2(0, 36)
-    ui_widgets.secondary_button(skip_btn)
-    skip_btn.pressed.connect(func():
-        update_dismissed[0] = true
-        skipped_update_version = latest_ver
-        var cfg := ConfigFile.new()
-        cfg.load(SETTINGS_FILE)
-        cfg.set_value("update", "skipped_version", skipped_update_version)
-        cfg.save(SETTINGS_FILE)
-        _dismiss_modal()
-    )
-    secondary_row.add_child(skip_btn)
-
-    var later_btn := _pill_button(_t("update.later"))
+    var later_btn := _pill_button(_t("update.later" if is_store else "update.snooze_day"))
     later_btn.clip_text = false
     later_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     later_btn.custom_minimum_size = Vector2(0, 36)
     ui_widgets.secondary_button(later_btn)
     later_btn.pressed.connect(func():
         update_dismissed[0] = true
+        if not is_store:
+            _defer_automatic_update_check()
         _dismiss_modal()
     )
-    secondary_row.add_child(later_btn)
+    action_box.add_child(later_btn)
 
 func _iap_supported_platform() -> bool:
     return AppAccessPolicy.purchases_supported(OS.get_name())

@@ -42,6 +42,12 @@ secrets:
 - `APP_STORE_CONNECT_API_PRIVATE_KEY_BASE64`: base64-encoded App Store
   Connect `AuthKey_*.p8` file.
 
+GitHub Releases publish only the Android APK and Linux archive. Unsigned iOS packages are checked on the build runner and are not uploaded. Tagged workflows still transfer signed Apple packages to the App Store Connect upload jobs through Actions artifacts, which are readable by signed-in users with repository read access.
+
+Android tag builds require `ANDROID_RELEASE_KEYSTORE_BASE64`, `ANDROID_RELEASE_KEYSTORE_ALIAS` and `ANDROID_RELEASE_KEYSTORE_PASSWORD`. The workflow signs the APK after both builds finish. It compares the release certificate with `apps/godot_app/data/android_release_sha256.txt`. Verify certificate changes independently before updating this file.
+
+Regular CI publishes the Debug APK. To keep the test signature stable across runs, set `ANDROID_DEBUG_KEYSTORE_BASE64` to a separate base64-encoded Android debug keystore with alias `androiddebugkey` and password `android`. Trusted CI in the upstream repository requires this secret and checks the APK against the pinned Debug fingerprint. Fork and Dependabot builds without access use a temporary key and cannot upgrade the upstream Debug installation. Never reuse the release keystore.
+
 ## R2 Mirror
 
 The `publish-r2` job runs after the GitHub Release is published and mirrors the

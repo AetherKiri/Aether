@@ -21,29 +21,17 @@ on:
         type: string
         default: ''
     secrets:
-      AETHER_RUNTIME_APP_PRIVATE_KEY:
-        required: false
       AETHERID:
         required: false
-      ANDROID_RELEASE_KEYSTORE_BASE64:
+      AETHER_RUNTIME_APP_PRIVATE_KEY:
+        required: false
+      ANDROID_DEBUG_KEYSTORE_BASE64:
         required: false
       ANDROID_RELEASE_KEYSTORE_ALIAS:
         required: false
+      ANDROID_RELEASE_KEYSTORE_BASE64:
+        required: false
       ANDROID_RELEASE_KEYSTORE_PASSWORD:
-        required: false
-      IOS_DISTRIBUTION_CERTIFICATE_BASE64:
-        required: false
-      IOS_DISTRIBUTION_CERTIFICATE_PASSWORD:
-        required: false
-      IOS_PROVISIONING_PROFILE_BASE64:
-        required: false
-      IOS_GAME_IMPORT_PROVISIONING_PROFILE_BASE64:
-        required: false
-      MACOS_INSTALLER_CERTIFICATE_BASE64:
-        required: false
-      MACOS_INSTALLER_CERTIFICATE_PASSWORD:
-        required: false
-      MACOS_PROVISIONING_PROFILE_BASE64:
         required: false
 
 permissions:
@@ -361,6 +349,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tests/python -p test_android_dependency_cache.py -v
           python3 -m unittest discover -s tests/python -p test_android_configure_only.py -v
+          python3 -m unittest discover -s tests/python -p test_android_build_identity.py -v
           python3 -m unittest discover -s tests/python -p test_ci_cache_policy.py -v
 
       - name: Restore Android dependency downloads
@@ -410,55 +399,13 @@ jobs:
           path: .aetherkiri-cache/android/vcpkg-binaries
           key: ${{ steps.restore-android-vcpkg-binaries.outputs.cache-primary-key }}
 
-      - name: Configure Android signing
-        env:
-          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
-          ANDROID_RELEASE_KEYSTORE_ALIAS: ${{ secrets.ANDROID_RELEASE_KEYSTORE_ALIAS }}
-          ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+      - name: Locate Android signing tools
         run: |
           set -euo pipefail
-          signing_dir="${RUNNER_TEMP}/android-signing"
-          mkdir -p "$signing_dir"
-
-          release_secret_count=0
-          [[ -n "${ANDROID_RELEASE_KEYSTORE_BASE64}" ]] && release_secret_count=$((release_secret_count + 1))
-          [[ -n "${ANDROID_RELEASE_KEYSTORE_ALIAS}" ]] && release_secret_count=$((release_secret_count + 1))
-          [[ -n "${ANDROID_RELEASE_KEYSTORE_PASSWORD}" ]] && release_secret_count=$((release_secret_count + 1))
-
-          if [[ "$release_secret_count" -eq 0 ]]; then
-            echo "Android release signing secrets are not configured; building unsigned release APK."
-            echo "ANDROID_RELEASE_SIGNED=0" >> "$GITHUB_ENV"
-            {
-              echo "### Android signing"
-              echo ""
-              echo "Release signing secrets were not available, so CI built an unsigned release APK."
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-
-          if [[ "$release_secret_count" -ne 3 ]]; then
-            echo "Android release signing secrets are incomplete. Configure all or none of ANDROID_RELEASE_KEYSTORE_BASE64, ANDROID_RELEASE_KEYSTORE_ALIAS, and ANDROID_RELEASE_KEYSTORE_PASSWORD." >&2
-            exit 1
-          fi
-
-          release_keystore="${signing_dir}/release.keystore"
-          printf '%s' "$ANDROID_RELEASE_KEYSTORE_BASE64" | base64 -d > "$release_keystore"
-          chmod 600 "$release_keystore"
-          keytool -list \
-            -keystore "$release_keystore" \
-            -storepass "$ANDROID_RELEASE_KEYSTORE_PASSWORD" \
-            -alias "$ANDROID_RELEASE_KEYSTORE_ALIAS" >/dev/null
-
-          {
-            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$release_keystore"
-            echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=$ANDROID_RELEASE_KEYSTORE_ALIAS"
-            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=$ANDROID_RELEASE_KEYSTORE_PASSWORD"
-            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$release_keystore"
-            echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=$ANDROID_RELEASE_KEYSTORE_ALIAS"
-            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$ANDROID_RELEASE_KEYSTORE_PASSWORD"
-            echo "ANDROID_RELEASE_SIGNED=1"
-          } >> "$GITHUB_ENV"
-          perl -0pi -e 's/(name="Android Release".*?package\/signed=)false/${1}true/s' apps/godot_app/export_presets.cfg
+          tools="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -1)"
+          test -x "$tools"
+          test -x "$(dirname "$tools")/aapt"
+          dirname "$tools" >> "$GITHUB_PATH"
 
       - name: Build Android Release
         run: |
@@ -478,13 +425,37 @@ jobs:
           fi
 
       - name: Build Android Debug
+        env:
+          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+          REQUIRE_CI_SIGNER: ${{ github.repository == 'AetherKiri/Aether' && env.AETHERKIRI_WITH_INTERNAL == 'true' && !inputs.release_version }}
         run: |
           set -euo pipefail
           chmod +x ./build.sh
           export CMAKE_C_COMPILER_LAUNCHER=ccache
           export CMAKE_CXX_COMPILER_LAUNCHER=ccache
           export NDK_CCACHE=ccache
+          # A persistent, dedicated debug keystore allows upgrades between CI runs.
+          # Forks use a fresh key and never receive a release credential.
+          verify_args=()
+          if [[ "$REQUIRE_CI_SIGNER" == "true" ]]; then
+            : "${ANDROID_DEBUG_KEYSTORE_BASE64:?Missing persistent CI debug keystore}"
+            verify_args+=(--debug-sha256 ec9c5a80b7a7a974ba5a024e80d85c9da61684cd239a7c7020904e4aa7275657)
+          fi
+          signing_dir="$(mktemp -d "$RUNNER_TEMP/debug.XXXXXXXX")"
+          export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$signing_dir/debug.keystore"
+          export GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey
+          export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android
+          trap 'rm -f "$GODOT_ANDROID_KEYSTORE_DEBUG_PATH"' EXIT
+          if [[ -n "$ANDROID_DEBUG_KEYSTORE_BASE64" ]]; then
+            printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 -d > "$GODOT_ANDROID_KEYSTORE_DEBUG_PATH"
+          else
+            keytool -genkeypair -keystore "$GODOT_ANDROID_KEYSTORE_DEBUG_PATH" -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 3650 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          unset ANDROID_DEBUG_KEYSTORE_BASE64
           ./build.sh android debug --jobs=4
+          python3 .github/scripts/verify-android-apk.py out/godot/android/debug/Aether-debug.apk "${verify_args[@]}"
 
       - name: Verify exported APKs
         run: |
@@ -510,8 +481,30 @@ jobs:
         if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
         run: python3 .github/scripts/verify-nexas-release.py out/godot/android/release/Aether-release.apk
 
+      - name: Sign and verify the tagged APK
+        if: inputs.release_version != '' && github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name == inputs.release_version
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_KEYSTORE_ALIAS: ${{ secrets.ANDROID_RELEASE_KEYSTORE_ALIAS }}
+          ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_RELEASE_KEYSTORE_BASE64:?Missing release keystore}"
+          : "${ANDROID_RELEASE_KEYSTORE_ALIAS:?Missing release key alias}"
+          : "${ANDROID_RELEASE_KEYSTORE_PASSWORD:?Missing release password}"
+          keystore="$(mktemp "$RUNNER_TEMP/release.XXXXXXXX")"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$ANDROID_RELEASE_KEYSTORE_BASE64" | base64 -d > "$keystore"
+          unset ANDROID_RELEASE_KEYSTORE_BASE64
+          apk=out/godot/android/release/Aether-release.apk
+          apksigner sign --ks "$keystore" --ks-key-alias "$ANDROID_RELEASE_KEYSTORE_ALIAS" \
+            --ks-pass env:ANDROID_RELEASE_KEYSTORE_PASSWORD --key-pass env:ANDROID_RELEASE_KEYSTORE_PASSWORD "$apk"
+          unset ANDROID_RELEASE_KEYSTORE_PASSWORD
+          python3 .github/scripts/verify-android-apk.py "$apk" --version "$AETHER_VERSION" \
+            --code "$AETHER_BUILD_NUMBER"
+
       - name: Upload Release APK
-        if: success()
+        if: inputs.release_version != '' && github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name == inputs.release_version
         uses: actions/upload-artifact@v7
         with:
           name: android-release-apk

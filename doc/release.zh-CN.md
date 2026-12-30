@@ -37,6 +37,12 @@ Xcode 27.1，并在构建前校验版本。[镜像软件清单](https://github.c
 - `APP_STORE_CONNECT_API_PRIVATE_KEY_BASE64`：base64 编码的 App Store
   Connect `AuthKey_*.p8` 文件。
 
+GitHub Release 只发布 Android APK 和 Linux 压缩包。未签名 iOS 包仅在构建机器上验证，不上传。标签构建仍通过 Actions 产物将已签名的 Apple 商店包交给 App Store Connect 上传任务，登录且具有仓库读取权限的用户可以下载这些中转产物。
+
+Android 标签构建需要 `ANDROID_RELEASE_KEYSTORE_BASE64`、`ANDROID_RELEASE_KEYSTORE_ALIAS` 和 `ANDROID_RELEASE_KEYSTORE_PASSWORD`。工作流在两种构建完成后单独签署正式 APK，核对 `apps/godot_app/data/android_release_sha256.txt` 中的证书指纹。轮换证书前应先独立确认新指纹。
+
+常规 CI 发布 Debug APK。若需要跨构建覆盖升级，请将独立 Android 测试 keystore 的 Base64 内容配置为 `ANDROID_DEBUG_KEYSTORE_BASE64`，别名为 `androiddebugkey`，密码为 `android`。上游仓库的受信任 CI 要求此配置存在，并检查 APK 是否匹配指定的 Debug 证书指纹。无法读取密钥的 Fork 和 Dependabot 构建使用临时签名，不能覆盖安装上游测试包。不要复用正式 keystore。
+
 ## R2 镜像
 
 GitHub Release 发布后，`publish-r2` job 会把 Android APK 镜像到 Cloudflare R2。

@@ -140,7 +140,7 @@ SWF 引用的本地相对路径资源从其所在目录读取，SharedObject 存
 | macOS | macOS 13.0（Ventura） | App Store（Apple Silicon） |
 | iOS / iPadOS | iOS / iPadOS 16.0，`arm64` 真机 | App Store；另有模拟器开发构建 |
 | Android | Android 8.0（API 26），`arm64-v8a` | GitHub Release APK |
-| Web | 支持 wasm SIMD + threads、`SharedArrayBuffer`、COOP/COEP 的浏览器 | 自托管静态导出 |
+| Web | 支持 wasm SIMD + threads、`SharedArrayBuffer`、COOP/COEP 的浏览器 | 实验性自托管导出，暂停维护 |
 | Linux | `x86_64` | GitHub Release 归档包；也可通过 `./build.sh linux release` 自行编译 |
 | Windows | 自行编译 | 本地编译 native 目标 |
 
@@ -324,8 +324,10 @@ xcrun devicectl device install app --device <id> <path>/Aether.app
 ```bash
 ./build.sh android debug --abi=arm64-v8a
 adb install -r out/godot/android/debug/Aether-debug.apk
-adb shell monkey -p org.github.krkr2.aetherkiri -c android.intent.category.LAUNCHER 1
+adb shell am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p com.aetherkiri.aether.debug
 ```
+
+Aether Debug（`com.aetherkiri.aether.debug`）可与正式版 Aether（`org.github.krkr2.aetherkiri`）共存。两个应用的私有文件和目录授权相互独立，但选择同一个游戏目录时仍可能共用游戏存档。切换版本前请先备份存档。
 
 Android 构建默认移除打包库中运行时不需要的原生符号，Debug 构建也如此。完整符号保留在 `out/android/arm64-v8a/debug` 中，可用于原生调试和崩溃符号化。如需将完整符号一同打入 Debug 包，请运行 `KEEP_ANDROID_DEBUG_SYMBOLS=1 ./build.sh android debug`。
 

@@ -23,7 +23,8 @@ import webbrowser
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT_ROOT = ROOT / "out" / "diagnostics"
-ANDROID_PACKAGE = "org.github.krkr2.aetherkiri"
+ANDROID_PACKAGE = "com.aetherkiri.aether.debug"
+ANDROID_RELEASE_PACKAGE = "org.github.krkr2.aetherkiri"
 ANDROID_DIAGNOSTIC_ROOT = "/storage/emulated/0/Documents/Aether/Diagnostics"
 IOS_BUNDLE = "com.liuyu.aetherkiri.kr37s"
 MAC_APP_NAME = "Aether"
@@ -171,6 +172,8 @@ def parse_adb_devices(listing: str) -> dict[str, str]:
 
 
 def android_preflight(args: argparse.Namespace) -> None:
+    if getattr(args, "build_install", False) and getattr(args, "android_package", ANDROID_PACKAGE) != ANDROID_PACKAGE:
+        raise DiagnoseError("--build-install only supports the Debug package")
     args.adb = resolve_adb_executable()
     run([args.adb, "start-server"], check=False)
     listing = output([args.adb, "devices"], check=False)
@@ -279,6 +282,7 @@ def wait_android_session(args: argparse.Namespace, session: str, timeout: float 
 
 def android_prepare(args: argparse.Namespace, bundle: Path, env: dict[str, str]) -> dict[str, Any]:
     del env
+    package = getattr(args, "android_package", ANDROID_PACKAGE)
     wait_for_android_transport(args)
     if getattr(args, "build_install", False):
         apk = ROOT / "out/godot/android/debug/Aether-debug.apk"
@@ -286,11 +290,11 @@ def android_prepare(args: argparse.Namespace, bundle: Path, env: dict[str, str])
             raise DiagnoseError(f"Android APK not found: {apk}")
         android_install(args, apk)
     write_android_diagnostic_request(args, bundle)
-    run(adb_command(args, "shell", "am", "force-stop", ANDROID_PACKAGE), check=False)
+    run(adb_command(args, "shell", "am", "force-stop", package), check=False)
     run(adb_command(args, "logcat", "-c"), check=False)
-    run(adb_command(args, "shell", "monkey", "-p", ANDROID_PACKAGE,
+    run(adb_command(args, "shell", "monkey", "-p", package,
                     "-c", "android.intent.category.LAUNCHER", "1"))
-    pid = wait_for_pid(args, ANDROID_PACKAGE)
+    pid = wait_for_pid(args, package)
     wait_android_session(args, args.session)
     console_file = (bundle / "platform/logcat-live.txt").open("wb")
     console = subprocess.Popen(
@@ -305,7 +309,7 @@ def android_prepare(args: argparse.Namespace, bundle: Path, env: dict[str, str])
                         "-t", "30s", "sched", "freq", "idle", "am", "wm", "gfx", "view"),
             cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
-    return {"pid": pid, "console": console, "console_file": console_file, "trace": trace}
+    return {"package": package, "pid": pid, "console": console, "console_file": console_file, "trace": trace}
 
 
 def safe_extract_tar(data: bytes, destination: Path) -> None:
@@ -325,6 +329,7 @@ def android_collect(args: argparse.Namespace, bundle: Path, state: dict[str, Any
             encoding="utf-8",
         )
         return
+    package = state["package"]
     terminate(state.get("trace"), 2)
     terminate(state.get("console"), 2)
     if state.get("console_file") is not None:
@@ -335,9 +340,9 @@ def android_collect(args: argparse.Namespace, bundle: Path, state: dict[str, Any
         check=False, output_path=platform / "logcat-warning-error.txt")
     run(adb_command(args, "logcat", "-b", "crash", "-d"),
         check=False, output_path=platform / "logcat-crash.txt")
-    run(adb_command(args, "shell", "dumpsys", "meminfo", ANDROID_PACKAGE),
+    run(adb_command(args, "shell", "dumpsys", "meminfo", package),
         check=False, output_path=platform / "meminfo.txt")
-    run(adb_command(args, "shell", "dumpsys", "gfxinfo", ANDROID_PACKAGE, "framestats"),
+    run(adb_command(args, "shell", "dumpsys", "gfxinfo", package, "framestats"),
         check=False, output_path=platform / "gfxinfo-framestats.txt")
     if args.include_screenshot:
         run(adb_command(args, "exec-out", "screencap", "-p"), check=False,
@@ -875,6 +880,8 @@ def parser() -> argparse.ArgumentParser:
         "--reuse-build", action="store_true",
         help="with --build-install, install the existing artifact without rebuilding",
     )
+    run_parser.add_argument("--android-package", choices=(ANDROID_PACKAGE, ANDROID_RELEASE_PACKAGE),
+                            default=ANDROID_PACKAGE, help="Installed Android app to diagnose (defaults to Debug)")
     run_parser.add_argument("--device", help="Android serial or iOS device identifier/name")
     run_parser.add_argument("--duration", type=float, help="non-interactive capture duration in seconds")
     run_parser.add_argument("--session", help="explicit diagnostic session id")

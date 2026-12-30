@@ -45,6 +45,8 @@ The command uses the already installed or exported app by default, restarts it, 
 
 An accepted marker changes the button to **Marked #N**, shows a saved confirmation, vibrates briefly on mobile, and emits a `[diagnostics] issue_marker` console/logcat line. The event stream and matching pre/post incident files are flushed immediately. The button explicitly reports when the eight-marker session limit is reached.
 
+Android targets Aether Debug (`com.aetherkiri.aether.debug`) by default. To capture an installed release, add `--android-package org.github.krkr2.aetherkiri` and omit `--build-install`.
+
 Android validates `adb devices` before capture and preserves complete wireless mDNS serials even when Bonjour adds a suffix containing spaces. It prefers the ADB under `ANDROID_SDK_ROOT`/`ANDROID_HOME`. Installation only occurs in `--build-install` mode and retries once only for a transport drop. A missing, unauthorized, or offline device fails immediately; use `--device SERIAL` when more than one ready device is connected.
 
 Raw mobile diagnostic files are accessible without root:

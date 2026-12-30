@@ -21,29 +21,17 @@ on:
         type: string
         default: ''
     secrets:
-      AETHER_RUNTIME_APP_PRIVATE_KEY:
-        required: false
       AETHERID:
         required: false
-      ANDROID_RELEASE_KEYSTORE_BASE64:
-        required: false
-      ANDROID_RELEASE_KEYSTORE_ALIAS:
-        required: false
-      ANDROID_RELEASE_KEYSTORE_PASSWORD:
+      AETHER_RUNTIME_APP_PRIVATE_KEY:
         required: false
       IOS_DISTRIBUTION_CERTIFICATE_BASE64:
         required: false
       IOS_DISTRIBUTION_CERTIFICATE_PASSWORD:
         required: false
-      IOS_PROVISIONING_PROFILE_BASE64:
-        required: false
       IOS_GAME_IMPORT_PROVISIONING_PROFILE_BASE64:
         required: false
-      MACOS_INSTALLER_CERTIFICATE_BASE64:
-        required: false
-      MACOS_INSTALLER_CERTIFICATE_PASSWORD:
-        required: false
-      MACOS_PROVISIONING_PROFILE_BASE64:
+      IOS_PROVISIONING_PROFILE_BASE64:
         required: false
 
 permissions:
@@ -488,14 +476,6 @@ jobs:
       - name: Verify NeXAS in Aether-Release-Unsigned.ipa
         if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
         run: python3 .github/scripts/verify-nexas-release.py out/godot/ios/release/Aether-Release-Unsigned.ipa
-
-      - name: Upload Release Unsigned IPA
-        if: success()
-        uses: actions/upload-artifact@v7
-        with:
-          name: ios-release-unsigned-ipa
-          path: out/godot/ios/release/Aether-Release-Unsigned.ipa
-          retention-days: 7
 
       - name: Verify NeXAS in Aether-App-Store.ipa
         if: (env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != '') && env.IOS_APP_STORE_SIGNING == '1'

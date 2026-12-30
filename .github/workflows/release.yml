@@ -26,7 +26,12 @@ jobs:
       contents: read
       packages: write
       pull-requests: read
-    secrets: inherit
+    secrets:
+      AETHERID: ${{ secrets.AETHERID }}
+      AETHER_RUNTIME_APP_PRIVATE_KEY: ${{ secrets.AETHER_RUNTIME_APP_PRIVATE_KEY }}
+      ANDROID_RELEASE_KEYSTORE_ALIAS: ${{ secrets.ANDROID_RELEASE_KEYSTORE_ALIAS }}
+      ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+      ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
 
   build-ios:
     name: Build iOS release artifacts
@@ -39,7 +44,13 @@ jobs:
       contents: read
       packages: write
       pull-requests: read
-    secrets: inherit
+    secrets:
+      AETHERID: ${{ secrets.AETHERID }}
+      AETHER_RUNTIME_APP_PRIVATE_KEY: ${{ secrets.AETHER_RUNTIME_APP_PRIVATE_KEY }}
+      IOS_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
+      IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+      IOS_GAME_IMPORT_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_GAME_IMPORT_PROVISIONING_PROFILE_BASE64 }}
+      IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
 
   build-macos:
     name: Build macOS release artifacts
@@ -52,7 +63,14 @@ jobs:
       contents: read
       packages: write
       pull-requests: read
-    secrets: inherit
+    secrets:
+      AETHERID: ${{ secrets.AETHERID }}
+      AETHER_RUNTIME_APP_PRIVATE_KEY: ${{ secrets.AETHER_RUNTIME_APP_PRIVATE_KEY }}
+      IOS_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
+      IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+      MACOS_INSTALLER_CERTIFICATE_BASE64: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_BASE64 }}
+      MACOS_INSTALLER_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_PASSWORD }}
+      MACOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.MACOS_PROVISIONING_PROFILE_BASE64 }}
 
   build-linux:
     name: Build Linux release artifacts
@@ -65,7 +83,9 @@ jobs:
       contents: read
       packages: write
       pull-requests: read
-    secrets: inherit
+    secrets:
+      AETHERID: ${{ secrets.AETHERID }}
+      AETHER_RUNTIME_APP_PRIVATE_KEY: ${{ secrets.AETHER_RUNTIME_APP_PRIVATE_KEY }}
 
   upload-apple:
     name: Upload ${{ matrix.label }} to App Store Connect
@@ -141,60 +161,26 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/scripts
 
-      - name: Download release artifacts
+      - name: Download signed Android APK
         uses: actions/download-artifact@v8
         with:
-          pattern: '*-release-*'
-          path: release-assets/downloaded
+          name: android-release-apk
+          path: downloads/android
 
-      - name: Package release assets
+      - name: Download Linux archive
+        uses: actions/download-artifact@v8
+        with:
+          name: linux-release-x86_64-app
+          path: downloads/linux
+
+      - name: Package and verify public downloads
         shell: bash
         run: |
           set -euo pipefail
-
-          tag="${GITHUB_REF_NAME}"
-          asset_dir="$(pwd)/release-assets"
-          download_dir="$asset_dir/downloaded"
-
-          android_apk="$(find "$download_dir/android-release-apk" -type f -name '*.apk' -print -quit)"
-          ios_unsigned_ipa="$(find "$download_dir/ios-release-unsigned-ipa" -type f -name '*.ipa' -print -quit)"
-          ios_app_store_ipa=""
-          if [[ -d "$download_dir/ios-release-app-store-ipa" ]]; then
-            ios_app_store_ipa="$(find "$download_dir/ios-release-app-store-ipa" -type f -name '*.ipa' -print -quit)"
-          fi
-          macos_app_store_pkg=""
-          if [[ -d "$download_dir/macos-release-app-store-pkg" ]]; then
-            macos_app_store_pkg="$(find "$download_dir/macos-release-app-store-pkg" -type f -name '*.pkg' -print -quit)"
-          fi
-          test -n "$android_apk"
-          test -n "$ios_unsigned_ipa"
-          macos_release_zip="$download_dir/macos-release-app/Aether-macos.zip"
-          test -s "$macos_release_zip"
-
-          cp "$android_apk" "$asset_dir/Aether-${tag}-android.apk"
-          cp "$ios_unsigned_ipa" "$asset_dir/Aether-${tag}-ios-unsigned.ipa"
-          linux_archive="$(find "$download_dir/linux-release-x86_64-app" -type f -name '*.tar.gz' -print -quit)"
-          test -n "$linux_archive"
-          cp "$linux_archive" "$asset_dir/Aether-${tag}-linux-x86_64.tar.gz"
-          if [[ -n "$ios_app_store_ipa" ]]; then
-            cp "$ios_app_store_ipa" "$asset_dir/Aether-${tag}-ios-app-store.ipa"
-          fi
-          if [[ -n "$macos_app_store_pkg" ]]; then
-            cp "$macos_app_store_pkg" "$asset_dir/Aether-${tag}-macos-app-store.pkg"
-          fi
-
-          # The build job archives the signed bundle with ditto and verifies the
-          # archive; re-zipping it here would break the code-signing seal.
-          cp "$macos_release_zip" "$asset_dir/Aether-${tag}-macos.zip"
-
-          rm -rf "$download_dir"
-
-      - name: Verify NeXAS in final GitHub downloads
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 .github/scripts/verify-nexas-release.py \
-            release-assets/*.apk release-assets/*.ipa release-assets/*.zip release-assets/*.tar.gz
+          mkdir -p release-assets
+          cp downloads/android/Aether-release.apk "release-assets/Aether-${GITHUB_REF_NAME}-android.apk"
+          cp downloads/linux/Aether-linux-x86_64-release.tar.gz "release-assets/Aether-${GITHUB_REF_NAME}-linux-x86_64.tar.gz"
+          python3 .github/scripts/verify-nexas-release.py release-assets/*.apk release-assets/*.tar.gz
 
       - name: Create or update GitHub Release
         shell: bash
@@ -202,7 +188,7 @@ jobs:
           set -euo pipefail
 
           tag="${GITHUB_REF_NAME}"
-          assets=(release-assets/*)
+          assets=("release-assets/Aether-${tag}-android.apk" "release-assets/Aether-${tag}-linux-x86_64.tar.gz")
 
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$tag" "${assets[@]}" \

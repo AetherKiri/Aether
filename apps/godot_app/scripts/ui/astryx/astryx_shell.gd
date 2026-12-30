@@ -1798,16 +1798,23 @@ func _about_settings() -> void:
     version.mouse_filter = Control.MOUSE_FILTER_STOP
     host._attach_secret_version_tap(version)
     _about_row(fields, "version", _t("settings.version"), _text("当前安装的应用版本", "Currently installed app version", "インストール済みのバージョン", "目前安裝的應用程式版本", "Versión de la app instalada"), version)
+    var details: Dictionary = host._about_build_details()
+    for id in details:
+        var value := _label(details[id], 16, true)
+        value.autowrap_mode = TextServer.AUTOWRAP_OFF
+        value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+        _about_row(fields, id, _t("settings." + id), "", value)
     _about_row(fields, "legal", _t("settings.legal"), _t("settings.legal_desc"), _setting_link(_t("settings.legal_open"), func(): host._show_legal_agreement(false)))
     if host._apple_app_store_platform():
         _about_row(fields, "apple_notice", _t("settings.ios_statement"), _t("settings.ios_statement_desc"), _setting_link(_t("settings.ios_statement_open"), host._show_ios_additional_statement))
-    _about_row(fields, "updates", _t("settings.check_update"), _t("settings.check_update_desc"), _setting_link(_t("settings.check_update_action"), host._check_app_update_manually))
-    if not host._is_apple_app_store_build():
-        var toggle = SWITCH.new()
-        toggle.configure(host.include_prerelease, design, _reduced_motion())
-        toggle.accessibility_name = _t("settings.include_prerelease")
-        toggle.toggled.connect(func(value: bool): host._on_setting_toggle("include_prerelease", value))
-        _about_row(fields, "prerelease", _t("settings.include_prerelease"), _t("settings.include_prerelease_desc"), toggle)
+    if host._offers_app_updates():
+        _about_row(fields, "updates", _t("settings.check_update"), _t("settings.check_update_desc"), _setting_link(_t("settings.check_update_action"), host._check_app_update_manually))
+        if not host._is_apple_app_store_build():
+            var toggle = SWITCH.new()
+            toggle.configure(host.include_prerelease, design, _reduced_motion())
+            toggle.accessibility_name = _t("settings.include_prerelease")
+            toggle.toggled.connect(func(value: bool): host._on_setting_toggle("include_prerelease", value))
+            _about_row(fields, "prerelease", _t("settings.include_prerelease"), _t("settings.include_prerelease_desc"), toggle)
     var community := _section(_t("settings.section.community_support"), "")
     _about_row(community, "community", _t("settings.community"), _t("settings.community_desc"), _setting_link(_t("settings.community_open"), host._open_community))
     _about_row(community, "telegram", _t("settings.telegram"), _t("settings.telegram_desc"), _setting_link(_t("settings.telegram_open"), host._open_telegram))

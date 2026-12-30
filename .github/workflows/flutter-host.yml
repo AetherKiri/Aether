@@ -125,25 +125,12 @@ jobs:
           JOBS=3 apps/flutter_app/build_macos.sh --no-pub
           test -x 'apps/flutter_app/build/macos/Build/Products/Debug/Aether Flutter Preview.app/Contents/MacOS/Aether Flutter Preview'
 
-      - name: Archive the macOS preview
-        working-directory: apps/flutter_app
-        run: |
-          ditto -c -k --keepParent \
-            'build/macos/Build/Products/Debug/Aether Flutter Preview.app' \
-            "$RUNNER_TEMP/Aether-Flutter-Preview-macOS-arm64.zip"
-
       - name: Exercise the real Flutter texture and native sessions
         working-directory: apps/flutter_app
         run: |
           "$FLUTTER_BIN" -d macos test --no-pub \
             "--dart-define=AETHER_ONS_SMOKE_SCRIPT=$(base64 < ../../tests/fixtures/onscripter_smoke/0.txt | tr -d '\n')" \
             integration_test/playback_test.dart
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: flutter-macos-arm64
-          path: ${{ runner.temp }}/Aether-Flutter-Preview-macOS-arm64.zip
-          if-no-files-found: error
 
   ios:
     name: Build Flutter Host (iOS device)
@@ -164,7 +151,7 @@ jobs:
           path: .devtools/flutter-sdk
           persist-credentials: false
 
-      - name: Build and package the unsigned iOS preview
+      - name: Build the unsigned iOS preview
         working-directory: apps/flutter_app
         run: |
           xcrun --sdk iphoneos --show-sdk-version
@@ -174,17 +161,7 @@ jobs:
           "$FLUTTER_BIN" pub get --enforce-lockfile
           "$FLUTTER_BIN" build ios --release --no-codesign --no-pub
 
-          staging=$(mktemp -d "$RUNNER_TEMP/flutter-ios.XXXXXX")
-          ipa="$PWD/build/ios/Aether-Flutter-Preview-Unsigned.ipa"
-          mkdir "$staging/Payload"
-          ditto build/ios/iphoneos/Runner.app "$staging/Payload/Runner.app"
-          (cd "$staging" && zip -qry "$ipa" Payload)
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: flutter-ios-unsigned
-          path: apps/flutter_app/build/ios/Aether-Flutter-Preview-Unsigned.ipa
-          if-no-files-found: error
+          test -x build/ios/iphoneos/Runner.app/Runner
 
   android:
     name: Build Flutter Host (Android)

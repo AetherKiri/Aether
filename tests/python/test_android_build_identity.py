@@ -1,9 +1,11 @@
+import hashlib
 import importlib.util
 from pathlib import Path
+import shutil
+import ssl
 import subprocess
 import tempfile
 import unittest
-import shutil
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("verify_apk", ROOT / ".github/scripts/verify-android-apk.py")
@@ -12,9 +14,9 @@ SPEC.loader.exec_module(verify_apk)
 
 
 class BuildIdentityTests(unittest.TestCase):
-    fingerprint = "ab" * 32
-    official = "Signer #1 certificate SHA-256 digest: " + fingerprint
-    other = "Signer #1 certificate SHA-256 digest: " + "cd" * 32
+    fingerprint = hashlib.sha256(b"release").hexdigest()
+    official = ssl.DER_cert_to_PEM_cert(b"release")
+    other = ssl.DER_cert_to_PEM_cert(b"debug")
     release = "package: name='org.github.krkr2.aetherkiri' versionCode='123' versionName='1.2.3'\n"
     debug = "package: name='com.aetherkiri.aether.debug' versionCode='123' versionName='1.2.3'\napplication-debuggable\n"
 
@@ -23,9 +25,19 @@ class BuildIdentityTests(unittest.TestCase):
         verify_apk.check_identity(self.debug, self.other, self.fingerprint, None, None)
 
     def test_ci_debug_rejects_a_changed_key(self):
-        verify_apk.check_identity(self.debug, self.other, self.fingerprint, None, None, "cd" * 32)
+        debug_fingerprint = hashlib.sha256(b"debug").hexdigest()
+        verify_apk.check_identity(self.debug, self.other, self.fingerprint, None, None, debug_fingerprint)
         with self.assertRaisesRegex(ValueError, "persistent CI debug"):
             verify_apk.check_identity(self.debug, self.other, self.fingerprint, None, None, "de" * 32)
+
+    def test_apksigner_labels_do_not_determine_identity(self):
+        for label in ("Signer #1", "V2 Signer:", "V3.0 Signer:"):
+            with self.subTest(label=label):
+                summary = f"{label} certificate SHA-256 digest: {self.fingerprint}\n"
+                verify_apk.check_identity(self.release, summary + self.official, self.fingerprint, "1.2.3", "123")
+                for output in (summary, summary + self.other, summary + self.official + self.other):
+                    with self.assertRaises(ValueError):
+                        verify_apk.check_identity(self.release, output, self.fingerprint, "1.2.3", "123")
 
     def test_reject_misconfigured_signing_and_wrong_metadata(self):
         for manifest, cert, version, code in (

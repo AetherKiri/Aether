@@ -1,7 +1,9 @@
 """Check the final APK, independent of Gradle's signing configuration."""
 import argparse
+import hashlib
 from pathlib import Path
 import re
+import ssl
 import subprocess
 import zipfile
 
@@ -20,12 +22,17 @@ def check_identity(badging, certificate_info, expected_sha256, version, code, de
         raise ValueError("Unexpected Android debuggable flag")
     if not debug and (attributes.get("versionName"), attributes.get("versionCode")) != (version, code):
         raise ValueError(f"Expected APK version {version} ({code})")
-    signers = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]{64})$", certificate_info, re.M)
-    if len(signers) != 1 or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
-        raise ValueError("Expected one signer and a valid release certificate fingerprint")
-    if debug_sha256 is not None and (not debug or signers[0].lower() != debug_sha256):
+    # Build Tools 37 changed the human-readable signer labels. Hash the
+    # verified certificate bytes so the check is independent of those labels.
+    certificates = re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", certificate_info, re.S)
+    if len(certificates) != 1:
+        raise ValueError(f"Expected one APK signing certificate, got {len(certificates)}")
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+        raise ValueError("Invalid release certificate fingerprint")
+    signer = hashlib.sha256(ssl.PEM_cert_to_DER_cert(certificates[0])).hexdigest()
+    if debug_sha256 is not None and (not debug or signer != debug_sha256):
         raise ValueError("Expected the persistent CI debug signing certificate")
-    if (signers[0].lower() == expected_sha256) == debug:
+    if (signer == expected_sha256) == debug:
         raise ValueError("Unexpected signing certificate for this Android build")
 
 
@@ -38,7 +45,7 @@ def main():
     args = parser.parse_args()
     if bool(args.version) != bool(args.code):
         parser.error("Release builds require both --version and --code")
-    cert = subprocess.check_output(["apksigner", "verify", "--print-certs", args.apk], text=True)
+    cert = subprocess.check_output(["apksigner", "verify", "--print-certs-pem", args.apk], text=True)
     badging = subprocess.check_output(["aapt", "dump", "badging", args.apk], text=True)
     fingerprint = (DATA / "android_release_sha256.txt").read_text().strip()
     check_identity(badging, cert, fingerprint, args.version, args.code, args.debug_sha256)

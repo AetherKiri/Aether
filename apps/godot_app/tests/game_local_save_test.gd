@@ -107,6 +107,17 @@ func _check_kaguya(base: String, app: String) -> void:
     _write(other.path_join("Save/save01_01.dat"), "original slot")
     prepared = Locations.prepare_native_writable_root(other, "kaguya", app)
     _expect(prepared.error == "" and FileAccess.get_file_as_string(other.path_join("savedata/save01_01.dat")) == "original slot", "A new KaGuYa bank imports native slots when there is no Aether profile")
+    for folder in ["SAVE", "save"]:
+        var source := base.path_join("kaguya-upper" if folder == "SAVE" else "kaguya-lower")
+        var original := source.path_join(folder)
+        _write(original.path_join("progress.dat"), "installation progress")
+        _expect(Locations._native_bank(source, "kaguya", app).legacy == original, "KaGuYa preserves the spelling of " + folder)
+        prepared = Locations.prepare_native_writable_root(source, "kaguya", app)
+        var progress := source.path_join("savedata/progress.dat")
+        _expect(prepared.error == "" and FileAccess.get_file_as_string(progress) == "installation progress", "KaGuYa imports progress from " + folder)
+        _write(progress, "local progress")
+        prepared = Locations.prepare_native_writable_root(source, "kaguya", app)
+        _expect(prepared.error == "" and FileAccess.get_file_as_string(progress) == "local progress", "KaGuYa does not reimport " + folder + " over local progress")
 
 func _check_tyrano(base: String, app: String) -> void:
     var game := app.path_join("games/tyrano")

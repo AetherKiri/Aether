@@ -172,9 +172,12 @@ static func _native_bank(root: String, engine: String, base: String) -> Dictiona
         "kaguya":
             var legacy := base.path_join("kaguya").path_join(root.sha256_text())
             var game_dir := DirAccess.open(root)
-            if not DirAccess.dir_exists_absolute(legacy) and game_dir != null \
-                    and game_dir.dir_exists("Save") and not game_dir.is_link("Save"):
-                legacy = root.path_join("Save")
+            if not DirAccess.dir_exists_absolute(legacy) and game_dir != null:
+                var folders := game_dir.get_directories()
+                for name in ["Save", "SAVE", "save"]:
+                    if name in folders and not game_dir.is_link(name):
+                        legacy = root.path_join(name)
+                        break
             return {"bank": "savedata", "legacy": legacy, "writable": "savedata"}
         "minori":
             # The legacy files have no reliable installation identity. Never

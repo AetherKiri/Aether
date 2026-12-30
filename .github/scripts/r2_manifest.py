@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 
@@ -48,19 +49,44 @@ def release_entry():
     }
     if os.environ.get("RELEASE_METADATA"):
         release = json.loads(Path(os.environ["RELEASE_METADATA"]).read_text(encoding="utf-8"))
-        if release["tagName"] != tag or release["isDraft"] or release["isPrerelease"] != preview:
-            raise ValueError("GitHub release does not match the tag and channel")
-        entry["release_notes"] = release.get("body") or ""
-        platforms = {
-            f"Aether-{tag}-android.apk": "android",
-            f"Aether-{tag}-macos.zip": "macos",
-            f"Aether-{tag}-linux-x86_64.tar.gz": "linux",
-        }
-        for asset in release["assets"]:
-            platform = platforms.get(asset["name"])
-            if platform and asset["state"] == "uploaded" and asset["size"] > 0:
-                entry.setdefault(platform, {})["github_url"] = asset["url"]
+        add_release_metadata(entry, release)
     return entry
+
+
+def add_release_metadata(entry, release):
+    tag = entry["tag"]
+    preview = entry["channel"] == "prerelease"
+    if release["tagName"] != tag or release["isDraft"] or release["isPrerelease"] != preview:
+        raise ValueError("GitHub release does not match the tag and channel")
+    entry["release_notes"] = release.get("body") or ""
+    # Before the rename, the GitHub assets and versioned R2 keys used AetherKiri.
+    prefix = "AetherKiri" if Path(entry["android"]["file"]).name.startswith("AetherKiri-") else "Aether"
+    platforms = {
+        f"{prefix}-{tag}-android.apk": "android",
+        f"{prefix}-{tag}-macos.zip": "macos",
+        f"{prefix}-{tag}-linux-x86_64.tar.gz": "linux",
+    }
+    for asset in release["assets"]:
+        platform = platforms.get(asset["name"])
+        if platform and asset["state"] == "uploaded" and asset["size"] > 0:
+            entry.setdefault(platform, {})["github_url"] = asset["url"]
+
+
+def backfill_stable_metadata(manifest):
+    # A preview can be the first publish after migrating a stable-only manifest.
+    # Look up the exact mirrored tag, which may differ from GitHub's latest.
+    tag = manifest.get("tag")
+    if not tag or "release_notes" in manifest or not os.environ.get("GITHUB_REPOSITORY"):
+        return
+    if tag not in (manifest["version"], "v" + manifest["version"]) or not re.fullmatch(
+        r"v?[0-9]+\.[0-9]+\.[0-9]+(?:\+[0-9A-Za-z.-]+)?", tag
+    ):
+        raise ValueError("Unexpected stable tag in the existing R2 manifest")
+    release = json.loads(subprocess.check_output([
+        "gh", "release", "view", tag, "--repo", os.environ["GITHUB_REPOSITORY"],
+        "--json", "tagName,isDraft,isPrerelease,body,assets",
+    ]))
+    add_release_metadata(manifest, release)
 
 
 def merge_manifest(current, entry):
@@ -72,6 +98,7 @@ def merge_manifest(current, entry):
     if previous.get("version") and semver_key(previous["version"]) > semver_key(entry["version"]):
         return False
     if preview:
+        backfill_stable_metadata(current)
         current["prerelease"] = entry
     else:
         current.update(entry)

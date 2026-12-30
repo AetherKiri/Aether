@@ -98,6 +98,7 @@ jobs:
         shell: bash
         env:
           R2_ENDPOINT: ${{ vars.R2_ENDPOINT || secrets.R2_ENDPOINT }}
+          GH_TOKEN: ${{ github.token }}
           RELEASE_METADATA: ${{ runner.temp }}/r2-release.json
           R2_BUCKET: ${{ vars.R2_BUCKET || 'aether' }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

@@ -64,6 +64,20 @@ class AndroidMirror(unittest.TestCase):
             apk.write_bytes(b"test package")
             (root / "aws").write_text(FAKE_AWS)
             (root / "aws").chmod(0o755)
+            (root / "gh").write_text("""#!/usr/bin/env python3
+import json, sys
+assert sys.argv[1:6] == ["release", "view", "1.2.7", "--repo", "test/repo"]
+print(json.dumps({
+    "tagName": "1.2.7", "isDraft": False, "isPrerelease": False,
+    "body": "## What's Changed\\n* 更新 [#1](https://example.org/1)",
+    "assets": [
+        {"name": "AetherKiri-1.2.7-" + suffix, "state": "uploaded", "size": 1024,
+         "url": "https://example.org/AetherKiri-1.2.7-" + suffix}
+        for suffix in ("android.apk", "macos.zip", "linux-x86_64.tar.gz")
+    ],
+}))
+""")
+            (root / "gh").chmod(0o755)
             state = root / "objects.json"
             if previous is not None:
                 state.write_text(json.dumps(previous))
@@ -79,6 +93,7 @@ class AndroidMirror(unittest.TestCase):
                 ],
             }))
             env = dict(
+                RELEASE_PUBLISHED_AT="2026-01-01T00:00:00Z", GITHUB_REPOSITORY="test/repo",
                 RELEASE_METADATA=str(metadata), R2_PUBLIC_BASE_URL="https://dl.colorcard.cc",
                 PATH=tmp + os.pathsep + os.environ["PATH"], STATE=str(state),
                 RELEASE_TAG=tag, R2_PREFIX="/releases/", R2_ENDPOINT="https://example.invalid",
@@ -143,6 +158,22 @@ class AndroidMirror(unittest.TestCase):
             result, objects = self.publish(older, previous=objects)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(json.loads(objects[pointer]["body"]), data)
+
+    def test_first_preview_backfills_stable_release_notes_and_assets(self):
+        pointer = "s3://test/releases/latest.json"
+        old = {
+            "channel": "stable", "version": "1.2.7", "tag": "1.2.7",
+            "android": {"file": "android/1.2.7/AetherKiri-1.2.7-android.apk", "size_bytes": 1024},
+        }
+        result, objects = self.publish("1.2.8-alpha.4", previous={pointer: {"body": json.dumps(old)}})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(objects[pointer]["body"])
+        self.assertEqual(data["release_notes"], "## What's Changed\n* 更新 [#1](https://example.org/1)")
+        self.assertEqual(data["prerelease"]["release_notes"], "更新 1.2.8-alpha.4")
+        self.assertEqual(data["android"]["file"], old["android"]["file"])
+        for platform in ("android", "macos", "linux"):
+            self.assertIn("AetherKiri-1.2.7-", data[platform]["github_url"])
+        self.assertFalse(any("/latest/" in key for key in objects))
 
     def test_invalid_manifest_blocks_promotion(self):
         pointer = "s3://test/releases/latest.json"

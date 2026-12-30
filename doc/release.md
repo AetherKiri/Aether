@@ -64,25 +64,13 @@ And these repository secrets:
 - `R2_ACCESS_KEY_ID`: R2 access key ID.
 - `R2_SECRET_ACCESS_KEY`: R2 secret access key.
 
-Stable tags publish `android/<version>/Aether-<version>-android.apk` with a
-`SHA256SUMS.txt`, plus `android/latest/*` and `latest.json` pointers. Prerelease
-tags publish only their versioned directory. Re-running an older stable tag does
-not move `latest` backwards. Versioned objects use a one-year immutable cache;
-`latest` pointers revalidate after five minutes. Zone-level Cloudflare cache
-rules can override these headers, so keep `android/latest/*` and `latest.json`
-on a short edge TTL. The Android update dialog downloads from the same versioned
-path for 1.1.2 and newer. It probes that URL with a short HEAD request and falls
-back to the GitHub release asset when the object is missing, the request fails,
-or the probe times out. Older versions always use GitHub, and the dialog keeps a
-separate GitHub backup action.
+Each release publishes the Android APK as both `android/<version>/Aether-<version>-android.apk` and `android/<version>/AetherKiri-<version>-android.apk` alongside `SHA256SUMS.txt`. Stable releases also update `android/latest/version.txt`, `android/latest/Aether-android-latest.apk` and the legacy `android/latest/AetherKiri-android-latest.apk`. The job verifies the size and SHA-256 metadata of each APK before publishing the manifest.
 
-The stable APK link is `android/latest/Aether-android-latest.apk`. During the transition, R2 also serves a copy at `android/<version>/AetherKiri-<version>-android.apk` for older clients. Both names use the same APK with explicit download headers and SHA-256 metadata. Each upload must pass the size and metadata checks before promotion.
+The app checks [latest.json](https://dl.colorcard.cc/latest.json) once for both channels. Stable fields stay at the root for compatibility. The optional `prerelease` object holds the latest preview. Each channel includes its own release notes and links to uploaded GitHub assets. Publishing a preview leaves the stable links intact. Replaying an older tag cannot roll back either channel. Versioned files use a one-year immutable cache. The manifest and stable aliases revalidate after five minutes. Keep any edge cache rules for these mutable files short.
 
-After a successful publish the script keeps the five newest `android/<version>/`
-directories and deletes older ones. Override the count with the
-`R2_RETAIN_VERSIONS` repository variable; `0` disables pruning. The
-`android/latest/*` aliases, `latest.json`, and the version referenced by
-`latest.json` are never pruned.
+Android Release and Linux check on the first launch at least 24 hours after the last successful check. “Remind Me Later” allows a new check on the next launch. “Don’t Remind Me for 1 Day” starts a fresh 24-hour interval. Manual checks bypass the interval. Users who opt into previews get the higher semantic version across the two channels. The app falls back to GitHub Releases if the manifest request fails, times out or lacks usable data for the requested channel or platform. Android still probes the versioned R2 APK before opening it, falls back to GitHub on failure and offers a separate GitHub download button. Linux packages remain on GitHub. Local macOS builds and Android Debug skip these checks.
+
+The script keeps the five newest `android/<version>/` directories and protects both versions referenced by the manifest, even if they fall outside that limit. Set the repository variable `R2_RETAIN_VERSIONS` to change the count or use `0` to disable pruning.
 
 ### Repair a published Android mirror
 

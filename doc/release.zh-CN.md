@@ -57,21 +57,13 @@ GitHub Release 发布后，`publish-r2` job 会把 Android APK 镜像到 Cloudfl
 - `R2_ACCESS_KEY_ID`：R2 access key ID。
 - `R2_SECRET_ACCESS_KEY`：R2 secret access key。
 
-稳定版标签会发布 `android/<version>/Aether-<version>-android.apk` 与
-`SHA256SUMS.txt`，并更新 `android/latest/*` 和 `latest.json` 指针。预发布标签只
-发布版本目录。重跑较旧的稳定标签不会把 `latest` 回退。版本化对象使用一年期
-immutable 缓存，`latest` 指针五分钟重新验证。Cloudflare 的 zone 级缓存规则可能
-覆盖这些响应头，建议让 `android/latest/*` 和 `latest.json` 保持较短的边缘缓存
-TTL。Android 更新弹窗对 1.1.2 及之后版本使用同一 R2 版本路径下载 APK；打开浏览器
-前会用短超时 HEAD 请求探测，对象缺失、请求失败或超时会自动回退到 GitHub Release
-资源。更早版本始终使用 GitHub，弹窗中同时保留独立的 GitHub 备用下载入口。
+每次发布都会上传同一份 Android 安装包，分别命名为 `android/<version>/Aether-<version>-android.apk` 和 `android/<version>/AetherKiri-<version>-android.apk`，并写入 `SHA256SUMS.txt`。正式版还会更新 `android/latest/version.txt`、`android/latest/Aether-android-latest.apk` 和旧版固定链接 `android/latest/AetherKiri-android-latest.apk`。工作流会校验每份 APK 的大小和 SHA-256 元数据，最后发布更新清单。
 
-稳定版 APK 的固定链接为 `android/latest/Aether-android-latest.apk`。过渡期间，R2 额外保留一份 `android/<version>/AetherKiri-<version>-android.apk`，供旧版客户端按版本号下载。两个文件名都使用同一份 APK，上传时分别设置下载响应头和 SHA-256 元数据，校验两份文件的大小和元数据后才能更新固定链接。
+客户端只需请求一次 [latest.json](https://dl.colorcard.cc/latest.json) 即可获取两个渠道的版本信息。正式版沿用原有顶层字段，最新测试版放在可选的 `prerelease` 对象中。两个渠道各自包含更新日志和已上传的 GitHub 安装包链接。发布测试版时保留正式版固定链接，重跑较旧的标签也不会回退任一渠道。带版本号的文件使用一年期不可变缓存，更新清单和正式版固定链接每五分钟重新验证。为这些可变文件配置边缘缓存时，建议使用较短的 TTL。
 
-每次成功发布后，脚本只保留最新的 5 个 `android/<version>/` 目录，删除更早的
-版本目录。可通过仓库 variable `R2_RETAIN_VERSIONS` 调整数量；设为 `0` 可关闭
-自动清理。`android/latest/*` 别名、`latest.json` 以及该文件当前指向的版本不会
-被删除。
+Android Release 和 Linux 客户端会在上次成功检查满 24 小时后的首次启动时自动检查更新。点击「稍后提醒」后，下次启动时会重新检查。点击「1天内不再提醒」后，客户端会从点击时重新计时 24 小时。手动检查不受间隔限制。开启测试版更新时，客户端按语义化版本号选择两个渠道中较新的版本。清单请求失败、超时或缺少当前渠道或平台的有效信息时，客户端会回退到 GitHub Releases。Android 下载前仍会探测 R2 的版本化 APK，失败时自动回退到 GitHub，并保留独立的 GitHub 备用下载按钮。Linux 安装包仍从 GitHub 下载。macOS 本地构建与 Android Debug 不检查这些更新。
+
+脚本默认保留最新的五个 `android/<version>/` 目录，并额外保护清单中两个渠道指向的版本。可通过仓库变量 `R2_RETAIN_VERSIONS` 调整数量，设为 `0` 可关闭自动清理。
 
 ### 补发已发布版本的 Android 镜像
 

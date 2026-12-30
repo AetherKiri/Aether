@@ -383,6 +383,7 @@ const UI_TEXT := {
         "import.failed": "导入失败：%s",
         "settings.picture_in_picture": "后台悬浮窗",
         "settings.picture_in_picture_desc": "切到其他应用时显示游戏小窗；支持的游戏会继续播放，其他游戏保留预览。关闭小窗后暂停",
+        "game.hide_keyboard": "收起键盘",
         "settings.keyboard_control_opacity": "Keyboard 模式按键透明度",
         "settings.keyboard_control_opacity_desc": "调整屏幕虚拟按键的透明度；鼠标指针保持清晰",
         "ui_scale.compact": "较小",
@@ -888,6 +889,7 @@ const UI_TEXT := {
         "import.failed": "匯入失敗：%s",
         "settings.picture_in_picture": "背景懸浮視窗",
         "settings.picture_in_picture_desc": "切換應用程式時顯示遊戲小視窗；支援的遊戲會繼續播放，其他遊戲保留預覽。關閉小視窗後暫停",
+        "game.hide_keyboard": "收起鍵盤",
         "settings.keyboard_control_opacity": "Keyboard 模式按鍵透明度",
         "settings.keyboard_control_opacity_desc": "調整螢幕虛擬按鍵的透明度；滑鼠指標保持清晰",
         "ui_scale.compact": "較小",
@@ -1391,6 +1393,7 @@ You can find it any time under Settings → QQ Group.",
         "import.failed": "Import failed: %s",
         "settings.picture_in_picture": "Picture in Picture",
         "settings.picture_in_picture_desc": "Show the game when switching apps. Supported games keep playing; others show a preview. Closing Picture in Picture pauses playback.",
+        "game.hide_keyboard": "Hide keyboard",
         "settings.keyboard_control_opacity": "Keyboard Button Opacity",
         "settings.keyboard_control_opacity_desc": "Adjust on-screen virtual-key opacity while keeping the mouse pointer clear",
         "ui_scale.compact": "Smaller",
@@ -1863,6 +1866,7 @@ You can find it any time under Settings → QQ Group.",
         "import.failed": "インポートに失敗しました：%s",
         "settings.picture_in_picture": "ピクチャ・イン・ピクチャ",
         "settings.picture_in_picture_desc": "他のアプリに切り替えると小窓を表示します。対応ゲームは再生を続け、その他はプレビューを表示します。小窓を閉じると一時停止します。",
+        "game.hide_keyboard": "キーボードを閉じる",
         "settings.keyboard_control_opacity": "Keyboard モードのキー透明度",
         "settings.keyboard_control_opacity_desc": "画面上の仮想キーの透明度を調整します。マウスポインターは鮮明なままです",
         "ui_scale.compact": "小さめ",
@@ -2333,6 +2337,7 @@ You can find it any time under Settings → QQ Group.",
         "import.failed": "가져오기 실패: %s",
         "settings.picture_in_picture": "화면 속 화면",
         "settings.picture_in_picture_desc": "다른 앱으로 전환하면 작은 창을 표시합니다. 지원하는 게임은 계속 재생되고 나머지는 미리보기를 표시합니다. 작은 창을 닫으면 일시 정지합니다.",
+        "game.hide_keyboard": "키보드 닫기",
         "settings.keyboard_control_opacity": "Keyboard 모드 버튼 투명도",
         "settings.keyboard_control_opacity_desc": "화면 가상 키의 투명도를 조절하며 마우스 포인터는 선명하게 유지합니다",
         "ui_scale.compact": "작게",
@@ -2834,6 +2839,7 @@ You can find it any time under Settings → QQ Group.",
         "import.failed": "Error al importar: %s",
         "settings.picture_in_picture": "Imagen en imagen",
         "settings.picture_in_picture_desc": "Muestra el juego al cambiar de app. Los juegos compatibles siguen ejecutándose; los demás muestran una vista previa. Al cerrar Imagen en imagen se pausa la reproducción.",
+        "game.hide_keyboard": "Ocultar teclado",
         "settings.keyboard_control_opacity": "Opacidad de los botones del teclado",
         "settings.keyboard_control_opacity_desc": "Ajusta la opacidad de las teclas virtuales en pantalla sin que el puntero del ratón pierda nitidez",
         "ui_scale.compact": "Más pequeña",
@@ -3393,11 +3399,9 @@ var home_search_queries := {"game": "", "video": "", "flash": ""}
 var home_search_syncing := false
 var home_filtered_game_count := 0
 var home_filtered_video_count := 0
-# Keep the runtime viewport unobstructed by default.  Diagnostics continue to
-# collect according to the debug profile, while the floating performance
-# panel remains an explicit opt-in from Settings (or a legacy config value).
+# Diagnostic recording and the performance overlay are independent opt-ins.
 var show_perf_monitor := false
-var diagnostic_profile := "baseline" if OS.is_debug_build() else "off"
+var diagnostic_profile := DiagnosticSession.DEFAULT_PROFILE
 var debug_overlay_mode := "off"
 var lock_landscape := false
 var game_runtime_shell_orientation := DisplayServer.SCREEN_SENSOR
@@ -3698,6 +3702,7 @@ var game_text_input_active := false
 var game_text_input_forced := false
 var game_text_input_attention_position := Vector2i(-1, -1)
 var game_text_input_reopen_requested := false
+var game_text_input_dismissed := false
 var game_text_input_last_show_msec := 0
 var game_text_input_suspended := false
 var device_probe_enabled := false
@@ -4127,6 +4132,7 @@ func _build_ui() -> void:
     game_virtual_controls.pointer_scroll_requested.connect(
         _on_game_virtual_pointer_scroll
     )
+    game_virtual_controls.dismiss_keyboard_button.pressed.connect(_dismiss_game_keyboard)
     game_virtual_controls.keyboard_requested.connect(
         _on_game_virtual_keyboard_requested
     )
@@ -5262,9 +5268,9 @@ func _load_shell_settings() -> void:
     if perf_overlay_env in DEBUG_OVERLAY_MODES:
         debug_overlay_mode = perf_overlay_env
     show_perf_monitor = debug_overlay_mode != "off"
-    diagnostic_profile = String(cfg.get_value("diagnostics", "profile", diagnostic_profile))
+    diagnostic_profile = String(cfg.get_value("diagnostics", "profile", DiagnosticSession.DEFAULT_PROFILE))
     if not diagnostic_profile in DIAGNOSTIC_PROFILES:
-        diagnostic_profile = "baseline" if OS.is_debug_build() else "off"
+        diagnostic_profile = DiagnosticSession.DEFAULT_PROFILE
     frame_limit_enabled = bool(cfg.get_value("rendering", "fps_limit_enabled", frame_limit_enabled))
     target_fps = int(cfg.get_value("rendering", "target_fps", target_fps))
     lock_landscape = bool(cfg.get_value("rendering", "force_landscape", lock_landscape))
@@ -5613,7 +5619,7 @@ func _apply_settings_snapshot(snapshot: Dictionary) -> void:
     )
     diagnostic_profile = String(snapshot.get("diagnostic_profile", diagnostic_profile))
     if not diagnostic_profile in DIAGNOSTIC_PROFILES:
-        diagnostic_profile = "baseline" if OS.is_debug_build() else "off"
+        diagnostic_profile = DiagnosticSession.DEFAULT_PROFILE
     debug_overlay_mode = String(snapshot.get("debug_overlay_mode", debug_overlay_mode))
     if not debug_overlay_mode in DEBUG_OVERLAY_MODES:
         debug_overlay_mode = "off"
@@ -21141,6 +21147,13 @@ func _on_game_virtual_keyboard_requested() -> void:
         _is_touch_platform()
         and DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD)
     ):
+        # Prefer the game's current text and selection over an empty forced
+        # session. Otherwise an outside tap cannot end automatic editing.
+        if active_runtime_kind == RUNTIME_KIRIKIRI and player.has_method("get_text_input_state"):
+            game_text_input_reopen_requested = true
+            _sync_game_text_input_state()
+            if game_text_input_active:
+                return
         game_text_input_forced = true
         var attention := Vector2i(get_viewport().get_visible_rect().get_center())
         _show_game_virtual_keyboard(attention, {})
@@ -21153,7 +21166,10 @@ func _on_game_virtual_keyboard_requested() -> void:
 
 func _on_game_virtual_controls_requested() -> void:
     if game_text_input_active or game_text_input_forced:
-        _deactivate_game_text_input()
+        if _is_touch_platform():
+            _dismiss_game_keyboard()
+        else:
+            _deactivate_game_text_input()
 
 func _on_game_virtual_input_mode_changed(mode: String) -> void:
     game_virtual_input_mode = _normalize_game_virtual_input_mode(mode)
@@ -21279,6 +21295,10 @@ func _handle_game_pointer_event(event: InputEvent) -> bool:
                 return true
             var mapped := _map_viewport_point(touch.position)
             if mapped.x < 0.0 or mapped.y < 0.0:
+                # A tap in the letterbox never reaches the engine's layer hit test.
+                if game_text_input_active and active_touch_points.is_empty():
+                    _dismiss_game_keyboard()
+                    return true
                 _trace_input_outside()
                 return false
             if _handle_secondary_touch_press(pointer_id, mapped):
@@ -21882,12 +21902,28 @@ func _touch_drag_distance_threshold() -> float:
         return ONS_TOUCH_CURSOR_DISTANCE_THRESHOLD
     return TOUCH_DRAG_DISTANCE_THRESHOLD
 
+func _dismiss_game_keyboard() -> void:
+    _deactivate_game_text_input()
+    # Script focus can remain on the field. Wait for a new press or a new
+    # editing session before requesting the keyboard again.
+    game_text_input_dismissed = true
+
+func _sync_keyboard_button() -> void:
+    var height := DisplayServer.virtual_keyboard_get_height()
+    var window_height := DisplayServer.window_get_size().y
+    var top := -1.0
+    if height > 0 and window_height > 0:
+        top = get_viewport_rect().size.y * (1.0 - float(height) / window_height)
+    game_virtual_controls.set_keyboard_top(top)
+
 func _deactivate_game_text_input() -> void:
+    game_text_input_dismissed = false
     if game_text_input_active:
         if (
             _is_touch_platform()
             and DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD)
         ):
+            game_virtual_controls.set_keyboard_top(-1.0)
             DisplayServer.virtual_keyboard_hide()
         elif DisplayServer.has_feature(DisplayServer.FEATURE_IME):
             DisplayServer.window_set_ime_active(false)
@@ -21915,6 +21951,8 @@ func _show_game_virtual_keyboard(attention_position: Vector2i, state: Dictionary
         # selection; Android treats equal start/end as a selection session.
         if ordered_end != cursor_start:
             cursor_end = ordered_end
+    game_text_input_dismissed = false
+    game_virtual_controls.dismiss_keyboard_button.text = _t("game.hide_keyboard")
     DisplayServer.virtual_keyboard_show(
         existing_text,
         Rect2(Vector2(attention_position), Vector2.ONE),
@@ -21926,6 +21964,8 @@ func _show_game_virtual_keyboard(attention_position: Vector2i, state: Dictionary
     game_text_input_last_show_msec = Time.get_ticks_msec()
 
 func _sync_game_text_input_state() -> void:
+    if game_text_input_active and _is_touch_platform():
+        _sync_keyboard_button()
     if game_text_input_forced:
         if game_text_input_suspended or not _can_forward_game_input():
             _deactivate_game_text_input()
@@ -21958,6 +21998,9 @@ func _sync_game_text_input_state() -> void:
     )
     if not should_activate:
         _deactivate_game_text_input()
+        return
+
+    if game_text_input_dismissed and not game_text_input_reopen_requested:
         return
 
     var attention_position := game_text_input_attention_position

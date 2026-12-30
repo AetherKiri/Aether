@@ -61,6 +61,7 @@ const COMPUTER_USE_CURSOR_OUTLINE := Color(0.68, 0.78, 0.84, 0.96)
 
 var menu_button: Button
 var keyboard_button: Button
+var dismiss_keyboard_button: Button
 var virtual_controls_button: Button
 var modifier_button: Button
 var _modifier_available := false
@@ -172,6 +173,10 @@ func setup(tokens, preview_parent: Control = null) -> void:
     virtual_controls_button.pressed.connect(show_virtual_controls)
     _root.add_child(menu_button)
     _root.add_child(keyboard_button)
+    dismiss_keyboard_button = _create_action_button("DismissKeyboard", "")
+    dismiss_keyboard_button.hide()
+    _root.add_child(dismiss_keyboard_button)
+    _apply_menu_option_style(dismiss_keyboard_button)
     _root.add_child(virtual_controls_button)
     _root.add_child(modifier_button)
 
@@ -234,6 +239,7 @@ func setup(tokens, preview_parent: Control = null) -> void:
 
     _interactive_controls.append(menu_button)
     _interactive_controls.append(keyboard_button)
+    _interactive_controls.append(dismiss_keyboard_button)
     _interactive_controls.append(virtual_controls_button)
     _interactive_controls.append(modifier_button)
     set_layout_profiles(Layouts.empty_book(false))
@@ -251,16 +257,36 @@ func set_modifier_available(available: bool, caption: String = "Modifier") -> vo
         layout(_safe_rect.size, _safe_rect)
     _sync_visibility()
 
+func _sync_overlay_visibility() -> void:
+    visible = _enabled and (_menu_button_enabled or dismiss_keyboard_button.visible)
+
+# This is a keyboard action, available even if the user hid the edge menu.
+func set_keyboard_top(top: float) -> void:
+    if top < 0.0:
+        if dismiss_keyboard_button.visible:
+            dismiss_keyboard_button.hide()
+            _sync_overlay_visibility()
+        return
+    var button := dismiss_keyboard_button
+    button.size = Vector2(maxf(108.0, button.get_combined_minimum_size().x + 24.0), 44.0)
+    button.position = Vector2(
+        maxf(_safe_rect.position.x, _safe_rect.end.x - button.size.x - 8.0),
+        maxf(_safe_rect.position.y, minf(top, _safe_rect.end.y) - button.size.y - 6.0)
+    )
+    if not button.visible:
+        button.show()
+        _sync_overlay_visibility()
+
 func set_enabled(enabled: bool) -> void:
     if _enabled == enabled:
-        visible = enabled and _menu_button_enabled
+        _sync_overlay_visibility()
         return
     _enabled = enabled
     if not enabled:
         cancel_input()
         _panel_open = false
         _menu_open = false
-    visible = enabled and _menu_button_enabled
+    _sync_overlay_visibility()
     _sync_visibility()
 
 func cancel_input() -> void:
@@ -277,14 +303,14 @@ func cancel_input() -> void:
 
 func set_menu_button_enabled(enabled: bool) -> void:
     if _menu_button_enabled == enabled:
-        visible = _enabled and enabled
+        _sync_overlay_visibility()
         return
     _menu_button_enabled = enabled
     if not enabled:
         cancel_input()
         _panel_open = false
         _menu_open = false
-    visible = _enabled and enabled
+    _sync_overlay_visibility()
     _sync_visibility()
 
 func is_menu_button_enabled() -> bool:
@@ -763,7 +789,7 @@ func set_layout_profile(profile: Dictionary) -> void:
             _caps.erase(id)
             _root.remove_child(button)
             button.queue_free()
-    for system_control in [cursor_handle, profile_button, input_mode_button, menu_button, keyboard_button, virtual_controls_button, modifier_button]:
+    for system_control in [cursor_handle, profile_button, input_mode_button, menu_button, dismiss_keyboard_button, keyboard_button, virtual_controls_button, modifier_button]:
         system_control.move_to_front()
     _sync_direction_labels()
     _apply_keyboard_controls_opacity()
@@ -793,7 +819,7 @@ func _configure_cap(button: Button, action: String) -> void:
         button.set_meta("scroll_delta_y", 1.0 if action == "wheel_up" else -1.0)
 
 func _system_control_at(point: Vector2) -> bool:
-    for control in [menu_button, profile_button, input_mode_button, keyboard_button, virtual_controls_button, modifier_button]:
+    for control in [menu_button, profile_button, input_mode_button, dismiss_keyboard_button, keyboard_button, virtual_controls_button, modifier_button]:
         if control.visible and control.get_global_rect().has_point(point):
             return true
     return false

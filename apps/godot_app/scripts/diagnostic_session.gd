@@ -14,6 +14,7 @@ const LEGACY_REQUEST_FILE := "user://diagnostic-request.json"
 const MOBILE_DIAGNOSTIC_SUBDIR := "Aether/Diagnostics"
 const ANDROID_DOCUMENTS_DIR := "/storage/emulated/0/Documents"
 const PROFILE_CATALOG_FILE := "res://config/diagnostic_profiles.json"
+const DEFAULT_PROFILE := "off"
 const MARKER_FEEDBACK_MSEC := 1800
 const PROFILE_NAMES := [
     "baseline", "input", "render", "storage", "script", "audio",
@@ -62,7 +63,7 @@ static func profile_catalog() -> Dictionary:
     return result
 
 var active := false
-var profile := "baseline"
+var profile := DEFAULT_PROFILE
 var session_id := ""
 var session_dir := ""
 var player = null
@@ -70,7 +71,7 @@ var sequence := 0
 var dropped_events := 0
 var marker_count := 0
 var slow_frame_threshold_ms := 20.0
-var preferred_profile := "baseline" if OS.is_debug_build() else "off"
+var preferred_profile := DEFAULT_PROFILE
 var external_request := false
 var started_at_usec := 0
 var total_event_count := 0
@@ -216,7 +217,7 @@ static func requested_enabled() -> bool:
 
 func configure_preference(value: String) -> void:
     var normalized := value.strip_edges().to_lower()
-    preferred_profile = normalized if normalized in PROFILE_NAMES else "off"
+    preferred_profile = normalized if normalized in PROFILE_NAMES else DEFAULT_PROFILE
 
 func apply_preference(value: String, runtime_player, renderer: String) -> bool:
     configure_preference(value)

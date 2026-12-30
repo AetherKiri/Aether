@@ -2,7 +2,7 @@
 
 English | [简体中文](diagnostics.zh-CN.md)
 
-Diagnostic sessions replace manual correlation of Godot output, native logs, platform logs, and temporary performance probes. Debug builds use the bounded low-overhead `baseline` profile by default; Release defaults to off and can be enabled explicitly in settings or by a host capture request.
+Diagnostic sessions replace manual correlation of Godot output, native logs, platform logs, and temporary performance probes. Diagnostics are off by default in both Debug and Release builds. Choose a profile in Settings → Diagnostics to save your preference. A host capture request can override it for one session.
 
 ## Maintainer quick path
 

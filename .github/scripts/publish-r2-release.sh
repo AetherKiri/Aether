@@ -7,7 +7,8 @@
 #   android/<version>/SHA256SUMS.txt
 #   android/latest/Aether-android-latest.apk   (stable tags only)
 #   android/latest/version.txt                     (stable tags only)
-#   latest.json                                    (stable tags only)
+#   android/latest/AetherKiri-android-latest.apk (stable compatibility alias)
+#   latest.json                                (stable root and prerelease)
 #
 # Usage:
 #   publish-r2-release.sh <apk-path>
@@ -26,6 +27,7 @@
 #   R2_RETAIN_VERSIONS    Number of versioned directories to keep (default: 5,
 #                         0 disables pruning)
 #   GITHUB_REPOSITORY     owner/repo, used for release_url
+#   RELEASE_METADATA      Verified gh release view JSON with notes and assets
 #   RELEASE_PUBLISHED_AT  ISO-8601 release timestamp
 #   DRY_RUN=1             Print the upload plan without calling AWS
 set -euo pipefail
@@ -85,8 +87,7 @@ version="${raw_tag#v}"
   exit 1
 }
 
-is_prerelease=0
-[[ "$raw_tag" == *-* ]] && is_prerelease=1
+manifest_tool="$(dirname "$0")/r2_manifest.py"
 
 prefix="${R2_PREFIX:-}"
 prefix="${prefix#/}"
@@ -215,8 +216,7 @@ verify_object() {
 }
 
 prune_old_versions() {
-  local protected_version="$1"
-  local retain="$2"
+  local retain="$1"
   local listing="$tmp_dir/version-prefixes.json"
   local deletions="$tmp_dir/prune.txt"
 
@@ -226,51 +226,7 @@ prune_old_versions() {
     --delimiter "/" \
     --output json >"$listing"
 
-  python3 - "$listing" "${prefix}android/" "$retain" "$protected_version" >"$deletions" <<'PY'
-import json
-import re
-import sys
-
-listing_path, key_prefix, retain_arg, protected = sys.argv[1:5]
-retain = int(retain_arg)
-
-with open(listing_path, encoding="utf-8") as source:
-    data = json.load(source)
-
-versions = []
-for entry in data.get("CommonPrefixes", []):
-    key = entry.get("Prefix", "")
-    if not key.startswith(key_prefix) or not key.endswith("/"):
-        continue
-    name = key[len(key_prefix):-1]
-    if not name or name == "latest" or not re.match(r"^[0-9][0-9A-Za-z._+-]*$", name):
-        continue
-    versions.append(name)
-
-
-def semver_key(name):
-    core, _, prerelease = name.partition("-")
-    numbers = []
-    for part in core.split("."):
-        match = re.match(r"^(\d+)", part)
-        numbers.append(int(match.group(1)) if match else 0)
-    while len(numbers) < 3:
-        numbers.append(0)
-    if prerelease:
-        identifiers = tuple(
-            (0, int(part)) if part.isdigit() else (1, part)
-            for part in prerelease.split(".")
-        )
-        return (tuple(numbers), 0, identifiers)
-    return (tuple(numbers), 1, ())
-
-
-versions.sort(key=semver_key)
-cutoff = max(0, len(versions) - retain)
-for index, name in enumerate(versions):
-    if index < cutoff and name != protected:
-        print(f"{key_prefix}{name}/")
-PY
+  python3 "$manifest_tool" prune "$tmp_dir" "${prefix}android/" "$retain" >"$deletions"
 
   if [[ -s "$deletions" ]]; then
     while IFS= read -r key; do
@@ -281,63 +237,6 @@ PY
   else
     echo "Retention: nothing to prune (keeping up to ${retain} versions)."
   fi
-}
-
-version_is_newer() {
-  local candidate="$1"
-  local current="$2"
-  [[ "$candidate" != "$current" ]] || return 1
-  [[ "$(printf '%s\n%s\n' "$candidate" "$current" | sort -V | tail -n 1)" == "$candidate" ]]
-}
-
-generate_latest_json() {
-  local output="$1"
-  VERSION="$version" \
-    TAG="$raw_tag" \
-    PREFIX="$prefix" \
-    PUBLISHED_AT="$published_at" \
-    GENERATED_AT="$generated_at" \
-    RELEASE_URL="$release_url" \
-    FILENAME="$filename" \
-    SIZE="$size" \
-    SHA256="$sha256" \
-    PUBLIC_BASE_URL="${R2_PUBLIC_BASE_URL:-}" \
-    python3 - "$output" <<'PY'
-import json
-import os
-import sys
-
-version = os.environ["VERSION"]
-filename = os.environ["FILENAME"]
-prefix = os.environ.get("PREFIX", "")
-base = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")
-
-android = {
-    "file": f"{prefix}android/{version}/{filename}",
-    "latest_file": f"{prefix}android/latest/Aether-android-latest.apk",
-    "size_bytes": int(os.environ["SIZE"]),
-    "sha256": os.environ["SHA256"],
-    "content_type": "application/vnd.android.package-archive",
-}
-if base:
-    android["url"] = f"{base}/{android['file']}"
-    android["latest_url"] = f"{base}/{android['latest_file']}"
-
-doc = {
-    "project": "AetherKiri",
-    "channel": "stable",
-    "version": version,
-    "tag": os.environ["TAG"],
-    "published_at": os.environ["PUBLISHED_AT"],
-    "release_url": os.environ["RELEASE_URL"],
-    "generated_at": os.environ["GENERATED_AT"],
-    "android": android,
-}
-
-with open(sys.argv[1], "w", encoding="utf-8") as output:
-    json.dump(doc, output, indent=2, ensure_ascii=False)
-    output.write("\n")
-PY
 }
 
 echo "Publishing Aether ${version} (${size} bytes, sha256 ${sha256}) to s3://${R2_BUCKET}/${prefix}"
@@ -371,7 +270,6 @@ if [[ "${R2_VERSION_ONLY:-0}" == "1" ]]; then
   exit 0
 fi
 
-current_version=""
 if [[ "$dry_run" != "1" ]]; then
   # A failed listing must abort instead of being mistaken for a missing pointer;
   # otherwise a transient read error could move latest backwards.
@@ -381,49 +279,32 @@ if [[ "$dry_run" != "1" ]]; then
       "s3://${R2_BUCKET}/${prefix}latest.json" \
       "$tmp_dir/current-latest.json" \
       --only-show-errors
-    current_version="$(
-      python3 - "$tmp_dir/current-latest.json" <<'PY'
-import json
-import sys
-
-try:
-    with open(sys.argv[1], encoding="utf-8") as source:
-        print(json.load(source).get("version", ""))
-except Exception:
-    print("")
-PY
-    )"
   fi
 else
   echo "[dry-run] skip reading the current latest.json"
 fi
 
-should_publish_latest=1
-if ((is_prerelease)); then
-  should_publish_latest=0
-  echo "Prerelease ${raw_tag}: publishing versioned artifacts only."
-elif [[ -n "$current_version" && "$version" != "$current_version" ]] &&
-  ! version_is_newer "$version" "$current_version"; then
-  should_publish_latest=0
-  echo "Current latest ${current_version} is newer than ${version}: latest pointers left unchanged."
-fi
+promotion="$(
+  VERSION="$version" TAG="$raw_tag" PREFIX="$prefix" PUBLISHED_AT="$published_at" \
+    GENERATED_AT="$generated_at" RELEASE_URL="$release_url" FILENAME="$filename" \
+    SIZE="$size" SHA256="$sha256" python3 "$manifest_tool" merge "$tmp_dir"
+)"
 
-if ((should_publish_latest)); then
-  generate_latest_json "$tmp_dir/latest.json"
-
-  upload_object \
-    "$apk_path" \
-    "${prefix}android/latest/Aether-android-latest.apk" \
-    "$apk_mime" \
-    "$mutable_cache" \
-    'attachment; filename="Aether-android-latest.apk"' \
-    "sha256=${sha256}"
-  verify_object "${prefix}android/latest/Aether-android-latest.apk" "$size" "$sha256"
+if [[ "$promotion" == stable ]]; then
+  for name in Aether-android-latest.apk AetherKiri-android-latest.apk; do
+    key="${prefix}android/latest/${name}"
+    upload_object "$apk_path" "$key" "$apk_mime" "$mutable_cache" \
+      "attachment; filename=\"${name}\"" "sha256=${sha256}"
+    verify_object "$key" "$size" "$sha256"
+  done
   upload_object \
     "$tmp_dir/version.txt" \
     "${prefix}android/latest/version.txt" \
     "text/plain; charset=utf-8" \
     "$mutable_cache"
+fi
+
+if [[ "$promotion" != unchanged ]]; then
   # Publish the pointer last so it never advertises an incomplete upload.
   upload_object \
     "$tmp_dir/latest.json" \
@@ -433,16 +314,10 @@ if ((should_publish_latest)); then
 fi
 
 if ((retain_versions > 0)); then
-  protected_version=""
-  if ((should_publish_latest)); then
-    protected_version="$version"
-  else
-    protected_version="$current_version"
-  fi
   if [[ "$dry_run" == "1" ]]; then
-    echo "[dry-run] retention: keep ${retain_versions} newest versions, protect ${protected_version:-none}"
+    echo "[dry-run] retention: keep ${retain_versions} newest versions and both channels"
   else
-    prune_old_versions "$protected_version" "$retain_versions"
+    prune_old_versions "$retain_versions"
   fi
 else
   echo "Retention: disabled (R2_RETAIN_VERSIONS=0)."
@@ -455,8 +330,8 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     echo "- Version: \`${version}\`"
     echo "- APK: \`${prefix}android/${version}/${filename}\` (${size} bytes)"
     echo "- SHA256: \`${sha256}\`"
-    if ((should_publish_latest)); then
-      echo "- Latest: \`${prefix}android/latest/Aether-android-latest.apk\`"
+    if [[ "$promotion" != unchanged ]]; then
+      echo "- Updated channel: ${promotion}"
       echo "- Pointer: \`${prefix}latest.json\`"
     else
       echo "- Latest pointers: unchanged"

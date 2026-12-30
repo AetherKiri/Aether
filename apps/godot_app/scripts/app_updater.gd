@@ -3,7 +3,7 @@ extends RefCounted
 
 ## AppUpdater
 ## Handles version checking and update flows for AetherKiri.
-## Supports GitHub Releases and Apple App Store (iOS / macOS).
+## Supports the R2 manifest, GitHub Releases and Apple App Store (iOS / macOS).
 
 const GITHUB_RELEASES_URL := "https://api.github.com/repos/AetherKiri/Aether/releases?per_page=10"
 const APPLE_APP_ID := "6796580469"
@@ -12,6 +12,8 @@ const APPLE_STORE_URL := "https://apps.apple.com/app/id6796580469"
 const APPLE_TESTFLIGHT_URL := "itms-beta://"
 const GITHUB_REPO_RELEASES_PAGE := "https://github.com/AetherKiri/Aether/releases"
 const ANDROID_DOWNLOAD_BASE_URL := "https://dl.colorcard.cc"
+const MANIFEST_URL := ANDROID_DOWNLOAD_BASE_URL + "/latest.json"
+const AUTO_CHECK_INTERVAL := 24 * 60 * 60
 const ANDROID_DOWNLOAD_MIN_VERSION := "1.1.2"
 
 enum CheckStatus {
@@ -198,6 +200,7 @@ static func is_ios_testflight(current_version: String) -> bool:
 
 static func _parse_version(v: String) -> Dictionary:
     var clean := v.strip_edges().trim_prefix("v").trim_prefix("V")
+    clean = clean.get_slice("+", 0)
     var prerelease := ""
     var dash_idx := clean.find("-")
     if dash_idx != -1:
@@ -337,14 +340,108 @@ static func check_for_updates(
         })
         return
 
-    var req := HTTPRequest.new()
-    req.timeout = 10.0
-    node.add_child(req)
-
     if is_app_store:
+        var req := HTTPRequest.new()
+        req.timeout = 10.0
+        node.add_child(req)
         _check_app_store(req, current_version, callback)
     else:
-        _check_github(req, current_version, include_prerelease, callback)
+        _check_manifest(node, current_version, include_prerelease, callback)
+
+static func auto_check_due(last_check_or_snooze: int, now: int) -> bool:
+    return last_check_or_snooze <= 0 or now < last_check_or_snooze or now - last_check_or_snooze >= AUTO_CHECK_INTERVAL
+
+static func _check_manifest(
+    node: Node, current_version: String, include_prerelease: bool, callback: Callable
+) -> void:
+    var req := HTTPRequest.new()
+    req.timeout = 3.0
+    node.add_child(req)
+    var fallback := func():
+        var github := HTTPRequest.new()
+        github.timeout = 5.0
+        node.add_child(github)
+        _check_github(github, current_version, include_prerelease, callback)
+
+    req.request_completed.connect(func(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray):
+        req.queue_free()
+        var json := JSON.new()
+        if result == HTTPRequest.RESULT_SUCCESS and code == 200 and json.parse(body.get_string_from_utf8()) == OK:
+            var info := _pick_manifest(json.data, include_prerelease, OS.get_name())
+            if not info.is_empty():
+                _finish_check(info, current_version, callback)
+                return
+        fallback.call()
+    )
+    if req.request(MANIFEST_URL, PackedStringArray(["User-Agent: AetherKiri-Updater"])) != OK:
+        req.queue_free()
+        fallback.call()
+
+# Stable fields stay at the root so a pre-migration Android manifest still works.
+static func _pick_manifest(data: Variant, include_prerelease: bool, platform: String) -> Dictionary:
+    if not (data is Dictionary):
+        return {}
+    # Godot parses JSON numbers as floats.
+    var schema: Variant = data.get("schema_version", 1)
+    if not (schema is float or schema is int) or (schema != 1 and schema != 2):
+        return {}
+    var entry: Dictionary = data
+    var preview := false
+    if include_prerelease:
+        # A stable release can upgrade the schema before the first preview is mirrored.
+        var prerelease: Variant = data.get("prerelease")
+        if not (prerelease is Dictionary) or not _valid_manifest_version(prerelease, true):
+            return {}
+        if not data.has("version") or compare_versions(prerelease.version, str(data.version)) > 0:
+            entry = prerelease
+            preview = true
+    if not _valid_manifest_version(entry, preview):
+        return {}
+
+    var version: String = entry.version
+    var tag := str(entry.get("tag", version))
+    var package: Variant = entry.get(platform.to_lower())
+    if not (package is Dictionary):
+        return {}
+    var github := str(package.get("github_url", ""))
+    var download_prefix := GITHUB_REPO_RELEASES_PAGE + "/download/" + tag + "/"
+    if not github.is_empty() and not github.begins_with(download_prefix):
+        return {}
+    var mirror := ""
+    if platform == "Android":
+        var file := str(package.get("file", ""))
+        var size: Variant = package.get("size_bytes")
+        if not (size is int or size is float) or size <= 0:
+            return {}
+        mirror = android_download_url(version, file.get_file())
+        if mirror.is_empty() or mirror != ANDROID_DOWNLOAD_BASE_URL + "/" + file:
+            return {}
+    elif platform == "macOS":
+        if not github.ends_with("-macos.zip") and not github.ends_with(".dmg"):
+            return {}
+    elif platform != "Linux" or not github.ends_with("-linux-x86_64.tar.gz"):
+        return {}
+
+    return {
+        "latest_version": version,
+        "tag_name": tag,
+        "release_notes": str(entry.get("release_notes", "")),
+        "github_url": GITHUB_REPO_RELEASES_PAGE + "/tag/" + tag,
+        "github_apk_url": github if platform == "Android" else "",
+        "github_macos_url": github if platform == "macOS" else "",
+        "android_download_url": mirror,
+        "is_app_store": false,
+        "is_prerelease": preview,
+        "source": "r2",
+    }
+
+static func _valid_manifest_version(entry: Dictionary, preview: bool) -> bool:
+    var version := str(entry.get("version", ""))
+    var pattern := RegEx.create_from_string(r"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
+    return entry.get("version") is String and pattern.search(version) != null \
+        and is_prerelease(version) == preview \
+        and entry.get("channel", "stable") == ("prerelease" if preview else "stable") \
+        and entry.get("tag", version) in [version, "v" + version, "V" + version]
 
 static func _check_app_store(req: HTTPRequest, current_version: String, callback: Callable) -> void:
     req.request_completed.connect(func(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray):
@@ -409,7 +506,7 @@ static func _check_github(
             return
 
         var json = JSON.new()
-        if json.parse(body.get_string_from_utf8()) != OK:
+        if json.parse(body.get_string_from_utf8()) != OK or not (json.data is Array):
             callback.call(CheckStatus.PARSE_ERROR, {})
             return
 
@@ -450,6 +547,7 @@ static func _github_downloads(release: Dictionary) -> Dictionary:
     return downloads
 
 static func _pick_release(releases: Array, include_prerelease: bool, platform: String) -> Dictionary:
+    var best := {}
     for item in releases:
         if not (item is Dictionary) or item.get("draft", false):
             continue
@@ -465,8 +563,10 @@ static func _pick_release(releases: Array, include_prerelease: bool, platform: S
         if downloads.is_empty() or (platform in ["Android", "macOS", "Linux"] and not downloads.has(platform)):
             continue
 
+        if not best.is_empty() and compare_versions(latest_ver, best.latest_version) <= 0:
+            continue
         var html_url := str(item.get("html_url", ""))
-        return {
+        best = {
             "latest_version": latest_ver,
             "tag_name": tag_name,
             "release_notes": str(item.get("body", "")),
@@ -478,7 +578,7 @@ static func _pick_release(releases: Array, include_prerelease: bool, platform: S
             "is_prerelease": is_pre,
             "source": "github",
         }
-    return {}
+    return best
 
 static func _finish_with_release_data(
     data: Variant,
@@ -488,7 +588,9 @@ static func _finish_with_release_data(
     callback: Callable
 ) -> void:
     var releases: Array = data if data is Array else [data]
-    var info := _pick_release(releases, include_prerelease, platform)
+    _finish_check(_pick_release(releases, include_prerelease, platform), current_version, callback)
+
+static func _finish_check(info: Dictionary, current_version: String, callback: Callable) -> void:
     if info.is_empty():
         callback.call(CheckStatus.SUCCESS_NO_UPDATE, {})
         return

@@ -388,15 +388,13 @@ static func _pick_manifest(data: Variant, include_prerelease: bool, platform: St
     var entry: Dictionary = data
     var preview := false
     if include_prerelease:
-        if schema == 1 and not data.has("prerelease"):
-            # Legacy manifests cannot tell a beta user whether a newer preview exists.
+        # A stable release can upgrade the schema before the first preview is mirrored.
+        var prerelease: Variant = data.get("prerelease")
+        if not (prerelease is Dictionary) or not _valid_manifest_version(prerelease, true):
             return {}
-        if data.has("prerelease"):
-            if not (data.prerelease is Dictionary) or not _valid_manifest_version(data.prerelease, true):
-                return {}
-            if not data.has("version") or compare_versions(data.prerelease.version, str(data.version)) > 0:
-                entry = data.prerelease
-                preview = true
+        if not data.has("version") or compare_versions(prerelease.version, str(data.version)) > 0:
+            entry = prerelease
+            preview = true
     if not _valid_manifest_version(entry, preview):
         return {}
 

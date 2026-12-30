@@ -283,6 +283,9 @@ func _test_manifest() -> void:
 
     var manifest := _manifest_entry("1.2.8")
     manifest.schema_version = 2
+    var stable_only: Dictionary = JSON.parse_string(JSON.stringify(manifest))
+    _assert(APP_UPDATER_SCRIPT._pick_manifest(stable_only, false, "Android").get("latest_version") == "1.2.8", "A stable-first migration still serves stable users from R2")
+    _assert(APP_UPDATER_SCRIPT._pick_manifest(stable_only, true, "Android").is_empty(), "Schema 2 without a preview must consult GitHub for opted-in users")
     manifest.prerelease = _manifest_entry("1.2.9-alpha.10")
     manifest = JSON.parse_string(JSON.stringify(manifest))
     var stable := APP_UPDATER_SCRIPT._pick_manifest(manifest, false, "Android")

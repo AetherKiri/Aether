@@ -10357,10 +10357,10 @@ func _record_update_check(status: int, is_store: bool, checked_previews: bool) -
         return
     if status not in [AppUpdater.CheckStatus.SUCCESS_HAS_UPDATE, AppUpdater.CheckStatus.SUCCESS_NO_UPDATE]:
         return
-    _defer_automatic_update_check()
+    _set_update_reminder_time(int(Time.get_unix_time_from_system()))
 
-func _defer_automatic_update_check() -> void:
-    update_reminder_time = int(Time.get_unix_time_from_system())
+func _set_update_reminder_time(timestamp: int) -> void:
+    update_reminder_time = timestamp
     var cfg := ConfigFile.new()
     var err := cfg.load(SETTINGS_FILE)
     if err == OK or err == ERR_FILE_NOT_FOUND:
@@ -10592,7 +10592,26 @@ func _show_app_update_dialog(info: Dictionary) -> void:
             )
             action_box.add_child(backup_btn)
 
-    var later_btn := _pill_button(_t("update.later" if is_store else "update.snooze_day"))
+    var secondary_row := HFlowContainer.new()
+    secondary_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    secondary_row.add_theme_constant_override("h_separation", 8)
+    secondary_row.add_theme_constant_override("v_separation", 8)
+    action_box.add_child(secondary_row)
+
+    if not is_store:
+        var snooze_btn := _pill_button(_t("update.snooze_day"))
+        snooze_btn.clip_text = false
+        snooze_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        snooze_btn.custom_minimum_size = Vector2(0, 36)
+        ui_widgets.secondary_button(snooze_btn)
+        snooze_btn.pressed.connect(func():
+            update_dismissed[0] = true
+            _set_update_reminder_time(int(Time.get_unix_time_from_system()))
+            _dismiss_modal()
+        )
+        secondary_row.add_child(snooze_btn)
+
+    var later_btn := _pill_button(_t("update.later"))
     later_btn.clip_text = false
     later_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     later_btn.custom_minimum_size = Vector2(0, 36)
@@ -10600,10 +10619,11 @@ func _show_app_update_dialog(info: Dictionary) -> void:
     later_btn.pressed.connect(func():
         update_dismissed[0] = true
         if not is_store:
-            _defer_automatic_update_check()
+            # Let the next launch check again despite the successful check above.
+            _set_update_reminder_time(0)
         _dismiss_modal()
     )
-    action_box.add_child(later_btn)
+    secondary_row.add_child(later_btn)
 
 func _iap_supported_platform() -> bool:
     return AppAccessPolicy.purchases_supported(OS.get_name())

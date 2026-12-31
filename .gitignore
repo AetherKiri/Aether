@@ -63,3 +63,4 @@ build-linux/
 .aetherkiri-cache
 build2/
 /apps/godot_app/godot_guest_runtime/
+/apps/godot_app/data/build_commit.txt

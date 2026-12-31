@@ -164,7 +164,7 @@ supported by the Flash player.
 | macOS | macOS 13.0 (Ventura) | App Store (Apple Silicon) |
 | iOS / iPadOS | iOS / iPadOS 16.0, `arm64` | App Store; simulator builds for development |
 | Android | Android 8.0 (API 26), `arm64-v8a` | GitHub Release APK |
-| Web | Browser with wasm SIMD + threads, `SharedArrayBuffer`, COOP/COEP | Self-hosted static export |
+| Web | Browser with wasm SIMD + threads, `SharedArrayBuffer`, COOP/COEP | Experimental self-hosted export, currently unmaintained |
 | Linux | `x86_64` | GitHub Release archive; build from source via `./build.sh linux release` |
 | Windows | Build from source | Native targets compile locally |
 
@@ -381,8 +381,10 @@ Copy games through the Files app into
 ```bash
 ./build.sh android debug --abi=arm64-v8a
 adb install -r out/godot/android/debug/Aether-debug.apk
-adb shell monkey -p org.github.krkr2.aetherkiri -c android.intent.category.LAUNCHER 1
+adb shell am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p com.aetherkiri.aether.debug
 ```
+
+Aether Debug (`com.aetherkiri.aether.debug`) installs alongside Aether (`org.github.krkr2.aetherkiri`). Each has its own private files and directory permissions. Both can still write saves inside the same selected game folder. Back up saves before switching builds.
 
 Android builds strip non-runtime native symbols from the packaged libraries, including in Debug builds. Full symbols remain in `out/android/arm64-v8a/debug` for native debugging and crash symbolication. To package Debug libraries with their full symbols, run `KEEP_ANDROID_DEBUG_SYMBOLS=1 ./build.sh android debug`.
 

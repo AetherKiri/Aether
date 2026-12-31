@@ -335,6 +335,10 @@ echo -e "${CYAN}  Building: $PLATFORM ($BUILD_TYPE)${NC}"
 echo -e "${CYAN}==============================${NC}"
 echo ""
 
+if [[ -f "$SCRIPT_DIR/apps/godot_app/project.godot" ]]; then
+    bash "$BUILD_SCRIPTS_DIR/stage_build_commit.sh"
+fi
+
 # Ensure the script is executable
 chmod +x "$PLATFORM_SCRIPT"
 

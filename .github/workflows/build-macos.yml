@@ -21,23 +21,13 @@ on:
         type: string
         default: ''
     secrets:
-      AETHER_RUNTIME_APP_PRIVATE_KEY:
-        required: false
       AETHERID:
         required: false
-      ANDROID_RELEASE_KEYSTORE_BASE64:
-        required: false
-      ANDROID_RELEASE_KEYSTORE_ALIAS:
-        required: false
-      ANDROID_RELEASE_KEYSTORE_PASSWORD:
+      AETHER_RUNTIME_APP_PRIVATE_KEY:
         required: false
       IOS_DISTRIBUTION_CERTIFICATE_BASE64:
         required: false
       IOS_DISTRIBUTION_CERTIFICATE_PASSWORD:
-        required: false
-      IOS_PROVISIONING_PROFILE_BASE64:
-        required: false
-      IOS_GAME_IMPORT_PROVISIONING_PROFILE_BASE64:
         required: false
       MACOS_INSTALLER_CERTIFICATE_BASE64:
         required: false
@@ -710,34 +700,9 @@ jobs:
             out/godot/macos/release/Aether.app \
             out/godot/macos/app-store
 
-      # upload-artifact drops permissions, hidden files and symlinks, which
-      # breaks the signature of a bare .app. Upload a ditto archive instead.
-      - name: Archive Release App
-        run: |
-          set -euo pipefail
-          mkdir -p out/godot/macos/release-archive
-          ditto -c -k --keepParent out/godot/macos/release/Aether.app \
-            out/godot/macos/release-archive/Aether-macos.zip
-          check_dir="$(mktemp -d)"
-          trap 'rm -rf "$check_dir"' EXIT
-          ditto -x -k out/godot/macos/release-archive/Aether-macos.zip "$check_dir"
-          test -x "$check_dir/Aether.app/Contents/MacOS/Aether"
-          codesign --verify --deep --strict "$check_dir/Aether.app"
-
-      - name: Verify NeXAS in the signed macOS archive
+      - name: Verify NeXAS in the macOS app
         if: env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != ''
-        run: python3 .github/scripts/verify-nexas-release.py out/godot/macos/release-archive/Aether-macos.zip
-
-      - name: Upload Release App
-        if: success()
-        uses: actions/upload-artifact@v7
-        with:
-          name: macos-release-app
-          path: out/godot/macos/release-archive/Aether-macos.zip
-          if-no-files-found: error
-          # The archive is already compressed by ditto.
-          compression-level: 0
-          retention-days: 7
+        run: python3 .github/scripts/verify-nexas-release.py out/godot/macos/release/Aether.app
 
       - name: Verify NeXAS in Aether-Mac-App-Store.pkg
         if: (env.AETHERKIRI_WITH_INTERNAL == 'true' || inputs.release_version != '') && env.MACOS_APP_STORE_SIGNING == '1'

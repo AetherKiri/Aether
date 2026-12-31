@@ -494,6 +494,12 @@ const UI_TEXT := {
         "settings.error_dialog_logs": "错误弹窗附带日志",
         "settings.error_dialog_logs_desc": "真正异常弹窗中追加最近 20 行引擎日志；默认关闭",
         "settings.version": "版本",
+        "settings.build_type": "构建类型",
+        "settings.commit": "Git 提交",
+        "settings.signature": "应用签名",
+        "settings.official_signature": "官方签名",
+        "settings.other_signature": "其他签名",
+        "settings.unknown": "未知",
         "settings.author": "作者",
         "settings.email": "邮箱",
         "iap.list_limit.title": "目录限制解锁",
@@ -1000,6 +1006,12 @@ const UI_TEXT := {
         "settings.error_dialog_logs": "錯誤彈窗附帶日誌",
         "settings.error_dialog_logs_desc": "真正異常彈窗中追加最近 20 行引擎日誌；預設關閉",
         "settings.version": "版本",
+        "settings.build_type": "建置類型",
+        "settings.commit": "Git 提交",
+        "settings.signature": "應用程式簽章",
+        "settings.official_signature": "官方簽章",
+        "settings.other_signature": "其他簽章",
+        "settings.unknown": "未知",
         "settings.author": "作者",
         "settings.email": "信箱",
         "iap.list_limit.title": "解除目錄限制",
@@ -1504,6 +1516,12 @@ You can find it any time under Settings → QQ Group.",
         "settings.error_dialog_logs": "Attach Logs to Errors",
         "settings.error_dialog_logs_desc": "Append the latest 20 engine log lines to real error dialogs; disabled by default",
         "settings.version": "Version",
+        "settings.build_type": "Build type",
+        "settings.commit": "Git commit",
+        "settings.signature": "App signature",
+        "settings.official_signature": "Official",
+        "settings.other_signature": "Other",
+        "settings.unknown": "Unknown",
         "settings.author": "Author",
         "settings.email": "Email",
         "iap.list_limit.title": "Unlock Library Limit",
@@ -1977,6 +1995,12 @@ You can find it any time under Settings → QQ Group.",
         "settings.error_dialog_logs": "エラーにログを添付",
         "settings.error_dialog_logs_desc": "実エラーダイアログに直近 20 行のエンジンログを追加します。既定はオフ",
         "settings.version": "バージョン",
+        "settings.build_type": "ビルド種別",
+        "settings.commit": "Git コミット",
+        "settings.signature": "アプリの署名",
+        "settings.official_signature": "公式署名",
+        "settings.other_signature": "その他の署名",
+        "settings.unknown": "不明",
         "settings.author": "作者",
         "settings.email": "メール",
         "iap.list_limit.title": "ライブラリ制限解除",
@@ -2448,6 +2472,12 @@ You can find it any time under Settings → QQ Group.",
         "settings.error_dialog_logs": "오류에 로그 첨부",
         "settings.error_dialog_logs_desc": "실제 오류 대화상자에 최근 엔진 로그 20줄을 추가합니다. 기본값은 꺼짐입니다",
         "settings.version": "버전",
+        "settings.build_type": "빌드 유형",
+        "settings.commit": "Git 커밋",
+        "settings.signature": "앱 서명",
+        "settings.official_signature": "공식 서명",
+        "settings.other_signature": "기타 서명",
+        "settings.unknown": "알 수 없음",
         "settings.author": "작성자",
         "settings.email": "이메일",
         "iap.list_limit.title": "라이브러리 제한 해제",
@@ -2950,6 +2980,12 @@ You can find it any time under Settings → QQ Group.",
         "settings.error_dialog_logs": "Adjuntar registros a los errores",
         "settings.error_dialog_logs_desc": "Añade las últimas 20 líneas del registro del motor a los diálogos de error reales; desactivado de forma predeterminada",
         "settings.version": "Versión",
+        "settings.build_type": "Tipo de compilación",
+        "settings.commit": "Commit de Git",
+        "settings.signature": "Firma de la app",
+        "settings.official_signature": "Oficial",
+        "settings.other_signature": "Otra firma",
+        "settings.unknown": "Desconocida",
         "settings.author": "Autor",
         "settings.email": "Correo electrónico",
         "iap.list_limit.title": "Desbloquear el límite de la biblioteca",
@@ -7125,13 +7161,17 @@ func _rebuild_settings_view() -> void:
     _add_settings_row(about_rows, _settings_action_row(_t("settings.legal"), _t("settings.legal_desc"), _t("settings.legal_open"), func(): _show_legal_agreement(false)))
     if _apple_app_store_platform():
         _add_settings_row(about_rows, _settings_action_row(_t("settings.ios_statement"), _t("settings.ios_statement_desc"), _t("settings.ios_statement_open"), _show_ios_additional_statement))
-    var check_update_action_text := _t("settings.check_update_checking") if update_checking else _t("settings.check_update_action")
-    _add_settings_row(about_rows, _settings_action_row(_t("settings.check_update"), _t("settings.check_update_desc"), check_update_action_text, func(): _check_app_update_manually()))
-    if not _is_apple_app_store_build():
-        _add_settings_row(about_rows, _settings_toggle_row(_t("settings.include_prerelease"), _t("settings.include_prerelease_desc"), include_prerelease, "include_prerelease"))
+    if _offers_app_updates():
+        var check_update_action_text := _t("settings.check_update_checking") if update_checking else _t("settings.check_update_action")
+        _add_settings_row(about_rows, _settings_action_row(_t("settings.check_update"), _t("settings.check_update_desc"), check_update_action_text, func(): _check_app_update_manually()))
+        if not _is_apple_app_store_build():
+            _add_settings_row(about_rows, _settings_toggle_row(_t("settings.include_prerelease"), _t("settings.include_prerelease_desc"), include_prerelease, "include_prerelease"))
     var version_row := _settings_value_row(_t("settings.version"), _application_version_text())
     _attach_secret_version_tap(version_row)
     _add_settings_row(about_rows, version_row)
+    var details := _about_build_details()
+    for id in details:
+        _add_settings_row(about_rows, _settings_value_row(_t("settings." + id), details[id]))
     groups.append(about_rows)
 
     if animate_page:
@@ -7169,6 +7209,32 @@ func _application_version_text() -> String:
     if not env_ver.is_empty():
         return env_ver
     return str(ProjectSettings.get_setting("application/config/version", "development"))
+
+# Keep build metadata out of the version used for update comparisons.
+func _about_build_details() -> Dictionary:
+    var commit := ""
+    if FileAccess.file_exists("res://data/build_commit.txt"):
+        commit = FileAccess.get_file_as_string("res://data/build_commit.txt").strip_edges()
+    var details := {
+        "build_type": "Debug" if OS.is_debug_build() else "Release",
+        "commit": commit.left(10) if commit.length() in [40, 64] and commit.is_valid_hex_number() else _t("settings.unknown"),
+    }
+    if OS.get_name() == "Android":
+        var signer := ""
+        var runtime: Object = Engine.get_singleton("AndroidRuntime")
+        var identity = JavaClassWrapper.wrap("org.aether.mobile.BuildIdentity")
+        if runtime != null and identity != null:
+            var activity = runtime.getActivity()
+            if activity != null:
+                signer = str(identity.signerSha256(activity))
+        var expected := FileAccess.get_file_as_string("res://data/android_release_sha256.txt").strip_edges()
+        details["signature"] = _t(_signature_label(signer, expected))
+    return details
+
+static func _signature_label(signer: String, expected: String) -> String:
+    if signer.length() != 64 or not signer.is_valid_hex_number() or expected.length() != 64 or not expected.is_valid_hex_number():
+        return "settings.unknown"
+    return "settings.official_signature" if signer.to_lower() == expected.to_lower() else "settings.other_signature"
 
 func _build_detail_view() -> void:
     detail_view = Control.new()
@@ -10352,6 +10418,12 @@ func _open_coffee_sponsorship() -> void:
             _t("support.coffee.title")
         )
 
+func _offers_app_updates() -> bool:
+    # Local Mac builds have no ZIP channel. The Android test package has its own ID.
+    if OS.get_name() == "macOS":
+        return _is_apple_app_store_build()
+    return OS.get_name() != "Android" or not OS.is_debug_build()
+
 func _record_update_check(status: int, is_store: bool, checked_previews: bool) -> void:
     if is_store or checked_previews != include_prerelease:
         return
@@ -10368,7 +10440,7 @@ func _set_update_reminder_time(timestamp: int) -> void:
         cfg.save(SETTINGS_FILE)
 
 func _check_app_update_silently() -> void:
-    if update_checking:
+    if not _offers_app_updates() or update_checking:
         return
     var current_ver := _application_version_text()
     if AppUpdater.is_apple_testflight(current_ver):
@@ -10397,7 +10469,7 @@ func _check_app_update_silently() -> void:
     )
 
 func _check_app_update_manually() -> void:
-    if update_checking:
+    if not _offers_app_updates() or update_checking:
         return
     update_checking = true
     call_deferred("_rebuild_settings_view")

@@ -295,6 +295,10 @@ func _check_custom_spacing() -> void:
 
 func _check_about_rows() -> void:
     var view: Control = controller.view
+    var details: Dictionary = app._about_build_details()
+    for id in details:
+        var value := view.find_child("AstryxAbout_" + id, true, false) as Label
+        _expect(value != null and value.text == details[id], "About shows " + id)
     for row in view.find_children("AstryxAboutRow_*", "MarginContainer", true, false):
         var copy: Control = row.find_child("Description", true, false)
         var action: Control = row.find_child("AstryxAbout_*", true, false)

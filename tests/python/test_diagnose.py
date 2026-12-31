@@ -35,6 +35,13 @@ class DiagnoseTests(unittest.TestCase):
         self.assertEqual(full["AETHERKIRI_INPUT_TRACE"], "1")
         self.assertEqual(full["AETHERKIRI_DIAGNOSTIC_SESSION"], "session")
 
+    def test_android_build_install_cannot_target_release(self) -> None:
+        args = self.android_args()
+        args.build_install = True
+        args.android_package = diagnose.ANDROID_RELEASE_PACKAGE
+        with self.assertRaisesRegex(diagnose.DiagnoseError, "only supports the Debug package"):
+            diagnose.android_preflight(args)
+
     def test_android_preflight_rejects_missing_device_before_build(self) -> None:
         completed = subprocess.CompletedProcess(["adb"], 0, stdout=b"List of devices attached\n\n")
         with mock.patch.object(diagnose, "run", return_value=completed):

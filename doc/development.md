@@ -254,8 +254,7 @@ Android debug:
 ```bash
 ./build.sh android debug --abi=arm64-v8a
 adb install -r out/godot/android/debug/Aether-debug.apk
-adb shell monkey -p org.github.krkr2.aetherkiri \
-  -c android.intent.category.LAUNCHER 1
+adb shell am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p com.aetherkiri.aether.debug
 ```
 
 Android release:
@@ -317,12 +316,7 @@ For automated local testing only, run
 Use `AETHERKIRI_WEB_AUTO_START_INDEX` or `AETHERKIRI_WEB_AUTO_START_NAME` when
 multiple roots are configured. These are only Vite local-development shortcuts.
 
-GitHub Actions Web builds restore `web-vcpkg-bundle` when it exists. Run the
-manual `Web Vcpkg Bundle` workflow after changing Web vcpkg ports, triplets, or
-dependency versions; otherwise the first Web Build must compile the full
-wasm32-emscripten dependency set and can take tens of minutes. The Web Build
-workflow also saves vcpkg, emsdk, and ccache state on failure so reruns do not
-throw away a completed dependency build.
+Web is experimental and currently unmaintained. The repository no longer runs Web build or dependency bundle workflows. Verify a local export in a compatible browser before relying on it.
 
 On iOS/iPadOS, copy games through the Files app into:
 

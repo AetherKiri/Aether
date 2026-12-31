@@ -25,6 +25,9 @@ if(TARGET krkr2core)
         "${CMAKE_SOURCE_DIR}/abi/src/TextTransform.cpp")
     add_subdirectory("${AETHERKIRI_KRKR_DIR}/tests/plugins"
         "${CMAKE_BINARY_DIR}/packages/AetherKrkr/tests/plugins")
+    # Catch registers individual cases at CTest discovery time.
+    set_property(DIRECTORY "${AETHERKIRI_KRKR_DIR}/tests/plugins" APPEND PROPERTY
+        TEST_INCLUDE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/krkr_startup_tests.cmake")
     add_subdirectory("${AETHERKIRI_KRKR_DIR}/tests/tjs2"
         "${CMAKE_BINARY_DIR}/packages/AetherKrkr/tests/tjs2")
 endif()

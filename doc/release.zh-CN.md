@@ -37,6 +37,12 @@ Xcode 27.1，并在构建前校验版本。[镜像软件清单](https://github.c
 - `APP_STORE_CONNECT_API_PRIVATE_KEY_BASE64`：base64 编码的 App Store
   Connect `AuthKey_*.p8` 文件。
 
+GitHub Release 只发布 Android APK 和 Linux 压缩包。未签名 iOS 包仅在构建机器上验证，不上传。标签构建仍通过 Actions 产物将已签名的 Apple 商店包交给 App Store Connect 上传任务，登录且具有仓库读取权限的用户可以下载这些中转产物。
+
+Android 标签构建需要 `ANDROID_RELEASE_KEYSTORE_BASE64`、`ANDROID_RELEASE_KEYSTORE_ALIAS` 和 `ANDROID_RELEASE_KEYSTORE_PASSWORD`。工作流在两种构建完成后单独签署正式 APK，核对 `apps/godot_app/data/android_release_sha256.txt` 中的证书指纹。轮换证书前应先独立确认新指纹。
+
+常规 CI 发布 Debug APK。若需要跨构建覆盖升级，请将独立 Android 测试 keystore 的 Base64 内容配置为 `ANDROID_DEBUG_KEYSTORE_BASE64`，别名为 `androiddebugkey`，密码为 `android`。上游仓库的受信任 CI 要求此配置存在，并检查 APK 是否匹配指定的 Debug 证书指纹。无法读取密钥的 Fork 和 Dependabot 构建使用临时签名，不能覆盖安装上游测试包。不要复用正式 keystore。
+
 ## R2 镜像
 
 GitHub Release 发布后，`publish-r2` job 会把 Android APK 镜像到 Cloudflare R2。
@@ -55,7 +61,7 @@ GitHub Release 发布后，`publish-r2` job 会把 Android APK 镜像到 Cloudfl
 
 客户端只需请求一次 [latest.json](https://dl.colorcard.cc/latest.json) 即可获取两个渠道的版本信息。正式版沿用原有顶层字段，最新测试版放在可选的 `prerelease` 对象中。两个渠道各自包含更新日志和已上传的 GitHub 安装包链接。发布测试版时保留正式版固定链接，重跑较旧的标签也不会回退任一渠道。带版本号的文件使用一年期不可变缓存，更新清单和正式版固定链接每五分钟重新验证。为这些可变文件配置边缘缓存时，建议使用较短的 TTL。
 
-除 Apple 商店和 TestFlight 渠道外，客户端会在上次成功检查满 24 小时后的首次启动时自动检查更新。点击「稍后提醒」后，下次启动时会重新检查。点击「1天内不再提醒」后，客户端会从点击时重新计时 24 小时。手动检查不受间隔限制。开启测试版更新时，客户端按语义化版本号选择两个渠道中较新的版本。清单请求失败、超时或缺少当前渠道或平台的有效信息时，客户端会回退到 GitHub Releases。Android 下载前仍会探测 R2 的版本化 APK，失败时自动回退到 GitHub，并保留独立的 GitHub 备用下载按钮。桌面安装包仍从 GitHub 下载。
+Android Release 和 Linux 客户端会在上次成功检查满 24 小时后的首次启动时自动检查更新。点击「稍后提醒」后，下次启动时会重新检查。点击「1天内不再提醒」后，客户端会从点击时重新计时 24 小时。手动检查不受间隔限制。开启测试版更新时，客户端按语义化版本号选择两个渠道中较新的版本。清单请求失败、超时或缺少当前渠道或平台的有效信息时，客户端会回退到 GitHub Releases。Android 下载前仍会探测 R2 的版本化 APK，失败时自动回退到 GitHub，并保留独立的 GitHub 备用下载按钮。Linux 安装包仍从 GitHub 下载。macOS 本地构建与 Android Debug 不检查这些更新。
 
 脚本默认保留最新的五个 `android/<version>/` 目录，并额外保护清单中两个渠道指向的版本。可通过仓库变量 `R2_RETAIN_VERSIONS` 调整数量，设为 `0` 可关闭自动清理。
 

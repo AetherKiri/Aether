@@ -42,6 +42,12 @@ secrets:
 - `APP_STORE_CONNECT_API_PRIVATE_KEY_BASE64`: base64-encoded App Store
   Connect `AuthKey_*.p8` file.
 
+GitHub Releases publish only the Android APK and Linux archive. Unsigned iOS packages are checked on the build runner and are not uploaded. Tagged workflows still transfer signed Apple packages to the App Store Connect upload jobs through Actions artifacts, which are readable by signed-in users with repository read access.
+
+Android tag builds require `ANDROID_RELEASE_KEYSTORE_BASE64`, `ANDROID_RELEASE_KEYSTORE_ALIAS` and `ANDROID_RELEASE_KEYSTORE_PASSWORD`. The workflow signs the APK after both builds finish. It compares the release certificate with `apps/godot_app/data/android_release_sha256.txt`. Verify certificate changes independently before updating this file.
+
+Regular CI publishes the Debug APK. To keep the test signature stable across runs, set `ANDROID_DEBUG_KEYSTORE_BASE64` to a separate base64-encoded Android debug keystore with alias `androiddebugkey` and password `android`. Trusted CI in the upstream repository requires this secret and checks the APK against the pinned Debug fingerprint. Fork and Dependabot builds without access use a temporary key and cannot upgrade the upstream Debug installation. Never reuse the release keystore.
+
 ## R2 Mirror
 
 The `publish-r2` job runs after the GitHub Release is published and mirrors the
@@ -62,7 +68,7 @@ Each release publishes the Android APK as both `android/<version>/Aether-<versio
 
 The app checks [latest.json](https://dl.colorcard.cc/latest.json) once for both channels. Stable fields stay at the root for compatibility. The optional `prerelease` object holds the latest preview. Each channel includes its own release notes and links to uploaded GitHub assets. Publishing a preview leaves the stable links intact. Replaying an older tag cannot roll back either channel. Versioned files use a one-year immutable cache. The manifest and stable aliases revalidate after five minutes. Keep any edge cache rules for these mutable files short.
 
-Outside the Apple store channels, the app checks on the first launch at least 24 hours after the last successful check. “Remind Me Later” allows a new check on the next launch. “Don’t Remind Me for 1 Day” starts a fresh 24-hour interval. Manual checks bypass the interval. Users who opt into previews get the higher semantic version across the two channels. The app falls back to GitHub Releases if the manifest request fails, times out or lacks usable data for the requested channel or platform. Android still probes the versioned R2 APK before opening it, falls back to GitHub on failure and offers a separate GitHub download button. Desktop packages remain on GitHub.
+Android Release and Linux check on the first launch at least 24 hours after the last successful check. “Remind Me Later” allows a new check on the next launch. “Don’t Remind Me for 1 Day” starts a fresh 24-hour interval. Manual checks bypass the interval. Users who opt into previews get the higher semantic version across the two channels. The app falls back to GitHub Releases if the manifest request fails, times out or lacks usable data for the requested channel or platform. Android still probes the versioned R2 APK before opening it, falls back to GitHub on failure and offers a separate GitHub download button. Linux packages remain on GitHub. Local macOS builds and Android Debug skip these checks.
 
 The script keeps the five newest `android/<version>/` directories and protects both versions referenced by the manifest, even if they fall outside that limit. Set the repository variable `R2_RETAIN_VERSIONS` to change the count or use `0` to disable pruning.
 

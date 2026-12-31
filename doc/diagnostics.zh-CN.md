@@ -63,6 +63,8 @@ python3 tools/diagnose.py run web
 
 标记成功后按钮会显示“已标记 #N / 诊断日志已保存”，移动端短震动，并向 logcat/控制台输出 `[diagnostics] issue_marker`。事件会立即 flush 到 `Diagnostics/<session>/events.jsonl`，同时封存对应的 `incidents/marker-NN-pre/post.jsonl`；单次会话达到 8 个标记后按钮会明确显示已满。
 
+Android 默认采集 Aether Debug（`com.aetherkiri.aether.debug`）。采集已安装的正式版时请使用 `--android-package org.github.krkr2.aetherkiri`，并省略 `--build-install`。
+
 Android 会在采集前运行设备预检。请先用 `adb devices` 确认设备状态为 `device`；多设备连接时通过 `--device SERIAL` 指定目标，无线 mDNS 序列号即使包含 Bonjour 生成的空格后缀也会完整保留。工具优先使用 `ANDROID_SDK_ROOT`/`ANDROID_HOME` 下与构建链一致的 ADB。只有 `--build-install` 模式涉及安装，并仅在传输掉线时重连重试一次。
 
 移动端原始诊断文件无需 root 即可访问：

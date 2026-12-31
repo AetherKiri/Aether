@@ -21,29 +21,9 @@ on:
         type: string
         default: ''
     secrets:
-      AETHER_RUNTIME_APP_PRIVATE_KEY:
-        required: false
       AETHERID:
         required: false
-      ANDROID_RELEASE_KEYSTORE_BASE64:
-        required: false
-      ANDROID_RELEASE_KEYSTORE_ALIAS:
-        required: false
-      ANDROID_RELEASE_KEYSTORE_PASSWORD:
-        required: false
-      IOS_DISTRIBUTION_CERTIFICATE_BASE64:
-        required: false
-      IOS_DISTRIBUTION_CERTIFICATE_PASSWORD:
-        required: false
-      IOS_PROVISIONING_PROFILE_BASE64:
-        required: false
-      IOS_GAME_IMPORT_PROVISIONING_PROFILE_BASE64:
-        required: false
-      MACOS_INSTALLER_CERTIFICATE_BASE64:
-        required: false
-      MACOS_INSTALLER_CERTIFICATE_PASSWORD:
-        required: false
-      MACOS_PROVISIONING_PROFILE_BASE64:
+      AETHER_RUNTIME_APP_PRIVATE_KEY:
         required: false
 
 permissions:

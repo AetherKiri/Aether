@@ -57,7 +57,7 @@ else:
 
 
 class AndroidMirror(unittest.TestCase):
-    def publish(self, tag, *, drop_header=False, version_only=False, previous=None, retain=0):
+    def publish(self, tag, *, drop_header=False, version_only=False, previous=None, retain=0, store_only_apple=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             apk = root / "app.apk"
@@ -82,14 +82,16 @@ print(json.dumps({
             if previous is not None:
                 state.write_text(json.dumps(previous))
             metadata = root / "metadata.json"
+            assets = [("android.apk", "uploaded"), ("macos.zip", "uploaded"), ("linux-x86_64.tar.gz", "starter")]
+            if store_only_apple:
+                assets = [("android.apk", "uploaded"), ("linux-x86_64.tar.gz", "uploaded")]
             metadata.write_text(json.dumps({
                 "tagName": tag, "isDraft": False, "isPrerelease": "-" in tag,
                 "body": "更新 " + tag,
                 "assets": [
                     {"name": f"Aether-{tag}-{suffix}", "state": status, "size": 1024,
                      "url": f"https://github.com/AetherKiri/Aether/releases/download/{tag}/Aether-{tag}-{suffix}"}
-                    for suffix, status in [("android.apk", "uploaded"), ("macos.zip", "uploaded"),
-                                           ("linux-x86_64.tar.gz", "starter")]
+                    for suffix, status in assets
                 ],
             }))
             env = dict(
@@ -129,6 +131,16 @@ print(json.dumps({
                     for name in ("Aether", "AetherKiri"):
                         alias = objects[base + f"android/latest/{name}-android-latest.apk"]
                         self.assertEqual(alias["metadata"], "sha256=" + digest)
+
+    def test_store_only_apple_release_retires_previous_mac_zip(self):
+        pointer = "s3://test/releases/latest.json"
+        old = {"version": "1.2.8", "macos": {"github_url": "https://example.org/old-macos.zip"}}
+        result, objects = self.publish("1.2.9", previous={pointer: {"body": json.dumps(old)}}, store_only_apple=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        entry = json.loads(objects[pointer]["body"])
+        self.assertNotIn("macos", entry)
+        self.assertTrue(entry["linux"]["github_url"].endswith("Aether-1.2.9-linux-x86_64.tar.gz"))
+        self.assertTrue(entry["android"]["github_url"].endswith("Aether-1.2.9-android.apk"))
 
     def test_merge_preserves_channels_and_retention(self):
         pointer = "s3://test/releases/latest.json"

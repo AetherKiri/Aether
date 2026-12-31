@@ -81,6 +81,22 @@ class UnitySDKDownloadTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "2019.4.40f1"):
                 stage_unity_android.write_il2cpp_catalog(assets)
 
+    def test_mobile_il2cpp_stages_sljit_license_only_on_android(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(unity_mobile_il2cpp.subprocess, "run"):
+            cache = Path(tmp)
+            for platform in ("ios", "android"):
+                build = cache / f"il2cpp-{platform}-arm64"
+                build.mkdir()
+                assets = cache / platform
+                assets.mkdir()
+                for name in unity_mobile_il2cpp.LICENSES:
+                    (build / name).write_text("common")
+                ndk = cache / "ndk" if platform == "android" else None
+                if ndk:
+                    (build / "SLJIT-LICENSE.txt").write_text("compiler")
+                unity_mobile_il2cpp.build_vm(cache, assets, ndk)
+                self.assertEqual((assets / "SLJIT-LICENSE.txt").exists(), platform == "android")
+
     def test_android_il2cpp_player_requires_available_exports(self):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(unity_mobile_il2cpp, "players", return_value=({"2019.4.40f1": {}}, {})), \

@@ -490,14 +490,16 @@ func _run() -> void:
 
     controls._move_cursor_by(Vector2(0.0, safe_rect.size.y * 2.0))
     var cursor_at_bottom := controls.cursor_screen_position()
-    if (
-        not is_equal_approx(
-            controls.cursor_handle.get_global_rect().position.y,
-            safe_rect.end.y
-        )
-        or cursor_at_bottom.y <= safe_rect.end.y
-    ):
-        _fail("cursor origin must be able to reach the bottom edge")
+    if not is_equal_approx(cursor_at_bottom.y, 390.0):
+        _fail("safe-area inset blocked the virtual pointer from the window bottom")
+        return
+    for point in cursor_arrow.polygon:
+        var drawn_point := cursor_arrow.to_global(point)
+        if drawn_point.y > 390.01:
+            _fail("bottom-edge pointer disappeared below the window")
+            return
+    if not cursor_arrow.to_global(cursor_arrow.polygon[0]).is_equal_approx(cursor_at_bottom):
+        _fail("arrow tip and button coordinates differ at the window bottom")
         return
     var bottom_move_count := _pointer_moves.size()
     controls._move_cursor_by(Vector2(0.0, 80.0))
@@ -505,13 +507,29 @@ func _run() -> void:
         not controls.cursor_screen_position().is_equal_approx(cursor_at_bottom)
         or _pointer_moves.size() != bottom_move_count
     ):
-        _fail("cursor kept moving after its origin reached the bottom edge")
+        _fail("cursor kept moving after its tip reached the bottom edge")
         return
+    controls.set_modifier_available(true)
+    controls.set_modifier_available(false)
+    controls.set_layout_profile(GameVirtualControls.Layouts.first_profile())
     controls.layout(Vector2(844, 390), safe_rect)
     if not controls.cursor_screen_position().is_equal_approx(cursor_at_bottom):
         _fail("bottom-edge cursor was recentered during safe-area layout")
         return
-    controls._move_cursor_by(safe_rect.get_center() - cursor_at_bottom)
+    controls._move_cursor_by(Vector2(-1000, -1000))
+    if not controls.cursor_screen_position().is_equal_approx(Vector2.ZERO):
+        _fail("virtual pointer cannot reach the top-left corner")
+        return
+    controls._move_cursor_by(Vector2(1000, 1000))
+    if not controls.cursor_screen_position().is_equal_approx(Vector2(844, 390)):
+        _fail("virtual pointer cannot reach the bottom-right corner")
+        return
+    for point in cursor_arrow.polygon:
+        var corner_point := cursor_arrow.to_global(point)
+        if corner_point.x > 844.01 or corner_point.y > 390.01:
+            _fail("pointer artwork was clipped at the bottom-right corner")
+            return
+    controls._move_cursor_by(safe_rect.get_center() - controls.cursor_screen_position())
     _pointer_moves.clear()
 
     var cursor_before_full_screen_drag := controls.cursor_screen_position()

@@ -104,6 +104,7 @@ class UnitySDKDownloadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as classes:
             subprocess.run(["javac", "-encoding", "UTF-8", "-cp", android, "-d", classes,
                             REPO / "bridge/unity_runtime/android/GameImport.java",
+                            REPO / "bridge/unity_runtime/android/UnityViewport.java",
                             REPO / "tests/unity_runtime/android/GameImportTest.java"], check=True)
             subprocess.run(["java", "-cp", os.pathsep.join((classes, str(android))),
                             "org.aether.unity.GameImportTest"], check=True)

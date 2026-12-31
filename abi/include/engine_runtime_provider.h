@@ -107,6 +107,54 @@ typedef struct engine_runtime_media_host_v1_t {
   void* reserved_ptr[3];
 } engine_runtime_media_host_v1_t;
 
+#define ENGINE_RUNTIME_LICENSED_CONTENT_HOST_API_VERSION 0x01000000u
+
+/*
+ * Optional process-local handoff for formats whose reader or codec is
+ * provided by a separately licensed module or by a runtime-supplied default
+ * handler installed through the host API. Runtimes never infer authorization
+ * from file names or data and must keep their ordinary fallback behavior when
+ * this host is absent or returns NOT_SUPPORTED.
+ *
+ * transform receives immutable input bytes and returns a newly allocated
+ * output buffer in *out_output / *out_output_size. The runtime copies or
+ * consumes the output and then calls release(user_data, output, size).
+ * Callbacks can run on a runtime worker thread and must be thread-safe.
+ * Each engine handle owns its copy of the table. The installing module
+ * retains ownership of the callbacks and user_data for their entire use.
+ *
+ * Kinds:
+ *   ENGINE_RUNTIME_LICENSED_CONTENT_EAGLS_FULL_CG_SAVE
+ *     input: original EAGLS GlobalSave.sav bytes.
+ *     output: UTF-8 JSON matching Aether's aether-eagls-global.json profile
+ *             (version, frame_ms, numbers and strings, optional seen and
+ *             gallery_flags).
+ *   ENGINE_RUNTIME_LICENSED_CONTENT_TINK_AUDIO
+ *     input: raw indexed Tink/Song payload as stored by the runtime (a 12-byte
+ *            record prefix may precede either stream signature).
+ *     output: complete RIFF/WAVE or Ogg audio stream for the audio cache.
+ */
+typedef enum engine_runtime_licensed_content_kind_t {
+  ENGINE_RUNTIME_LICENSED_CONTENT_UNKNOWN = 0,
+  ENGINE_RUNTIME_LICENSED_CONTENT_EAGLS_FULL_CG_SAVE = 1,
+  ENGINE_RUNTIME_LICENSED_CONTENT_TINK_AUDIO = 2
+} engine_runtime_licensed_content_kind_t;
+
+typedef struct engine_runtime_licensed_content_host_v1_t {
+  uint32_t struct_size;
+  uint32_t api_version;
+  void* user_data;
+  engine_result_t (*transform)(
+      void* user_data, engine_runtime_licensed_content_kind_t kind,
+      const char* runtime_id_utf8, const uint8_t* input, size_t input_size,
+      uint8_t** out_output, size_t* out_output_size, char* out_error_utf8,
+      uint32_t out_error_size);
+  engine_result_t (*release)(void* user_data, uint8_t* output,
+                             size_t output_size);
+  uint64_t reserved_u64[4];
+  void* reserved_ptr[4];
+} engine_runtime_licensed_content_host_v1_t;
+
 typedef struct engine_runtime_host_v1_t {
   uint32_t struct_size;
   uint32_t api_version;
@@ -117,7 +165,8 @@ typedef struct engine_runtime_host_v1_t {
   engine_runtime_platform_request_fn platform_request;
   uint64_t reserved_u64[4];
   /* reserved_ptr[0] is engine_runtime_fragment_shader_host_v1_t.
-   * reserved_ptr[1] is engine_runtime_media_host_v1_t. */
+   * reserved_ptr[1] is engine_runtime_media_host_v1_t.
+   * reserved_ptr[2] is engine_runtime_licensed_content_host_v1_t. */
   void* reserved_ptr[3];
 } engine_runtime_host_v1_t;
 

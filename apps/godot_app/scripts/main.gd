@@ -89,11 +89,13 @@ const RUNTIME_LATIN_SEMIBOLD := preload("res://assets/fonts/Figtree-Semibold.ttf
 const RUNTIME_LATIN_SEMIBOLD_FILE := "latin-semibold.ttf"
 const RUNTIME_SYMBOL_FONT_FILE := "symbols.ttf"
 const ProbeConfig = preload("res://scripts/probe_config.gd")
+const ProbeAudioCapture = preload("res://scripts/probe_audio_capture.gd")
 const ProbeFrameMetrics = preload("res://scripts/probe_frame_metrics.gd")
 const RuntimeRegressionProbe = preload("res://scripts/runtime_regression_probe.gd")
 const SiglusJoypadInput = preload("res://scripts/siglus_joypad_input.gd")
 const SiglusPlatformDialogs = preload("res://scripts/siglus_platform_dialogs.gd")
 const RuntimeFormDialog = preload("res://scripts/runtime_form_dialog.gd")
+const RuntimeInlineEdit = preload("res://scripts/runtime_inline_edit.gd")
 const GameMetadata = preload("res://scripts/game_metadata.gd")
 const GameSaveLocations = preload("res://scripts/game_save_locations.gd")
 const CoverIndex = preload("res://scripts/cover_index.gd")
@@ -110,6 +112,8 @@ const BuiltinDemo = preload("res://scripts/builtin_demo.gd")
 const GameLaunchEntry = preload("res://scripts/game_launch_entry.gd")
 const GameFramePacing = preload("res://scripts/game_frame_pacing.gd")
 var game_frame_pacing := GameFramePacing.new()
+var runtime_requested_vsync := -1
+var runtime_original_vsync := -1
 var active_poll_usec := OS.low_processor_usage_mode_sleep_usec
 var last_layout_window_size := Vector2(-1, -1)
 var last_layout_safe_rect := Rect2()
@@ -3228,6 +3232,9 @@ const RUNTIME_SYSTEMC := "systemc"
 const RUNTIME_KAGUYA := "kaguya"
 const RUNTIME_SILKY := "silky"
 const RUNTIME_NEKOSDK := "nekosdk"
+const RUNTIME_CSYSTEM := "csystem"
+const RUNTIME_MALIE := "malie"
+const RUNTIME_EAGLS := "eagls"
 const RUNTIME_MAJIRO := "majiro"
 const RUNTIME_EXHIBIT := "exhibit"
 const RUNTIME_PLAYER_CLASS := "AetherRuntimePlayer"
@@ -3309,6 +3316,8 @@ var runtime_display_settings = RuntimeDisplaySettings.new()
 var runtime_cursor_state = RuntimeCursorState.new()
 var game_cursor: Dictionary = {}
 var game_cursor_active := false
+var game_cursor_start_usec := 0
+var game_cursor_frame := 0
 var runtime_pointer_in_window := true
 var perf: Label
 var perf_layer: CanvasLayer
@@ -3581,6 +3590,7 @@ var game_render_root := ""
 var game_running := false
 var game_storage_busy := false
 var runtime_dialog_input: LineEdit = null
+var runtime_inline_edit: RuntimeInlineEdit = null
 var runtime_form_dialog: RefCounted = null
 var siglus_joypad := SiglusJoypadInput.new()
 var siglus_dialog: Window
@@ -4067,6 +4077,18 @@ func _game_title_font() -> FontVariation:
         }
     return display_title_font
 
+func _runtime_font_matches(path: String, data: PackedByteArray) -> bool:
+    var current := FileAccess.open(path, FileAccess.READ)
+    if current == null or current.get_length() != data.size():
+        return false
+    # Limit transient memory when checking the bundled CJK font on phones.
+    const CHUNK := 256 * 1024
+    for start in range(0, data.size(), CHUNK):
+        var end := mini(start + CHUNK, data.size())
+        if current.get_buffer(end - start) != data.slice(start, end):
+            return false
+    return true
+
 func _write_runtime_font(font: FontFile, target_path: String) -> bool:
     # Exported projects remap source font paths to Godot resources, so opening
     # the original .otf/.ttf path as a raw file is not portable. FontFile keeps
@@ -4074,12 +4096,23 @@ func _write_runtime_font(font: FontFile, target_path: String) -> bool:
     var data := font.get_data()
     if data.is_empty():
         return false
-    var output := FileAccess.open(target_path, FileAccess.WRITE)
+    var target := ProjectSettings.globalize_path(target_path)
+    if _runtime_font_matches(target, data):
+        return true
+    # FreeType can keep a file mapped while a second launch stages fonts.
+    # Truncating that file in place can invalidate the active reader's pages.
+    var temporary := target + ".%d.%d.tmp" % [OS.get_process_id(), Time.get_ticks_usec()]
+    var output := FileAccess.open(temporary, FileAccess.WRITE)
     if output == null:
         return false
     output.store_buffer(data)
     output.flush()
-    return true
+    var complete := output.get_error() == OK and output.get_position() == data.size()
+    output.close()
+    if complete and DirAccess.rename_absolute(temporary, target) == OK:
+        return true
+    DirAccess.remove_absolute(temporary)
+    return _runtime_font_matches(target, data)
 
 func _stage_runtime_fonts() -> void:
     runtime_default_font_path = ""
@@ -5799,6 +5832,10 @@ func _apply_engine_options() -> void:
         player.set_engine_option("default_font", runtime_default_font_path)
     if not game_running and not runtime_font_dir_path.is_empty():
         player.set_engine_option("font_dir", runtime_font_dir_path)
+        if current_player_runtime_kind in [RUNTIME_MALIE, RUNTIME_EAGLS, RUNTIME_CSYSTEM] or active_runtime_kind in [RUNTIME_MALIE, RUNTIME_EAGLS, RUNTIME_CSYSTEM]:
+            var serif_path := RUNTIME_FONT_DIR.path_join("serif.otf")
+            if not FileAccess.file_exists(serif_path) and not _write_runtime_font(DISPLAY_CJK_FONT, serif_path):
+                _append_log("Runtime serif font staging failed.")
     if not game_running and current_player_runtime_kind == RUNTIME_BGI and not runtime_latin_semibold_path.is_empty():
         player.set_engine_option("bgi_latin_semibold_font", runtime_latin_semibold_path)
     if current_player_runtime_kind == "rfvp":
@@ -6052,6 +6089,11 @@ func _set_game_runtime_frame_pacing(active: bool) -> void:
     if _is_touch_platform():
         _apply_host_frame_rate_limit(active)
         return
+    if not active:
+        if runtime_original_vsync >= 0:
+            DisplayServer.window_set_vsync_mode(runtime_original_vsync as DisplayServer.VSyncMode)
+        runtime_original_vsync = -1
+        runtime_requested_vsync = -1
     var policy: Dictionary
     if active:
         policy = game_frame_pacing.enter(active_runtime_kind, OS.get_name(),
@@ -6063,6 +6105,14 @@ func _set_game_runtime_frame_pacing(active: bool) -> void:
     if not policy.is_empty():
         DisplayServer.window_set_vsync_mode(policy.vsync)
         Engine.max_fps = policy.max_fps
+
+    if active and runtime_requested_vsync >= 0:
+        _apply_runtime_vsync()
+
+func _apply_runtime_vsync() -> void:
+    if runtime_original_vsync < 0:
+        runtime_original_vsync = DisplayServer.window_get_vsync_mode()
+    DisplayServer.window_set_vsync_mode(runtime_requested_vsync as DisplayServer.VSyncMode)
 
 func _should_request_game_landscape() -> bool:
     # Stage Manager can give the app a portrait window even on a landscape iPad.
@@ -6380,6 +6430,8 @@ func _layout_game_viewport(window_size: Vector2) -> void:
     # Drop the old minimum before shrinking, or Godot clamps to the previous window.
     viewport.custom_minimum_size = draw_size
     viewport.size = draw_size
+    if runtime_inline_edit != null:
+        runtime_inline_edit.arrange(_map_surface_point_to_viewport)
 
 func _max_game_view_scale() -> float:
     var value := OS.get_environment("AETHERKIRI_GAME_VIEW_MAX_SCALE").strip_edges()
@@ -13527,6 +13579,12 @@ func _probe_game_runtime_kind(root: String, runtime_kind: String, startup_script
             return RUNTIME_SILKY
         if int(player.probe_runtime(RUNTIME_NEKOSDK, root)) >= 90:
             return RUNTIME_NEKOSDK
+        if int(player.probe_runtime(RUNTIME_CSYSTEM, root)) >= 90:
+            return RUNTIME_CSYSTEM
+        if int(player.probe_runtime(RUNTIME_MALIE, root)) >= 90:
+            return RUNTIME_MALIE
+        if int(player.probe_runtime(RUNTIME_EAGLS, root)) >= 90:
+            return RUNTIME_EAGLS
         if int(player.probe_runtime(RUNTIME_ESCUDE, root)) >= 90:
             return RUNTIME_ESCUDE
         if int(player.probe_runtime(RUNTIME_ENTISGLS, root)) >= 90:
@@ -14703,6 +14761,9 @@ func _resume_active_game_session() -> void:
     active_game_paused_msec = 0
 
 func _finalize_active_game_session() -> void:
+    if is_instance_valid(majiro_window_menu):
+        majiro_window_menu.queue_free()
+        majiro_window_menu = null
     pending_library_play_path = ""
     _clear_game_render_overrides()
     _checkpoint_active_game_session()
@@ -15246,6 +15307,9 @@ func _switch_runtime_player(runtime_kind: String, route: Dictionary = {}) -> boo
         else "KaGuYa" if normalized == RUNTIME_KAGUYA
         else "Silky" if normalized == RUNTIME_SILKY
         else "NekoSDK" if normalized == RUNTIME_NEKOSDK
+        else "C,system" if normalized == RUNTIME_CSYSTEM
+        else "Malie" if normalized == RUNTIME_MALIE
+        else "EAGLS" if normalized == RUNTIME_EAGLS
         else "Majiro" if normalized == RUNTIME_MAJIRO
         else "SystemC"
         if normalized == RUNTIME_SYSTEMC
@@ -15433,10 +15497,10 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
         if argument.begins_with("https://") or argument.begins_with("http://"):
             OS.shell_open(argument)
         return
-    if operation == "runtime_audio_cache_failed" and active_runtime_kind in [RUNTIME_SILKY, RUNTIME_NEKOSDK]:
+    if operation == "runtime_audio_cache_failed" and active_runtime_kind in [RUNTIME_SILKY, RUNTIME_NEKOSDK, RUNTIME_CSYSTEM, RUNTIME_MALIE, RUNTIME_EAGLS]:
         push_warning("Could not cache a game sound. Check free disk space and cache permissions.")
         return
-    if operation == "runtime_save_failed" and active_runtime_kind in [RUNTIME_SILKY, RUNTIME_NEKOSDK]:
+    if operation == "runtime_save_failed" and active_runtime_kind in [RUNTIME_SILKY, RUNTIME_NEKOSDK, RUNTIME_CSYSTEM, RUNTIME_MALIE, RUNTIME_EAGLS]:
         _show_system_alert(_t("message.game_data_save_failed"), _t("alert.warning_title"))
         return
     if operation == "nekosdk_version" and active_runtime_kind == RUNTIME_NEKOSDK:
@@ -15465,6 +15529,14 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
         return
     if operation == "exhibit_shortcut_file":
         call_deferred("_choose_exhibit_shortcut_file", argument == "import")
+        return
+    if operation == "runtime_vsync":
+        if not _is_touch_platform() and active_runtime_kind == RUNTIME_EAGLS and argument in ["0", "1"]:
+            runtime_requested_vsync = DisplayServer.VSYNC_ENABLED if argument == "1" else DisplayServer.VSYNC_DISABLED
+            # A setting can arrive before the launch policy has saved shell
+            # pacing. Do not capture or override that state prematurely.
+            if game_running:
+                _apply_runtime_vsync()
         return
     if runtime_display_state.apply(operation, argument, get_window(), not _is_touch_platform()):
         softpal_aspect_mode = runtime_display_state.aspect_mode
@@ -15499,15 +15571,22 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
             runtime_cursor_state.request(String(fields.get("visible", "1")) == "1")
             _sync_runtime_cursor()
         return
-    if operation == "majiro_window_menu" and active_runtime_kind == RUNTIME_MAJIRO:
+    if (operation == "majiro_window_menu" and active_runtime_kind == RUNTIME_MAJIRO) or (
+        operation == "csystem_window_menu" and active_runtime_kind == RUNTIME_CSYSTEM
+    ):
+        # Mobile can send Tab via the guest controls. A desktop MenuBar would cover the game.
+        if active_runtime_kind == RUNTIME_CSYSTEM and _is_touch_platform():
+            return
         var entries: Variant = JSON.parse_string(argument)
         if entries is Array and not entries.is_empty():
             if not is_instance_valid(majiro_window_menu):
                 majiro_window_menu = MajiroWindowMenu.new()
                 add_child(majiro_window_menu)
+                var owner_kind := active_runtime_kind
+                var owner_menu := majiro_window_menu
                 majiro_window_menu.command_selected.connect(func(id: String) -> void:
-                    if game_running and active_runtime_kind == RUNTIME_MAJIRO and player != null:
-                        player.submit_platform_response("majiro_window_menu", id)
+                    if game_running and active_runtime_kind == owner_kind and player != null and owner_menu == majiro_window_menu:
+                        player.submit_platform_response(operation, id)
                 )
             majiro_window_menu.install(entries)
         return
@@ -15536,12 +15615,18 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
             runtime_form_dialog.update_preview(int(image.get("slot", -1)), String(image.png))
         return
     if operation in ["majiro_cursor_image", "runtime_cursor_cur"]:
-        var packed_cursor := operation == "runtime_cursor_cur" and active_runtime_kind == RUNTIME_CATSYSTEM2
+        var packed_cursor := operation == "runtime_cursor_cur" and active_runtime_kind in [RUNTIME_CATSYSTEM2, RUNTIME_EAGLS]
         var file_cursor := operation == "majiro_cursor_image" and active_runtime_kind == RUNTIME_MAJIRO
         if not _is_touch_platform() and (packed_cursor or file_cursor):
-            var cursor := MajiroCursor.decode_cursor(argument.hex_decode()) if packed_cursor else MajiroCursor.load_cursor(argument)
+            if packed_cursor and argument.is_empty():
+                game_cursor.clear()
+                _sync_runtime_cursor()
+                return
+            var cursor := MajiroCursor.decode_windows_cursor(argument.hex_decode()) if packed_cursor else MajiroCursor.load_cursor(argument)
             if not cursor.is_empty():
                 game_cursor = cursor
+                game_cursor_start_usec = Time.get_ticks_usec()
+                game_cursor_frame = 0
                 if game_cursor_active:
                     Input.set_custom_mouse_cursor(cursor.texture, Input.CURSOR_ARROW, cursor.hotspot)
                 _sync_runtime_cursor()
@@ -15675,6 +15760,11 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
         else:
             player.submit_platform_response("runtime_popup_menu", "")
         return
+    if operation == "runtime_form_values":
+        var changes: Variant = JSON.parse_string(argument)
+        if runtime_form_dialog != null and changes is Dictionary:
+            runtime_form_dialog.set_values(changes)
+        return
     if operation == "runtime_form":
         var specification: Variant = JSON.parse_string(argument)
         if specification is Dictionary and RuntimeFormDialog.valid(specification):
@@ -15774,6 +15864,9 @@ func _discard_qlie_font_chooser() -> void:
     qlie_font_dialog = null
 
 func _cleanup_runtime_platform_ui() -> void:
+    if runtime_inline_edit != null:
+        runtime_inline_edit.queue_free()
+        runtime_inline_edit = null
     if is_instance_valid(siglus_dialog):
         siglus_dialog.queue_free()
         siglus_dialog = null
@@ -16184,7 +16277,7 @@ func _show_runtime_form(specification: Dictionary) -> void:
     var dialog := PanelContainer.new()
     dialog.name = "RuntimeNativeForm"
     dialog.clip_contents = true
-    var preferred_size := Vector2(900, 430)
+    var preferred_size := Vector2(900, 610) if specification.get("scroll_pages", false) else Vector2(900, 430)
     if active_runtime_kind == RUNTIME_MAJIRO and specification.get("dialog_units", false):
         var point_size := clampf(float(specification.get("point_size", 9)), 6.0, 24.0)
         preferred_size = Vector2(float(specification.width), float(specification.height)) * (point_size / 4.0) + Vector2(56, 86)
@@ -16195,6 +16288,10 @@ func _show_runtime_form(specification: Dictionary) -> void:
     active_modal_scrim = dim
     active_modal_dialog = dialog
     runtime_form_dialog = RuntimeFormDialog.new()
+    runtime_form_dialog.event_requested.connect(func(data: Dictionary) -> void:
+        if player != null:
+            player.submit_platform_response("runtime_form", JSON.stringify(data))
+    )
     runtime_form_dialog.preview_requested.connect(func(slot: int) -> void:
         if player != null and active_runtime_kind == RUNTIME_MAJIRO:
             player.submit_platform_response("runtime_form", JSON.stringify({"preview": slot}))
@@ -16216,6 +16313,20 @@ func _show_runtime_dialog(values: Dictionary) -> void:
     if modal_layer == null or player == null:
         return
     _deactivate_game_text_input()
+    if RuntimeInlineEdit.valid(values) and viewport != null:
+        if runtime_inline_edit != null:
+            runtime_inline_edit.queue_free()
+        var field := RuntimeInlineEdit.new()
+        runtime_inline_edit = field
+        add_child(field)
+        field.configure(values)
+        field.arrange(_map_surface_point_to_viewport)
+        field.finished.connect(func(accepted: bool, value: String) -> void:
+            runtime_inline_edit = null
+            _submit_runtime_dialog(int(accepted), value)
+        )
+        field.grab_focus()
+        return
     modal_layer.set_meta("runtime_platform_dialog", true)
     modal_layer.visible = true
     modal_layer.move_to_front()
@@ -16300,6 +16411,8 @@ func _build_runtime_dialog_content(
         )
         if maximum_characters > 0:
             runtime_dialog_input.max_length = maximum_characters
+        runtime_dialog_input.text = String(values.get("initial_text", ""))
+        runtime_dialog_input.caret_column = runtime_dialog_input.text.length()
         box.add_child(runtime_dialog_input)
 
     var buttons := HBoxContainer.new()
@@ -16360,6 +16473,9 @@ func _complete_runtime_dialog(result: int, input: LineEdit) -> void:
     modal_layer.set_meta("runtime_platform_dialog", false)
     modal_layer.visible = false
     runtime_dialog_input = null
+    _submit_runtime_dialog(result, text)
+
+func _submit_runtime_dialog(result: int, text: String) -> void:
     if player == null:
         return
     var response := "result=%d&text=%s" % [result, text.uri_encode()]
@@ -16513,6 +16629,9 @@ func _ensure_player_initialized(launch_root: String = "", route: Dictionary = {}
         else "KaGuYa" if current_player_runtime_kind == RUNTIME_KAGUYA
         else "Silky" if current_player_runtime_kind == RUNTIME_SILKY
         else "NekoSDK" if current_player_runtime_kind == RUNTIME_NEKOSDK
+        else "C,system" if current_player_runtime_kind == RUNTIME_CSYSTEM
+        else "Malie" if current_player_runtime_kind == RUNTIME_MALIE
+        else "EAGLS" if current_player_runtime_kind == RUNTIME_EAGLS
         else "Majiro" if current_player_runtime_kind == RUNTIME_MAJIRO
         else "SystemC" if current_player_runtime_kind == RUNTIME_SYSTEMC
         else "YU-RIS" if current_player_runtime_kind == RUNTIME_YURIS
@@ -17416,7 +17535,7 @@ func _run_cli_step_probe(config: Dictionary, target_game_path: String) -> void:
     cli_probe_frame_metrics.clear()
     cli_probe_runtime_debug = bool(config.get("runtime_debug", false))
     if bool(config.get("audio_capture", false)):
-        cli_probe_audio_capture = load("res://scripts/probe_audio_capture.gd").new()
+        cli_probe_audio_capture = ProbeAudioCapture.new()
         cli_probe_audio_capture.start()
     if not _probe_open_game(config, target_game_path, "AETHERKIRI_PROBE_BACKEND"):
         await _probe_cleanup_and_quit(1)
@@ -18356,7 +18475,7 @@ func _probe_cleanup_and_quit(code: int, record_cleanup: Callable = Callable()) -
         player.release_frame_texture()
         _cleanup_runtime_platform_ui()
         _stop_wa2_audio()
-        player.destroy_engine()
+        await ProbeAudioCapture.destroy_and_drain(player)
     if record_cleanup.is_valid():
         record_cleanup.call({"event": "cleanup_complete", "exit_code": code})
     get_tree().quit(code)
@@ -20734,6 +20853,8 @@ func _trace_ios_raw_pointer_event(event: InputEvent) -> void:
 func _input(event: InputEvent) -> void:
     if is_instance_valid(siglus_dialog):
         return
+    if runtime_inline_edit != null and runtime_inline_edit.routes_input(event):
+        return
     if active_runtime_kind == RUNTIME_SIGLUS and (event is InputEventJoypadButton or event is InputEventJoypadMotion):
         if _can_forward_game_input() and not app_lifecycle_paused:
             var events := siglus_joypad.translate(event)
@@ -20998,7 +21119,7 @@ func _can_forward_game_input() -> bool:
 func _sync_runtime_cursor() -> void:
     if runtime_cursor_state == null:
         return
-    if not game_running or active_runtime_kind not in [RUNTIME_MAJIRO, RUNTIME_CATSYSTEM2]:
+    if not game_running or active_runtime_kind not in [RUNTIME_MAJIRO, RUNTIME_CATSYSTEM2, RUNTIME_EAGLS]:
         game_cursor.clear()
     if not runtime_cursor_state.active and game_cursor.is_empty() and not game_cursor_active:
         return
@@ -21009,10 +21130,15 @@ func _sync_runtime_cursor() -> void:
         var hovered := get_viewport().gui_get_hovered_control()
         owns_pointer = mapped.x >= 0.0 and mapped.y >= 0.0 and (hovered == null or hovered == viewport)
     var show_custom := owns_pointer and not game_cursor.is_empty()
-    if show_custom != game_cursor_active:
+    var frame := 0
+    if show_custom and game_cursor.has("frames"):
+        frame = MajiroCursor.frame_at(game_cursor, Time.get_ticks_usec() - game_cursor_start_usec)
+    if show_custom != game_cursor_active or frame != game_cursor_frame:
         game_cursor_active = show_custom
-        Input.set_custom_mouse_cursor(game_cursor.texture if show_custom else null,
-            Input.CURSOR_ARROW, game_cursor.hotspot if show_custom else Vector2.ZERO)
+        game_cursor_frame = frame
+        var current: Dictionary = game_cursor.frames[frame] if show_custom and game_cursor.has("frames") else game_cursor
+        Input.set_custom_mouse_cursor(current.texture if show_custom else null,
+            Input.CURSOR_ARROW, current.hotspot if show_custom else Vector2.ZERO)
     if not runtime_cursor_state.active or video_playing:
         return
     var mode: int = runtime_cursor_state.mouse_mode(owns_pointer)

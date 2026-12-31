@@ -73,6 +73,11 @@ enum class BackendKind { kUndecided, kLegacy, kProvider };
  * reads it without ever linking the KiriKiri runtime. */
 std::atomic<const engine_legacy_services_v1_t*> g_legacy_services{nullptr};
 
+// Installers can reuse their table immediately. Synchronize publication and
+// handle creation only. No host callback runs under this lock.
+std::mutex g_licensed_content_mutex;
+engine_runtime_licensed_content_host_v1_t g_licensed_content_host{};
+
 const engine_legacy_services_v1_t* LegacyServices() {
   return g_legacy_services.load(std::memory_order_acquire);
 }
@@ -94,6 +99,7 @@ struct DispatchHandle {
   engine_runtime_host_v1_t host{};
   engine_runtime_fragment_shader_host_v1_t fragment_shader_host{};
   engine_runtime_media_host_v1_t media_host{};
+  engine_runtime_licensed_content_host_v1_t licensed_content_host{};
   std::unordered_set<engine_media_handle_t> provider_media_handles;
   std::array<std::future<void>, 2> retiring_media;
   StartupThread startup_thread;
@@ -829,6 +835,26 @@ extern "C" {
 
 /* Exported explicitly (the TU compiles with -fvisibility=hidden in Release;
  * the version script cannot promote hidden symbols). */
+ENGINE_API_EXPORT engine_result_t engine_install_licensed_content_host(
+    const engine_runtime_licensed_content_host_v1_t* host) {
+  engine_runtime_licensed_content_host_v1_t snapshot{};
+  if (host != nullptr) {
+    constexpr uint32_t host_major =
+        ENGINE_RUNTIME_LICENSED_CONTENT_HOST_API_VERSION >> 24u;
+    if (host->struct_size < sizeof(snapshot) ||
+        (host->api_version >> 24u) != host_major ||
+        host->transform == nullptr || host->release == nullptr) {
+      return ENGINE_RESULT_INVALID_ARGUMENT;
+    }
+    snapshot = *host;
+    // A newer caller may supply a larger table. Only this prefix was copied.
+    snapshot.struct_size = sizeof(snapshot);
+  }
+  std::lock_guard<std::mutex> guard(g_licensed_content_mutex);
+  g_licensed_content_host = snapshot;
+  return ENGINE_RESULT_OK;
+}
+
 ENGINE_API_EXPORT engine_result_t engine_install_legacy_services(
     const engine_legacy_services_v1_t* services) {
   if (services == nullptr ||
@@ -928,6 +954,13 @@ engine_result_t engine_create(const engine_create_desc_t* desc,
   handle->media_host.get_state = HostMediaGetState;
   handle->media_host.read_frame_rgba = HostMediaReadFrame;
   handle->host.reserved_ptr[1] = &handle->media_host;
+  {
+    std::lock_guard<std::mutex> guard(g_licensed_content_mutex);
+    handle->licensed_content_host = g_licensed_content_host;
+  }
+  if (handle->licensed_content_host.transform != nullptr) {
+    handle->host.reserved_ptr[2] = &handle->licensed_content_host;
+  }
 
   // The legacy KiriKiri handle is created lazily on first use (backend
   // selection, media, diagnostics), so provider-only hosts never pay for a

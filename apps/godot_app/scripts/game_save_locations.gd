@@ -2,7 +2,7 @@ extends RefCounted
 
 const SaveStorage := preload("res://scripts/game_save_storage.gd")
 const LaunchEntry := preload("res://scripts/game_launch_entry.gd")
-const LOCAL_WRITABLE_RUNTIMES := ["system3", "xsystem35", "xsystem4", "mages", "minori", "silky", "nekosdk", "kaguya"]
+const LOCAL_WRITABLE_RUNTIMES := ["system3", "xsystem35", "xsystem4", "mages", "minori", "silky", "nekosdk", "csystem", "malie", "eagls", "kaguya"]
 ## Keep this mapping aligned with runtime storage contracts. Never scan the
 ## whole application user directory: it contains other games and credentials.
 
@@ -167,7 +167,7 @@ static func _native_bank(root: String, engine: String, base: String) -> Dictiona
             if not profile.is_empty():
                 var bank := "saves".path_join(profile)
                 return {"bank": "savedata/mages".path_join(bank), "legacy": base.path_join(bank), "writable": "savedata/mages"}
-        "silky", "nekosdk":
+        "silky", "nekosdk", "csystem", "malie", "eagls":
             return {"bank": "savedata", "legacy": "", "writable": "savedata"}
         "kaguya":
             var legacy := base.path_join("kaguya").path_join(root.sha256_text())
@@ -439,7 +439,7 @@ static func resolve(root: String, engine: String, game: Dictionary, user_root: S
             banks.main = _bank(_existing(local, base.path_join("catsystem2/savedata").path_join(key)))
         "bgi":
             banks.main = _bank(_existing(local, base.path_join("bgi").path_join("%x" % _fnv(root.to_utf8_buffer()))))
-        "xsystem4", "xsystem35", "system3", "mages", "minori", "silky", "nekosdk", "kaguya":
+        "xsystem4", "xsystem35", "system3", "mages", "minori", "silky", "nekosdk", "csystem", "malie", "eagls", "kaguya":
             var layout := _native_bank(root, engine, base)
             if layout.is_empty():
                 return {}

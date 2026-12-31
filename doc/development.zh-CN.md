@@ -346,6 +346,9 @@ API backend；OnsRuntime 和 A Runtime 实现版本化的
 dispatcher 走 `siglus` runtime provider（`bridge/siglus_runtime`），它封装了
 由 `packages/AetherSiglus` submodule 构建出的 Rust FFI 宿主。
 
+需要由单独授权模块提供读取器或解码器的格式，通过
+[授权内容处理接口](licensed_content.zh-CN.md) 中描述的进程内主机服务接入。
+
 ## 输入链路
 
 Godot 输入在 `apps/godot_app/scripts/main.gd` 中处理并转发给

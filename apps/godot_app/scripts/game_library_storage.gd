@@ -36,6 +36,11 @@ static func delete_game(path: String, library_root: String, owned_relative: Stri
         ancestor = ancestor.get_base_dir()
     return _remove_entry(target)
 
+# Unix permits literal backslashes in names. Godot interprets them as path
+# separators, so joining such a name could escape the directory being cleared.
+static func safe_child_name(entry: String) -> bool:
+    return entry not in ["", ".", ".."] and not entry.contains("/") and not entry.contains("\\")
+
 static func _remove_entry(path: String) -> Error:
     var parent := DirAccess.open(path.get_base_dir())
     if parent == null:
@@ -55,6 +60,9 @@ static func _remove_entry(path: String) -> Error:
         return result
     var entry := directory.get_next()
     while not entry.is_empty():
+        if not safe_child_name(entry):
+            directory.list_dir_end()
+            return ERR_INVALID_PARAMETER
         result = _remove_entry(path.path_join(entry))
         if result != OK:
             directory.list_dir_end()

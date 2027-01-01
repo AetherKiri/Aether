@@ -170,7 +170,8 @@ const STYLE_CLASSIC := "classic"
 const DEFAULT_STYLE_MODE := STYLE_CLASSIC
 const STYLE_WARM_DARK := "warm_dark"
 const STYLE_WARM_LIGHT := "warm_light"
-const STYLE_MODES := [STYLE_DARK, STYLE_CLASSIC, STYLE_WARM_DARK, STYLE_WARM_LIGHT]
+const STYLE_SYSTEM := "system"
+const STYLE_MODES := [STYLE_DARK, STYLE_CLASSIC, STYLE_WARM_DARK, STYLE_WARM_LIGHT, STYLE_SYSTEM]
 const IOS_UI_SCALE_MODES := ["compact", "comfortable", "standard"]
 const UI_TEXT := {
     LANG_ZH_HANS: {
@@ -376,7 +377,7 @@ const UI_TEXT := {
         "settings.translation_model_clear": "停用本地翻译",
         "settings.translation_model_clear_desc": "清除模型路径；不会删除磁盘上的模型文件",
         "settings.style": "风格",
-        "settings.style_desc": "可在当前深色风格和旧版原始浅色风格之间切换",
+        "settings.style_desc": "选择固定风格，或跟随系统自动切换浅色和深色。",
         "settings.ui_scale": "界面比例",
         "settings.ui_scale_desc": "调整 iPhone 和 iPad 上的界面大小，保存后立即生效",
         "settings.virtual_control_menu": "游戏内控制菜单",
@@ -394,6 +395,7 @@ const UI_TEXT := {
         "ui_scale.comfortable": "合适",
         "ui_scale.standard": "标准",
         "style.dark": "深色",
+        "style.light": "浅色",
         "style.classic": "原始浅色",
         "language.system": "跟随系统",
         "language.system_with_value": "跟随系统（%s）",
@@ -888,7 +890,7 @@ const UI_TEXT := {
         "settings.translation_model_clear": "停用本機翻譯",
         "settings.translation_model_clear_desc": "清除模型路徑；不會刪除磁碟上的模型檔案",
         "settings.style": "風格",
-        "settings.style_desc": "可在目前深色風格和舊版原始淺色風格之間切換",
+        "settings.style_desc": "選擇固定風格，或跟隨系統自動切換淺色和深色。",
         "settings.ui_scale": "介面比例",
         "settings.ui_scale_desc": "調整 iPhone 和 iPad 上的介面大小，儲存後立即生效",
         "settings.virtual_control_menu": "遊戲內控制選單",
@@ -906,6 +908,7 @@ const UI_TEXT := {
         "ui_scale.comfortable": "合適",
         "ui_scale.standard": "標準",
         "style.dark": "深色",
+        "style.light": "淺色",
         "style.classic": "原始淺色",
         "language.system": "跟隨系統",
         "language.system_with_value": "跟隨系統（%s）",
@@ -1398,7 +1401,7 @@ You can find it any time under Settings → QQ Group.",
         "settings.translation_model_clear": "Disable Local Translation",
         "settings.translation_model_clear_desc": "Clear the model path without deleting the model file from disk",
         "settings.style": "Style",
-        "settings.style_desc": "Switch between the current dark style and the original classic light style",
+        "settings.style_desc": "Choose a style or follow the system’s light and dark appearance.",
         "settings.ui_scale": "Interface Scale",
         "settings.ui_scale_desc": "Adjust the interface size on iPhone and iPad; applies immediately after saving",
         "settings.virtual_control_menu": "In-Game Controls Menu",
@@ -1416,6 +1419,7 @@ You can find it any time under Settings → QQ Group.",
         "ui_scale.comfortable": "Comfortable",
         "ui_scale.standard": "Standard",
         "style.dark": "Dark",
+        "style.light": "Light",
         "style.classic": "Classic Light",
         "language.system": "Follow System",
         "language.system_with_value": "Follow System (%s)",
@@ -1877,7 +1881,7 @@ You can find it any time under Settings → QQ Group.",
         "settings.translation_model_clear": "ローカル翻訳を無効化",
         "settings.translation_model_clear_desc": "モデルファイルを削除せず、設定済みのパスだけを消去します",
         "settings.style": "スタイル",
-        "settings.style_desc": "現在のダークスタイルと旧来のクラシックライトスタイルを切り替えます",
+        "settings.style_desc": "スタイルを選ぶか、システムに合わせてライトとダークを自動で切り替えます。",
         "settings.ui_scale": "UI スケール",
         "settings.ui_scale_desc": "iPhone と iPad の UI サイズを調整します。保存後すぐに反映されます",
         "settings.virtual_control_menu": "ゲーム内コントロールメニュー",
@@ -1895,6 +1899,7 @@ You can find it any time under Settings → QQ Group.",
         "ui_scale.comfortable": "快適",
         "ui_scale.standard": "標準",
         "style.dark": "ダーク",
+        "style.light": "ライト",
         "style.classic": "クラシックライト",
         "language.system": "システムに従う",
         "language.system_with_value": "システムに従う（%s）",
@@ -2354,7 +2359,7 @@ You can find it any time under Settings → QQ Group.",
         "settings.translation_model_clear": "로컬 번역 사용 안 함",
         "settings.translation_model_clear_desc": "디스크의 모델 파일은 삭제하지 않고 설정된 경로만 지웁니다",
         "settings.style": "스타일",
-        "settings.style_desc": "현재 다크 스타일과 기존 클래식 라이트 스타일을 전환합니다",
+        "settings.style_desc": "스타일을 선택하거나 시스템 설정에 따라 라이트 모드와 다크 모드를 자동으로 전환합니다.",
         "settings.ui_scale": "인터페이스 크기",
         "settings.ui_scale_desc": "iPhone 및 iPad의 인터페이스 크기를 조절하며 저장 후 즉시 적용됩니다",
         "settings.virtual_control_menu": "게임 내 컨트롤 메뉴",
@@ -2372,6 +2377,7 @@ You can find it any time under Settings → QQ Group.",
         "ui_scale.comfortable": "적당히",
         "ui_scale.standard": "표준",
         "style.dark": "다크",
+        "style.light": "라이트",
         "style.classic": "클래식 라이트",
         "language.system": "시스템 따르기",
         "language.system_with_value": "시스템 따르기(%s)",
@@ -2862,7 +2868,7 @@ You can find it any time under Settings → QQ Group.",
         "settings.translation_model_clear": "Desactivar traducción local",
         "settings.translation_model_clear_desc": "Borra la ruta del modelo sin eliminar el archivo del modelo del disco",
         "settings.style": "Estilo",
-        "settings.style_desc": "Cambia entre el estilo oscuro actual y el estilo claro clásico original",
+        "settings.style_desc": "Elige un estilo o cambia entre claro y oscuro según el sistema.",
         "settings.ui_scale": "Escala de la interfaz",
         "settings.ui_scale_desc": "Ajusta el tamaño de la interfaz en iPhone y iPad; se aplica nada más guardar",
         "settings.virtual_control_menu": "Menú de controles en el juego",
@@ -2880,6 +2886,7 @@ You can find it any time under Settings → QQ Group.",
         "ui_scale.comfortable": "Cómoda",
         "ui_scale.standard": "Estándar",
         "style.dark": "Oscuro",
+        "style.light": "Claro",
         "style.classic": "Claro clásico",
         "language.system": "Según el sistema",
         "language.system_with_value": "Según el sistema (%s)",
@@ -3470,6 +3477,8 @@ var diagnostic_env_originals := {}
 var language_mode := LANG_SYSTEM
 var active_language := LANG_ZH_HANS
 var style_mode := STYLE_CLASSIC
+var system_dark := false
+var watching_system_theme := false
 var display_title_font: FontVariation
 var ios_ui_scale_mode := "comfortable"
 var legal_accepted_version := ""
@@ -3856,9 +3865,39 @@ var color_line := Color(1, 1, 1, 0.090)
 func _normalize_style_mode(value: String) -> String:
     return value if value in STYLE_MODES else DEFAULT_STYLE_MODE
 
+func _read_system_dark() -> bool:
+    return DisplayServer.is_dark_mode_supported() and DisplayServer.is_dark_mode()
+
+func _system_theme_changed() -> void:
+    # A platform callback can arrive outside the scene tree's main thread.
+    _sync_system_theme.call_deferred()
+
+func _sync_system_theme() -> void:
+    if not is_inside_tree() or not is_instance_valid(shell_root):
+        return
+    system_dark = _read_system_dark()
+    # Rebuilding the classic root while playing would expose the library over
+    # the game. Keep pending confirmations and their original controls alive.
+    if not shell_root.visible or (is_instance_valid(modal_layer) and modal_layer.visible):
+        var blocker := shell_root if not shell_root.visible else modal_layer
+        if not blocker.visibility_changed.is_connected(_sync_system_theme):
+            blocker.visibility_changed.connect(_sync_system_theme, CONNECT_DEFERRED | CONNECT_ONE_SHOT)
+        return
+    var presenter := _astryx_shell_controller()
+    if presenter != null:
+        presenter.sync_system_theme()
+    elif style_mode == STYLE_SYSTEM and ui_tokens.mode != _effective_style_mode():
+        _apply_style_mode()
+        _rebuild_shell_views_after_style_change()
+
+func _effective_style_mode() -> String:
+    if style_mode == STYLE_SYSTEM:
+        return STYLE_DARK if system_dark else STYLE_CLASSIC
+    return style_mode
+
 func _apply_style_mode(update_theme: bool = true) -> void:
     style_mode = _normalize_style_mode(style_mode)
-    ui_tokens.configure(style_mode)
+    ui_tokens.configure(_effective_style_mode())
     color_game_bg = Color(0, 0, 0, 1)
     color_bg = ui_tokens.background
     color_card = ui_tokens.surface
@@ -3937,6 +3976,8 @@ func _language_option_label(mode: String) -> String:
     return _language_native_name(mode)
 
 func _style_option_label(mode: String) -> String:
+    if mode == STYLE_SYSTEM:
+        return _t("language.system")
     if mode == STYLE_CLASSIC:
         return "Clean Light / 纯净浅色"
     elif mode == STYLE_WARM_DARK:
@@ -7183,6 +7224,8 @@ func _rebuild_settings_view() -> void:
 
     var storage_rows := _settings_section(flow, _t("cache.storage"), animate_page, 0.15, ICON_SETTINGS)
     _add_settings_row(storage_rows, _settings_cache_row())
+    if _game_removal_platform() == "iOS":
+        _add_settings_row(storage_rows, _settings_trash_row())
 
     var advanced_rows := _settings_section(flow, _t("settings.section.advanced"), animate_page, 0.16, ICON_SETTINGS)
     var advanced_disclosure = AetherDisclosure.new()
@@ -8851,6 +8894,18 @@ func _settings_cache_row() -> Control:
     _bind_cache_controls(usage, button, _all_cache_paths(), _clear_all_cache)
     return row
 
+func _settings_trash_row() -> Control:
+    var button := _secondary_dialog_button(_t("trash.empty"))
+    button.name = "EmptyTrash"
+    var row := _settings_row(_t("trash.title"), _t("trash.description"), button)
+    var usage := Label.new()
+    usage.name = "TrashUsage"
+    usage.add_theme_font_size_override("font_size", 14)
+    usage.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    row.get_meta("row_labels").add_child(usage)
+    _bind_trash_controls(usage, button)
+    return row
+
 func _settings_block(title: String, subtitle: String, control: Control, stack_control: bool = false) -> Control:
     return _settings_row(title, subtitle, control, stack_control)
 
@@ -9615,6 +9670,7 @@ func _rebuild_shell_views_after_style_change() -> void:
         return
     var was_home := is_instance_valid(home_view) and home_view.visible
     var was_settings := is_instance_valid(settings_view) and settings_view.visible
+    var settings_scroll := settings_view.scroll_vertical if was_settings else 0
     var was_detail := is_instance_valid(detail_view) and detail_view.visible
     var was_dashboard := is_instance_valid(dashboard_view) and dashboard_view.visible
 
@@ -9638,6 +9694,7 @@ func _rebuild_shell_views_after_style_change() -> void:
         detail_view.visible = false
         settings_view.visible = true
         _rebuild_settings_view()
+        _restore_settings_scroll_after_relayout.call_deferred(settings_scroll)
     elif was_dashboard:
         home_view.visible = false
         settings_view.visible = false
@@ -14053,8 +14110,11 @@ func _clear_game_cache(game: Dictionary, done: Callable) -> void:
 func _clear_all_cache(done: Callable) -> void:
     _clear_cache_locations(_all_cache_paths(), done)
 
+func _storage_in_use() -> bool:
+    return game_storage_busy or game_running or _is_tyrano_active() or _is_renpy_active() or _is_unity_active() or _is_godot_guest_active()
+
 func _clear_cache_locations(locations: PackedStringArray, done: Callable) -> void:
-    if game_storage_busy or game_running or _is_tyrano_active() or _is_renpy_active() or _is_unity_active() or _is_godot_guest_active():
+    if _storage_in_use():
         if done.is_valid():
             done.call({"error": ERR_BUSY, "bytes": 0})
         return
@@ -14081,14 +14141,88 @@ func _bind_cache_controls(usage: Label, button: Button, locations: PackedStringA
         if control != null:
             control.disabled = game_storage_busy or game_running
     button.pressed.connect(func():
+        if _storage_in_use():
+            return
         usage.text = _t("cache.clearing")
         button.disabled = true
         clear_action.call(finished)
     )
     _game_cache_jobs().submit(preload("res://scripts/game_cache.gd").measure.bind(locations), finished)
 
+func _bind_trash_controls(usage: Label, button: Button) -> void:
+    var documents := _cache_storage_base()
+    var snapshot := {}
+    var finished := func(result: Dictionary):
+        if not is_instance_valid(usage) or not is_instance_valid(button):
+            return
+        snapshot.assign(result)
+        var entries: PackedStringArray = result.get("entries", PackedStringArray())
+        button.disabled = entries.is_empty() or result.error != OK
+        if result.error != OK:
+            usage.text = _t("trash.error", [error_string(result.error)])
+        else:
+            usage.text = _t("trash.usage", [entries.size(), String.humanize_size(result.bytes)])
+            if result.get("changed", false):
+                usage.text += "\n" + _t("trash.changed")
+    var refresh := func():
+        usage.text = _t("cache.calculating")
+        button.disabled = true
+        _game_cache_jobs().submit(preload("res://scripts/game_cache.gd").measure_trash.bind(documents), finished)
+    # Returning from Files can change an empty folder without rebuilding Settings.
+    var window := get_window()
+    var on_focus := func():
+        if button.is_visible_in_tree() and not game_storage_busy:
+            refresh.call()
+    window.focus_entered.connect(on_focus)
+    button.tree_exiting.connect(window.focus_entered.disconnect.bind(on_focus))
+    button.pressed.connect(func():
+        if button.disabled or _storage_in_use():
+            return
+        var entries: PackedStringArray = snapshot.entries
+        var size := String.humanize_size(snapshot.bytes)
+        _confirm_empty_trash(entries.size(), size, func():
+            if not is_instance_valid(button) or not is_instance_valid(usage) or _storage_in_use():
+                return
+            button.disabled = true
+            usage.text = _t("cache.clearing")
+            _empty_trash(entries, finished)
+        )
+    )
+    refresh.call()
+
+func _empty_trash(entries: PackedStringArray, done: Callable) -> void:
+    if _game_removal_platform() != "iOS" or _storage_in_use() or entries.is_empty():
+        return
+    game_storage_busy = true
+    var work := preload("res://scripts/game_cache.gd").empty_trash.bind(_cache_storage_base(), entries)
+    _game_cache_jobs().submit(work, func(result: Dictionary):
+        game_storage_busy = false
+        done.call(result)
+    )
+
+func _confirm_empty_trash(count: int, size: String, confirmed: Callable) -> void:
+    var dialog := _modal_dialog(Vector2(520, 280))
+    var box := _modal_stack(dialog, _t("trash.title"), ICON_DELETE)
+    box.add_child(_dialog_body_label(_t("trash.confirm", [count, size])))
+    var buttons := _dialog_button_row()
+    box.add_child(buttons)
+    var cancel := _secondary_dialog_button(_t("dialog.cancel"))
+    cancel.name = "CancelEmptyTrash"
+    cancel.pressed.connect(func(): _dismiss_modal())
+    var remove := _danger_button(_t("trash.empty"))
+    remove.name = "ConfirmEmptyTrash"
+    remove.pressed.connect(func():
+        remove.disabled = true
+        _dismiss_modal(confirmed)
+    )
+    for action in [cancel, remove]:
+        action.custom_minimum_size = Vector2(100, 44)
+        action.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        buttons.add_child(action)
+    cancel.call_deferred("grab_focus")
+
 func _remove_game(path: String) -> void:
-    if game_storage_busy or game_running or _is_tyrano_active() or _is_renpy_active() or _is_unity_active() or _is_godot_guest_active():
+    if _storage_in_use():
         return
     var deleting_builtin := builtin_demo.is_path(path)
     var deleted_directory := ""
@@ -14996,6 +15130,10 @@ func _ready() -> void:
         "AETHERKIRI_BACKEND",
         ProjectSettings.get_setting(SETTINGS_KEY, PlaybackBackend.AUTOMATIC)
     ))
+    system_dark = _read_system_dark()
+    if DisplayServer.is_dark_mode_supported():
+        DisplayServer.set_system_theme_change_callback(_system_theme_changed)
+        watching_system_theme = true
     _load_shell_settings()
     _apply_host_frame_rate_limit()
     _apply_shell_runtime_settings()
@@ -18680,6 +18818,9 @@ func _stop_wa2_audio() -> void:
         wa2_audio_host.stop_session()
 
 func _exit_tree() -> void:
+    if watching_system_theme:
+        DisplayServer.set_system_theme_change_callback(Callable())
+        watching_system_theme = false
     if _is_unity_active() and unity_view.native != null:
         unity_view.native.close()
     var sync := get_node_or_null("GameSaveSync")
@@ -19349,6 +19490,8 @@ func _log_input_trace(delta: float, tick_ms: float, update_ms: float) -> void:
     input_trace_present_holds = 0
 
 func _notification(what: int) -> void:
+    if watching_system_theme and what in [NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN]:
+        _system_theme_changed()
     if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
         _send_siglus_joypad_events(siglus_joypad.release_all())
     if what == NOTIFICATION_WM_MOUSE_EXIT or what == NOTIFICATION_APPLICATION_FOCUS_OUT:

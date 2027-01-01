@@ -16,7 +16,9 @@ checked-in exports and the Icon Composer package under `tools/branding/`.
   generates the older-system icons from the same layers. The saved `Classic`
   and `AstryxDark` alternate icon names are supported on iPhone and iPad. Older
   Xcode versions use the opaque PNGs from the Godot export and the staged
-  alternate PNGs.
+  alternate PNGs. With Follow System selected, both interfaces leave the
+  current Home Screen icon in place. Restoring the primary icon from a
+  previously selected alternate would also trigger a system alert.
 - Android uses separate foreground and background layers for adaptive launchers
   and rounded PNGs for legacy launchers and Recents. The existing launcher
   aliases preserve installed app shortcuts across upgrades.
@@ -24,7 +26,7 @@ checked-in exports and the Icon Composer package under `tools/branding/`.
   variant in the Dock. Godot uses the same default on Windows and Linux and
   exports it as the Web favicon.
 - The app previews the corresponding icon while editing the Astryx theme and
-  updates the runtime icon after a successful save. Editor and headless runs
+  applies explicit icon choices after a successful save. Editor and headless runs
   leave the host application's icon alone.
 
 Copyright © 2026 AetherKiri. All rights reserved. See the

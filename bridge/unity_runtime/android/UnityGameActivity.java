@@ -33,6 +33,7 @@ public final class UnityGameActivity extends Activity {
     private Object engine;
     private Integer desktopOrientation;
     private UnityControlsView controls;
+    private UnityDesktopPointer desktopPointer;
     private boolean started, resumed, playerResumed, playerFocused, surfaceReady, failed;
     private File state;
     private BroadcastReceiver closeReceiver;
@@ -64,6 +65,8 @@ public final class UnityGameActivity extends Activity {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(previous);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
+        getWindow().getDecorView().post(this::immersive);
         Intent intent = getIntent();
         String requested = intent.getStringExtra("version");
         if (intent.getStringExtra("state") == null || intent.getStringExtra("data") == null) { finish(); return; }
@@ -88,12 +91,17 @@ public final class UnityGameActivity extends Activity {
         // startGame installs the Unity viewport. Back still cancels the import.
         getWindow().setBackgroundDrawableResource(android.R.color.transparent);
         AssetManager assets = super.getAssets();
-        File cache = state.getParentFile();
+        // Session state and the lock must survive system cache eviction.
+        File legacy = state.getParentFile();
+        File cacheDir = getCacheDir();
         new Thread(() -> {
             try {
                 System.loadLibrary("emuimport");
-                GameImport.mkdir(cache);
-                lockChannel = new FileOutputStream(new File(cache,"player.lock"),true).getChannel();
+                GameImport.mkdir(legacy);
+                File base = GameImport.privateDirectory(cacheDir, "aether-unity");
+                File games = GameImport.privateDirectory(base, "games");
+                File cache = GameImport.privateDirectory(games, legacy.getParentFile().getName());
+                lockChannel = new FileOutputStream(new File(legacy,"player.lock"),true).getChannel();
                 lock = lockChannel.tryLock();
                 if (lock == null) throw new IOException("This Unity import is already in use.");
                 File source = new File(intent.getStringExtra("data")).getCanonicalFile();
@@ -103,10 +111,17 @@ public final class UnityGameActivity extends Activity {
                 android.app.ActivityManager manager = getSystemService(android.app.ActivityManager.class);
                 boolean astc = (manager != null && manager.getDeviceConfigurationInfo().reqGlEsVersion >= 0x30002)
                     || getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_OPENGLES_EXTENSION_PACK);
-                File root = GameImport.prepare(assets, source, version, cache, saves, il2cpp, astc);
+                File root = prepareImport(assets, source, version, cache, saves, il2cpp, astc);
+                File profile = il2cpp ? null : GameImport.profile(assets, base);
+                GameImport.retireLegacy(getFilesDir(), legacy, source, saves, lock);
                 if (il2cpp) GameImport.releaseOldAssets(getDataDir(), cache, source, saves, lock);
                 String pack = CONTENT + version + "/";
                 File code = new File(getCodeCacheDir(), "aether-unity/" + (il2cpp ? "native-" : "mono-") + GameImport.assetText(assets, pack + "pack-id"));
+                File streams = GameImport.privateDirectory(cache, "bundles-" + GameImport.assetText(assets, pack + "pack-id") + (astc ? "-astc" : ""));
+                GameImport.retireBundleVersions(cache, streams);
+                Os.setenv("AETHER_UNITY_BUNDLE_CACHE", streams.getPath(), true);
+                Os.setenv("AETHER_UNITY_STREAM_ASTC", astc ? "1" : "0", true);
+                Os.setenv("AETHER_UNITY_STREAM_SOURCE", new File(source, "StreamingAssets").getPath(), true);
                 GameImport.mkdir(code);
                 File dex = new File(code, "player.jar");
                 if (!dex.isFile()) {
@@ -134,19 +149,57 @@ public final class UnityGameActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     try {
-                        startGame(root, saves, dex, libraries, il2cpp ? source : null, version);
+                        startGame(root, saves, dex, libraries, il2cpp ? source : null, version, profile);
                     } catch (Throwable error) { fail(error); }
                 });
             } catch (Throwable e) { runOnUiThread(() -> fail(e)); }
         }, "Unity import").start();
     }
+    private File prepareImport(AssetManager assets, File source, String version, File cache,
+                               File saves, boolean il2cpp, boolean astc) throws Exception {
+        android.os.storage.StorageManager storage = getSystemService(android.os.storage.StorageManager.class);
+        // Android can reclaim a cache while a large texture is being encoded.
+        // Treat one game as a group. Retry once only if the OS removed our
+        // marker, never for an incompatible source or an ordinary I/O error.
+        for (int attempt = 0; ; ++attempt) {
+            GameImport.mkdir(cache);
+            if (storage != null) {
+                try { storage.setCacheBehaviorGroup(cache, true); }
+                catch (IOException | UnsupportedOperationException unavailable) {
+                    // Inventory checks also cover volumes without cache groups.
+                }
+            }
+            Path marker = cache.toPath().resolve(".importing");
+            Files.deleteIfExists(marker);
+            Files.createFile(marker);
+            try {
+                File root = GameImport.prepare(assets, source, version, cache, saves, il2cpp, astc);
+                if (Files.exists(marker) && new File(root, "data.apk").isFile()) return root;
+                if (Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS))
+                    Files.deleteIfExists(root.toPath().resolve("source-index"));
+                throw new IOException("Android reclaimed Unity resources during import. Free some space and try again.");
+            } catch (IOException error) {
+                if (attempt != 0 || Files.exists(marker)) throw error;
+                android.util.Log.w("AetherUnity", "Android reclaimed a Unity import. Rebuilding once.");
+            } finally {
+                Files.deleteIfExists(marker);
+            }
+        }
+    }
+
     private void startGame(File root, File saves, File dex, File libraries,
-                           File scriptSource, String version) throws Exception {
+                           File scriptSource, String version, File profile) throws Exception {
         assetPath = new File(root,"data.apk").getCanonicalPath();
         ApplicationInfo info = new ApplicationInfo(super.getApplicationInfo());
-        info.sourceDir = info.publicSourceDir = assetPath; info.splitSourceDirs = info.splitPublicSourceDirs = null;
+        info.sourceDir = info.publicSourceDir = assetPath;
+        List<String> splits = new ArrayList<>();
+        for (File file : GameImport.list(root)) {
+            if (file.getName().matches("stream-[0-9]+[.]apk") &&
+                    Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) splits.add(file.getPath());
+        }
+        info.splitSourceDirs = info.splitPublicSourceDirs = splits.isEmpty() ? null : splits.toArray(new String[0]);
         info.nativeLibraryDir = libraries.getPath(); playerInfo = info;
-        if (Build.VERSION.SDK_INT >= 30) attachAssets();
+        if (Build.VERSION.SDK_INT >= 30) attachAssets(splits);
         else gameAssets = getPackageManager().getResourcesForApplication(info).getAssets();
         Os.setenv("HOME", saves.getPath(),true);
         Os.setenv("LANG", Locale.getDefault().toLanguageTag(),true);
@@ -209,9 +262,11 @@ public final class UnityGameActivity extends Activity {
             String effekseer = GameImport.usesEffekseer160b(plugins)
                     ? new File(super.getApplicationInfo().nativeLibraryDir, "libaethereffekseer.so").getPath() : null;
             engine = bridge.getMethod("create",Activity.class,String.class,String.class,String.class,String[].class,String.class,String.class)
-                .invoke(null,this,new File(root,"profile").getPath(),new File(data,"Managed").getPath(),saves.getPath(),aliases,
+                .invoke(null,this,profile.getPath(),new File(data,"Managed").getPath(),saves.getPath(),aliases,
                         new File(libraries,"libaetherunitycompat.so").getPath(),effekseer);
         }
+        if (scriptSource == null && new File(root, "desktop-pointer").isFile())
+            desktopPointer = new UnityDesktopPointer(bridge);
         player = engine instanceof View ? (View)engine : (View)engine.getClass().getMethod("getFrameLayout").invoke(engine);
         SurfaceView unitySurface = findSurfaceView(player);
         if (unitySurface != null) {
@@ -230,6 +285,13 @@ public final class UnityGameActivity extends Activity {
             surfaceReady = true;
         }
         FrameLayout viewport = new FrameLayout(this) {
+            @Override public WindowInsets onApplyWindowInsets(WindowInsets insets) {
+                // A windowed desktop game can restore the status bar after
+                // the first frame, long after the activity gained focus.
+                if (Build.VERSION.SDK_INT >= 30 && hasWindowFocus() &&
+                        insets.isVisible(WindowInsets.Type.statusBars())) post(UnityGameActivity.this::immersive);
+                return super.onApplyWindowInsets(insets);
+            }
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
                 if (scriptSource == null || MeasureSpec.getMode(widthSpec) != MeasureSpec.EXACTLY ||
                         MeasureSpec.getMode(heightSpec) != MeasureSpec.EXACTLY) {
@@ -248,7 +310,10 @@ public final class UnityGameActivity extends Activity {
                 if (updatePointer == null) return super.dispatchTouchEvent(event);
                 float x = (event.getX() - player.getX() - player.getPivotX()) / player.getScaleX() + player.getPivotX();
                 float y = (event.getY() - player.getY() - player.getPivotY()) / player.getScaleY() + player.getPivotY();
-                try { updatePointer.invoke(null, (int)x, (int)y); }
+                try {
+                    updatePointer.invoke(null, (int)x, (int)y);
+                    if (desktopPointer != null && desktopPointer.dispatch(event, x, y, player)) return true;
+                }
                 catch (ReflectiveOperationException error) { fail(error); }
                 return super.dispatchTouchEvent(event);
             }
@@ -272,6 +337,7 @@ public final class UnityGameActivity extends Activity {
             viewport.addView(player);
         }
         setContentView(viewport);
+        viewport.post(this::immersive);
         Messenger host = getIntent().getParcelableExtra("controls");
         if (host != null) {
             controls = new UnityControlsView(this, player, bridge, host, updatePointer);
@@ -285,10 +351,14 @@ public final class UnityGameActivity extends Activity {
         if (started) callIfPresent("start");
         window();
     }
-    @android.annotation.TargetApi(30) private void attachAssets() throws IOException {
+    @android.annotation.TargetApi(30) private void attachAssets(List<String> splits) throws IOException {
         android.content.res.loader.ResourcesLoader loader = new android.content.res.loader.ResourcesLoader();
-        try (ParcelFileDescriptor fd = ParcelFileDescriptor.open(new File(assetPath), ParcelFileDescriptor.MODE_READ_ONLY)) {
-            loader.addProvider(android.content.res.loader.ResourcesProvider.loadFromApk(fd));
+        List<String> archives = new ArrayList<>(splits);
+        archives.add(assetPath);
+        for (String archive : archives) {
+            try (ParcelFileDescriptor fd = ParcelFileDescriptor.open(new File(archive), ParcelFileDescriptor.MODE_READ_ONLY)) {
+                loader.addProvider(android.content.res.loader.ResourcesProvider.loadFromApk(fd));
+            }
         }
         getApplicationContext().getResources().addLoaders(loader); super.getResources().addLoaders(loader);
         gameAssets = super.getAssets();
@@ -338,6 +408,27 @@ public final class UnityGameActivity extends Activity {
             fail(e);
         }
     }
+    // Unity can reset the system UI flags when it installs its own view
+    // or when focus returns from an overlay. Let edge swipes reveal them.
+    private void immersive() {
+        if (isFinishing() || isDestroyed()) return;
+        Window window = getWindow();
+        if ((window.getAttributes().flags & WindowManager.LayoutParams.FLAG_FULLSCREEN) == 0)
+            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = window.getDecorView().getWindowInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.systemBars());
+            }
+        } else {
+            window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY |
+                View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        }
+    }
+
     private void window() {
         if (player == null || failed || isFinishing() || isDestroyed()) return;
         boolean focused = hasWindowFocus();
@@ -354,7 +445,10 @@ public final class UnityGameActivity extends Activity {
         if (playerResumed && playerFocused != focused) {
             playerFocused = focused;
             call("windowFocusChanged", boolean.class, focused);
-            if (focused && !failed) write("running");
+            if (focused && !failed) {
+                player.post(this::immersive);
+                write("running");
+            }
         }
     }
     @Override protected void onStart() { super.onStart(); started=true; callIfPresent("start"); }
@@ -363,6 +457,7 @@ public final class UnityGameActivity extends Activity {
     @Override protected void onPause() {
         resumed=false;
         if (controls != null) controls.reset();
+        if (desktopPointer != null) desktopPointer.reset();
         if (playerResumed) {
             if (playerFocused) call("windowFocusChanged",boolean.class,false);
             playerFocused=false;
@@ -375,6 +470,7 @@ public final class UnityGameActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
         if (!focus && controls != null) controls.reset();
+        if (!focus && desktopPointer != null) desktopPointer.reset();
         window();
     }
     @Override public void onConfigurationChanged(Configuration config) { super.onConfigurationChanged(config); call("configurationChanged",Configuration.class,config); }

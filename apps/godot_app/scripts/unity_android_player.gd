@@ -12,12 +12,7 @@ func get_versions() -> PackedStringArray:
     if launcher == null:
         return versions
     var raw := String(launcher.versions(activity))
-    if not raw.is_empty():
-        for version in raw.split("\n", false):
-            if can_load_mono(version):
-                versions.append(version)
-        return versions
-    for version: String in ["2017.4.8f1", "2018.2.19f1", "2018.3.10f1", "2020.3.48f1", "2021.3.45f1", "2022.3.26f1", "6000.3.12f1"]:
+    for version in raw.split("\n", false):
         if can_load_mono(version):
             versions.append(version)
     return versions

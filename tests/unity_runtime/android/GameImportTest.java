@@ -31,7 +31,7 @@ public final class GameImportTest {
             Path encoded = Files.write(data.resolve("resources.assets.resS.aether-astc"), new byte[]{7, 8});
             Files.move(encoded, stream, StandardCopyOption.REPLACE_EXISTING);
             Path apk = root.resolve("data.apk");
-            GameImport.writeDataApk(data.toFile(), apk.toFile(), il2cpp, loose, new byte[]{9});
+            GameImport.writeDataApk(data.toFile(), apk.toFile(), il2cpp, new byte[]{9});
             try (ZipFile zip = new ZipFile(apk.toFile())) {
                 String base = "assets/bin/Data/";
                 ZipEntry texture = zip.getEntry(base + "resources.assets.resS");
@@ -40,11 +40,92 @@ public final class GameImportTest {
                 check(zip.getEntry(base + "unity_app_guid").getSize() == 32);
                 if (loose) check(zip.getEntry(base + "audio.resource").getSize() == 4);
             }
-            check(Files.exists(stream) == (!il2cpp && !loose));
+            check(!Files.exists(stream));
             check(!Files.exists(link, LinkOption.NOFOLLOW_LINKS));
-            check(Files.exists(scene) == !il2cpp);
+            check(!Files.exists(scene));
             check(Files.exists(media));
             check(Arrays.equals(Files.readAllBytes(source), new byte[]{1, 2, 3, 4}));
+        } finally {
+            GameImport.remove(root.toFile());
+        }
+    }
+
+    private static void verifyLargeArchives() throws Exception {
+        Path root = Files.createTempDirectory("unity-split");
+        try {
+            Path data = Files.createDirectory(root.resolve("Game_Data"));
+            Path source = Files.write(root.resolve("source"), new byte[]{1,2,3,4,5});
+            Files.createSymbolicLink(data.resolve("audio.resource"), source);
+            Files.write(data.resolve("resources.assets"), new byte[]{9,8});
+            Files.write(data.resolve("textures.resS"), new byte[]{7,6,5});
+            GameImport.splitStreams(data.toFile(), root.toFile(), 6);
+            GameImport.writeDataApk(data.toFile(), root.resolve("data.apk").toFile(), true, new byte[]{3});
+            try (ZipFile part = new ZipFile(root.resolve("stream-0.apk").toFile());
+                 ZipFile main = new ZipFile(root.resolve("data.apk").toFile())) {
+                String audio = "assets/bin/Data/audio.resource";
+                check(main.getEntry(audio) == null && part.size() == 1);
+                check(part.getEntry(audio).getMethod() == ZipEntry.STORED);
+                check(Arrays.equals(part.getInputStream(part.getEntry(audio)).readAllBytes(), Files.readAllBytes(source)));
+                check(main.getEntry("assets/bin/Data/unity_app_guid").getSize() == 32);
+                check(main.getEntry("assets/bin/Data/textures.resS").getSize() == 3);
+                check(main.getEntry("assets/bin/Data/resources.assets").getSize() == 2);
+            }
+        } finally { GameImport.remove(root.toFile()); }
+    }
+
+    private static void verifyLegacyMigration() throws Exception {
+        Path root = Files.createTempDirectory("unity-migration").toRealPath();
+        try {
+            Path files = Files.createDirectory(root.resolve("files"));
+            Path slot = Files.write(root.resolve("slot"), new byte[]{4});
+            Path source = Files.createDirectory(root.resolve("Game_Data"));
+            Path cache = Files.createDirectories(files.resolve("cache/games/Game--1234567890abcdef/unity"));
+            Path player = Files.createDirectory(cache.resolve("Player"));
+            Files.createSymbolicLink(player.resolve("SaveData"), slot);
+            Files.createFile(player.resolve("source-index"));
+            try (FileChannel channel = FileChannel.open(cache.resolve("player.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                 FileLock held = channel.lock()) {
+                GameImport.retireLegacy(files.toFile(), cache.toFile(), source.toFile(), slot.toFile(), held);
+                check(Files.isDirectory(player));
+                Files.createFile(player.resolve("data.apk"));
+                GameImport.retireLegacy(files.toFile(), cache.toFile(), source.toFile(), slot.toFile(), null);
+                check(Files.isDirectory(player));
+                GameImport.retireLegacy(files.toFile(), cache.toFile(), source.toFile(), slot.toFile(), held);
+                check(!Files.exists(player) && Files.readAllBytes(slot)[0] == 4 && Files.isDirectory(source));
+            }
+        } finally { GameImport.remove(root.toFile()); }
+    }
+
+    private static void verifyInventory() throws Exception {
+        Path root = Files.createTempDirectory("unity-inventory");
+        try {
+            Path player = Files.createDirectory(root.resolve("Player"));
+            Path data = Files.createDirectory(player.resolve("Game_Data"));
+            Path stream = Files.createDirectories(data.resolve("StreamingAssets/aa"));
+            Path lazy = Files.createFile(stream.resolve("intro.bundle"));
+            check(GameImport.streamed(data.toFile(), lazy.toFile(), false));
+            check(!GameImport.streamed(data.toFile(), lazy.toFile(), true));
+            check(!GameImport.streamed(data.toFile(), data.resolve("other.asset").toFile(), false));
+            Path archive = Files.write(player.resolve("data.apk"), new byte[]{1,2,3});
+            byte[] id = {2, 3, 4};
+            GameImport.seal(player.toFile(), id);
+            check(GameImport.complete(player.toFile(), id));
+            check(!GameImport.complete(player.toFile(), new byte[]{4}));
+            Files.delete(lazy);
+            check(!GameImport.complete(player.toFile(), id));
+            Files.createFile(lazy);
+            Files.delete(archive);
+            check(!GameImport.complete(player.toFile(), id));
+            Files.write(archive, new byte[]{1});
+            check(!GameImport.complete(player.toFile(), id));
+            Files.write(archive, new byte[]{1,2,3});
+            Files.write(player.resolve("inventory"), new byte[0]);
+            check(!GameImport.complete(player.toFile(), id));
+            Files.createSymbolicLink(root.resolve("linked"), player);
+            try {
+                GameImport.privateDirectory(root.toFile(), "linked");
+                throw new AssertionError("redirected cache");
+            } catch (java.io.IOException expected) {}
         } finally {
             GameImport.remove(root.toFile());
         }
@@ -116,6 +197,9 @@ public final class GameImportTest {
         check(classic.width == 1440 && classic.height == 1080);
         check(UnityViewport.fit(960, 540, Double.NaN).width == 960);
         check(UnityViewport.fit(0, 640, 1.0).height == 0);
+        verifyLargeArchives();
+        verifyLegacyMigration();
+        verifyInventory();
         verifyReleasedAssets();
         verify(false, true);
         verify(false, false);

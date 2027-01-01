@@ -4,11 +4,15 @@ const Icons := preload("res://scripts/ui/app_icon.gd")
 
 class IconController extends Suite.TestController:
     var applied: Array[String] = []
+    var platform := "iOS"
     var fail_save := false
     func save_preferences(path: String = "") -> Error:
         return ERR_CANT_CREATE if fail_save else super.save_preferences(path)
-    func _apply_app_icon() -> void:
-        applied.append("astryx/" + theme_mode if enabled else "classic")
+    func _icon_platform() -> String:
+        return platform
+    func _set_launcher_icon(dark: bool) -> void:
+        var icon := "astryx/dark" if dark else "astryx/light"
+        applied.append(icon if enabled else "classic")
 
 var failures := 0
 func _initialize() -> void:
@@ -90,7 +94,37 @@ func _run() -> void:
     reloaded.load_preferences()
     _expect(reloaded.enabled and reloaded.app_icon_texture() == Icons.texture(true, true), "Restart restores the selected dark identity")
     reloaded.free()
+    controller.applied.clear()
+    controller.draft_theme = "system"
+    _expect(controller.save_settings() and controller.applied.is_empty(), "iOS must not reset a dark alternate when saving Follow System")
     var preference_path: String = controller.preference_path
+    host.queue_free()
+    await process_frame
+
+    host = Suite.TestHost.new()
+    controller = IconController.new()
+    controller.name = "ShellInterface"
+    controller.preference_path = preference_path
+    host.add_child(controller)
+    root.add_child(host)
+    await process_frame
+    _expect(controller.theme_mode == "system" and controller.applied.is_empty(), "Restart in Follow System leaves the iOS icon alone")
+    for is_dark in [true, false]:
+        host.system_dark = is_dark
+        controller.sync_system_theme()
+        _expect(controller.app_icon_texture() == Icons.texture(true, is_dark) and controller.applied.is_empty(), "Only the in-app icon follows iOS appearance changes")
+    host.style_mode = host.STYLE_SYSTEM
+    controller.set_enabled(false)
+    controller.set_enabled(true)
+    _expect(controller.applied.is_empty(), "Switching between shells following the system stays silent")
+    controller.draft_theme = "light"
+    _expect(controller.save_settings() and controller.applied == ["astryx/light"], "An explicit light selection still updates the launcher")
+    controller.draft_theme = "system"
+    _expect(controller.save_settings() and controller.applied.size() == 1, "Saving Follow System from light stays silent")
+    controller.platform = "macOS"
+    host.system_dark = true
+    controller.sync_system_theme()
+    _expect(controller.applied == ["astryx/light", "astryx/dark"], "The macOS Dock still follows the system")
     host.queue_free()
     await process_frame
     DirAccess.remove_absolute(preference_path)

@@ -8,7 +8,7 @@ import UIKit
 private final class AppIconController {
     static let shared = AppIconController()
     private var desired: String?
-    private var requested = false
+    private var pending = false
     private var inFlight = false
     private var activeObserver: NSObjectProtocol?
 
@@ -20,14 +20,17 @@ private final class AppIconController {
 
     func apply(astryx: Bool, dark: Bool) {
         desired = astryx ? (dark ? "AstryxDark" : nil) : "Classic"
-        requested = true
+        pending = true
         update()
     }
 
     private func update() {
         let app = UIApplication.shared
-        guard requested, !inFlight, app.applicationState == .active,
-              app.supportsAlternateIcons, app.alternateIconName != desired else { return }
+        guard pending, !inFlight, app.applicationState == .active else { return }
+        // Consume the request once. Retrying an old manual choice on a later
+        // activation can prompt after the user has switched to Follow System.
+        pending = false
+        guard app.supportsAlternateIcons, app.alternateIconName != desired else { return }
         let target = desired
         inFlight = true
         app.setAlternateIconName(target) { [weak self] error in
@@ -35,9 +38,7 @@ private final class AppIconController {
                 guard let self = self else { return }
                 self.inFlight = false
                 if let error = error { NSLog("Aether app icon: %@", error.localizedDescription) }
-                // A newer choice wins; a failed request is retried on the next
-                // activation or user choice, never in a tight retry loop.
-                if self.desired != target { self.update() }
+                if self.pending { self.update() }
             }
         }
     }

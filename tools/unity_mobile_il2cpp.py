@@ -1,4 +1,4 @@
-"""Common mobile player matrix, native no-JIT interpreter and iOS ABI binding."""
+"""Common mobile player matrix, script runtime and iOS ABI binding."""
 import json
 from pathlib import Path
 import plistlib
@@ -10,6 +10,7 @@ import tempfile
 RUNTIME = Path(__file__).resolve().parents[1] / "packages/AetherUnity/runtime"
 MANIFEST = RUNTIME / "il2cpp/sdk/players.json"
 LICENSES = ("Blink-LICENSE.txt", "Dyncall-LICENSE.txt", "BearSSL-LICENSE.txt", "stb_vorbis-LICENSE.txt")
+ANDROID_LICENSES = LICENSES + ("SLJIT-LICENSE.txt",)
 VM_NAME = "AetherUnityIL2CPP"
 BRIDGE_NAME = "AetherUnityScripting"
 
@@ -39,7 +40,8 @@ def build_vm(cache, resources, ndk=None):
     subprocess.run(["cmake", "-S", RUNTIME, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
                     "-DAETHER_UNITY_COMPONENT=il2cpp", "-DBUILD_TESTING=OFF", *flags], check=True)
     subprocess.run(["cmake", "--build", build, "--target", "aether_unity_gameassembly", "--parallel", "6"], check=True)
-    for name in LICENSES:
+    licenses = ANDROID_LICENSES if ndk else LICENSES
+    for name in licenses:
         shutil.copy2(build / name, resources / name)
     return build / ("libil2cpp.so" if ndk else "GameAssembly.dylib")
 

@@ -174,9 +174,9 @@ public final class UnityGameActivity extends Activity {
         int width = scriptSource == null ? size.optInt("width") : 0;
         int height = scriptSource == null ? size.optInt("height") : 0;
         boolean fixedWindow = width > 0 && height > 0;
+        final double aspect = UnityViewport.aspect(size.optDouble("aspect", Double.NaN));
         if (scriptSource != null) {
-            double aspect = size.optDouble("aspect", 16.0 / 9.0);
-            desktopOrientation = aspect >= 0.2 && aspect < 1.0
+            desktopOrientation = aspect < 1.0
                 ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
         } else if (fixedWindow && width != height) {
             desktopOrientation = width < height
@@ -230,6 +230,20 @@ public final class UnityGameActivity extends Activity {
             surfaceReady = true;
         }
         FrameLayout viewport = new FrameLayout(this) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                if (scriptSource == null || MeasureSpec.getMode(widthSpec) != MeasureSpec.EXACTLY ||
+                        MeasureSpec.getMode(heightSpec) != MeasureSpec.EXACTLY) {
+                    super.onMeasure(widthSpec, heightSpec);
+                    return;
+                }
+                // Measure the player itself, including its SurfaceView. A
+                // stretched surface would also misalign Android touch input.
+                int w = MeasureSpec.getSize(widthSpec), h = MeasureSpec.getSize(heightSpec);
+                UnityViewport fit = UnityViewport.fit(w, h, aspect);
+                player.measure(MeasureSpec.makeMeasureSpec(fit.width, MeasureSpec.EXACTLY),
+                               MeasureSpec.makeMeasureSpec(fit.height, MeasureSpec.EXACTLY));
+                setMeasuredDimension(w, h);
+            }
             @Override public boolean dispatchTouchEvent(MotionEvent event) {
                 if (updatePointer == null) return super.dispatchTouchEvent(event);
                 float x = (event.getX() - player.getX() - player.getPivotX()) / player.getScaleX() + player.getPivotX();
@@ -250,6 +264,10 @@ public final class UnityGameActivity extends Activity {
                 player.setScaleX(scale);
                 player.setScaleY(scale);
             });
+        } else if (scriptSource != null) {
+            viewport.setClickable(true);
+            viewport.addView(player, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
         } else {
             viewport.addView(player);
         }

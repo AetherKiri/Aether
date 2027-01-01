@@ -104,6 +104,16 @@ public final class GameImportTest {
     }
 
     public static void main(String[] args) throws Exception {
+        UnityViewport wide = UnityViewport.fit(2400, 1080, 16.0 / 9);
+        check(wide.width == 1920 && wide.height == 1080);
+        UnityViewport tablet = UnityViewport.fit(1024, 768, 16.0 / 9);
+        check(tablet.width == 1024 && tablet.height == 576);
+        UnityViewport portrait = UnityViewport.fit(1080, 2400, 9.0 / 16);
+        check(portrait.width == 1080 && portrait.height == 1920);
+        UnityViewport classic = UnityViewport.fit(1920, 1080, 4.0 / 3);
+        check(classic.width == 1440 && classic.height == 1080);
+        check(UnityViewport.fit(960, 540, Double.NaN).width == 960);
+        check(UnityViewport.fit(0, 640, 1.0).height == 0);
         verifyReleasedAssets();
         verify(false, true);
         verify(false, false);

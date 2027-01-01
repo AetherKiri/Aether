@@ -498,6 +498,8 @@ if(TARGET aether_minori_runtime)
     target_compile_definitions(aether_kiri_godot PRIVATE
         AETHERKIRI_WITH_MINORI=1)
 endif()
+get_property(_private_runtime_targets GLOBAL
+    PROPERTY AETHERKIRI_PRIVATE_RUNTIME_TARGETS)
 if(IOS)
     # Godot links this static extension archive directly into the app; it
     # does not follow CMake target dependencies. Include the isolated Swift
@@ -559,6 +561,10 @@ if(IOS)
         list(APPEND _runtime_targets_to_bundle
             nexas_abi nexas_save_store nexas_runtime nexas_vm_core)
     endif()
+    # A private archive change must invalidate the same generated source as
+    # a public runtime change, otherwise libtool never replaces the old code.
+    list(APPEND _runtime_targets_to_bundle ${_private_runtime_targets})
+    list(REMOVE_DUPLICATES _runtime_targets_to_bundle)
     if(_runtime_targets_to_bundle)
         set(_runtime_archives)
         foreach(_target IN LISTS _runtime_targets_to_bundle)
@@ -573,12 +579,6 @@ if(IOS)
         target_sources(aether_kiri_godot PRIVATE "${_archive_anchor}")
         list(APPEND AETHERKIRI_IOS_ARCHIVES ${_runtime_archives})
     endif()
-    get_property(_private_runtime_targets GLOBAL
-        PROPERTY AETHERKIRI_PRIVATE_RUNTIME_TARGETS)
-    foreach(_runtime_target IN LISTS _private_runtime_targets)
-        list(APPEND AETHERKIRI_IOS_ARCHIVES
-            "$<TARGET_FILE:${_runtime_target}>")
-    endforeach()
     if(TARGET softpal_runtime)
         list(APPEND AETHERKIRI_IOS_ARCHIVES
             "$<TARGET_FILE:softpal_runtime>")
@@ -596,8 +596,6 @@ if(IOS)
             "$<TARGET_FILE:aether_kiri_godot>"
         VERBATIM)
 endif()
-get_property(_private_runtime_targets GLOBAL
-    PROPERTY AETHERKIRI_PRIVATE_RUNTIME_TARGETS)
 if(_private_runtime_targets)
     target_link_libraries(aether_kiri_godot PRIVATE ${_private_runtime_targets})
 endif()

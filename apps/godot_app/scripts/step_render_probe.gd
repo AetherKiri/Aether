@@ -1,6 +1,7 @@
 extends SceneTree
 
 const ProbeConfig = preload("res://scripts/probe_config.gd")
+const ProbeAudioCapture = preload("res://scripts/probe_audio_capture.gd")
 const GameInputMapping = preload("res://scripts/game_input_mapping.gd")
 const ProbeFrameMetrics = preload("res://scripts/probe_frame_metrics.gd")
 const STARTUP_SUCCEEDED := 2
@@ -125,7 +126,7 @@ func _destroy_player() -> void:
     rect.texture = null
     await process_frame
     player.release_frame_texture()
-    player.destroy_engine()
+    await ProbeAudioCapture.destroy_and_drain(player)
 
 func _wait_startup() -> bool:
     for i in range(ProbeConfig.int_value(test_config, "startup_timeout_frames", 900)):

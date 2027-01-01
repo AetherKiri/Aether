@@ -36,15 +36,23 @@ def clean(workspace: Path, stage: str) -> None:
     # removing anything; retained vcpkg installs may themselves be symlinks.
     if build.resolve() != build:
         raise ValueError(f"Refusing symlinked build directory: {build}")
+    staged = workspace / "apps/godot_app/bin/ios/debug/libaether_kiri_godot.a"
     if stage == "ios-debug-preexport":
-        # CMake has linked the static libraries. Godot reads the staged archive,
-        # while the export still needs plugin archives from the build tree.
-        staged = workspace / "apps/godot_app/bin/ios/debug/libaether_kiri_godot.a"
+        # libtool has folded both Rust libraries into the staged extension.
+        # Keep the plugin archives needed by Godot during export.
         if staged.resolve() != staged or not staged.is_file() or staged.stat().st_size == 0:
             raise ValueError(f"Expected a staged iOS Debug extension: {staged}")
-        targets = ios_object_dirs(build)
+        targets = ios_object_dirs(build) + [
+            build / "siglus-rs-target",
+            build / "bridge/rfvp_runtime/prepared/target",
+        ]
     elif stage == "ios-debug-prelink":
         targets = ios_prelink_targets(build, export) + ios_object_dirs(build)
+        # Xcode now owns an independent archive. Reclaim the staging copy
+        # before a cold Godot SDK build creates its own large static library.
+        if staged.exists() and not staged.is_file():
+            raise ValueError(f"Expected a regular iOS archive: {staged}")
+        targets.append(staged)
     else:
         artifact = (export / "Aether.app/Contents/MacOS/Aether" if platform == "macos"
                     else export / "Aether-Release-Unsigned.ipa")

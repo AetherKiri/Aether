@@ -882,6 +882,13 @@ else
         EXPORT_MODE="--export-release"
     fi
     with_ios_only_gdextension
+    stage_force_load_plugin_archives "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER/Aether/bin/ios/$BUILD_TYPE_LOWER"
+    cp -f "$GODOT_BIN_DIR/$IOS_SDK_COMPAT_ARCHIVE" "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER/Aether/bin/ios/$BUILD_TYPE_LOWER/" 2>/dev/null || true
+    # Release redundant archives as soon as the export is self-contained.
+    # A cold host SDK build also needs space before Xcode runs.
+    if [[ "$PACKAGE_IPA" == true && "${GITHUB_ACTIONS:-}" == "true" && "$BUILD_TYPE_LOWER" == "debug" ]]; then
+        (cd "$PROJECT_ROOT" && python3 .github/scripts/clean-apple-build-intermediates.py ios-debug-prelink)
+    fi
     host_slice="ios-arm64"
     host_arch="arm64"
     host_flags=()
@@ -896,8 +903,6 @@ else
     if [[ "$SIMULATOR" == true ]]; then
         verify_exported_simulator_template_arch "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER" "$SIMULATOR_ARCH"
     fi
-    stage_force_load_plugin_archives "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER/Aether/bin/ios/$BUILD_TYPE_LOWER"
-    cp -f "$GODOT_BIN_DIR/$IOS_SDK_COMPAT_ARCHIVE" "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER/Aether/bin/ios/$BUILD_TYPE_LOWER/" 2>/dev/null || true
     isolate_ios_runtime_sdl "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER/Aether/bin/ios/$BUILD_TYPE_LOWER"
     PATCH_ARCH="arm64"
     if [[ "$SIMULATOR" == true ]]; then
@@ -917,11 +922,6 @@ else
         --project "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER/Aether.xcodeproj" --runtime "$RENPY_BUNDLE_DIR"
     python3 "$PROJECT_ROOT/tools/stage_ios_game_import.py" \
         --project "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER/Aether.xcodeproj"
-    # The exported project now owns its combined plugin archive. Free redundant
-    # archives before the Unity frameworks and Xcode build compete for space.
-    if [[ "$PACKAGE_IPA" == true && "${GITHUB_ACTIONS:-}" == "true" && "$BUILD_TYPE_LOWER" == "debug" ]]; then
-        (cd "$PROJECT_ROOT" && python3 .github/scripts/clean-apple-build-intermediates.py ios-debug-prelink)
-    fi
     if [[ "$SIMULATOR" == false ]]; then
         python3 "$PROJECT_ROOT/tools/stage_aether_unity.py" --ios-project "$PROJECT_ROOT/out/godot/ios/$BUILD_TYPE_LOWER/Aether.xcodeproj"
     fi

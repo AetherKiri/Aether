@@ -1,5 +1,7 @@
 extends SceneTree
 
+const Locations := preload("res://scripts/game_save_locations.gd")
+
 class Player extends Node:
     var result := ""
     var calls: Array = []
@@ -142,6 +144,39 @@ func run() -> void:
     service._process(0)
     service.stop()
 
+    # Keep the cloud identity of the imported folder even when the executable
+    # resolves to a nested runtime and the library still has the old label.
+    host.game_running = false
+    for runtime: String in ["silky", "nekosdk", "csystem", "malie", "eagls", "ats", "tmrhiro"]:
+        var folder := "游戏-" + runtime
+        var entry := {"path": path.path_join(folder), "engine": "kirikiri"}
+        host.detected_engines[entry.path] = runtime
+        assert(Locations.save_engine(host, entry) == runtime)
+        assert(Locations.launch_location(entry.path, "kirikiri", {"runtime": runtime, "root": ""}) == {
+            "root": entry.path, "engine": runtime,
+        })
+        host.detected_engines.erase(entry.path)
+        host.runtime = runtime
+        host.runtime_root = String(entry.path).path_join("game-files")
+        DirAccess.make_dir_recursive_absolute(host.runtime_root)
+        var native_bank := host.runtime_root.path_join("savedata")
+        service.set_enabled(entry, true)
+        assert(host.player.calls.back() == ["enable", native_bank, folder], runtime)
+        host.player.result = JSON.stringify({"status": "ready"})
+        service._process(0)
+        assert(service.enabled(entry))
+        entry.engine = runtime
+        service.prepare_start(entry, host.launch)
+        assert(service.busy and not host.game_running)
+        assert(host.player.calls.back() == ["start", native_bank, folder], runtime)
+        host.player.result = JSON.stringify({"status": "ready"})
+        service._process(0)
+        assert(service.tracking and host.game_running)
+        service.stop()
+        host.game_running = false
+        service.set_enabled(entry, false)
+        assert(not service.enabled(entry))
+
     # A game imported before RealLive detection can still be listed as Siglus.
     var reallive := {"path": path.path_join("RealLive"), "engine": "siglus"}
     host.runtime_root = String(reallive.path).path_join("game-files")
@@ -188,5 +223,5 @@ func run() -> void:
 
     host.free()
     preload("res://scripts/game_library_storage.gd")._remove_entry(path)
-    print("GAME_SAVE_SYNC_OK: defaults, failed download, persistence, launch gate, lifecycle, game isolation, QLIE and VisualArts routing")
+    print("GAME_SAVE_SYNC_OK: defaults, failed download, persistence, launch gate, lifecycle, game isolation, nested runtime roots, QLIE and VisualArts routing")
     quit()

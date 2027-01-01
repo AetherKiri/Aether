@@ -366,6 +366,10 @@ the `packages/AetherSiglus` submodule.
 The dispatcher owns probing and lifecycle selection, while the Player owns all
 Godot-specific presentation and platform services.
 
+Formats whose reader or codec must come from a separately licensed module use
+the optional process-local host service described in
+[Licensed Content Handlers](licensed_content.md).
+
 ## Input Pipeline
 
 Godot events are handled in `apps/godot_app/scripts/main.gd` and forwarded to

@@ -56,6 +56,8 @@ namespace godot { void RegisterAetherUnityPlayer(); }
 #include "engine_gpu_bridge.h"
 #include "GodotGpuBarrierShadowPlanner.h"
 #include "RuntimeTickPacer.h"
+#include "RuntimePcmWave.h"
+#include "RuntimeAudioPreload.h"
 #include "presentation/RuntimePresentationSprite.h"
 #include "frame_effect_host.h"
 #if defined(AETHERKIRI_WITH_MAJIRO)
@@ -12853,7 +12855,28 @@ public:
         okay=okay && update_runtime_audio_speed(slot,1) && player->get_pitch_scale()==1 && !server->is_bus_effect_enabled(bus,1);
         okay=okay && !update_runtime_audio_speed(slot,0) && !update_runtime_audio_speed(-1,1) &&
             !update_runtime_audio_speed(999,1) && !update_runtime_audio_speed(slot,5);
-        result["ok"]=okay;result["panner_preserved"]=panner->get_pan()==0.25f;
+        // A low DirectSound gain can be less than one percent. Exercise the
+        // actual wire parser and retarget an active fade from its current gain.
+        const auto gain_is = [player](double value) {
+            return std::abs(player->get_volume_linear() - value) < 0.000001;
+        };
+        const auto gain = [&](const char *fields) {
+            return update_runtime_audio(String(fields).split("\t"), true, true);
+        };
+        bool levels = gain("4\t\t0\t0.334965\t25\t\t0\t0") && gain_is(0.00334965);
+        levels = levels && gain("4\t\t0\t0\t25\t\t0\t0") && gain_is(0);
+        levels = levels && gain("4\t\t0\t0.5\t25\t\t400\t0");
+        auto &fade = runtime_audio_gain_fades_[slot];
+        advance_runtime_audio_fade(fade, 0.1);
+        levels = levels && gain_is(0.00125) && gain("4\t\t0\t0.025\t25\t\t200\t0");
+        advance_runtime_audio_fade(fade, 0.1);
+        levels = levels && gain_is(0.00075);
+        advance_runtime_audio_fade(fade, 0.1);
+        levels = levels && gain_is(0.00025) && !fade.player;
+        levels = levels && gain("4\t\t0\t80\t25\t\t0\t0") && gain_is(0.8);
+        fade = {};
+        result["fractional_gain"] = levels;
+        result["ok"]=okay && levels;result["panner_preserved"]=panner->get_pan()==0.25f;
         runtime_audio_players_[slot]=nullptr;runtime_audio_buses_[slot]=StringName();
         player->queue_free();server->remove_bus(bus);return result;
     }
@@ -13598,6 +13621,17 @@ private:
                 } else {
                     submit_platform_response("runtime_audio", "result=error&message=invalid_audio_seek");
                 }
+            } else if (name == "runtime_audio_prepare") {
+#if !defined(__EMSCRIPTEN__)
+                // Hints contain immutable, content-addressed audio cache paths.
+                // Build an independent stream. Only the play request touches the mixer.
+                if (value.ends_with(".wav") || value.ends_with(".ogg")) {
+                    runtime_audio_preload_.prepare(value, [](const String &path) -> Ref<AudioStream> {
+                        if (path.ends_with(".wav")) return load_runtime_wave(path);
+                        return AudioStreamOggVorbis::load_from_file(path);
+                    });
+                }
+#endif
             } else if (name == "minori_audio" || name == "runtime_audio" || name == "runtime_audio_gain") {
                 const PackedStringArray fields = value.split("\t");
                 if (fields.size() != 8 || !update_runtime_audio(fields, name == "runtime_audio_gain", name != "minori_audio")) {
@@ -13922,15 +13956,19 @@ private:
 
     struct RuntimeAudioFade {
         AudioStreamPlayer *player = nullptr;
-        double interval_ms = 0.0;
+        double timing_ms = 0.0;
         double elapsed_ms = 0.0;
-        int32_t level = 0;
-        int32_t target = 0;
+        double level = 0.0;
+        double target = 0.0;
+        // Zero uses the total duration. Legacy Minori advances one whole
+        // percentage point per interval in the direction of step.
         int32_t step = 0;
         bool stop_after = false;
     };
 
     void clear_runtime_audio() {
+        runtime_wave_replay_.clear();
+        runtime_audio_preload_.clear();
         // A fading-out player can be detached from its slot. Collect both
         // sources before resetting fades, and stop immediately: queue_free
         // alone leaves audio playing until the scene tree flushes deletion.
@@ -13976,6 +14014,7 @@ private:
     }
 
     void update_runtime_audio_fades(double delta_seconds) {
+        runtime_wave_replay_.advance(delta_seconds);
         RuntimeAudioFade *fades[] = {&runtime_bgm_fade_in_, &runtime_bgm_fade_out_};
         for (RuntimeAudioFade *fade : fades) {
             advance_runtime_audio_fade(*fade, delta_seconds);
@@ -13989,8 +14028,18 @@ private:
         RuntimeAudioFade *fade = &value;
         if (fade->player == nullptr) return;
         fade->elapsed_ms += delta_seconds * 1000.0;
-        while (fade->elapsed_ms >= fade->interval_ms && fade->level != fade->target) {
-            fade->elapsed_ms -= fade->interval_ms;
+        if (fade->step == 0) {
+            if (fade->elapsed_ms >= fade->timing_ms) {
+                finish_runtime_audio_fade(*fade);
+                return;
+            }
+            const double t = fade->elapsed_ms / fade->timing_ms;
+            const double level = fade->level + (fade->target - fade->level) * t;
+            fade->player->set_volume_linear(static_cast<float>(level / 100.0));
+            return;
+        }
+        while (fade->elapsed_ms >= fade->timing_ms && fade->level != fade->target) {
+            fade->elapsed_ms -= fade->timing_ms;
             fade->level += fade->step;
             if ((fade->step > 0 && fade->level > fade->target) ||
                 (fade->step < 0 && fade->level < fade->target)) {
@@ -14003,23 +14052,20 @@ private:
     }
 
     void set_runtime_audio_gain_fade(size_t slot, AudioStreamPlayer *player,
-                                    int32_t target, int32_t duration_ms, bool stop_after = false) {
+                                    double target, int32_t duration_ms, bool stop_after = false) {
         RuntimeAudioFade &fade = runtime_audio_gain_fades_[slot];
         if (fade.stop_after) finish_runtime_audio_fade(fade);
         fade = RuntimeAudioFade{};
         if (player == nullptr) return;
-        const int32_t level = std::clamp(
-            static_cast<int32_t>(std::lround(player->get_volume_linear() * 100.0f)), 0, 100);
+        const double current = player->get_volume_linear() * 100.0;
+        const double level = std::isfinite(current) ? std::clamp(current, 0.0, 100.0) : 0.0;
         if (duration_ms < 1 || target == level) {
             fade = RuntimeAudioFade{player, 0.0, 0.0, level, target, 0, stop_after};
             finish_runtime_audio_fade(fade);
             return;
         }
-        // The generic audio service uses a total fade duration; the legacy path uses a
-        // per-percentage interval. Keep those timing contracts independent.
-        fade = RuntimeAudioFade{player,
-            static_cast<double>(duration_ms) / std::abs(target - level), 0.0,
-            level, target, target > level ? 1 : -1, stop_after};
+        fade = RuntimeAudioFade{player, static_cast<double>(duration_ms), 0.0,
+                                level, target, 0, stop_after};
     }
 
     void fade_out_runtime_bgm(int32_t interval_ms) {
@@ -14034,7 +14080,7 @@ private:
             runtime_bgm_fade_in_ = RuntimeAudioFade{};
         }
         if (player == nullptr) return;
-        const int32_t level = std::clamp(
+        const double level = std::clamp(
             static_cast<int32_t>(std::lround(player->get_volume_linear() * 100.0f)),
             0, 100);
         if (interval_ms < 1 || level == 0) {
@@ -14158,11 +14204,12 @@ private:
         if (slot < 0 || slot >= static_cast<int32_t>(runtime_audio_players_.size())) {
             return false;
         }
+        const double requested = multi_slot_audio ? fields[3].to_float() : fields[3].to_int();
+        const double target_volume = std::isfinite(requested) ? std::clamp(requested, 0.0, 100.0) : 0.0;
         if (gain_only) {
             AudioStreamPlayer *player = runtime_audio_players_[slot];
             if (player == nullptr) return true;
-            const int32_t target = static_cast<int32_t>(std::clamp<int64_t>(fields[3].to_int(), 0, 100));
-            set_runtime_audio_gain_fade(slot, player, target, fields[6].to_int());
+            set_runtime_audio_gain_fade(slot, player, target_volume, fields[6].to_int());
             AudioServer *server = AudioServer::get_singleton();
             if (server != nullptr) {
                 const int32_t bus = server->get_bus_index(runtime_audio_buses_[slot]);
@@ -14181,6 +14228,7 @@ private:
             if (fade.stop_after) finish_runtime_audio_fade(fade);
             fade = RuntimeAudioFade{};
             if (fields[1].is_empty()) {
+                if (slot == 0) runtime_wave_replay_.stopped();
                 set_runtime_audio_gain_fade(slot, runtime_audio_players_[slot], 0, fade_out, true);
                 runtime_audio_players_[slot] = nullptr;
                 runtime_audio_names_[slot] = String();
@@ -14191,11 +14239,10 @@ private:
             runtime_audio_names_[0] == fields[5]) {
             AudioStreamPlayer *player = runtime_audio_players_[0];
             runtime_bgm_fade_in_ = RuntimeAudioFade{};
-            const int32_t level = std::clamp(
+            const double level = std::clamp(
                 static_cast<int32_t>(std::lround(player->get_volume_linear() * 100.0f)),
                 0, 100);
-            const int32_t target = std::clamp(
-                static_cast<int32_t>(fields[3].to_int()), 0, 100);
+            const double target = target_volume;
             if (fade_in < 1 || level == target) {
                 player->set_volume_linear(static_cast<float>(target) / 100.0f);
             } else {
@@ -14228,6 +14275,7 @@ private:
         }
         if (player == nullptr) {
             player = memnew(AudioStreamPlayer);
+            player->set_meta("runtime_audio_slot", slot);
             add_child(player);
             player->set_bus(runtime_audio_buses_[slot]);
         }
@@ -14237,13 +14285,27 @@ private:
         if (fields[1].is_empty()) return true;
         Ref<AudioStream> stream;
         const String audio_path = fields[1].to_lower();
+        Ref<AudioStream> prepared;
+        const bool music = multi_slot_audio && slot == 0;
+        const bool looping = fields[2] == "1";
+        if (music) stream = runtime_wave_replay_.take(fields[1], looping);
+        if (multi_slot_audio && stream.is_null())
+            prepared = runtime_audio_preload_.take(fields[1]);
         if (audio_path.ends_with(".wav")) {
-            Ref<AudioStreamWAV> wav = load_runtime_wave(fields[1]);
-            if (wav.is_valid()) {
-                wav->set_loop_mode(fields[2] == "1" ? AudioStreamWAV::LOOP_FORWARD
-                                                    : AudioStreamWAV::LOOP_DISABLED);
+            Ref<AudioStreamWAV> wav = stream;
+            if (wav.is_null()) {
+                wav = prepared;
+                if (wav.is_null()) wav = load_runtime_wave(fields[1]);
+                if (wav.is_null()) return false;
+                wav->set_loop_mode(looping ? AudioStreamWAV::LOOP_FORWARD : AudioStreamWAV::LOOP_DISABLED);
                 stream = wav;
             }
+            // Only retain content-addressed PCM music. Limit the extra
+            // memory after a stop to one buffer of at most 64 MiB.
+            if (music && wav->get_format() == AudioStreamWAV::FORMAT_16_BITS &&
+                runtime_wave_replay_.cache_file(fields[1].get_file().utf8().get_data()) &&
+                wav->get_length() * wav->get_mix_rate() * (wav->is_stereo() ? 4 : 2) <= 64 * 1024 * 1024)
+                runtime_wave_replay_.remember(fields[1], looping, wav);
         } else if (audio_path.ends_with(".mp3")) {
             Ref<AudioStreamMP3> mp3 = AudioStreamMP3::load_from_file(fields[1]);
             if (mp3.is_valid()) {
@@ -14251,8 +14313,8 @@ private:
                 stream = mp3;
             }
         } else {
-            Ref<AudioStreamOggVorbis> ogg =
-                AudioStreamOggVorbis::load_from_file(fields[1]);
+            Ref<AudioStreamOggVorbis> ogg = prepared;
+            if (ogg.is_null()) ogg = AudioStreamOggVorbis::load_from_file(fields[1]);
             if (ogg.is_valid()) {
                 ogg->set_loop(fields[2] == "1");
                 stream = ogg;
@@ -14260,9 +14322,7 @@ private:
         }
         if (stream.is_null()) return false;
         player->set_stream(stream);
-        const int32_t target_volume = std::clamp(
-            static_cast<int32_t>(fields[3].to_int()), 0, 100);
-        const int32_t initial_volume = (multi_slot_audio || slot == 0) && fade_in >= 1 ? 0 : target_volume;
+        const double initial_volume = (multi_slot_audio || slot == 0) && fade_in >= 1 ? 0 : target_volume;
         player->set_volume_linear(static_cast<float>(initial_volume) / 100.0f);
         const int32_t bus_index = server->get_bus_index(runtime_audio_buses_[slot]);
         Ref<AudioEffectPanner> panner = server->get_bus_effect(bus_index, 0);
@@ -14810,6 +14870,8 @@ private:
     int32_t runtime_message_reveal_step_ = 0;
     int32_t runtime_message_reveal_total_steps_ = 0;
     std::vector<int32_t> runtime_message_reveal_schedule_;
+    aetherkiri::godot_host::RuntimeAudioPreload<String, Ref<AudioStream>> runtime_audio_preload_;
+    aetherkiri::godot_host::RuntimeWaveReplay<String, Ref<AudioStreamWAV>> runtime_wave_replay_;
     std::vector<AudioStreamPlayer *> runtime_audio_players_ = std::vector<AudioStreamPlayer *>(5, nullptr);
     std::vector<StringName> runtime_audio_buses_ = std::vector<StringName>(5);
     std::vector<String> runtime_audio_names_ = std::vector<String>(5);

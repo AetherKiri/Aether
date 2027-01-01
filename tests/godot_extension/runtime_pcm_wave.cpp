@@ -1,5 +1,8 @@
 #include "RuntimePcmWave.h"
+#include "RuntimeAudioPreload.h"
 #include <cstdio>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 using aetherkiri::godot_host::RuntimePcmWave;
@@ -16,6 +19,53 @@ static void length(Bytes &wav) {
 }
 
 int main() {
+    {
+        aetherkiri::godot_host::RuntimeWaveReplay<std::string, int> replay;
+        const auto cached = std::string(64, 'a') + ".wav";
+        CHECK(replay.cache_file(cached));
+        CHECK(!replay.cache_file("bgm.wav") && !replay.cache_file(std::string(64, 'x') + ".wav"));
+        CHECK(!replay.cache_file(cached + ".bak") && !replay.cache_file(cached.substr(1)));
+        replay.remember(cached, true, 1);
+        replay.advance(90); // playing for a long time before the scripted stop
+        replay.stopped();
+        replay.advance(10);
+        CHECK(replay.take(cached, true) == 1);
+        CHECK(replay.take(cached, true) == 0);
+        replay.remember(cached, true, 2);
+        CHECK(!replay.take(cached, false));
+        replay.remember(cached, true, 3);
+        CHECK(!replay.take("another/" + cached, true) && !replay.take(cached, true));
+        replay.remember(cached, false, 4);
+        replay.stopped();
+        replay.advance(14);
+        replay.stopped();
+        replay.advance(1);
+        CHECK(!replay.take(cached, false));
+        replay.remember(cached, true, 5);
+        replay.clear();
+        CHECK(!replay.take(cached, true));
+    }
+    {
+        aetherkiri::godot_host::RuntimeAudioPreload<std::string, int> preload;
+        std::promise<void> gate;
+        auto ready = gate.get_future();
+        preload.prepare("A", [&](const std::string &key) {
+            ready.wait();
+            return key == "A" ? 1 : 0;
+        });
+        preload.prepare("A", [](auto) { return 2; });
+        preload.prepare("B", [](auto) { return 3; });
+        const auto unrelated = preload.take("B");
+        gate.set_value();
+        CHECK(unrelated == 0);
+        CHECK(preload.take("A") == 1);
+        CHECK(preload.take("A") == 0);
+        preload.prepare("bad", [](auto) -> int { throw std::runtime_error("read error"); });
+        CHECK(preload.take("bad") == 0);
+        preload.prepare("A", [](auto) { return 4; });
+        preload.clear();
+        CHECK(preload.take("A") == 0);
+    }
     RuntimePcmWave pcm;
     const Bytes wav{
         'R','I','F','F', 44,0,0,0, 'W','A','V','E', 'f','m','t',' ',
@@ -48,7 +98,8 @@ int main() {
     loop[8 + 28] = 1;
     loop[8 + 44] = 1;
     loop[8 + 48] = 2;
-    for (auto tag : {"LIST", "cue ", "JUNK", "r64m", "inst", "id3 ", "bext", "_PMX", "iXML", "SAUR"}) {
+    for (auto tag : {"LIST", "cue ", "JUNK", "r64m", "inst", "id3 ", "bext", "_PMX", "iXML", "SAUR",
+                     "CDif", "SMED", "ID3 "}) {
         Bytes metadata{0,0,0,0,1,0,0,0,42,0};
         std::memcpy(metadata.data(), tag, 4);
         for (auto pos : {12, 36, 52}) {
@@ -61,12 +112,27 @@ int main() {
             CHECK(pcm.loop_begin == 1 && pcm.loop_end == 2);
         }
     }
+    auto one_shot = wav;
+    one_shot.insert(one_shot.end(), {'s','m','p','l',36,0,0,0});
+    one_shot.resize(one_shot.size() + 36);
+    length(one_shot);
+    CHECK(parse(one_shot) && pcm.frames() == 2 && pcm.loop_begin == 0 && pcm.loop_end == 2);
+    for (size_t i = 52; i < one_shot.size(); ++i)
+        CHECK(!parse(Bytes(one_shot.begin(), one_shot.begin() + i), one_shot.size()));
+    for (auto field : {28, 32}) {
+        auto bad = one_shot;
+        put32(bad, 60 + field, 1);
+        CHECK(!parse(bad));
+    }
+    one_shot.insert(one_shot.end(), loop.begin(), loop.end());
+    length(one_shot);
+    CHECK(!parse(one_shot));
     auto data = wav;
     data.insert(data.end(), loop.begin(), loop.end());
     length(data);
     for (size_t i = 52; i < data.size(); ++i)
         CHECK(!parse(Bytes(data.begin(), data.begin() + i), data.size()));
-    for (auto i : {0,4,8+28,8+40,8+44,8+48}) {
+    for (auto i : {0,4,8+28,8+32,8+40,8+44,8+48}) {
         auto bad = data;
         bad[52 + i] ^= 4;
         CHECK(!parse(bad));

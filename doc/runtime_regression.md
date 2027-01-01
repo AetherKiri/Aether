@@ -122,6 +122,12 @@ the timed sample. Optional `key_events` take a zero-based `frame`, a
 `key_code` and a Boolean `pressed` so the sample can include input-driven
 scene changes.
 
+For a `frame` action, set `"enhanced_size": [1440, 1080]` to require active
+frame enhancement and a game texture of that size. Choose the dimensions
+for the source aspect ratio and output setting. The check fails on fallback
+even if a normal scaler produces the requested dimensions. Run it on a
+graphics backend with compute support using the game's normal launch path.
+
 `frame_region` records the SHA-256 of a source rectangle and its displayed
 viewport region after presentation. Supply a `label` and `rect` as
 `[x, y, width, height]`. A later action can name that label in `matches`
@@ -150,6 +156,8 @@ mode still emits both native edges together on release.
 `--pointer-input virtual_mouse` makes every `click` use this path on either platform.
 `virtual_key` presses a visible virtual button selected by its `control`
 property (default `escape_button`) through its button-down/up signals.
+It checks forwarding and rejects player input errors. Follow it with a
+`wait` for the expected game state to verify what the key did.
 
 `two_finger_tap` sends two simultaneous contacts through the same handler and
 requires a forwarded secondary gesture. It exercises two-finger return without

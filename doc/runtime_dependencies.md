@@ -60,7 +60,7 @@ Append the first column to `AETHERKIRI_ENABLE_` and pass `=ON` to enable a provi
 | N2SYSTEM | AetherN2System | .NET 10 NativeAOT. Unavailable on Web. |
 | LIVEMAKER | AetherLiveMaker | .NET 10 NativeAOT. Unavailable on Web. |
 | WA2 | AetherLeafTtt | Independent of KRKR2. Disable WA2 in direct public CMake builds without this package. |
-| BGI, SYSTEMC, KAGUYA, SILKY, NEKOSDK, ESCUDE, YURIS | AetherInternal | Select each separately. Shared decompression and text rendering do not require the YU-RIS or BGI providers. |
+| BGI, SYSTEMC, KAGUYA, SILKY, NEKOSDK, CSYSTEM, MALIE, EAGLS, ATS, TMRHIRO, ESCUDE, YURIS | AetherInternal | Select each separately. Shared decompression and text rendering do not require the YU-RIS or BGI providers. |
 | ADVHD | AetherInternal, AetherArtemis | Uses the prefixed Lua 5.1 target and shared headers with ARTEMIS_RUNTIME and KRKR2 off. |
 | EXHIBIT | AetherExHIBIT | The host can supply the optional aPLib target. |
 | SOFTPAL_RUNTIME | AetherSoftPal | Explicit opt-in for direct CMake builds. |

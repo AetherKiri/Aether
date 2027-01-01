@@ -108,10 +108,11 @@ class AppleBuildCleanupTests(unittest.TestCase):
         self.assertTrue(retained.exists())
         self.assertTrue(outside.exists())
 
-    def test_ios_debug_prelink_precedes_unity_staging(self):
+    def test_ios_debug_prelink_precedes_host_build_and_unity_staging(self):
         script = (SCRIPT.parents[2] / "scripts/build_ios.sh").read_text()
         cleanup = script.index("clean-apple-build-intermediates.py ios-debug-prelink")
         self.assertLess(script.index('stage_force_load_plugin_archives "$PROJECT_ROOT/out/godot/ios/'), cleanup)
+        self.assertLess(cleanup, script.index('tools/stage_godot_guest.py" --platform ios'))
         self.assertLess(cleanup, script.index('tools/stage_aether_unity.py" --ios-project'))
 
     def test_ios_debug_prelink_releases_only_completed_intermediates(self):
@@ -120,10 +121,11 @@ class AppleBuildCleanupTests(unittest.TestCase):
             "out/godot/ios/debug/Aether/bin/ios/debug/libaether_kiri_godot.a",
             "out/godot/ios/release/Aether-Release-Unsigned.ipa",
             "out/godot/ios/release/Aether-App-Store.ipa",
-            "apps/godot_app/bin/ios/debug/libaether_kiri_godot.a",
             "out/ios/debug/CMakeCache.txt",
             "out/ios/debug/compile_commands.json",
             "out/ios/debug/bridge/rfvp_runtime/libaether_rfvp_runtime.a",
+            "out/ios/debug/bridge/rfvp_runtime/prepared/Cargo.toml",
+            "out/ios/release/siglus-rs-target/release/libgame_launcher.a",
             "out/ios/debug/vcpkg_installed/lib/CMakeFiles/thirdparty.dir/keep.o",
             "out/ios/release/bridge/CMakeFiles/runtime.dir/keep.o",
         )]
@@ -131,6 +133,7 @@ class AppleBuildCleanupTests(unittest.TestCase):
             "out/ios/debug/bridge/godot_extension/libaether_kiri_godot.a",
             "out/ios/debug/bridge/godot_extension/libaether_kiri_godot_merged.a",
             "out/ios/debug/bridge/runtime/CMakeFiles/runtime.dir/object.o",
+            "apps/godot_app/bin/ios/debug/libaether_kiri_godot.a",
             "out/ios/debug/packages/engine/CMakeFiles/engine.dir/src/main.cpp.o",
         )]
         for _ in range(2):
@@ -140,6 +143,53 @@ class AppleBuildCleanupTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), b"fixture")
         for path in discarded:
             self.assertFalse(path.exists())
+
+    def test_ios_debug_cargo_cleanup_waits_for_staging(self):
+        rust = self.write("out/ios/debug/siglus-rs-target/aarch64-apple-ios/debug/libgame_launcher.a")
+        rfvp = self.write("out/ios/debug/bridge/rfvp_runtime/prepared/target/aarch64-apple-ios/debug/librfvp.a")
+        manifest = self.write("out/ios/debug/bridge/rfvp_runtime/prepared/Cargo.toml")
+        self.assertNotEqual(self.run_cleanup("ios-debug-preexport").returncode, 0)
+        self.assertTrue(rust.exists())
+        self.assertTrue(rfvp.exists())
+        staged = self.write("apps/godot_app/bin/ios/debug/libaether_kiri_godot.a")
+        for _ in range(2):
+            result = self.run_cleanup("ios-debug-preexport")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(rust.exists())
+        self.assertFalse(rfvp.exists())
+        self.assertTrue(staged.exists())
+        self.assertTrue(manifest.exists())
+
+    def test_ios_debug_cargo_cleanup_rejects_redirects_before_removing_anything(self):
+        rust = self.write("out/ios/debug/siglus-rs-target/debug/libgame_launcher.a")
+        staged = self.write("apps/godot_app/bin/ios/debug/libaether_kiri_godot.a")
+        protected = self.write("protected/librfvp.a")
+        target = self.root / "out/ios/debug/bridge/rfvp_runtime/prepared/target"
+        target.parent.mkdir(parents=True)
+        target.symlink_to(protected.parent, target_is_directory=True)
+        self.assertNotEqual(self.run_cleanup("ios-debug-preexport").returncode, 0)
+        for path in (rust, staged, protected):
+            self.assertEqual(path.read_bytes(), b"fixture")
+
+    def test_ios_debug_prelink_only_removes_an_independent_staging_file(self):
+        self.write("out/godot/ios/debug/Aether.xcodeproj/project.pbxproj")
+        built = self.write("out/ios/debug/bridge/godot_extension/libaether_kiri_godot.a")
+        staged = self.write("apps/godot_app/bin/ios/debug/libaether_kiri_godot.a")
+        exported = self.root / "out/godot/ios/debug/Aether/bin/ios/debug/libaether_kiri_godot.a"
+        exported.parent.mkdir(parents=True)
+        exported.symlink_to(staged)
+        self.assertNotEqual(self.run_cleanup("ios-debug-prelink").returncode, 0)
+        self.assertTrue(staged.exists())
+        exported.unlink()
+        exported.write_bytes(b"archive")
+        staged.unlink()
+        staged.symlink_to(exported)
+        self.assertNotEqual(self.run_cleanup("ios-debug-prelink").returncode, 0)
+        staged.unlink()
+        staged.mkdir()
+        self.assertNotEqual(self.run_cleanup("ios-debug-prelink").returncode, 0)
+        self.assertTrue(built.exists())
+        self.assertTrue(exported.exists())
 
     def test_ios_debug_prelink_requires_independent_export_and_safe_targets(self):
         self.write("out/godot/ios/debug/Aether.xcodeproj/project.pbxproj")

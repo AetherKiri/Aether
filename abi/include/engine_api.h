@@ -57,6 +57,24 @@ typedef enum engine_result_t {
   ENGINE_RESULT_INTERNAL_ERROR = -5
 } engine_result_t;
 
+struct engine_runtime_licensed_content_host_v1_t;
+
+/*
+ * Installs an optional process-local handler for separately licensed
+ * content. The handler is responsible for checking its own authorization.
+ * A runtime package may install a default table through this function; this
+ * API itself does not select or validate a codec implementation.
+ *
+ * The engine copies the table during this call. The caller may reuse its
+ * storage on return and must keep the callbacks and user_data valid while
+ * installed and until all handles that captured them have been destroyed.
+ * Each engine_create takes a snapshot even if the game is opened later.
+ * Replacing the table or passing null to unregister it affects future
+ * handles only. A rejected installation leaves the current table unchanged.
+ */
+ENGINE_API_EXPORT engine_result_t engine_install_licensed_content_host(
+    const struct engine_runtime_licensed_content_host_v1_t* host);
+
 /* reserved_u64[0] bit 0 advertises compact runtime_movie requests with
  * attenuation in hundredths of a decibel and a start position in ms. */
 #define ENGINE_CREATE_FEATURE_MOVIE_OPTIONS_V1 UINT64_C(1)

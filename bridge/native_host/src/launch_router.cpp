@@ -20,7 +20,7 @@ bool DirectoryRuntime(std::string_view runtime) {
         "advhd", "unity", "renpy", "artemis", "exhibit", "bgi", "escude", "entisgls",
         "catsystem2", "mages", "n2system", "luca", "minori", "cmvs", "onscripter",
         "yuris", "siglus", "avg32", "reallive", "uk2", "nexas", "softpal", "tyranoscript", "wa2", "xsystem4",
-        "xsystem35", "system3", "systemc", "systemnnn", "shiinario", "livemaker", "kaguya", "silky", "nekosdk", "majiro", "qlie",
+        "xsystem35", "system3", "systemc", "systemnnn", "shiinario", "livemaker", "kaguya", "silky", "nekosdk", "csystem", "malie", "eagls", "ats", "tmrhiro", "majiro", "qlie",
     };
     return std::find(std::begin(directory_runtimes), std::end(directory_runtimes), runtime)
         != std::end(directory_runtimes);

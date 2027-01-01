@@ -1,6 +1,7 @@
 extends SceneTree
 
 const ProbeConfig = preload("res://scripts/probe_config.gd")
+const ProbeAudioCapture = preload("res://scripts/probe_audio_capture.gd")
 const PlaybackBackend = preload("res://scripts/playback_backend.gd")
 const AppUpdater = preload("res://scripts/app_updater.gd")
 const ONSCRIPTER_SCRIPT_MARKERS := [
@@ -416,5 +417,5 @@ func _initialize() -> void:
         int(frame.get("frame_serial", 0)),
         bytes,
     ])
-    player.destroy_engine()
+    await ProbeAudioCapture.destroy_and_drain(player)
     quit(0)

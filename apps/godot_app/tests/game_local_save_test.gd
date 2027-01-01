@@ -80,14 +80,20 @@ func _check_native(base: String, app: String) -> void:
     _expect(FileAccess.get_file_as_string(bank.path_join("save/slot-02.sav")) == "current progress", "Recovery does not overwrite local progress")
 
 func _check_local_savedata(base: String, app: String) -> void:
-    for engine in ["silky", "nekosdk"]:
+    var unlock_files := {
+        "csystem": "gsave00.dat", "malie": "cgmode.dat", "eagls": "GlobalSave.sav",
+    }
+    for engine in ["silky", "nekosdk", "csystem", "malie", "eagls"]:
         var game := base.path_join(engine)
         var bank := game.path_join("savedata")
-        _write(bank.path_join("progress.bin"), "progress")
+        var progress := String(unlock_files.get(engine, "progress.bin"))
+        if unlock_files.has(engine):
+            _write(game.path_join("全CG存档").path_join(progress), "original")
+        _write(bank.path_join(progress), "progress")
         var prepared := Locations.prepare_native_writable_root(game, engine, app)
         _expect(prepared.error == "" and prepared.path == bank, engine + " uses the local savedata directory")
         _expect(Locations.resolve(game, engine, {}, app).main.path == bank, engine + " exports the active bank")
-        _expect(FileAccess.get_file_as_string(bank.path_join("progress.bin")) == "progress", engine + " preserves local progress")
+        _expect(FileAccess.get_file_as_string(bank.path_join(progress)) == "progress", engine + " preserves local progress")
 
 func _check_kaguya(base: String, app: String) -> void:
     var game := base.path_join("kaguya")
@@ -218,6 +224,14 @@ func _initialize() -> void:
     var app := base.path_join("app")
     _check_native(base, app)
     _check_local_savedata(base, app)
+    for runtime in ["ats", "tmrhiro"]:
+        var root := base.path_join(runtime)
+        var bank := root.path_join("savedata")
+        _write(root.path_join("save/original"), "Windows")
+        var prepared := Locations.prepare_native_writable_root(root, runtime, app)
+        _expect(prepared.error == "" and prepared.path == bank, "Local save directory for " + runtime)
+        _expect(Locations.resolve(root, runtime, {}, app).main.path == bank, "Matching export for " + runtime)
+        _expect(FileAccess.get_file_as_string(root.path_join("save/original")) == "Windows", "Native progress for " + runtime)
     _check_kaguya(base, app)
     _check_tyrano(base, app)
     _check_blocked_and_wa2(base, app)

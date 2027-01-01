@@ -873,7 +873,9 @@ void ApplyProviderProbes(Result &result, const std::string &root, const Provider
     // engine API's auto dispatch order.
     constexpr std::pair<const char *, int32_t> order[] = {
         {"exhibit", 1}, {"systemc", 1}, {"kaguya", 90}, {"majiro", 90},
-        {"silky", 90}, {"nekosdk", 90}, {"escude", 90}, {"entisgls", 90},
+        {"silky", 90}, {"nekosdk", 90}, {"csystem", 90}, {"malie", 90}, {"eagls", 90},
+        {"ats", 90}, {"tmrhiro", 90},
+        {"escude", 90}, {"entisgls", 90},
         {"shiinario", 90}, {"advhd", 90}, {"bgi", 90}, {"yuris", 1}, {"catsystem2", 1},
         {"nexas", 100}, {"softpal", 1}, {"minori", 1}, {"wa2", 1}, {"mages", 1}, {"n2system", 1},
     };

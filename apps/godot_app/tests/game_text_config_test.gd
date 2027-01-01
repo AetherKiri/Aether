@@ -99,6 +99,22 @@ func _run() -> void:
     _expect(DirAccess.dir_exists_absolute(failed_root.path_join("aether_config.json")), "Failed save preserves the existing destination")
 
     var host := Host.new()
+    var staged := root_a.path_join("runtime-font.otf")
+    var font := preload("res://assets/fonts/Figtree-Regular.ttf")
+    var original := font.get_data()
+    var obsolete := original.duplicate()
+    obsolete[0] ^= 1
+    var writer := FileAccess.open(staged, FileAccess.WRITE)
+    writer.store_buffer(obsolete)
+    writer.close()
+    var active := FileAccess.open(staged, FileAccess.READ)
+    _expect(host._write_runtime_font(font, staged), "Replace a stale font of the same length")
+    _expect(active.get_buffer(original.size()) == obsolete, "Existing font readers retain their bytes")
+    active.close()
+    _expect(FileAccess.get_file_as_bytes(staged) == original, "New readers see the complete font")
+    _expect(host._write_runtime_font(font, staged), "Staging an unchanged font succeeds")
+    _expect(not host._write_runtime_font(FontFile.new(), staged), "Reject an empty font")
+    _expect(FileAccess.get_file_as_bytes(staged) == original, "Failed staging preserves the font")
     var player := RecordingPlayer.new()
     host.player = player
     host.add_child(player)

@@ -81,3 +81,92 @@ static func _read_dib(data: PackedByteArray, width: int, height: int) -> Image:
                 var transparent := (data[src + (x >> 3)] & (128 >> (x % 8))) != 0
                 rgba[(y * width + x) * 4 + 3] = 0 if transparent else 255
     return Image.create_from_data(width, height, false, Image.FORMAT_RGBA8, rgba)
+
+# RIFF ACON stores CUR files in LIST/fram. Durations are in 1/60 s units.
+# Keep decoded textures alive for the lifetime of the pointer, including when
+# the pointer leaves the play surface and comes back.
+static func decode_windows_cursor(data: PackedByteArray) -> Dictionary:
+    if data.size() < 12 or data.decode_u32(0) != 0x46464952: # RIFF
+        return decode_cursor(data)
+    # Some Win32 cursor editors include the size field in the top-level count.
+    # Every nested chunk still has to end inside the actual byte buffer.
+    if data.size() > 524288 or data.decode_u32(4) not in [data.size() - 8, data.size() - 4] or data.decode_u32(8) != 0x4e4f4341: # ACON
+        return {}
+    var frames: Array[Dictionary] = []
+    var header := PackedByteArray()
+    var rates := PackedByteArray()
+    var order := PackedByteArray()
+    var position := 12
+    while position < data.size():
+        if position + 8 > data.size():
+            return {}
+        var tag := data.slice(position, position + 4).get_string_from_ascii()
+        var size := data.decode_u32(position + 4)
+        position += 8
+        var end := position + size
+        if end + (size & 1) > data.size():
+            return {}
+        match tag:
+            "anih":
+                if not header.is_empty() or size != 36 or data.decode_u32(position) != 36:
+                    return {}
+                header = data.slice(position, end)
+            "rate", "seq ":
+                if size == 0 or size > 4096 or size % 4 != 0:
+                    return {}
+                if tag == "rate":
+                    rates = data.slice(position, end)
+                else:
+                    order = data.slice(position, end)
+            "LIST":
+                if size >= 4 and data.decode_u32(position) == 0x6d617266: # fram
+                    var offset := position + 4
+                    while offset < end:
+                        if offset + 8 > end:
+                            return {}
+                        var length := data.decode_u32(offset + 4)
+                        var next := offset + 8 + length + (length & 1)
+                        if next > end:
+                            return {}
+                        if data.decode_u32(offset) == 0x6e6f6369: # icon
+                            if frames.size() >= 64:
+                                return {}
+                            var frame := decode_cursor(data.slice(offset + 8, offset + 8 + length))
+                            if frame.is_empty():
+                                return {}
+                            frames.append(frame)
+                        offset = next
+        position = end + (size & 1)
+    if header.is_empty() or frames.is_empty() or header.decode_u32(4) != frames.size():
+        return {}
+    var flags := header.decode_u32(32)
+    var steps := header.decode_u32(8)
+    if (flags & 1) == 0 or steps == 0 or steps > 1024:
+        return {}
+    if (flags & 2) != 0:
+        if order.size() != steps * 4:
+            return {}
+    elif steps != frames.size():
+        return {}
+    if not rates.is_empty() and rates.size() != steps * 4:
+        return {}
+    var timeline: Array[Dictionary] = []
+    var ends := PackedInt64Array()
+    var total := 0
+    for step in steps:
+        var index := order.decode_u32(step * 4) if (flags & 2) != 0 else step
+        var duration := rates.decode_u32(step * 4) if not rates.is_empty() else header.decode_u32(28)
+        if index >= frames.size() or duration < 1 or duration > 36000:
+            return {}
+        total += duration
+        timeline.append(frames[index])
+        ends.append(total)
+    var result := timeline[0].duplicate()
+    result["frames"] = timeline
+    result["ends"] = ends
+    return result
+
+static func frame_at(cursor: Dictionary, elapsed_usec: int) -> int:
+    var ends: PackedInt64Array = cursor.ends
+    var tick := floori(maxi(0, elapsed_usec) * 0.000060) % ends[-1]
+    return ends.bsearch(tick + 1)

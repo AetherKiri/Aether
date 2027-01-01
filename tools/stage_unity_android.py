@@ -337,7 +337,7 @@ def verify(apk):
         for name in PLAYERS:
             if z.read(base + name + "/mono").decode() != name:
                 raise ValueError(f"Incorrect Mono SDK for {name}")
-        for license_name in mobile.LICENSES:
+        for license_name in mobile.ANDROID_LICENSES:
             if not z.getinfo(base + license_name).file_size:
                 raise ValueError("Missing " + license_name)
         if not z.getinfo("assets/aether-unity/Effekseer-LICENSE.txt").file_size:

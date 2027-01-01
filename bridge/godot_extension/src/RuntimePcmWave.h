@@ -30,7 +30,7 @@ struct RuntimePcmWave {
             !read_at(0, buf, 12) || std::memcmp(buf, "RIFF", 4) ||
             read32(buf + 4) != length - 8 || std::memcmp(buf + 8, "WAVE", 4)) return false;
         RuntimePcmWave wave;
-        bool has_loop = false;
+        bool has_sampler = false;
         uint32_t metadata = 0;
         unsigned chunks = 0;
         for (uint32_t pos = 12; pos < length;) {
@@ -51,24 +51,32 @@ struct RuntimePcmWave {
                     read32(buf + 8) != wave.rate * 2 * wave.channels ||
                     read16(buf + 12) != 2 * wave.channels || read16(buf + 14) != 16) return false;
             } else if (!std::memcmp(buf, "smpl", 4)) {
-                if (has_loop || size != 60 || !read_at(pos, buf, 60) ||
-                    read32(buf + 28) != 1 || read32(buf + 40) != 0) return false;
-                wave.loop_begin = read32(buf + 44);
-                wave.loop_end = read32(buf + 48);
-                has_loop = true;
+                // One-shot effects may have only the fixed sampler header.
+                // Accept exactly zero or one forward loop with no sampler data.
+                if (has_sampler || (size != 36 && size != 60) || !read_at(pos, buf, size) ||
+                    read32(buf + 32) != 0 || read32(buf + 28) != (size - 36) / 24) return false;
+                has_sampler = true;
+                if (size == 60) {
+                    if (read32(buf + 40) != 0) return false;
+                    wave.loop_begin = read32(buf + 44);
+                    wave.loop_end = read32(buf + 48);
+                    if (wave.loop_end <= wave.loop_begin) return false;
+                }
             } else {
                 if (std::memcmp(buf, "LIST", 4) && std::memcmp(buf, "cue ", 4) &&
                     std::memcmp(buf, "JUNK", 4) && std::memcmp(buf, "r64m", 4) &&
                     std::memcmp(buf, "inst", 4) && std::memcmp(buf, "id3 ", 4) &&
                     std::memcmp(buf, "bext", 4) && std::memcmp(buf, "_PMX", 4) &&
-                    std::memcmp(buf, "iXML", 4) && std::memcmp(buf, "SAUR", 4)) return false;
+                    std::memcmp(buf, "iXML", 4) && std::memcmp(buf, "SAUR", 4) &&
+                    std::memcmp(buf, "CDif", 4) && std::memcmp(buf, "SMED", 4) &&
+                    std::memcmp(buf, "ID3 ", 4)) return false;
                 metadata += 8 + size + (size & 1);
                 if (metadata > max_metadata) return false;
             }
             pos += size + (size & 1);
         }
         if (!wave.bytes) return false;
-        if (!has_loop) wave.loop_end = wave.frames();
+        if (!wave.loop_end) wave.loop_end = wave.frames();
         if (wave.loop_begin >= wave.loop_end || wave.loop_end > uint32_t(wave.frames()))
             return false;
         *this = wave;

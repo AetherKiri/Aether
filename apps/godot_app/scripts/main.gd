@@ -3235,6 +3235,8 @@ const RUNTIME_NEKOSDK := "nekosdk"
 const RUNTIME_CSYSTEM := "csystem"
 const RUNTIME_MALIE := "malie"
 const RUNTIME_EAGLS := "eagls"
+const RUNTIME_ATS := "ats"
+const RUNTIME_TMRHIRO := "tmrhiro"
 const RUNTIME_MAJIRO := "majiro"
 const RUNTIME_EXHIBIT := "exhibit"
 const RUNTIME_PLAYER_CLASS := "AetherRuntimePlayer"
@@ -3524,6 +3526,8 @@ var active_game_path := ""
 var active_game_started_msec := 0
 var active_game_paused_msec := 0
 var play_duration_checkpoint_elapsed := 0.0
+var play_duration_writer: Thread
+var play_duration_pending_seconds := 0
 var active_runtime_kind := RUNTIME_KIRIKIRI
 var shell_scroll_drag_states := {}
 var shell_scroll_remainders := {}
@@ -5227,6 +5231,11 @@ func _layout_shell(window_size: Vector2) -> void:
 
 func _load_shell_settings() -> void:
     game_detection_override = "auto"
+    # Set only the fallback. Saved global and per-game choices take precedence.
+    if OS.get_name() == "iOS":
+        upscale_algorithm = GameRenderConfig.default_upscale_algorithm(
+            OS.get_name(), RenderingServer.get_video_adapter_name()
+        )
     var cfg := ConfigFile.new()
     var env_style := _runtime_string("AETHERKIRI_STYLE_MODE", "")
     var env_translation_model_path := _runtime_string(
@@ -5832,7 +5841,7 @@ func _apply_engine_options() -> void:
         player.set_engine_option("default_font", runtime_default_font_path)
     if not game_running and not runtime_font_dir_path.is_empty():
         player.set_engine_option("font_dir", runtime_font_dir_path)
-        if current_player_runtime_kind in [RUNTIME_MALIE, RUNTIME_EAGLS, RUNTIME_CSYSTEM] or active_runtime_kind in [RUNTIME_MALIE, RUNTIME_EAGLS, RUNTIME_CSYSTEM]:
+        if current_player_runtime_kind in [RUNTIME_MALIE, RUNTIME_EAGLS, RUNTIME_CSYSTEM, RUNTIME_ATS, RUNTIME_TMRHIRO] or active_runtime_kind in [RUNTIME_MALIE, RUNTIME_EAGLS, RUNTIME_CSYSTEM, RUNTIME_ATS, RUNTIME_TMRHIRO]:
             var serif_path := RUNTIME_FONT_DIR.path_join("serif.otf")
             if not FileAccess.file_exists(serif_path) and not _write_runtime_font(DISPLAY_CJK_FONT, serif_path):
                 _append_log("Runtime serif font staging failed.")
@@ -13034,6 +13043,7 @@ func _load_game_list() -> Array[Dictionary]:
     return _read_game_list(true)
 
 func _read_game_list(verify_paths: bool) -> Array[Dictionary]:
+    _finish_play_duration_write()
     var file := FileAccess.open(launcher_game_list, FileAccess.READ)
     if file == null:
         if not verify_paths:
@@ -13075,10 +13085,15 @@ func _read_game_list(verify_paths: bool) -> Array[Dictionary]:
     return games
 
 func _save_game_list(games: Array[Dictionary]) -> Error:
-    var file := FileAccess.open(launcher_game_list, FileAccess.WRITE)
+    _finish_play_duration_write()
+    return _store_game_list(launcher_game_list, games)
+
+static func _store_game_list(filename: String, games: Array) -> Error:
+    var file := FileAccess.open(filename, FileAccess.WRITE)
     if file == null:
         return FileAccess.get_open_error()
-    file.store_string(JSON.stringify(games))
+    if not file.store_string(JSON.stringify(games)):
+        return ERR_FILE_CANT_WRITE
     file.flush()
     return file.get_error()
 
@@ -13585,6 +13600,10 @@ func _probe_game_runtime_kind(root: String, runtime_kind: String, startup_script
             return RUNTIME_MALIE
         if int(player.probe_runtime(RUNTIME_EAGLS, root)) >= 90:
             return RUNTIME_EAGLS
+        if int(player.probe_runtime(RUNTIME_ATS, root)) >= 90:
+            return RUNTIME_ATS
+        if int(player.probe_runtime(RUNTIME_TMRHIRO, root)) >= 90:
+            return RUNTIME_TMRHIRO
         if int(player.probe_runtime(RUNTIME_ESCUDE, root)) >= 90:
             return RUNTIME_ESCUDE
         if int(player.probe_runtime(RUNTIME_ENTISGLS, root)) >= 90:
@@ -13910,26 +13929,76 @@ func _mark_game_played(path: String) -> Dictionary:
     _save_game_list(games)
     return updated
 
-func _add_play_duration(path: String, seconds: int) -> Error:
-    if seconds <= 0:
-        return OK
-    var games := _load_game_list()
-    var total := -1
-    for i in range(games.size()):
-        if String(games[i].get("path", "")) == path:
-            total = int(games[i].get("playDurationSeconds", 0)) + min(seconds, 86400)
-            games[i]["playDurationSeconds"] = total
-            break
-    if total < 0:
-        return ERR_DOES_NOT_EXIST
-    var error := _save_game_list(games)
-    if error != OK:
-        return error
+static func _increment_play_duration(games: Array, path: String, seconds: int) -> int:
+    for game in games:
+        if game is Dictionary and game.get("path") == path:
+            var total := maxi(0, int(game.get("playDurationSeconds", 0))) + mini(seconds, 86400)
+            game["playDurationSeconds"] = total
+            return total
+    return -ERR_DOES_NOT_EXIST
+
+func _publish_play_duration(path: String, total: int) -> void:
     for game in known_games:
         if String(game.get("path", "")) == path:
             game["playDurationSeconds"] = total
     if String(selected_game.get("path", "")) == path:
         selected_game["playDurationSeconds"] = total
+
+func _background_play_duration() -> bool:
+    return OS.get_name() in ["Android", "iOS"]
+
+# Only the three arguments cross the thread boundary. A checkpoint must not
+# re-probe every game directory or drop entries on temporarily absent storage.
+static func _persist_play_duration(filename: String, path: String, seconds: int) -> int:
+    var file := FileAccess.open(filename, FileAccess.READ)
+    if file == null:
+        return -FileAccess.get_open_error()
+    var games = JSON.parse_string(file.get_as_text())
+    file.close()
+    if not games is Array:
+        return -ERR_INVALID_DATA
+    var total := _increment_play_duration(games, path, seconds)
+    if total < 0:
+        return total
+    var temp := filename + ".play.tmp"
+    var error := _store_game_list(temp, games)
+    if error == OK:
+        error = DirAccess.rename_absolute(temp, filename)
+    if error != OK:
+        if FileAccess.file_exists(temp):
+            DirAccess.remove_absolute(temp)
+        return -error
+    return total
+
+func _finish_play_duration_write() -> void:
+    if play_duration_writer == null:
+        return
+    var result = play_duration_writer.wait_to_finish()
+    play_duration_writer = null
+    if result is int and result >= 0:
+        _publish_play_duration(active_game_path, result)
+        active_game_started_msec += play_duration_pending_seconds * 1000
+    else:
+        push_warning("Could not save play duration: " + error_string(-result if result is int else FAILED))
+    play_duration_pending_seconds = 0
+
+func _add_play_duration(path: String, seconds: int) -> Error:
+    if seconds <= 0:
+        return OK
+    _finish_play_duration_write()
+    var total: int
+    if _background_play_duration():
+        total = _persist_play_duration(launcher_game_list, path, seconds)
+    else:
+        var games := _load_game_list()
+        total = _increment_play_duration(games, path, seconds)
+        if total >= 0:
+            var error := _save_game_list(games)
+            if error != OK:
+                return error
+    if total < 0:
+        return -total as Error
+    _publish_play_duration(path, total)
     return OK
 
 func _update_game(path: String, values: Dictionary) -> void:
@@ -14725,13 +14794,21 @@ func _begin_active_game_session(path: String) -> Dictionary:
     play_duration_checkpoint_elapsed = 0.0
     return _mark_game_played(path)
 
-func _checkpoint_active_game_session() -> void:
+func _checkpoint_active_game_session(periodic: bool = false) -> void:
+    # Pause, exit, and library edits must observe the last acknowledged span.
+    _finish_play_duration_write()
     if active_game_path.is_empty() or active_game_started_msec <= 0:
         return
     var now := active_game_paused_msec if active_game_paused_msec > 0 else _play_session_now_msec()
     var seconds := maxi(0, int((now - active_game_started_msec) / 1000))
     if seconds == 0:
         return
+    if periodic and _background_play_duration():
+        var writer := Thread.new()
+        if writer.start(_persist_play_duration.bind(launcher_game_list, active_game_path, seconds), Thread.PRIORITY_LOW) == OK:
+            play_duration_writer = writer
+            play_duration_pending_seconds = seconds
+            return
     var error := _add_play_duration(active_game_path, seconds)
     if error == OK:
         # Keep the fractional second and never recount an already saved span.
@@ -14740,12 +14817,16 @@ func _checkpoint_active_game_session() -> void:
         push_warning("Could not save play duration: " + error_string(error))
 
 func _process_active_game_session(delta: float) -> void:
+    if play_duration_writer != null:
+        if play_duration_writer.is_alive():
+            return
+        _finish_play_duration_write()
     if active_game_path.is_empty() or active_game_paused_msec > 0:
         return
     play_duration_checkpoint_elapsed += delta
     if play_duration_checkpoint_elapsed >= 30.0:
         play_duration_checkpoint_elapsed = 0.0
-        _checkpoint_active_game_session()
+        _checkpoint_active_game_session(true)
 
 func _pause_active_game_session() -> void:
     if active_game_path.is_empty() or active_game_paused_msec > 0:
@@ -15310,6 +15391,8 @@ func _switch_runtime_player(runtime_kind: String, route: Dictionary = {}) -> boo
         else "C,system" if normalized == RUNTIME_CSYSTEM
         else "Malie" if normalized == RUNTIME_MALIE
         else "EAGLS" if normalized == RUNTIME_EAGLS
+        else "AST (ARC2)" if normalized == RUNTIME_ATS
+        else "Tmr-Hiro ADV System" if normalized == RUNTIME_TMRHIRO
         else "Majiro" if normalized == RUNTIME_MAJIRO
         else "SystemC"
         if normalized == RUNTIME_SYSTEMC
@@ -15497,10 +15580,10 @@ func _on_runtime_platform_request(operation: String, argument: String) -> void:
         if argument.begins_with("https://") or argument.begins_with("http://"):
             OS.shell_open(argument)
         return
-    if operation == "runtime_audio_cache_failed" and active_runtime_kind in [RUNTIME_SILKY, RUNTIME_NEKOSDK, RUNTIME_CSYSTEM, RUNTIME_MALIE, RUNTIME_EAGLS]:
+    if operation == "runtime_audio_cache_failed" and active_runtime_kind in [RUNTIME_SILKY, RUNTIME_NEKOSDK, RUNTIME_CSYSTEM, RUNTIME_MALIE, RUNTIME_EAGLS, RUNTIME_ATS, RUNTIME_TMRHIRO]:
         push_warning("Could not cache a game sound. Check free disk space and cache permissions.")
         return
-    if operation == "runtime_save_failed" and active_runtime_kind in [RUNTIME_SILKY, RUNTIME_NEKOSDK, RUNTIME_CSYSTEM, RUNTIME_MALIE, RUNTIME_EAGLS]:
+    if operation == "runtime_save_failed" and active_runtime_kind in [RUNTIME_SILKY, RUNTIME_NEKOSDK, RUNTIME_CSYSTEM, RUNTIME_MALIE, RUNTIME_EAGLS, RUNTIME_ATS, RUNTIME_TMRHIRO]:
         _show_system_alert(_t("message.game_data_save_failed"), _t("alert.warning_title"))
         return
     if operation == "nekosdk_version" and active_runtime_kind == RUNTIME_NEKOSDK:
@@ -16632,6 +16715,8 @@ func _ensure_player_initialized(launch_root: String = "", route: Dictionary = {}
         else "C,system" if current_player_runtime_kind == RUNTIME_CSYSTEM
         else "Malie" if current_player_runtime_kind == RUNTIME_MALIE
         else "EAGLS" if current_player_runtime_kind == RUNTIME_EAGLS
+        else "AST (ARC2)" if current_player_runtime_kind == RUNTIME_ATS
+        else "Tmr-Hiro ADV System" if current_player_runtime_kind == RUNTIME_TMRHIRO
         else "Majiro" if current_player_runtime_kind == RUNTIME_MAJIRO
         else "SystemC" if current_player_runtime_kind == RUNTIME_SYSTEMC
         else "YU-RIS" if current_player_runtime_kind == RUNTIME_YURIS
@@ -16870,6 +16955,22 @@ func _show_android_storage_permission_prompt(
     )
     box.add_child(ok)
 
+static func _is_android_app_data_path(path: String, app_data: String) -> bool:
+    # On the primary Android profile, Godot and Android can name the same
+    # files directory /data/data/<app>/files and /data/user/0/<app>/files.
+    # Match the exact app directory, never a sibling package or another user.
+    if path.is_empty() or app_data.is_empty() or not path.begins_with("/"):
+        return false
+    var candidate := path.simplify_path()
+    var root := app_data.simplify_path().trim_suffix("/")
+    if root.is_empty() or not root.begins_with("/"):
+        return false
+    if root.begins_with("/data/user/0/"):
+        root = "/data/data/" + root.trim_prefix("/data/user/0/")
+    if candidate.begins_with("/data/user/0/"):
+        candidate = "/data/data/" + candidate.trim_prefix("/data/user/0/")
+    return candidate == root or candidate.begins_with(root + "/")
+
 func _android_path_needs_storage_permission(path: String) -> bool:
     if OS.get_name() != "Android":
         return false
@@ -16878,8 +16979,7 @@ func _android_path_needs_storage_permission(path: String) -> bool:
         return false
     if normalized.begins_with("content://"):
         return true
-    var app_data := ProjectSettings.globalize_path("user://").trim_suffix("/")
-    if normalized == app_data or normalized.begins_with(app_data + "/"):
+    if _is_android_app_data_path(normalized, ProjectSettings.globalize_path("user://")):
         return false
     var app_external_files := OS.get_system_dir(OS.SYSTEM_DIR_DESKTOP, false)
     if app_external_files.is_empty():
@@ -18319,15 +18419,7 @@ func _run_cli_gui_probe(config: Dictionary, target_game_path: String) -> void:
     # back to the regular Aether frame/input loop, so keep_open explicitly
     # promotes the opened runtime to a normal active game session.
     if ProbeConfig.bool_value(config, "keep_open", false):
-        game_running = true
-        cached_startup_state = STARTUP_SUCCEEDED
-        startup_poll_accum = 0.0
-        shell_root.visible = false
-        game_view.visible = true
-        viewport.visible = true
-        _set_game_background(true)
-        _sync_game_virtual_controls()
-        _sync_debug_console_state()
+        _activate_probe_game_loop()
         _write_probe_marker("probe_keep_open renderer=%s texture_backend=%s" % [
             player.get_renderer_info(),
             player.get_frame_texture_backend(),
@@ -18337,6 +18429,17 @@ func _run_cli_gui_probe(config: Dictionary, target_game_path: String) -> void:
             await get_tree().process_frame
         return
     await _probe_cleanup_and_quit(0 if int(screenshot_stats.get("visible", 0)) > 0 else 2)
+
+func _activate_probe_game_loop() -> void:
+    game_running = true
+    cached_startup_state = STARTUP_SUCCEEDED
+    startup_poll_accum = 0.0
+    shell_root.visible = false
+    game_view.visible = true
+    viewport.visible = true
+    _set_game_background(true)
+    _sync_game_virtual_controls()
+    _sync_debug_console_state()
 
 func _run_cli_perf_input_probe(config: Dictionary, target_game_path: String) -> void:
     if not _probe_open_game(config, target_game_path, "AETHERKIRI_PROBE_BACKEND"):
@@ -21256,7 +21359,7 @@ func _on_game_virtual_key_event(
 ) -> void:
     if player == null:
         return
-    if pressed and not _can_forward_game_input():
+    if pressed and not _can_forward_virtual_controls_input():
         return
     if not pressed and not game_running:
         return

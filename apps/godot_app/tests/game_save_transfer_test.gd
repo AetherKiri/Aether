@@ -50,6 +50,7 @@ class Host extends Node:
     var selected_game := {}
     var detected_engines := {}
     var startup_overrides := {}
+    var routes := {}
     func _game_display_title(game: Dictionary) -> String:
         return game.name
     func _game_runtime_root(path: String) -> String:
@@ -61,6 +62,8 @@ class Host extends Node:
             return "qlie"
         return _game_runtime_kind(path)
     func _resolve_launch(game: Dictionary) -> Dictionary:
+        if routes.has(game.path):
+            return routes[game.path]
         if String(game.get("engine", "")) == "siglus":
             return {"runtime": "reallive", "root": String(game.path).path_join("game-files")}
         return {"runtime": String(game.get("engine", "")), "root": game.path}
@@ -211,6 +214,32 @@ func run() -> void:
             check(host.player.action.is_empty(), platform + " does not call the unsupported native share bridge")
             service._finish("")
     service.platform = "iOS"
+    for runtime: String in ["silky", "nekosdk", "csystem", "malie", "eagls", "ats", "tmrhiro"]:
+        var folder := path.path_join(runtime)
+        var nested := folder.path_join("game-files")
+        var entry := {"name": runtime, "path": folder, "engine": "kirikiri"}
+        host.routes[folder] = {"runtime": runtime, "root": nested}
+        var slot := nested.path_join("savedata/slot.dat")
+        var outer := folder.path_join("savedata/slot.dat")
+        put(slot, runtime + " progress")
+        put(outer, "unrelated")
+        service.start("share", entry)
+        if not await settle("native"):
+            await finish()
+            return
+        var shared := host.player.path
+        check(service.game_engine == runtime, runtime + " exports with the active engine")
+        host.player.result = '{"status":"presented"}'
+        await settle("")
+        put(slot, "new local state")
+        entry.engine = runtime
+        service.start("download", entry)
+        check(DirAccess.copy_absolute(shared, host.player.path) == OK, runtime + " copy shared archive")
+        host.player.result = '{"status":"downloaded"}'
+        await settle("")
+        check(FileAccess.get_file_as_string(slot) == runtime + " progress", runtime + " restores the active slot")
+        check(FileAccess.get_file_as_string(outer) == "unrelated", runtime + " leaves the outer bank alone")
+
     var qlie_root := path.path_join("QLIE")
     var qlie := {"name": "QLIE", "engine": "kirikiri", "path": qlie_root}
     host.detected_engines[qlie_root] = "qlie"

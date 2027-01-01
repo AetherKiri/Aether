@@ -56,6 +56,8 @@ namespace godot { void RegisterAetherUnityPlayer(); }
 #include "engine_gpu_bridge.h"
 #include "GodotGpuBarrierShadowPlanner.h"
 #include "RuntimeTickPacer.h"
+#include "RuntimePcmWave.h"
+#include "RuntimeAudioPreload.h"
 #include "presentation/RuntimePresentationSprite.h"
 #include "frame_effect_host.h"
 #if defined(AETHERKIRI_WITH_MAJIRO)
@@ -13619,6 +13621,17 @@ private:
                 } else {
                     submit_platform_response("runtime_audio", "result=error&message=invalid_audio_seek");
                 }
+            } else if (name == "runtime_audio_prepare") {
+#if !defined(__EMSCRIPTEN__)
+                // Hints contain immutable, content-addressed audio cache paths.
+                // Build an independent stream. Only the play request touches the mixer.
+                if (value.ends_with(".wav") || value.ends_with(".ogg")) {
+                    runtime_audio_preload_.prepare(value, [](const String &path) -> Ref<AudioStream> {
+                        if (path.ends_with(".wav")) return load_runtime_wave(path);
+                        return AudioStreamOggVorbis::load_from_file(path);
+                    });
+                }
+#endif
             } else if (name == "minori_audio" || name == "runtime_audio" || name == "runtime_audio_gain") {
                 const PackedStringArray fields = value.split("\t");
                 if (fields.size() != 8 || !update_runtime_audio(fields, name == "runtime_audio_gain", name != "minori_audio")) {
@@ -13954,6 +13967,8 @@ private:
     };
 
     void clear_runtime_audio() {
+        runtime_wave_replay_.clear();
+        runtime_audio_preload_.clear();
         // A fading-out player can be detached from its slot. Collect both
         // sources before resetting fades, and stop immediately: queue_free
         // alone leaves audio playing until the scene tree flushes deletion.
@@ -13999,6 +14014,7 @@ private:
     }
 
     void update_runtime_audio_fades(double delta_seconds) {
+        runtime_wave_replay_.advance(delta_seconds);
         RuntimeAudioFade *fades[] = {&runtime_bgm_fade_in_, &runtime_bgm_fade_out_};
         for (RuntimeAudioFade *fade : fades) {
             advance_runtime_audio_fade(*fade, delta_seconds);
@@ -14212,6 +14228,7 @@ private:
             if (fade.stop_after) finish_runtime_audio_fade(fade);
             fade = RuntimeAudioFade{};
             if (fields[1].is_empty()) {
+                if (slot == 0) runtime_wave_replay_.stopped();
                 set_runtime_audio_gain_fade(slot, runtime_audio_players_[slot], 0, fade_out, true);
                 runtime_audio_players_[slot] = nullptr;
                 runtime_audio_names_[slot] = String();
@@ -14258,6 +14275,7 @@ private:
         }
         if (player == nullptr) {
             player = memnew(AudioStreamPlayer);
+            player->set_meta("runtime_audio_slot", slot);
             add_child(player);
             player->set_bus(runtime_audio_buses_[slot]);
         }
@@ -14267,13 +14285,27 @@ private:
         if (fields[1].is_empty()) return true;
         Ref<AudioStream> stream;
         const String audio_path = fields[1].to_lower();
+        Ref<AudioStream> prepared;
+        const bool music = multi_slot_audio && slot == 0;
+        const bool looping = fields[2] == "1";
+        if (music) stream = runtime_wave_replay_.take(fields[1], looping);
+        if (multi_slot_audio && stream.is_null())
+            prepared = runtime_audio_preload_.take(fields[1]);
         if (audio_path.ends_with(".wav")) {
-            Ref<AudioStreamWAV> wav = load_runtime_wave(fields[1]);
-            if (wav.is_valid()) {
-                wav->set_loop_mode(fields[2] == "1" ? AudioStreamWAV::LOOP_FORWARD
-                                                    : AudioStreamWAV::LOOP_DISABLED);
+            Ref<AudioStreamWAV> wav = stream;
+            if (wav.is_null()) {
+                wav = prepared;
+                if (wav.is_null()) wav = load_runtime_wave(fields[1]);
+                if (wav.is_null()) return false;
+                wav->set_loop_mode(looping ? AudioStreamWAV::LOOP_FORWARD : AudioStreamWAV::LOOP_DISABLED);
                 stream = wav;
             }
+            // Only retain content-addressed PCM music. Limit the extra
+            // memory after a stop to one buffer of at most 64 MiB.
+            if (music && wav->get_format() == AudioStreamWAV::FORMAT_16_BITS &&
+                runtime_wave_replay_.cache_file(fields[1].get_file().utf8().get_data()) &&
+                wav->get_length() * wav->get_mix_rate() * (wav->is_stereo() ? 4 : 2) <= 64 * 1024 * 1024)
+                runtime_wave_replay_.remember(fields[1], looping, wav);
         } else if (audio_path.ends_with(".mp3")) {
             Ref<AudioStreamMP3> mp3 = AudioStreamMP3::load_from_file(fields[1]);
             if (mp3.is_valid()) {
@@ -14281,8 +14313,8 @@ private:
                 stream = mp3;
             }
         } else {
-            Ref<AudioStreamOggVorbis> ogg =
-                AudioStreamOggVorbis::load_from_file(fields[1]);
+            Ref<AudioStreamOggVorbis> ogg = prepared;
+            if (ogg.is_null()) ogg = AudioStreamOggVorbis::load_from_file(fields[1]);
             if (ogg.is_valid()) {
                 ogg->set_loop(fields[2] == "1");
                 stream = ogg;
@@ -14838,6 +14870,8 @@ private:
     int32_t runtime_message_reveal_step_ = 0;
     int32_t runtime_message_reveal_total_steps_ = 0;
     std::vector<int32_t> runtime_message_reveal_schedule_;
+    aetherkiri::godot_host::RuntimeAudioPreload<String, Ref<AudioStream>> runtime_audio_preload_;
+    aetherkiri::godot_host::RuntimeWaveReplay<String, Ref<AudioStreamWAV>> runtime_wave_replay_;
     std::vector<AudioStreamPlayer *> runtime_audio_players_ = std::vector<AudioStreamPlayer *>(5, nullptr);
     std::vector<StringName> runtime_audio_buses_ = std::vector<StringName>(5);
     std::vector<String> runtime_audio_names_ = std::vector<String>(5);

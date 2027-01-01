@@ -3,10 +3,16 @@ extends SceneTree
 const Probe = preload("res://scripts/runtime_regression_probe.gd")
 const VirtualControls = preload("res://scripts/game_virtual_controls.gd")
 const DesignTokens = preload("res://scripts/ui/aether_design_tokens.gd")
+const NATIVE_COORDINATE_RUNTIMES := ["softpal", "silky", "nekosdk", "csystem", "malie", "eagls", "ats", "tmrhiro"]
 
 class RecordingPlayer:
     extends Node
     var events: Array[Dictionary] = []
+    var keys: Array = []
+    var reject_keys := false
+    func send_key_event(pressed: bool, code: int, modifiers: int, _unicode: int) -> int:
+        keys.append([pressed, code, modifiers])
+        return 1 if reject_keys else 0
     func is_initialized() -> bool:
         return true
     func get_frame_source_size() -> Vector2i:
@@ -92,10 +98,14 @@ func _run() -> void:
 
     # An enhanced texture and letterboxing must still hit the native frame's
     # right-side control, and a short tap must retain its mobile press pulse.
-    assert(await probe.tap({"x": 1200, "y": 300}, "short-touch"))
-    _check_edges(player.events, app, 100000)
-    assert(player.events[2].time - player.events[1].time >= app.TOUCH_CLICK_HOLD_MS)
-    assert(app.delayed_touch_releases.is_empty())
+    for runtime: String in NATIVE_COORDINATE_RUNTIMES:
+        app.active_runtime_kind = runtime
+        player.events.clear()
+        assert(await probe.tap({"x": 1200, "y": 300}, runtime + "-short-touch"), runtime)
+        _check_edges(player.events, app, 100000)
+        assert(player.events[2].time - player.events[1].time >= app.TOUCH_CLICK_HOLD_MS)
+        assert(app.delayed_touch_releases.is_empty())
+    app.active_runtime_kind = "softpal"
 
     player.events.clear()
     app.reset_trace_counters = true
@@ -142,6 +152,7 @@ func _run() -> void:
     controls.setup(DesignTokens.new())
     controls.layout(Vector2(1000, 750), Rect2(0, 0, 1000, 750))
     app.game_virtual_controls = controls
+    controls.key_event_requested.connect(app._on_game_virtual_key_event)
     controls.pointer_move_requested.connect(app._on_game_virtual_pointer_move)
     controls.pointer_button_requested.connect(app._on_game_virtual_pointer_button)
     player.events.clear()
@@ -158,6 +169,26 @@ func _run() -> void:
     assert(probe.report.back().mode == "Mode: Mouse")
     assert(probe.report.back().drags > 0)
     assert(probe.report.back().edges[0].frame == probe.report.back().edges[1].frame)
+    # Exercise the other side of the letterboxed presentation after switching
+    # runtimes. The virtual cursor must also use native game pixels.
+    for runtime: String in NATIVE_COORDINATE_RUNTIMES:
+        app.active_runtime_kind = runtime
+        player.events.clear()
+        player.keys.clear()
+        assert(await probe.virtual_key({"control": "enter_button"}, runtime + "-enter"), runtime)
+        assert(await probe.virtual_key({"control": "control_button"}, runtime + "-ctrl"), runtime)
+        assert(player.keys == [[true, 13, 0], [false, 13, 0], [true, 17, 4], [false, 17, 0]], runtime)
+        assert(await probe.virtual_mouse_click({"x": 80, "y": 420}, runtime + "-virtual"), runtime)
+        var buttons := player.events.filter(func(e): return e.kind != app.POINTER_MOVE)
+        assert(buttons.size() == 2, runtime)
+        assert(buttons[0].kind == app.POINTER_DOWN and buttons[1].kind == app.POINTER_UP)
+        for event in buttons:
+            assert(event.pointer == app.VIRTUAL_CONTROLS_POINTER_ID)
+            assert(event.position.distance_to(Vector2(80, 420)) <= 1.0, runtime)
+    player.reject_keys = true
+    assert(not await probe.virtual_key({"control": "enter_button"}, "failed-key"))
+    assert(probe.report.back().reason == "virtual key not forwarded")
+    assert(controls._held_keys.is_empty())
     player.events.clear()
     app.app_lifecycle_paused = true
     assert(not await probe.virtual_mouse_click({"x": 200, "y": 300}, "paused-mouse-mode"))

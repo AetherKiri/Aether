@@ -1,6 +1,7 @@
 extends SceneTree
 
 const MAIN_SCRIPT := preload("res://scripts/main.gd")
+const LaunchEntry := preload("res://scripts/game_launch_entry.gd")
 
 class MockRuntimePlayer:
     extends Node
@@ -30,7 +31,8 @@ func _initialize() -> void:
     assert(app._normalize_game_virtual_input_mode("mouse_only") == "mouse_only")
     assert(app._normalize_game_virtual_input_mode("invalid") == "mouse")
 
-    for runtime_kind in [app.RUNTIME_KIRIKIRI, app.RUNTIME_ONSCRIPTER]:
+    var runtimes := LaunchEntry.DIRECTORY_RUNTIME_KINDS + LaunchEntry.VISUALARTS_LEGACY_RUNTIMES + [app.RUNTIME_KIRIKIRI, app.RUNTIME_RFVP]
+    for runtime_kind in runtimes:
         app.active_runtime_kind = runtime_kind
         assert(app._should_enable_game_virtual_controls(true, true, false))
     assert(not app._should_enable_game_virtual_controls(false, true, false))
@@ -46,11 +48,22 @@ func _initialize() -> void:
     app.viewport = game_viewport
     app.game_running = true
     app.cached_startup_state = app.STARTUP_SUCCEEDED
-    for runtime_kind in [app.RUNTIME_KIRIKIRI, app.RUNTIME_ONSCRIPTER]:
+    for runtime_kind in runtimes:
         app.active_runtime_kind = runtime_kind
+        runtime_player.key_events.clear()
         app._on_game_virtual_key_event(true, 0x1b, 0)
         app._on_game_virtual_key_event(false, 0x1b, 0)
-    assert(runtime_player.key_events.size() == 4)
+        assert(runtime_player.key_events.size() == 2, runtime_kind)
+        assert(runtime_player.key_events[0].pressed and not runtime_player.key_events[1].pressed)
+        # A delayed key-down during suspension must not advance the story.
+        # The release of a previously held modifier must still get through.
+        app._on_game_virtual_key_event(true, 0x11, 0x04)
+        app.app_lifecycle_paused = true
+        app._on_game_virtual_key_event(true, 0x0d, 0)
+        app._on_game_virtual_key_event(false, 0x11, 0)
+        assert(runtime_player.key_events.size() == 4, runtime_kind)
+        assert(runtime_player.key_events.back().key_code == 0x11 and not runtime_player.key_events.back().pressed)
+        app.app_lifecycle_paused = false
     app._on_game_virtual_key_event(true, 0x57, 0)
     app._on_game_virtual_key_event(false, 0x57, 0)
     assert(runtime_player.key_events[-2].unicode == 0x77)
@@ -323,6 +336,7 @@ func _initialize() -> void:
     native_scroll_bar.free()
     dialog.free()
     runtime_dialog.free()
+    app.ui_motion.free()
     app.free()
     print("MOBILE_SAFE_AREA_OK")
     quit(0)

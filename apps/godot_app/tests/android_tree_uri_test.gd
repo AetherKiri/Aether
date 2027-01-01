@@ -14,6 +14,19 @@ class AndroidApp extends ImportApp:
 
 func _initialize() -> void:
     var app := AndroidApp.new()
+    for root in ["/data/data/example.app/files", "/data/user/0/example.app/files/"]:
+        for path in ["/data/data/example.app/files", "/data/user/0/example.app/files/Games/test"]:
+            if not AndroidApp._is_android_app_data_path(path, root):
+                push_error("Primary profile app data was treated as external: " + path)
+                quit(1)
+                return
+        for path in ["/data/data/example.app/files2", "/data/user/0/example.app/files/../other",
+                "/data/user/0/example.app2/files", "/data/user/10/example.app/files",
+                "/storage/emulated/0/Games", "content://example/files", ""]:
+            if AndroidApp._is_android_app_data_path(path, root):
+                push_error("Unexpected match outside app data: " + path)
+                quit(1)
+                return
     # The picker IDs must resolve relative to the root provided by Android.
     for root in ["/test/shared-storage", "/test/profile/shared-storage"]:
         app.primary_storage_root = root

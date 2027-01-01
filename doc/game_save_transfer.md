@@ -126,6 +126,11 @@ ZIP contains `main/<relative-save-file>` and `aether-save.json` with the game na
 engine, format version, file lengths and SHA-256 hashes. It contains no absolute
 host paths. Save locations come from the current host, never from archive input.
 
+Silky, NekoSDK, C,system, Malie, EAGLS, ATS and Tmr-Hiro use `savedata/` in
+the launch directory. When a library folder contains a nested game, exports,
+restores and automatic sync follow the resolved launch directory and runtime.
+The imported folder name still identifies the game in automatic iCloud sync.
+
 Aether writes new System 1–3, System 3.5/3.9, System 4, MAGES, RFVP, SoftPal, Minori and TyranoScript progress beneath `savedata/` in the game folder. RFVP separates scripts and encodings; MAGES separates profiles. WA2 keeps its existing slots in the game root and stores global flags in `savedata/wa2/`. Flash stores SharedObjects next to the SWF under `savedata/flash/`. A Flash folder may hold objects shared by several SWFs, so this folder is not offered as a single-game save archive.
 
 When the game next opens, Aether copies identifiable old saves into the new location without replacing an existing local bank or deleting the originals. Flash migrates each old object when the game requests it. The game folder must be writable for these engines; when preparation fails, Aether leaves the old files intact rather than writing a new save in the old location. Move or copy the whole game folder after migration to keep its local saves.

@@ -2,6 +2,7 @@ extends RefCounted
 
 const ProbeConfig = preload("res://scripts/probe_config.gd")
 const FrameMetrics = preload("res://scripts/probe_frame_metrics.gd")
+const AudioCapture = preload("res://scripts/probe_audio_capture.gd")
 
 # Explicit opt-in device regression runner. It never saves screenshots and
 # writes engine saves only beneath a separate, seeded regression directory.
@@ -11,7 +12,9 @@ var snapshots: Dictionary = {}
 var frame_regions: Dictionary = {}
 var report: Array[Dictionary] = []
 var last_state: Dictionary = {}
+var seeded_library := ""
 var started_ms := Time.get_ticks_msec()
+var audio_capture: AudioCapture
 
 func _init(host: Node = null, settings: Dictionary = {}) -> void:
     app = host
@@ -135,6 +138,13 @@ func state() -> Dictionary:
 func launch_from_library(game_path: String) -> bool:
     # Exercise the production pre-open options and handle-reuse decision.
     # Calling _ensure_player_initialized() here would hide reopen regressions.
+    # The normal library launch also writes lastPlayed and session duration.
+    # Keep those writes inside the probe even when startup fails partway.
+    var root := writable_root(config)
+    if root.is_empty() or DirAccess.make_dir_recursive_absolute(root) != OK:
+        return false
+    var library := root.path_join("probe-library.json")
+    app.launcher_game_list = library
     app._prepare_cli_probe_view(config)
     app.selected_backend = ProbeConfig.backend(config)
     var game: Dictionary = app._game_info_from_path(game_path)
@@ -142,11 +152,27 @@ func launch_from_library(game_path: String) -> bool:
     if overrides is Dictionary:
         game.merge(overrides, true)
     game["path"] = game_path
+    if seeded_library != library:
+        var entries: Array[Dictionary] = [game]
+        if app._save_game_list(entries) != OK:
+            return false
+        seeded_library = library
     app.selected_game = game
     app._start_selected_game_after_entitlements()
     if not app.game_running:
         return false
     return await app._probe_wait_startup(config)
+
+func launch_direct(game_path: String) -> bool:
+    if not app._probe_open_game(config, game_path, "AETHERKIRI_PROBE_BACKEND"):
+        return false
+    if not await app._probe_wait_startup(config):
+        return false
+    # Manual stepping is the default for deterministic VM checks. A device
+    # measuring presented frames needs the regular host tick and input loop.
+    if ProbeConfig.bool_value(config, "use_game_loop", false):
+        app._activate_probe_game_loop()
+    return true
 
 func present_for_readback() -> void:
     app.queue_redraw()
@@ -156,6 +182,13 @@ func present_for_readback() -> void:
         RenderingServer.force_draw(true)
     else:
         await RenderingServer.frame_post_draw
+
+static func matches_enhanced_frame(status: Dictionary, texture: Vector2i, expected: Variant) -> bool:
+    return expected is Array and expected.size() == 2 \
+        and typeof(expected[0]) in [TYPE_INT, TYPE_FLOAT] and typeof(expected[1]) in [TYPE_INT, TYPE_FLOAT] \
+        and texture.x > 0 and texture.y > 0 \
+        and bool(status.get("active", false)) and String(status.get("error", "")).is_empty() \
+        and texture.x == expected[0] and texture.y == expected[1]
 
 func check_frame(action: Dictionary, label: String) -> bool:
     if not app.game_running or not app.player.is_initialized() or app.viewport.texture == null:
@@ -205,6 +238,19 @@ func check_frame(action: Dictionary, label: String) -> bool:
         "frame_source": frame_source, "media": media,
         "renderer": app.player.get_renderer_info(), "state": state(),
     }
+    if action.has("enhanced_size"):
+        var status: Dictionary = app.player.get_frame_enhancement_status() \
+            if frame_source == "provider" and app.player.has_method("get_frame_enhancement_status") else {}
+        var texture_size := Vector2i(app.viewport.texture.get_size()) if app.viewport.texture != null else Vector2i.ZERO
+        evidence["enhancement"] = {
+            "active": status.get("active", false), "mode": status.get("mode", ""),
+            "error": status.get("error", ""), "texture_size": [texture_size.x, texture_size.y],
+        }
+        if not matches_enhanced_frame(status, texture_size, action.enhanced_size):
+            evidence["event"] = "failed"
+            evidence["reason"] = "expected active frame enhancement at %s" % str(action.enhanced_size)
+            record(evidence)
+            return false
     record(evidence)
     if int(frame.get("width", 0)) <= 0 or int(frame.get("height", 0)) <= 0 or source_ratio < minimum or presented_ratio < minimum:
         record({"event": "failed", "label": label, "reason": "empty or black frame"})
@@ -279,6 +325,8 @@ func advance(frames: int) -> bool:
             await app.get_tree().process_frame
         elif not await app._probe_advance(1):
             return false
+        if audio_capture != null:
+            audio_capture.poll(app.player)
     return true
 
 func measure_frame_pacing(action: Dictionary, label: String) -> bool:
@@ -381,6 +429,8 @@ func _sample_frame_pacing(action: Dictionary, label: String) -> bool:
         if continuous:
             app.queue_redraw()
         await sample_signal
+        if audio_capture != null:
+            audio_capture.poll(app.player)
         var now := Time.get_ticks_usec()
         intervals[i] = (now - previous) / 1000.0
         if intervals[i] > 1000.0 / target and overruns.size() < 32:
@@ -394,6 +444,7 @@ func _sample_frame_pacing(action: Dictionary, label: String) -> bool:
     if action.get("record_frame_intervals", false):
         metrics["frame_intervals_ms"] = intervals
     metrics["continuous_presentation"] = continuous
+    metrics["audio_capture"] = audio_capture != null
     metrics["focused_at_sample_end"] = app.get_window().has_focus()
     metrics["presented_frames"] = Engine.get_frames_drawn() - presented_before
     metrics["over_budget_samples"] = overruns
@@ -430,7 +481,33 @@ func wait_for(conditions: Array, timeout_ms: int, stable_frames: int = 1, altern
             return false
     return false
 
+# Resolve a live hit rectangle, including the selected tab or slider group.
+# Do not silently click the first of several controls with the same name.
+static func control_point(controls: Array, selector: Variant, fraction: float = 0.5) -> Vector2:
+    var missing := Vector2(-1, -1)
+    if not selector is Dictionary or not selector.has("id") or not is_finite(fraction) or fraction < 0 or fraction > 1:
+        return missing
+    var found := missing
+    for control in controls:
+        if not subset(control, selector) or not control.get("enabled", true) or not control.get("visible", true):
+            continue
+        var bounds: Variant = control.get("rect")
+        if found != missing or not bounds is Array or bounds.size() != 4:
+            return missing
+        for v in bounds:
+            if typeof(v) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(v)):
+                return missing
+        var rect := Rect2(bounds[0], bounds[1], bounds[2], bounds[3])
+        if not rect.has_area():
+            return missing
+        var inset := minf(1.0, rect.size.x * 0.5)
+        found = rect.get_center()
+        found.x = rect.position.x + clampf(rect.size.x * fraction, inset, rect.size.x - inset)
+    return found
+
 func point(action: Dictionary) -> Vector2:
+    if action.has("runtime_control"):
+        return control_point(state().get("controls", []), action.runtime_control, float(action.get("fraction_x", 0.5)))
     if action.has("button"):
         var buttons: Variant = state().get("buttons", [])
         for button in buttons:
@@ -541,6 +618,31 @@ func prepare_virtual_mouse() -> bool:
     controls.set_input_mode(controls.INPUT_MODE_MOUSE)
     return controls.is_panel_open() and controls.input_mode_button.text == "Mode: Mouse"
 
+func virtual_key(action: Dictionary, label: String) -> bool:
+    if not prepare_virtual_mouse():
+        record({"event": "failed", "label": label, "reason": "virtual controls unavailable"})
+        return false
+    var control: Variant = app.game_virtual_controls.get(String(action.get("control", "escape_button")))
+    if not control is Button or not control.visible or control.disabled:
+        record({"event": "failed", "label": label, "reason": "missing virtual key"})
+        return false
+    var before := int(app.input_total_forwarded)
+    var errors := int(app.input_total_send_failed)
+    control.emit_signal("button_down")
+    var pressed: bool = app.input_total_forwarded == before + 1 and app.input_total_send_failed == errors
+    var advanced: bool = pressed and await advance(int(action.get("hold_frames", 3)))
+    before = int(app.input_total_forwarded)
+    control.emit_signal("button_up")
+    # Closing the game or dismissing the panel during the hold releases
+    # captured keys before the explicit button-up.
+    var released: bool = app.input_total_forwarded == before + 1 or not app.game_running \
+        or not app.game_virtual_controls.is_panel_open()
+    if not advanced or not released or app.input_total_send_failed != errors:
+        record({"event": "failed", "label": label, "reason": "virtual key not forwarded"})
+        return false
+    record({"event": "input", "label": label, "kind": "virtual_key", "control": control.name})
+    return true
+
 func virtual_mouse_click(action: Dictionary, label: String) -> bool:
     if int(action.get("button_index", 0)) != 0 or not prepare_virtual_mouse():
         record({"event": "failed", "label": label, "reason": "virtual mouse unavailable"})
@@ -629,7 +731,30 @@ func virtual_mouse_click(action: Dictionary, label: String) -> bool:
         "touchpad": [touchpad.x, touchpad.y], "drags": drags, "edges": edges, "forwarded": sent})
     return true
 
+static func configure_headless_window(window: Window, settings: Dictionary) -> bool:
+    # The headless driver ignores window_set_size(). Its 64 px dummy viewport
+    # otherwise puts the floating menu on top of common in-game hit targets.
+    if DisplayServer.get_name() != "headless":
+        return false
+    var requested := ProbeConfig.window_size(settings)
+    if requested.x <= 0 or requested.y <= 0:
+        return false
+    window.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+    window.content_scale_size = requested
+    window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE
+    return true
+
 func run(game_path: String) -> int:
+    if ProbeConfig.bool_value(config, "audio_capture", false):
+        audio_capture = AudioCapture.new()
+        audio_capture.start()
+    var result := await _run_steps(game_path)
+    if audio_capture != null:
+        audio_capture.close()
+        audio_capture = null
+    return result
+
+func _run_steps(game_path: String) -> int:
     var pointer_input := String(config.get("pointer_input", "mouse"))
     if pointer_input not in ["mouse", "touch", "virtual_mouse"]:
         record({"event": "failed", "reason": "invalid pointer_input"})
@@ -638,12 +763,14 @@ func run(game_path: String) -> int:
     if launch_mode not in ["probe", "library"]:
         record({"event": "failed", "reason": "invalid launch_mode"})
         return 1
+    if configure_headless_window(app.get_window(), config):
+        await app.get_tree().process_frame
     record({"event": "start", "name": config.get("name", "regression"), "screenshots": false, "pointer_input": pointer_input, "launch_mode": launch_mode})
     var opened := false
     if launch_mode == "library":
         opened = await launch_from_library(game_path)
     else:
-        opened = app._probe_open_game(config, game_path, "AETHERKIRI_PROBE_BACKEND") and await app._probe_wait_startup(config)
+        opened = await launch_direct(game_path)
     if not opened:
         record({"event": "failed", "reason": "startup", "error": app.player.get_last_error()})
         return 1
@@ -666,7 +793,7 @@ func run(game_path: String) -> int:
                 opened = await launch_from_library(game_path)
             else:
                 app._prepare_cli_probe_view(config)
-                opened = app._ensure_player_initialized() and app._probe_open_game(config, game_path, "AETHERKIRI_PROBE_BACKEND") and await app._probe_wait_startup(config)
+                opened = app._ensure_player_initialized() and await launch_direct(game_path)
             if not opened:
                 record({"event": "failed", "label": label, "reason": "reopen", "error": app.player.get_last_error()})
                 return 1
@@ -700,24 +827,15 @@ func run(game_path: String) -> int:
                 return 2
         elif kind == "snapshot":
             snapshots[label] = state().duplicate(true)
+            if audio_capture != null:
+                snapshots[label]["probe_audio"] = audio_capture.snapshot(app.player)
             record({"event": "snapshot", "label": label, "state": snapshots[label]})
         elif kind == "virtual_mouse_click" or (kind == "click" and pointer_input == "virtual_mouse"):
             if not await virtual_mouse_click(action, label):
                 return 1
         elif kind == "virtual_key":
-            if not prepare_virtual_mouse():
-                record({"event": "failed", "label": label, "reason": "virtual controls unavailable"})
+            if not await virtual_key(action, label):
                 return 1
-            var control: Variant = app.game_virtual_controls.get(String(action.get("control", "escape_button")))
-            if not control is Button or not control.visible:
-                record({"event": "failed", "label": label, "reason": "missing virtual key"})
-                return 1
-            control.emit_signal("button_down")
-            if not await advance(int(action.get("hold_frames", 3))):
-                control.emit_signal("button_up")
-                return 1
-            control.emit_signal("button_up")
-            record({"event": "input", "label": label, "kind": "virtual_key", "control": control.name})
         elif kind == "tap" or (kind == "click" and pointer_input == "touch"):
             if not await tap(action, label):
                 return 1

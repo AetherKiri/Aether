@@ -73,6 +73,12 @@ class LaunchHost:
 var failures := 0
 
 func _initialize() -> void:
+    _expect(Config.default_upscale_algorithm("iOS", "Apple Software Renderer") == "nearest",
+        "the iOS software renderer should not run a resampling shader by default")
+    for pair in [["iOS", "Apple M4"], ["iOS", ""], ["macOS", "Apple Software Renderer"],
+            ["Android", "Apple Software Renderer"]]:
+        _expect(Config.default_upscale_algorithm(pair[0], pair[1]) == "bicubic",
+            "other devices should keep the existing default")
     call_deferred("_run")
 
 func _expect(value: bool, message: String) -> void:

@@ -51,6 +51,13 @@ const PRIMARY_OPTIONS := {
     "frame_enhancement_kind": FRAME_ENHANCEMENT_KINDS,
 }
 
+static func default_upscale_algorithm(platform: String, adapter: String) -> String:
+    # Bicubic runs a multi-tap shader on every output pixel. On the iOS
+    # software renderer a single draw can delay input for over a second.
+    if platform == "iOS" and adapter.strip_edges() == "Apple Software Renderer":
+        return "nearest"
+    return "bicubic"
+
 static func normalized(raw: Dictionary) -> Dictionary:
     var result := {}
     for key in PRIMARY_OPTIONS:

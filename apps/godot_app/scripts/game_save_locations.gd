@@ -2,15 +2,18 @@ extends RefCounted
 
 const SaveStorage := preload("res://scripts/game_save_storage.gd")
 const LaunchEntry := preload("res://scripts/game_launch_entry.gd")
-const LOCAL_WRITABLE_RUNTIMES := ["system3", "xsystem35", "xsystem4", "mages", "minori", "silky", "nekosdk", "csystem", "malie", "eagls", "kaguya"]
+const DIRECT_SAVEDATA_RUNTIMES := ["silky", "nekosdk", "csystem", "malie", "eagls", "ats", "tmrhiro"]
+const LOCAL_WRITABLE_RUNTIMES := DIRECT_SAVEDATA_RUNTIMES + ["system3", "xsystem35", "xsystem4", "mages", "minori", "kaguya"]
 ## Keep this mapping aligned with runtime storage contracts. Never scan the
 ## whole application user directory: it contains other games and credentials.
 
 static func launch_location(root: String, engine: String, route: Dictionary) -> Dictionary:
-    # Use the active runtime for games imported before these engines were detected.
+    # The library folder identifies the game, but the player writes relative to
+    # the resolved launch root. Old entries can also carry a stale engine label.
     var runtime := String(route.get("runtime", ""))
-    if runtime in ["avg32", "reallive", "siglus", "uk2", "qlie", "livemaker", "luca"]:
-        return {"root": String(route.get("root", root)), "engine": runtime}
+    if runtime in LOCAL_WRITABLE_RUNTIMES or runtime in ["avg32", "reallive", "siglus", "uk2", "qlie", "livemaker", "luca"]:
+        var launch_root := String(route.get("root", ""))
+        return {"root": root if launch_root.is_empty() else launch_root, "engine": runtime}
     if engine == "reallive" and not runtime.is_empty():
         engine = runtime
     return {"root": root, "engine": engine}
@@ -118,7 +121,7 @@ static func save_engine(host: Node, game: Dictionary) -> String:
     var startup_script := String(game.get("startupScript", ""))
     var has_startup_override := not startup_script.strip_edges().is_empty()
     if engine != "qlie" and (engine.is_empty() or engine == "kirikiri" or has_startup_override):
-        # Older QLIE entries can have the generic KiriKiri engine label.
+        # Older entries can have the generic KiriKiri engine label.
         # An alternate startup can also be required to recognize the game.
         var path := String(game.get("path", ""))
         var detected: String
@@ -126,7 +129,7 @@ static func save_engine(host: Node, game: Dictionary) -> String:
             detected = host._game_runtime_kind_for_launch(path, startup_script)
         else:
             detected = host._game_runtime_kind(path)
-        if engine.is_empty() or detected == "qlie":
+        if engine.is_empty() or detected == "qlie" or detected in LOCAL_WRITABLE_RUNTIMES:
             return detected
     return engine
 
@@ -156,6 +159,8 @@ static func qlie_save_dir(root: String, user_root: String = "") -> String:
     return String(prepare_qlie(root, user_root).path)
 
 static func _native_bank(root: String, engine: String, base: String) -> Dictionary:
+    if engine in DIRECT_SAVEDATA_RUNTIMES:
+        return {"bank": "savedata", "legacy": "", "writable": "savedata"}
     match engine:
         "system3", "xsystem35", "xsystem4":
             var key := _script_identity(root, engine)
@@ -167,8 +172,6 @@ static func _native_bank(root: String, engine: String, base: String) -> Dictiona
             if not profile.is_empty():
                 var bank := "saves".path_join(profile)
                 return {"bank": "savedata/mages".path_join(bank), "legacy": base.path_join(bank), "writable": "savedata/mages"}
-        "silky", "nekosdk", "csystem", "malie", "eagls":
-            return {"bank": "savedata", "legacy": "", "writable": "savedata"}
         "kaguya":
             var legacy := base.path_join("kaguya").path_join(root.sha256_text())
             var game_dir := DirAccess.open(root)
@@ -384,6 +387,12 @@ static func prepare_import(root: String, engine: String, game: Dictionary, base:
 static func resolve(root: String, engine: String, game: Dictionary, user_root: String = "", for_write: bool = false) -> Dictionary:
     root = ProjectSettings.globalize_path(root).simplify_path().trim_suffix("/")
     var base := ProjectSettings.globalize_path("user://").trim_suffix("/") if user_root.is_empty() else user_root
+    if engine in LOCAL_WRITABLE_RUNTIMES:
+        var layout := _native_bank(root, engine, base)
+        if layout.is_empty():
+            return {}
+        var bank := root.path_join(String(layout.bank))
+        return {"main": _migrated_bank(bank, String(layout.legacy), for_write)}
     var local := game_root_save_dir(root, engine)
     var banks := {"main": _bank(local)}
     match engine:
@@ -439,13 +448,6 @@ static func resolve(root: String, engine: String, game: Dictionary, user_root: S
             banks.main = _bank(_existing(local, base.path_join("catsystem2/savedata").path_join(key)))
         "bgi":
             banks.main = _bank(_existing(local, base.path_join("bgi").path_join("%x" % _fnv(root.to_utf8_buffer()))))
-        "xsystem4", "xsystem35", "system3", "mages", "minori", "silky", "nekosdk", "csystem", "malie", "eagls", "kaguya":
-            var layout := _native_bank(root, engine, base)
-            if layout.is_empty():
-                return {}
-            var bank := root.path_join(String(layout.bank))
-            var legacy := String(layout.legacy)
-            banks.main = _migrated_bank(bank, legacy, for_write)
         "flash":
             # Explicit localPath scopes can be shared by SWFs in one folder.
             # There is no safe single-movie archive of a folder-wide bank.

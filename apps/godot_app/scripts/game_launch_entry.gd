@@ -20,6 +20,8 @@ const DIRECTORY_RUNTIME_KINDS := [
     "csystem",
     "malie",
     "eagls",
+    "ats",
+    "tmrhiro",
     "majiro",
     "entisgls",
     "catsystem2",

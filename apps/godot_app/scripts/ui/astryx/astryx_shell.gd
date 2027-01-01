@@ -2411,6 +2411,18 @@ func _detail_cache_actions(section: Control, game: Dictionary, runtime: String) 
 func _storage_settings() -> void:
     var fields := _section(_t("cache.title"), _t("cache.description"))
     _cache_actions(fields, host._all_cache_paths(), host._clear_all_cache, true)
+    if host._game_removal_platform() == "iOS":
+        var trash := _section(_t("trash.title"), _t("trash.description"))
+        var row := _hbox(16)
+        trash.add_child(row)
+        var usage := _label("", 14, true)
+        usage.name = "AstryxTrashUsage"
+        usage.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+        row.add_child(usage)
+        var button := _button(_t("trash.empty"), Callable(), "secondary", "AstryxEmptyTrash")
+        button.size_flags_horizontal = Control.SIZE_SHRINK_END
+        row.add_child(button)
+        host._bind_trash_controls(usage, button)
     if OS.get_name() != "Web":
         var webdav := _section("WebDAV", _text("手动备份和恢复游戏存档。访问凭据保存在本机的系统安全存储中。", "Back up and restore game saves manually. Credentials are kept in this device’s secure storage.", "セーブデータを手動でバックアップ・復元します。認証情報は端末の安全な領域に保存されます。", "手動備份和還原遊戲存檔。存取憑證保存在本機的系統安全儲存空間中。", "Haz copias y restaura partidas manualmente. Las credenciales se guardan en el almacén seguro del dispositivo."))
         webdav.add_child(_button(_text("配置 WebDAV", "Configure WebDAV", "WebDAV 設定", "設定 WebDAV", "Configurar WebDAV"), _configure_webdav, "secondary", "AstryxConfigureWebDAV"))

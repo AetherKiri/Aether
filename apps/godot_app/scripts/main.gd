@@ -7183,6 +7183,8 @@ func _rebuild_settings_view() -> void:
 
     var storage_rows := _settings_section(flow, _t("cache.storage"), animate_page, 0.15, ICON_SETTINGS)
     _add_settings_row(storage_rows, _settings_cache_row())
+    if _game_removal_platform() == "iOS":
+        _add_settings_row(storage_rows, _settings_trash_row())
 
     var advanced_rows := _settings_section(flow, _t("settings.section.advanced"), animate_page, 0.16, ICON_SETTINGS)
     var advanced_disclosure = AetherDisclosure.new()
@@ -8849,6 +8851,18 @@ func _settings_cache_row() -> Control:
     usage.add_theme_font_size_override("font_size", 14)
     row.get_meta("row_labels").add_child(usage)
     _bind_cache_controls(usage, button, _all_cache_paths(), _clear_all_cache)
+    return row
+
+func _settings_trash_row() -> Control:
+    var button := _secondary_dialog_button(_t("trash.empty"))
+    button.name = "EmptyTrash"
+    var row := _settings_row(_t("trash.title"), _t("trash.description"), button)
+    var usage := Label.new()
+    usage.name = "TrashUsage"
+    usage.add_theme_font_size_override("font_size", 14)
+    usage.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    row.get_meta("row_labels").add_child(usage)
+    _bind_trash_controls(usage, button)
     return row
 
 func _settings_block(title: String, subtitle: String, control: Control, stack_control: bool = false) -> Control:
@@ -14053,8 +14067,11 @@ func _clear_game_cache(game: Dictionary, done: Callable) -> void:
 func _clear_all_cache(done: Callable) -> void:
     _clear_cache_locations(_all_cache_paths(), done)
 
+func _storage_in_use() -> bool:
+    return game_storage_busy or game_running or _is_tyrano_active() or _is_renpy_active() or _is_unity_active() or _is_godot_guest_active()
+
 func _clear_cache_locations(locations: PackedStringArray, done: Callable) -> void:
-    if game_storage_busy or game_running or _is_tyrano_active() or _is_renpy_active() or _is_unity_active() or _is_godot_guest_active():
+    if _storage_in_use():
         if done.is_valid():
             done.call({"error": ERR_BUSY, "bytes": 0})
         return
@@ -14081,14 +14098,88 @@ func _bind_cache_controls(usage: Label, button: Button, locations: PackedStringA
         if control != null:
             control.disabled = game_storage_busy or game_running
     button.pressed.connect(func():
+        if _storage_in_use():
+            return
         usage.text = _t("cache.clearing")
         button.disabled = true
         clear_action.call(finished)
     )
     _game_cache_jobs().submit(preload("res://scripts/game_cache.gd").measure.bind(locations), finished)
 
+func _bind_trash_controls(usage: Label, button: Button) -> void:
+    var documents := _cache_storage_base()
+    var snapshot := {}
+    var finished := func(result: Dictionary):
+        if not is_instance_valid(usage) or not is_instance_valid(button):
+            return
+        snapshot.assign(result)
+        var entries: PackedStringArray = result.get("entries", PackedStringArray())
+        button.disabled = entries.is_empty() or result.error != OK
+        if result.error != OK:
+            usage.text = _t("trash.error", [error_string(result.error)])
+        else:
+            usage.text = _t("trash.usage", [entries.size(), String.humanize_size(result.bytes)])
+            if result.get("changed", false):
+                usage.text += "\n" + _t("trash.changed")
+    var refresh := func():
+        usage.text = _t("cache.calculating")
+        button.disabled = true
+        _game_cache_jobs().submit(preload("res://scripts/game_cache.gd").measure_trash.bind(documents), finished)
+    # Returning from Files can change an empty folder without rebuilding Settings.
+    var window := get_window()
+    var on_focus := func():
+        if button.is_visible_in_tree() and not game_storage_busy:
+            refresh.call()
+    window.focus_entered.connect(on_focus)
+    button.tree_exiting.connect(window.focus_entered.disconnect.bind(on_focus))
+    button.pressed.connect(func():
+        if button.disabled or _storage_in_use():
+            return
+        var entries: PackedStringArray = snapshot.entries
+        var size := String.humanize_size(snapshot.bytes)
+        _confirm_empty_trash(entries.size(), size, func():
+            if not is_instance_valid(button) or not is_instance_valid(usage) or _storage_in_use():
+                return
+            button.disabled = true
+            usage.text = _t("cache.clearing")
+            _empty_trash(entries, finished)
+        )
+    )
+    refresh.call()
+
+func _empty_trash(entries: PackedStringArray, done: Callable) -> void:
+    if _game_removal_platform() != "iOS" or _storage_in_use() or entries.is_empty():
+        return
+    game_storage_busy = true
+    var work := preload("res://scripts/game_cache.gd").empty_trash.bind(_cache_storage_base(), entries)
+    _game_cache_jobs().submit(work, func(result: Dictionary):
+        game_storage_busy = false
+        done.call(result)
+    )
+
+func _confirm_empty_trash(count: int, size: String, confirmed: Callable) -> void:
+    var dialog := _modal_dialog(Vector2(520, 280))
+    var box := _modal_stack(dialog, _t("trash.title"), ICON_DELETE)
+    box.add_child(_dialog_body_label(_t("trash.confirm", [count, size])))
+    var buttons := _dialog_button_row()
+    box.add_child(buttons)
+    var cancel := _secondary_dialog_button(_t("dialog.cancel"))
+    cancel.name = "CancelEmptyTrash"
+    cancel.pressed.connect(func(): _dismiss_modal())
+    var remove := _danger_button(_t("trash.empty"))
+    remove.name = "ConfirmEmptyTrash"
+    remove.pressed.connect(func():
+        remove.disabled = true
+        _dismiss_modal(confirmed)
+    )
+    for action in [cancel, remove]:
+        action.custom_minimum_size = Vector2(100, 44)
+        action.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        buttons.add_child(action)
+    cancel.call_deferred("grab_focus")
+
 func _remove_game(path: String) -> void:
-    if game_storage_busy or game_running or _is_tyrano_active() or _is_renpy_active() or _is_unity_active() or _is_godot_guest_active():
+    if _storage_in_use():
         return
     var deleting_builtin := builtin_demo.is_path(path)
     var deleted_directory := ""

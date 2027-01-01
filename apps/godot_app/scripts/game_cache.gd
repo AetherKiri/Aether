@@ -156,6 +156,9 @@ static func _size(path: String) -> Dictionary:
     var name := dir.get_next()
     while not name.is_empty():
         if name not in [".", ".."]:
+            if not Storage.safe_child_name(name):
+                dir.list_dir_end()
+                return {"bytes": total, "error": ERR_INVALID_PARAMETER}
             var child := _size(path.path_join(name))
             total += int(child.bytes)
             if int(child.error) != OK:
@@ -180,6 +183,63 @@ static func clear(locations: PackedStringArray) -> Dictionary:
         if error != OK:
             return {"error": error, "bytes": int(measure(locations).bytes)}
     return measure(locations)
+
+# Files keeps recoverable documents (including saves) in Documents/.Trash.
+# Never include this directory in all_paths() or remove the directory itself.
+static func _trash_listing(documents: String) -> Dictionary:
+    var result := {"entries": PackedStringArray(), "bytes": 0, "error": OK}
+    var parent := DirAccess.open(documents)
+    if parent == null:
+        result.error = DirAccess.get_open_error()
+        return result
+    if parent.is_link(".Trash") or parent.file_exists(".Trash"):
+        result.error = ERR_INVALID_PARAMETER
+        return result
+    if not parent.dir_exists(".Trash"):
+        return result
+    var trash := DirAccess.open(documents.path_join(".Trash"))
+    if trash == null:
+        result.error = DirAccess.get_open_error()
+        return result
+    trash.include_hidden = true
+    trash.include_navigational = false
+    result.error = trash.list_dir_begin()
+    if result.error != OK:
+        return result
+    var name := trash.get_next()
+    while not name.is_empty():
+        if not Storage.safe_child_name(name):
+            result.error = ERR_INVALID_PARAMETER
+            break
+        result.entries.append(name)
+        name = trash.get_next()
+    trash.list_dir_end()
+    result.entries.sort()
+    return result
+
+static func measure_trash(documents: String) -> Dictionary:
+    var result := _trash_listing(documents)
+    if result.error == OK and not result.entries.is_empty():
+        result.merge(_size(documents.path_join(".Trash")), true)
+    return result
+
+static func empty_trash(documents: String, confirmed: PackedStringArray) -> Dictionary:
+    var current := _trash_listing(documents)
+    if current.error != OK:
+        return current
+    # The user can delete or restore items in Files while the prompt is open.
+    if current.entries != confirmed:
+        var refreshed := measure_trash(documents)
+        refreshed.changed = true
+        return refreshed
+    var trash := documents.path_join(".Trash")
+    for name in current.entries:
+        var error := Storage._remove_entry(trash.path_join(name))
+        if error != OK:
+            var remaining := measure_trash(documents)
+            remaining.error = error
+            return remaining
+    return measure_trash(documents)
 
 static func delete_with_cache(path: String, library_root: String, locations: PackedStringArray, owned_relative: String = "") -> Error:
     var result := int(clear(locations).error)

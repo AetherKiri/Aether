@@ -165,6 +165,15 @@ func _initialize() -> void:
     _expect(Metadata.inspect(packed).unityVersion == "2018.2.19f1", "UnityFS editor version")
     _compare(app, _make_case("not-unity", {"Game_Data/data.unity3d": "invalid", "Game_Data/Managed/UnityEngine.dll": ""}), "kirikiri", "Unrelated data directory")
     _compare(app, _make_case("unity-no-backend", {"Game_Data/globalgamemanagers": header}), "kirikiri", "Missing script runtime")
+    var wrapped := _make_case("unity-wrapper", {"Player's Room/Player_Data/data.unity3d": bundle,
+        "Player's Room/Player_Data/il2cpp_data/Metadata/global-metadata.dat": "", "Player's Room/Player.exe": ""})
+    _compare(app, wrapped, "unity", "Unity player inside a single archive directory")
+    _expect(UnityGame.directory(wrapped) == "Player's Room/Player_Data", "Preserve wrapper path")
+    _expect(UnityGame.directory(wrapped, wrapped.path_join("Other.exe")).is_empty(), "Keep explicit selections")
+    DirAccess.make_dir_recursive_absolute(wrapped.path_join("savedata/unity"))
+    _compare(app, wrapped, "unity", "An existing save bank must not hide an archived Unity game")
+    DirAccess.make_dir_absolute(wrapped.path_join("Other"))
+    _expect(UnityGame.directory(wrapped).is_empty(), "Do not guess between folders")
     var localized := _make_case("unity-localized", {"Translated.EXE": "", "Uninstall.exe": "",
         "Original_Data/globalgamemanagers": header, "Original_Data/Managed/UnityEngine.dll": "",
         "translated_Data/globalgamemanagers": header, "translated_Data/Managed/UnityEngine.dll": ""})

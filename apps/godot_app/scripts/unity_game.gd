@@ -100,13 +100,36 @@ static func directory(root: String, selection: String = "") -> String:
         return matches[0]
     if not matches.is_empty() or not selected.is_empty():
         return ""
-    # Some distributions keep the installed player under Game/<product> beside a launcher.
-    var wrapper := root.path_join("Game")
-    if not DirAccess.dir_exists_absolute(wrapper):
-        return ""
-    var manager := DirAccess.open(root)
-    if manager == null or manager.is_link("Game"):
-        return ""
+    # An archive can add up to two enclosing folders. Only follow a
+    # unique directory so a collection never selects an arbitrary player.
+    var prefix := ""
+    for depth in range(2):
+        var parent := root if prefix.is_empty() else root.path_join(prefix)
+        var manager := DirAccess.open(parent)
+        if manager == null:
+            return ""
+        var children := PackedStringArray()
+        for child in manager.get_directories():
+            if manager.is_link(child) or child.begins_with(".") or child == "__MACOSX":
+                continue
+            var lower := child.to_lower()
+            if lower == "savedata" or lower.ends_with("_data"):
+                continue
+            if child == "Game":
+                var player := _installed_player(parent.path_join(child))
+                return player if prefix.is_empty() or player.is_empty() else prefix.path_join(player)
+            children.append(child)
+        if children.size() != 1:
+            return ""
+        prefix = children[0] if prefix.is_empty() else prefix.path_join(children[0])
+        matches = _data_directories(root.path_join(prefix), "")
+        if not matches.is_empty():
+            return prefix.path_join(matches[0]) if matches.size() == 1 else ""
+    return ""
+
+
+static func _installed_player(wrapper: String) -> String:
+    var matches := PackedStringArray()
     var candidates := _data_directories(wrapper, "")
     for match_name in candidates:
         matches.append("Game".path_join(match_name))
@@ -123,7 +146,12 @@ static func directory(root: String, selection: String = "") -> String:
 
 static func _data_directories(root: String, selected: String) -> PackedStringArray:
     var matches := PackedStringArray()
-    for name in DirAccess.get_directories_at(root):
+    var directory := DirAccess.open(root)
+    if directory == null:
+        return matches
+    for name in directory.get_directories():
+        if directory.is_link(name):
+            continue
         var lower := name.to_lower()
         if lower.ends_with("_data") and (selected.is_empty() or selected == lower) and _is_data(root.path_join(name)):
             matches.append(name)

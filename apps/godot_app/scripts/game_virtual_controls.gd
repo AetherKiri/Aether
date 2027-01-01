@@ -104,6 +104,9 @@ var _panel_open := false
 var _menu_open := false
 var _menu_visible := false
 var _safe_rect := Rect2()
+var _window_size := Vector2.ZERO
+var _cursor_extent := Vector2.ZERO
+var _cursor_facing := Vector2.ONE
 var _held_keys := {}
 var _held_mouse_buttons := {}
 var _panel_controls: Array[Control] = []
@@ -254,7 +257,7 @@ func set_modifier_available(available: bool, caption: String = "Modifier") -> vo
     modifier_button.text = caption
     modifier_button.accessibility_name = caption
     if _safe_rect.has_area():
-        layout(_safe_rect.size, _safe_rect)
+        layout(_window_size, _safe_rect)
     _sync_visibility()
 
 func _sync_overlay_visibility() -> void:
@@ -387,9 +390,10 @@ func release_all() -> void:
             int(state.get("modifiers", 0))
         )
 
-func layout(_window_size: Vector2, safe_rect: Rect2, preview_geometry: Dictionary = {}) -> void:
+func layout(window_size: Vector2, safe_rect: Rect2, preview_geometry: Dictionary = {}) -> void:
     if _root == null:
         return
+    _window_size = window_size
     _safe_rect = safe_rect
     var short_edge := minf(safe_rect.size.x, safe_rect.size.y)
     var diameter := clampf(short_edge * 0.13, BUTTON_MIN_SIZE, BUTTON_MAX_SIZE)
@@ -446,9 +450,6 @@ func layout(_window_size: Vector2, safe_rect: Rect2, preview_geometry: Dictionar
         cursor_handle.position = safe_rect.get_center() - CURSOR_HOTSPOT
         _cursor_initialized = true
     cursor_handle.size = Vector2.ONE * CURSOR_SIZE
-    # Preserve the pointer across repeated safe-area layouts. Rect2.has_point()
-    # excludes its right and bottom edges, so using it here used to recenter a
-    # cursor whose image origin was correctly clamped exactly onto either edge.
     _clamp_cursor()
 
 func _layout_dpad(pad_rect: Rect2, base_diameter: float) -> void:
@@ -795,7 +796,7 @@ func set_layout_profile(profile: Dictionary) -> void:
     _apply_keyboard_controls_opacity()
     _sync_visibility()
     if _safe_rect.has_area():
-        layout(_safe_rect.size, _safe_rect)
+        layout(_window_size, _safe_rect)
     layout_profile_changed.emit()
 
 func _configure_cap(button: Button, action: String) -> void:
@@ -1221,7 +1222,7 @@ func _attach_pointer_visual(pointer: Control) -> void:
     pointer.set_meta("visual_style", "computer_use")
     pointer.set_meta("hotspot", CURSOR_HOTSPOT)
     var points := PackedVector2Array([
-        Vector2(15, 10),
+        CURSOR_HOTSPOT,
         Vector2(15, 29),
         Vector2(19.5, 24.5),
         Vector2(24, 33),
@@ -1243,6 +1244,9 @@ func _attach_pointer_visual(pointer: Control) -> void:
     outline.antialiased = true
     outline.default_color = COMPUTER_USE_CURSOR_OUTLINE
     pointer.add_child(outline)
+    for point in points:
+        _cursor_extent = _cursor_extent.max(point - CURSOR_HOTSPOT)
+    _cursor_extent += Vector2.ONE * outline.width * 0.5
 
 func _button_style(
     fill: Color,
@@ -1650,18 +1654,23 @@ func _reset_cursor_drag_position() -> void:
     _cursor_drag_last_screen_position = Vector2.ZERO
 
 func _clamp_cursor() -> void:
-    if cursor_handle == null or _safe_rect.size == Vector2.ZERO:
+    if cursor_handle == null or _window_size.x <= 0.0 or _window_size.y <= 0.0:
         return
-    cursor_handle.position.x = clampf(
-        cursor_handle.position.x,
-        _safe_rect.position.x - CURSOR_HOTSPOT.x,
-        _safe_rect.end.x - CURSOR_HOTSPOT.x
+    # Buttons stay in the safe area. Games can place hover targets all the
+    # way to the window edge, including below the iOS home indicator inset.
+    var tip := (cursor_handle.position + CURSOR_HOTSPOT).clamp(Vector2.ZERO, _window_size)
+    cursor_handle.position = tip - CURSOR_HOTSPOT
+
+    # Mirror only the artwork around its tip so it stays visible at the edge.
+    var facing := Vector2(
+        -1.0 if tip.x + _cursor_extent.x > _window_size.x else 1.0,
+        -1.0 if tip.y + _cursor_extent.y > _window_size.y else 1.0
     )
-    cursor_handle.position.y = clampf(
-        cursor_handle.position.y,
-        _safe_rect.position.y,
-        _safe_rect.end.y
-    )
+    if facing != _cursor_facing:
+        _cursor_facing = facing
+        for part in cursor_handle.get_children():
+            part.scale = facing
+            part.position = CURSOR_HOTSPOT * (Vector2.ONE - facing)
 
 func _event_position(event: InputEvent) -> Vector2:
     if event is InputEventScreenTouch:

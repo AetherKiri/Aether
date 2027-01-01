@@ -353,3 +353,23 @@ TEST_CASE("Launch routing requires evidence before falling back to KiriKiri") {
     CHECK(route.host == LaunchHost::Legacy);
     CHECK(route.engine_option == "auto");
 }
+
+TEST_CASE("Unity folder selection unwraps a single archived player without guessing among siblings") {
+    using namespace aether::game_detection;
+    TestDirectory dir;
+    const auto wrap = dir.root / "Player's Room";
+    const auto game = wrap / "Player's Room";
+    const auto data = game / "Player_Data";
+    fs::create_directories(data / "il2cpp_data/Metadata");
+    std::ofstream(data / "il2cpp_data/Metadata/global-metadata.dat").put(0);
+    std::ofstream(data / "data.unity3d", std::ios::binary).write("UnityFS\0", 8);
+    std::ofstream(game / "Player.exe").put(0);
+    fs::create_directory(dir.root / "__MACOSX");
+    fs::create_directories(wrap / "savedata/unity");
+    const auto root = dir.root.string();
+    CHECK(UnityDirectory(DiskFiles(), root, root) == "Player's Room/Player's Room/Player_Data");
+    CHECK(UnityDirectory(DiskFiles(), wrap.string(), wrap.string()) == "Player's Room/Player_Data");
+    CHECK(UnityDirectory(DiskFiles(), root, root + "/Other.exe").empty());
+    fs::create_directory(dir.root / "Other");
+    CHECK(UnityDirectory(DiskFiles(), root, root).empty());
+}

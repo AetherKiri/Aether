@@ -158,6 +158,32 @@ func _run() -> void:
     assert(probe.report.back().mode == "Mode: Mouse")
     assert(probe.report.back().drags > 0)
     assert(probe.report.back().edges[0].frame == probe.report.back().edges[1].frame)
+
+    # A trackpad swipe inside the iPhone safe area must reach the last row of
+    # the full-height KiriKiri surface. A subsequent tap must hit that same row.
+    app.active_runtime_kind = app.RUNTIME_KIRIKIRI
+    surface.position = Vector2(115, 0)
+    surface.size = Vector2(1048, 590)
+    controls.layout(Vector2(1278, 590), Rect2(88.5, 0, 1101, 558.5))
+    controls._move_cursor_by(Vector2(639, 295) - controls.cursor_screen_position())
+    player.events.clear()
+    var touch := InputEventScreenTouch.new()
+    touch.position = Vector2(600, 120)
+    touch.pressed = true
+    assert(controls.routes_pointer(touch))
+    var drag := InputEventScreenDrag.new()
+    drag.position = Vector2(600, 525)
+    drag.relative = drag.position - touch.position
+    assert(controls.routes_pointer(drag))
+    touch.position = drag.position
+    touch.pressed = false
+    assert(controls.routes_pointer(touch))
+    touch.pressed = true
+    assert(controls.routes_pointer(touch))
+    touch.pressed = false
+    assert(controls.routes_pointer(touch))
+    _check_edges(player.events, app, app.VIRTUAL_CONTROLS_POINTER_ID, Vector2(960, 1079))
+
     player.events.clear()
     app.app_lifecycle_paused = true
     assert(not await probe.virtual_mouse_click({"x": 200, "y": 300}, "paused-mouse-mode"))
@@ -170,11 +196,11 @@ func _run() -> void:
     print("Runtime regression touch, virtual Mouse-mode routing and suppression checks passed")
     quit(0)
 
-func _check_edges(events: Array[Dictionary], app: Node, pointer: int) -> void:
+func _check_edges(events: Array[Dictionary], app: Node, pointer: int, expected := Vector2(1200, 300)) -> void:
     assert(events.size() == 3)
     assert(events[0].kind == app.POINTER_MOVE)
     assert(events[1].kind == app.POINTER_DOWN)
     assert(events[2].kind == app.POINTER_UP)
     for event in events:
         assert(event.pointer == pointer)
-        assert(event.position.is_equal_approx(Vector2(1200, 300)))
+        assert(event.position.is_equal_approx(expected))

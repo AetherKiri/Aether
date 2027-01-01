@@ -3,6 +3,8 @@
 #include <lzma.h>
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
+#include <exception>
 #include <fstream>
 #include <memory>
 #include <stdexcept>
@@ -88,10 +90,62 @@ fs::path Member(std::string name) {
     return path;
 }
 
-struct Block { size_t size, stored; unsigned codec; };
+struct Block { size_t size, stored; unsigned codec; uint64_t offset, position; };
 struct Node { uint64_t offset, size; fs::path path; };
 
-void Extract(const fs::path &source, const fs::path &dest) {
+// Texture headers describe byte ranges in a stream, sometimes several GiB
+// long. Decode only the blocks touched by a read, keeping at most one cached.
+struct MemberReader {
+    std::ifstream &file;
+    const std::vector<Block> &blocks;
+    uint64_t start;
+    const Node *member = nullptr;
+    const Block *cached = nullptr;
+    Bytes bytes{};
+    std::exception_ptr failure{};
+    uint64_t cursor = UINT64_MAX;
+
+    template<class Consume>
+    void visit(uint64_t offset, uint64_t length, Consume consume) {
+        if (offset > member->size || length > member->size - offset) Invalid("Invalid UnityFS stream read");
+        offset += member->offset;
+        auto it = std::lower_bound(blocks.begin(), blocks.end(), offset,
+            [](const Block &b, uint64_t pos) { return b.offset + b.size <= pos; });
+        for (; length; ++it) {
+            if (it == blocks.end()) Invalid("Truncated UnityFS stream");
+            if (cached != &*it) {
+                if (cursor != it->position) file.seekg(start + it->position);
+                Bytes().swap(bytes);
+                bytes = Decode(Read(file, it->stored), it->size, it->codec);
+                cursor = it->position + it->stored;
+                cached = &*it;
+            }
+            const size_t from = offset - it->offset;
+            const size_t n = std::min<uint64_t>(length, bytes.size() - from);
+            if (n) consume(bytes.data() + from, n);
+            offset += n;
+            length -= n;
+        }
+    }
+
+    static int copy(void *ctx, uint64_t offset, void *dst, size_t length) noexcept {
+        auto &reader = *static_cast<MemberReader *>(ctx);
+        try {
+            if (reader.failure || (!dst && length)) Invalid("Invalid UnityFS stream destination");
+            auto *out = static_cast<uint8_t *>(dst);
+            reader.visit(offset, length, [&](const uint8_t *src, size_t size) {
+                std::memcpy(out, src, size);
+                out += size;
+            });
+            return 0;
+        } catch (...) {
+            reader.failure = std::current_exception();
+            return -1;
+        }
+    }
+};
+
+void Extract(const fs::path &source, const fs::path &dest, ConvertStream convert) {
     std::ifstream file(source, std::ios::binary);
     const uint64_t fileSize = fs::file_size(source);
     const Bytes bytes = Read(file, std::min<uint64_t>(fileSize, 4096));
@@ -128,8 +182,10 @@ void Extract(const fs::path &source, const fs::path &dest) {
     for (uint64_t i = 0; i < count; ++i) {
         size_t n = directory.number(4), c = directory.number(4);
         auto type = directory.number(2);
-        if (n > (256u << 20) || c > (256u << 20) || type & ~0x7fu) Invalid("Unsupported UnityFS block");
-        blocks.push_back({n, c, static_cast<unsigned>(type & 63)});
+        if (n > (256u << 20) || c > (256u << 20) || type & ~0x7fu || (type & 63) > 3)
+            Invalid("Unsupported UnityFS block");
+        if ((type & 63) ? (!n || !c) : n != c) Invalid("Invalid UnityFS block length");
+        blocks.push_back({n, c, static_cast<unsigned>(type & 63), total, stored});
         total += n;
         stored += c;
     }
@@ -149,19 +205,26 @@ void Extract(const fs::path &source, const fs::path &dest) {
     std::sort(nodes.begin(), nodes.end(), [](const Node &a, const Node &b) {
         return std::tie(a.offset, a.size) < std::tie(b.offset, b.size);
     });
+    auto candidate = [convert](const Node &node) {
+        return convert && node.size >= (32u << 20) && !node.path.has_parent_path() &&
+               node.path.extension() == ".resS" && node.path.stem().extension() == ".assets";
+    };
     uint64_t end = 0, allocation = 0;
     for (const auto &node : nodes) {
         if (node.offset < end && node.size) Invalid("Overlapping UnityFS members");
         if (node.size) end = node.offset + node.size;
-        allocation += node.size;
+        if (!candidate(node)) allocation += node.size;
     }
-    const auto available = fs::space(dest).available;
-    if (allocation > available) {
-        constexpr uint64_t mib = 1u << 20;
-        throw std::runtime_error("Insufficient space to unpack UnityFS data. Need at least " +
-            std::to_string((allocation + mib - 1) / mib) + " MiB, " +
-            std::to_string(available / mib) + " MiB available.");
-    }
+    auto requireSpace = [&](uint64_t needed) {
+        const auto available = fs::space(dest).available;
+        if (needed > available) {
+            constexpr uint64_t mib = 1u << 20;
+            throw std::runtime_error("Insufficient space to unpack UnityFS data. Need at least " +
+                std::to_string((needed + mib - 1) / mib) + " MiB, " +
+                std::to_string(available / mib) + " MiB available.");
+        }
+    };
+    requireSpace(allocation);
 
     // Create output files first so aliases on a case-insensitive volume are rejected.
     for (const auto &node : nodes) {
@@ -169,47 +232,51 @@ void Extract(const fs::path &source, const fs::path &dest) {
         fs::create_directories(output.parent_path());
         if (fs::exists(output) || !std::ofstream(output, std::ios::binary)) Invalid("Duplicate or unwritable UnityFS member");
     }
-    file.seekg(start);
-    size_t next = 0;
-    uint64_t offset = 0;
-    // Reopening the same filebuf for successive members can leave it
-    // unbuffered on Apple libc++. Write each decoded span in bulk and
-    // check the final flush before accepting a member.
-    std::unique_ptr<std::FILE, decltype(&std::fclose)> output(nullptr, &std::fclose);
-    for (const auto &block : blocks) {
-        const auto data = Decode(Read(file, block.stored), block.size, block.codec);
-        const uint64_t blockEnd = offset + block.size;
-        while (next < nodes.size()) {
-            const auto &node = nodes[next];
-            if (!node.size) { ++next; continue; }
-            if (node.offset >= blockEnd) break;
-            if (!output) {
-                const auto path = dest / node.path;
-#ifdef _WIN32
-                output.reset(_wfopen(path.c_str(), L"wb"));
-#else
-                output.reset(std::fopen(path.c_str(), "wb"));
-#endif
-                if (!output) Invalid("Could not open unpacked UnityFS member");
+    MemberReader reader{file, blocks, start};
+    for (const auto &node : nodes) {
+        if (!node.size) continue;
+        const auto path = dest / node.path;
+        reader.member = &node;
+        if (candidate(node)) {
+            auto assets = path;
+            assets.replace_extension();
+            // A later sibling is still an empty placeholder. Fall back to
+            // ordinary extraction for it and for unsupported stream layouts.
+            if (fs::is_regular_file(assets) && fs::file_size(assets)) {
+                char reason[512] = {};
+                int result = convert(assets.string().c_str(), node.size, allocation, &reader, MemberReader::copy,
+                                     reason, sizeof(reason));
+                if (reader.failure) std::rethrow_exception(reader.failure);
+                if (result < 0) Invalid(*reason ? reason : "Unity texture import failed");
+                if (result > 0) {
+                    if (!fs::file_size(path)) Invalid("Empty converted Unity texture stream");
+                    continue;
+                }
             }
-            const auto from = std::max(offset, node.offset);
-            const auto to = std::min(blockEnd, node.offset + node.size);
-            const auto count = static_cast<size_t>(to - from);
-            if (std::fwrite(data.data() + (from - offset), 1, count, output.get()) != count)
-                Invalid("Could not write unpacked UnityFS data");
-            if (to < node.offset + node.size) break;
-            if (std::fclose(output.release()) != 0) Invalid("Could not finish writing UnityFS member");
-            ++next;
+            requireSpace(allocation + node.size);
+        } else {
+            allocation -= node.size;
         }
-        offset = blockEnd;
+        std::unique_ptr<std::FILE, decltype(&std::fclose)> output(nullptr, &std::fclose);
+#ifdef _WIN32
+        output.reset(_wfopen(path.c_str(), L"wb"));
+#else
+        output.reset(std::fopen(path.c_str(), "wb"));
+#endif
+        if (!output) Invalid("Could not open unpacked UnityFS member");
+        reader.visit(0, node.size, [&](const uint8_t *data, size_t size) {
+            if (std::fwrite(data, 1, size, output.get()) != size)
+                Invalid("Could not write unpacked UnityFS data");
+        });
+        if (std::fclose(output.release()) != 0) Invalid("Could not finish writing UnityFS member");
     }
 }
 } // namespace
 
-void UnpackPlayerData(const fs::path &bundle, const fs::path &destination) {
+void UnpackPlayerData(const fs::path &bundle, const fs::path &destination, ConvertStream convert) {
     if (!fs::create_directory(destination)) Invalid("UnityFS extraction requires a new directory");
     try {
-        Extract(bundle, destination);
+        Extract(bundle, destination, convert);
         if (!fs::is_regular_file(destination / "globalgamemanagers")) Invalid("UnityFS bundle contains no player data");
     } catch (...) {
         std::error_code ignored;

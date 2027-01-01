@@ -97,10 +97,12 @@ static func map_point_to_surface(
         return Vector2(-1.0, -1.0)
     var presented_size := content_size * surface_scale
     var surface_offset := (surface_size - presented_size) * 0.5
-    return Vector2(
-        surface_offset.x + content_point.x * surface_scale,
-        surface_offset.y + content_point.y * surface_scale
-    )
+    var surface_point := content_point * surface_scale
+    if clamp_to_bounds:
+        # The right and bottom edges are exclusive. Clamp after scaling so
+        # the last pixel is reachable even when the surface is upscaled.
+        surface_point = surface_point.min((presented_size - Vector2.ONE).max(Vector2.ZERO))
+    return surface_offset + surface_point
 
 
 static func map_delta_to_surface(

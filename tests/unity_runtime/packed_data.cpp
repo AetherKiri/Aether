@@ -42,19 +42,30 @@ std::string Lz4(const std::string &input) {
     return result;
 }
 
-std::string Bundle(const char *member, bool atEnd) {
+std::string Bundle(const char *member, bool atEnd, bool stream = false) {
     std::string directory(16, 0), payload;
-    Number(directory, 2, 4);
+    Number(directory, stream ? 4 : 2, 4);
     for (const std::string part : {"abc", "defgh"}) {
         const auto data = Lz4(part);
         Number(directory, part.size(), 4); Number(directory, data.size(), 4); Number(directory, 3, 2);
         payload += data;
     }
-    Number(directory, 2, 4);
+    if (stream) {
+        for (char fill : {'x', 'y'}) {
+            auto data = Lz4(std::string(16u << 20, fill));
+            Number(directory, 16u << 20, 4); Number(directory, data.size(), 4); Number(directory, 3, 2);
+            payload += data;
+        }
+    }
+    Number(directory, stream ? 3 : 2, 4);
     Number(directory, 0, 8); Number(directory, 5, 8); Number(directory, 0, 4);
     directory += "globalgamemanagers"; directory.push_back(0);
     Number(directory, 5, 8); Number(directory, 3, 8); Number(directory, 0, 4);
     directory += member; directory.push_back(0);
+    if (stream) {
+        Number(directory, 8, 8); Number(directory, 32u << 20, 8); Number(directory, 0, 4);
+        directory += member; directory += ".resS"; directory.push_back(0);
+    }
     const auto table = Lz4(directory);
     std::string header("UnityFS\0", 8);
     Number(header, 6, 4);
@@ -81,6 +92,56 @@ TEST_CASE("UnityFS reads members spanning LZ4 blocks with a prefix or suffix dir
         CHECK(Read(out / "Resources/scene.resS") == "fgh");
         CHECK_THROWS(aether::unity::UnpackPlayerData(source, out));
         CHECK(Read(out / "globalgamemanagers") == "abcde");
+    }
+}
+
+TEST_CASE("UnityFS converters read bounded stream ranges and can decline a member") {
+    Folder dir;
+    const auto source = dir.path / "data.unity3d", out = dir.path / "loose";
+    const auto stream = out / "player.assets.resS";
+    std::ofstream(source, std::ios::binary) << Bundle("player.assets", true, true);
+    using namespace aether::unity;
+    SECTION("seek across blocks in either direction") {
+        UnpackPlayerData(source, out, [](const char *path, uint64_t size, uint64_t, void *ctx, ReadMember read, char *, size_t) {
+            REQUIRE(Read(path) == "fgh");
+            REQUIRE(size == (32u << 20));
+            std::string result(4, 0);
+            REQUIRE(read(ctx, (16u << 20) - 2, result.data(), 4) == 0);
+            REQUIRE(result == "xxyy");
+            REQUIRE(read(ctx, 0, result.data() + 3, 1) == 0);
+            std::ofstream(std::string(path) + ".resS", std::ios::binary) << result;
+            return 1;
+        });
+        CHECK(Read(stream) == "xxyx");
+    }
+    SECTION("fallback retains the original data") {
+        UnpackPlayerData(source, out, [](const char *, uint64_t, uint64_t, void *, ReadMember, char *, size_t) { return 0; });
+        REQUIRE(fs::file_size(stream) == (32u << 20));
+        std::ifstream in(stream, std::ios::binary);
+        CHECK(in.get() == 'x');
+        in.seekg(-1, std::ios::end);
+        CHECK(in.get() == 'y');
+    }
+    SECTION("a failed converter discards its partial output") {
+        CHECK_THROWS(UnpackPlayerData(source, out, [](const char *path, uint64_t, uint64_t, void *, ReadMember, char *, size_t) {
+            std::ofstream(std::string(path) + ".resS", std::ios::binary) << "partial";
+            return -1;
+        }));
+        CHECK_FALSE(fs::exists(out));
+    }
+    SECTION("success without converted data is rejected") {
+        CHECK_THROWS(UnpackPlayerData(source, out, [](const char *, uint64_t, uint64_t, void *, ReadMember, char *, size_t) {
+            return 1;
+        }));
+        CHECK_FALSE(fs::exists(out));
+    }
+    SECTION("out of range access invalidates staging even if the converter asks for fallback") {
+        CHECK_THROWS(UnpackPlayerData(source, out, [](const char *, uint64_t size, uint64_t, void *ctx, ReadMember read, char *, size_t) {
+            char byte;
+            CHECK(read(ctx, size, &byte, 1) != 0);
+            return 0;
+        }));
+        CHECK_FALSE(fs::exists(out));
     }
 }
 

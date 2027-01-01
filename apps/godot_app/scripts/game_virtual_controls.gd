@@ -1078,6 +1078,7 @@ func _edge_menu_style(fill: Color, border: Color) -> StyleBoxFlat:
     style.corner_radius_bottom_left = 999
     style.corner_radius_top_right = 0
     style.corner_radius_bottom_right = 0
+    style.corner_detail = 16
     style.shadow_color = Color(0.0, 0.0, 0.0, 0.32)
     style.shadow_size = 3
     style.shadow_offset = Vector2(-2.0, 1.0)
@@ -1259,6 +1260,9 @@ func _button_style(
     style.border_color = border
     style.set_border_width_all(border_width)
     style.set_corner_radius_all(999 if circular else 12)
+    if circular:
+        # The direction pad spans hundreds of pixels on high-density screens.
+        style.corner_detail = 20
     return style
 
 func _begin_menu_drag(pointer_y: float) -> void:

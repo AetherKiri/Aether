@@ -60,12 +60,18 @@ func layout(rect: Rect2, window_size: Vector2, safe_rect: Rect2 = Rect2(), expli
     var ratio := Vector2.ONE * explicit_scale if explicit_scale > 0.0 else Vector2(get_window().size) / window_size.max(Vector2.ONE)
     var target_size := rect.size.max(Vector2.ONE)
     var target_safe := safe_rect if safe_rect.has_area() else Rect2(Vector2.ZERO, target_size)
-    var pixels := Vector2i((target_size * ratio).ceil()).max(Vector2i.ONE)
+    # Explicit metrics come from integer surface pixels divided by density.
+    # Round that conversion back to avoid an extra row on fractional scales.
+    var backing := target_size * ratio
+    var pixels := Vector2i(backing.round() if explicit_scale > 0.0 else backing.ceil()).max(Vector2i.ONE)
     if size != pixels or not view_size.is_equal_approx(target_size) or not _safe_rect.is_equal_approx(target_safe):
         view_size = target_size
         _safe_rect = target_safe
         size = pixels
         _render_scale = Vector2(size) / view_size
+        # Scaling a CanvasLayer alone does not change the viewport's font
+        # rasterization scale. Draw glyphs at the same density as the surface.
+        oversampling_override = explicit_scale if explicit_scale > 0.0 else 0.0
         controls.scale = _render_scale
         controls.layout(view_size, _safe_rect)
         invalidate()

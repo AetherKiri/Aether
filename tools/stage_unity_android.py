@@ -203,7 +203,7 @@ def sdk_pack(cache, assets, libs, sdk, name, recipe):
             if name in PLAYERS:
                 for file in managed:
                     z.write(file, "Managed/" + file.name)
-            if version == "2020.3.48f1":
+            if version in ("2019.4.40f1", "2020.3.48f1"):
                 stream = bundle_stream(work, variation / "Managed")
                 z.write(stream, "Managed/" + stream.name)
                 recipe += digest(stream)

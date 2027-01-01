@@ -191,6 +191,8 @@ static func mono_player_version(revision: String, available: PackedStringArray) 
     var player := revision
     if revision == "2017.3.1f1":
         player = "2017.4.8f1"
+    elif revision == "2019.4.20f1" and OS.get_name() == "Android":
+        player = "2019.4.40f1"
     elif revision == "2021.3.5f1":
         player = "2021.3.45f1"
     elif revision in ["2022.3.0f1", "2022.3.62f2"]:

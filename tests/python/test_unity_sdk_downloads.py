@@ -71,6 +71,7 @@ class UnitySDKDownloadTests(unittest.TestCase):
         for version in mono.keys() & native.keys():
             self.assertEqual(mono[version], native[version])
         self.assertEqual(native["2022.3.10f1"], "2022.3.26f1")
+        self.assertEqual(mono["2019.4.40f1"], native["2019.4.40f1"])
         self.assertEqual(mono["6000.0.31f1"], "6000.0.48f1")
         self.assertEqual(mono["6000.3.12f1"], "6000.3.18f1")
         self.assertEqual(len({stage_unity_android.android_lib_tag(v) for v in modules}), len(modules))

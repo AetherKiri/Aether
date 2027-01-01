@@ -578,8 +578,10 @@ final class GameImport {
                 File data = new File(stage, "Game_Data");
                 if (!new File(source, "globalgamemanagers").isFile()) check(unpack(new File(source,"data.unity3d").getPath(), data.getPath()));
                 tree(source, source, data, true, loose, streaming, il2cpp);
-                File font = new File(data, "Managed/UnityEngine.TextCoreFontEngineModule.dll");
-                if (!il2cpp && "2021.3.45f1".equals(version) && font.isFile())
+                boolean textCore2019 = "2019.4.40f1".equals(version);
+                File font = new File(data, textCore2019 ? "Managed/UnityEngine.TextCoreModule.dll"
+                                                       : "Managed/UnityEngine.TextCoreFontEngineModule.dll");
+                if (!il2cpp && (textCore2019 || "2021.3.45f1".equals(version)) && font.isFile())
                     Files.move(font.toPath(), new File(stage, "textcore-source").toPath());
                 expand(assets, pack + "/data.zip", data, version, il2cpp);
                 for (File sidecar : sidecars) {

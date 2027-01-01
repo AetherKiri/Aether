@@ -56,6 +56,7 @@ class UnitySDKDownloadTests(unittest.TestCase):
         self.assertEqual(set(releases), set(desktop["RELEASES"]))
         self.assertEqual(aliases, desktop["ALIASES"])
         self.assertEqual(aliases["6000.0.71f1"], "6000.0.48f1")
+        self.assertEqual(aliases["6000.3.28f1"], "6000.3.18f1")
         self.assertIn("2019.4.40f1", releases)
         self.assertEqual(set(unity_legacy_sdk.IOS_RELEASES) - set(releases), {"2017.4.8f1"})
         modules = stage_unity_android.player_modules()

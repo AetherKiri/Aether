@@ -85,9 +85,9 @@ static NSString *RelativeEntryPath(NSURL *url, NSString *prefix, NSError **error
 
 // Some desktop builds put the scenes and built-in resources inside data.unity3d
 // while leaving Managed, StreamingAssets and external stream files beside it.
-static NSString *PreparePacked(NSString *source, NSString *loose) {
+static NSString *PreparePacked(NSString *source, NSString *loose, aether::unity::ConvertStream convert) {
     try {
-        aether::unity::UnpackPlayerData(Child(source, @"data.unity3d").fileSystemRepresentation, loose.fileSystemRepresentation);
+        aether::unity::UnpackPlayerData(Child(source, @"data.unity3d").fileSystemRepresentation, loose.fileSystemRepresentation, convert);
     } catch (const std::exception &error) {
         return [NSString stringWithUTF8String:error.what()];
     }
@@ -574,6 +574,7 @@ static void BindUnityControls(void *handle) {
     unityInjectMousePosition = reinterpret_cast<void (*)(float, float, int)>(dlsym(handle, "AetherUnityInjectMousePosition"));
     unityInjectScroll = reinterpret_cast<void (*)(float)>(dlsym(handle, "AetherUnityInjectScroll"));
     unityClearInjectedInput = reinterpret_cast<void (*)(void)>(dlsym(handle, "AetherUnityClearInjectedInput"));
+    unitySetViewportSize = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnitySetViewportSize"));
 }
 
 static NSString *BindScripting(AetherUnitySession *session, NSString *directory) {
@@ -670,7 +671,6 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
             }
         }
         BindUnityControls(handle);
-        unitySetViewportSize = reinterpret_cast<void (*)(int, int)>(dlsym(handle, "AetherUnitySetViewportSize"));
     }
     dlclose(handle);
     return failure;
@@ -683,6 +683,7 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
 @property(nonatomic, strong) UIView *game;
 @property(nonatomic) CGFloat aspect;
 @property(nonatomic) CGFloat drawableScale;
+@property(nonatomic) BOOL fullHD;
 @end
 
 @implementation AetherUnityViewport
@@ -716,7 +717,7 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
     CGRect frame = CGRectMake(fit.x, fit.y, fit.width, fit.height);
     // Unity caches the backbuffer size when it receives the fitted frame.
     // Changing scale afterwards can leave it using the pre-rotation bounds.
-    const CGFloat drawableScale = fit.drawableScale(scale, phone);
+    const CGFloat drawableScale = fit.drawableScale(scale, phone, self.fullHD);
     const bool restore = self.drawableScale > 0;
     self.drawableScale = drawableScale < scale ? drawableScale : 0;
     if ((self.drawableScale > 0 || restore) && std::abs(game.contentScaleFactor - drawableScale) > 1e-6)
@@ -731,7 +732,7 @@ static NSString *ConfigureLegacyInterpreter(NSString *directory) {
 }
 @end
 
-static void FitLegacyUnityView(CGFloat aspect) {
+static void FitLegacyUnityView(CGFloat aspect, BOOL il2cpp) {
     Class controller = objc_getClass("UnityViewControllerBase");
     Class gameClass = objc_getClass("UnityView");
     if (!controller || !gameClass) return;
@@ -763,6 +764,11 @@ static void FitLegacyUnityView(CGFloat aspect) {
             container.backgroundColor = UIColor.blackColor;
             container.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
             container.aspect = aspect;
+            // Select once before Unity sizes its first render surface. Keep
+            // the lower cap for power saving, thermal pressure and small RAM.
+            NSProcessInfo *device = NSProcessInfo.processInfo;
+            container.fullHD = il2cpp && device.physicalMemory >= (5ull << 30) &&
+                !device.lowPowerModeEnabled && device.thermalState < NSProcessInfoThermalStateSerious;
             container.game = view;
             view.autoresizingMask = UIViewAutoresizingNone;
             [container addSubview:view];
@@ -984,14 +990,19 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
             if (![Files() createDirectoryAtPath:cache withIntermediateDirectories:YES attributes:nil error:&error])
                 problem = error.localizedDescription;
             NSString *input = source;
+            aether::unity::ConvertStream textureImporter = nullptr;
+#if TARGET_OS_IPHONE
+            NSString *module = Child(NSBundle.mainBundle.privateFrameworksPath, @"AetherUnityImport.framework/AetherUnityImport");
+            void *handle = (!problem && !self.cancelled) ? dlopen(module.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL) : nullptr;
+            if (legacy && handle && [version hasPrefix:@"6000."])
+                textureImporter = reinterpret_cast<aether::unity::ConvertStream>(dlsym(handle, "EmuImportPackedTextures"));
+#endif
             if (!problem && !self.cancelled && !Exists(Child(source, @"globalgamemanagers"))) {
-                problem = PreparePacked(source, loose);
+                problem = PreparePacked(source, loose, textureImporter);
                 input = loose;
             }
             if (!problem && !self.cancelled) {
 #if TARGET_OS_IPHONE
-                NSString *module = Child(NSBundle.mainBundle.privateFrameworksPath, @"AetherUnityImport.framework/AetherUnityImport");
-                void *handle = dlopen(module.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
                 using Import = int (*)(const char *, const char *, const char *, int);
                 auto convert = handle ? reinterpret_cast<Import>(dlsym(handle, "EmuImportApple")) : nullptr;
                 if (legacy) {
@@ -1018,7 +1029,6 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
                 } else if (!convert) problem = @"The bundled AetherUnity importer could not be loaded.";
                 else if (convert(input.fileSystemRepresentation, host.fileSystemRepresentation, temporary.fileSystemRepresentation, 9))
                     problem = @"AetherUnity could not import this game.";
-                if (handle) dlclose(handle);
 #else
                 if (legacy) {
                     problem = PrepareLegacyData(input, [input isEqualToString:loose], temporary, version, legacy[@"managed"]);
@@ -1043,6 +1053,9 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
                     problem = @"The importer exited without a completed game.";
                 }
             }
+#if TARGET_OS_IPHONE
+            if (handle) dlclose(handle);
+#endif
 #if !TARGET_OS_IPHONE
             if (!script && !problem && !self.cancelled) {
                 NSString *app = Child(temporary, @"Player.app");
@@ -1215,7 +1228,7 @@ static void ForwardLifecycle(NSString *name, SEL selector) {
         NSNumber *aspect = display[@"aspect"];
         if (aspect.doubleValue < .2 || aspect.doubleValue > 5) aspect = @(16.0/9.0);
         setenv("EMU_APPLE_ASPECT", aspect.stringValue.UTF8String, 1);
-        if (self.legacyFramework) FitLegacyUnityView(aspect.doubleValue);
+        if (self.legacyFramework) FitLegacyUnityView(aspect.doubleValue, self.scriptVersion.length > 0);
         [self rememberLibraryAudio];
         [runtime setExecuteHeader:&_mh_execute_header];
         if ([runtime respondsToSelector:@selector(setHostWindow:)]) [runtime setHostWindow:libraryWindow];

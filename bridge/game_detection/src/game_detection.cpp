@@ -558,7 +558,7 @@ std::string UnityDirectory(const Files &files, const std::string &root, const st
         const auto entries = files.List(parent, false);
         for (const auto &entry : entries) {
             const auto name = files.Lower(entry.name);
-            if (entry.directory && EndsWith(name, "_data") && (selected.empty() || selected == name) &&
+            if (entry.directory && !entry.symlink && EndsWith(name, "_data") && (selected.empty() || selected == name) &&
                 IsUnityData(files, Join(parent, entry.name))) {
                 candidates.push_back(relative.empty() ? entry.name : Join(relative, entry.name));
             }
@@ -584,16 +584,35 @@ std::string UnityDirectory(const Files &files, const std::string &root, const st
         }
     };
     collect({});
-    if (candidates.empty() && selected.empty()) {
-        for (const auto &wrapper : files.List(root, false)) {
-            if (wrapper.name != "Game" || !wrapper.directory || wrapper.symlink) continue;
-            collect(wrapper.name);
-            for (const auto &product : files.List(Join(root, wrapper.name), false)) {
-                if (product.directory && !product.symlink && !EndsWith(files.Lower(product.name), "_data"))
-                    collect(Join(wrapper.name, product.name));
-                if (candidates.size() > 1) return {};
+    // Archives can add an outer folder (including a second copy of the
+    // product name). Follow only a unique wrapper, never a collection or
+    // an explicit executable. Preserve Game/<product> launcher layouts.
+    std::string prefix;
+    for (int depth = 0; depth < 2 && candidates.empty() && selected.empty(); ++depth) {
+        const auto parent = prefix.empty() ? root : Join(root, prefix);
+        std::string child;
+        bool multiple = false;
+        for (const auto &entry : files.List(parent, false)) {
+            if (!entry.directory || entry.symlink || entry.name.empty() || entry.name.front() == '.' ||
+                entry.name == "__MACOSX") continue;
+            const auto lower = files.Lower(entry.name);
+            if (lower == "savedata" || EndsWith(lower, "_data")) continue;
+            if (entry.name == "Game") {
+                const auto game = prefix.empty() ? entry.name : Join(prefix, entry.name);
+                collect(game);
+                for (const auto &product : files.List(Join(root, game), false)) {
+                    if (product.directory && !product.symlink && !EndsWith(files.Lower(product.name), "_data"))
+                        collect(Join(game, product.name));
+                    if (candidates.size() > 1) return {};
+                }
+                return candidates.size() == 1 ? candidates.front() : std::string{};
             }
+            multiple |= !child.empty();
+            child = entry.name;
         }
+        if (multiple || child.empty()) break;
+        prefix = prefix.empty() ? child : Join(prefix, child);
+        collect(prefix);
     }
     return candidates.size() == 1 ? candidates.front() : std::string{};
 }

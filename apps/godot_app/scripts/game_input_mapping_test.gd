@@ -133,6 +133,16 @@ func _initialize() -> void:
         _fail("enhanced 4:3 bottom-right missed surface viewport: %s" % enhanced_bottom_right)
         return
 
+    # Virtual mouse drags can end on or beyond the drawn rectangle. The
+    # engine expects the last pixel inside it, excluding any letterbox bars.
+    var clamped_corner := GameInputMapping.map_point_to_surface(
+        Vector2(1920, 1080), Rect2(240, 0, 1440, 1080),
+        Vector2(800, 600), Vector2(1920, 1080), true
+    )
+    if not clamped_corner.is_equal_approx(Vector2(1679, 1079)):
+        _fail("clamped pointer escaped the last game pixel: %s" % clamped_corner)
+        return
+
     var enhanced_delta := GameInputMapping.map_delta_to_surface(
         Vector2(72, 54),
         Vector2(720, 540),

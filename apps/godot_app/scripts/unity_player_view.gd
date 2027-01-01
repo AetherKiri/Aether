@@ -349,7 +349,11 @@ func _sync_overlay_metrics() -> void:
     )
     if not safe.has_area():
         safe = Rect2(Vector2.ZERO, bounds)
-    var scale := clampf(float(metrics.get("scale", 2.0)), 1.0, 2.0)
+    # The host reports logical points. Capping its backing scale would make
+    # the compositor stretch the entire overlay on high-density displays.
+    var scale := float(metrics.get("scale", 2.0))
+    if not is_finite(scale) or scale <= 0.0:
+        return
     if (
         not _overlay_metrics_ready
         or not bounds.is_equal_approx(_overlay_last_bounds)

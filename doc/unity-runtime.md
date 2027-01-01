@@ -6,7 +6,7 @@
 
 ## Windows IL2CPP
 
-macOS、iOS 真机和 Android arm64 共用 `packages/AetherUnity/runtime/il2cpp/sdk/players.json` 的播放器版本和兼容映射。三个平台都使用本机 Unity 播放器处理场景、画面、音频和输入。macOS 和 Android 默认对原版 x86 和 x86-64 脚本中的部分热点指令块启用 JIT。其余指令由解释器执行。系统不允许动态生成代码时自动回退到解释器。iOS 构建不包含 JIT。
+macOS、iOS 真机和 Android arm64 从 `packages/AetherUnity/runtime/il2cpp/sdk/players.json` 读取 SDK 版本和兼容映射。Android 在打包时还会应用该清单中的 Android 版本映射。三个平台都使用本机 Unity 播放器处理场景、画面、音频和输入。macOS 和 Android 默认对原版 x86 和 x86-64 脚本中的部分热点指令块启用 JIT。其余指令由解释器执行。系统不允许动态生成代码时自动回退到解释器。iOS 构建不包含 JIT。
 
 对比性能时，可设置 `AETHER_UNITY_IL2CPP_BACKEND=interpreter` 关闭 JIT，保留当前平台的解释器优化。设置 `AETHER_UNITY_IL2CPP_FRAME_TIMINGS=1` 可查看执行后端和帧时间。启用 JIT 后，日志还会定期输出采样期间由 JIT 执行的指令数、游戏总指令数和累计编译块数。计算某个场景的覆盖率时，将场景内各次采样的 JIT 指令数之和除以对应的总指令数之和。
 
@@ -38,6 +38,12 @@ x86-64 系统原生执行播放器。arm64 系统通过随包的 QEMU 和 x86-64
 ## Android
 
 arm64 设备从游戏库导入完整的 Windows 游戏目录。Unity 2018.2.19f1 使用对应版本的 Android 播放器。2017.4.8f1 的官方 Android 模块仅提供 32 位播放器，Aether 使用支持相同游戏数据布局的 2017.4.16f1 arm64 播放器。
+
+同一主次版本下，Android 为已支持的补丁版本打包一套播放器。例如 2022.3.10f1 和 2022.3.17f1 的 IL2CPP 游戏使用 2022.3.26f1，6000.3.12f1 的 Mono 和 IL2CPP 游戏共用 6000.3.18f1。导入时仍用原始版本校验资源布局。每条版本线只接受清单和导入器已覆盖的来源版本。
+
+首次启动会转换场景、着色器和部分纹理。播放器从系统缓存中挂载转换后的资源。IL2CPP 通过游戏原目录读取外部资源，Mono 的部分资源包和带索引的大文件也会在访问时从原目录读取。请保留原始游戏目录。已转换的资源包会按文件复用，改动游戏主数据时仍可能需要重新准备场景。
+
+Android 设置中的“清除缓存”和 Aether 游戏详情页的清理按钮都可以清除新导入。系统在低存储空间时也可能回收缓存。下次打开时，缺少的资源会重新准备。旧版本在应用数据中留下的导入可从游戏详情页清理，也会在该游戏完成新导入后逐步移除。存档保存在独立的 `savedata/unity` 目录中。
 
 游戏在独立的 Android Activity 中运行，触控事件交给原版 Unity 界面，系统返回键回到 Aether。Mono 加载玩家的游戏 DLL，导入器转换场景、图形程序和资源包。播放器与 Aether 的游戏库进程分开，每款游戏有独立的偏好和存档目录。
 

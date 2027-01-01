@@ -23,15 +23,18 @@ class UnitySDKDownloadTests(unittest.TestCase):
     def test_all_2020_and_2021_sdks_pin_global_digests_only(self):
         for version in ("2018.3.10f1", "2020.3.48f1", "2021.3.45f1", "2022.3.26f1"):
             ios_digest = unity_legacy_sdk.IOS_RELEASES[version][1]
-            android_digest = stage_unity_android.PLAYERS[version][2]
+            android_digest = stage_unity_android.PLAYERS[version][2] if unity_mobile_il2cpp.MANIFEST.is_file() else None
             linux_digest = stage_unity_linux.LINUX_MODULES[version][3]
             for label, digest in (("iOS", ios_digest), ("Android", android_digest), ("Linux", linux_digest)):
+                if label == "Android" and android_digest is None: continue
                 with self.subTest(platform=label, version=version):
                     self.assertIsInstance(digest, str)
                     self.assertTrue(digest.startswith("md5-"), f"{label} {version} should pin global md5 SRI")
 
     def test_lts_players_are_shared_across_platforms(self):
-        catalogs = [unity_legacy_sdk.IOS_RELEASES, stage_unity_android.PLAYERS, stage_unity_linux.LINUX_MODULES]
+        catalogs = [unity_legacy_sdk.IOS_RELEASES, stage_unity_linux.LINUX_MODULES]
+        if unity_mobile_il2cpp.MANIFEST.is_file():
+            catalogs.append(stage_unity_android.PLAYERS)
         if (REPO / "packages/AetherUnity/dist/SHA256SUMS").is_file():
             catalogs.append(unity_legacy_sdk.modern_mac_packs())
         for catalog in catalogs:
@@ -60,11 +63,22 @@ class UnitySDKDownloadTests(unittest.TestCase):
         self.assertIn("2019.4.40f1", releases)
         self.assertEqual(set(unity_legacy_sdk.IOS_RELEASES) - set(releases), {"2017.4.8f1"})
         modules = stage_unity_android.player_modules()
-        self.assertEqual(set(modules), set(releases) | set(unity_legacy_sdk.IOS_RELEASES))
+        native = stage_unity_android.version_map()
+        mono = stage_unity_android.version_map(mono=True)
+        self.assertEqual(set(modules), set(native.values()) | set(mono.values()))
+        self.assertEqual(len(modules), len({tuple(v.split(".")[:2]) for v in modules}))
+        self.assertFalse(set(releases) - set(native))
+        for version in mono.keys() & native.keys():
+            self.assertEqual(mono[version], native[version])
+        self.assertEqual(native["2022.3.10f1"], "2022.3.26f1")
+        self.assertEqual(mono["2019.4.40f1"], native["2019.4.40f1"])
+        self.assertEqual(mono["6000.0.31f1"], "6000.0.48f1")
+        self.assertEqual(mono["6000.3.12f1"], "6000.3.18f1")
         self.assertEqual(len({stage_unity_android.android_lib_tag(v) for v in modules}), len(modules))
         self.assertEqual(len({unity_legacy_sdk.ios_framework_name(v) for v in modules}), len(modules))
         for name, row in releases.items():
-            self.assertEqual(modules[name][:2], (name, row["revision"]))
+            if name in modules:
+                self.assertEqual(modules[name][:2], (name, row["revision"]))
             if name in unity_legacy_sdk.IOS_RELEASES:
                 self.assertEqual(unity_legacy_sdk.IOS_RELEASES[name][0], row["revision"])
             for platform in ("ios", "android"):
@@ -74,13 +88,14 @@ class UnitySDKDownloadTests(unittest.TestCase):
             for name in modules:
                 (assets / name).mkdir()
                 (assets / name / "pack-id").touch()
-            stage_unity_android.write_il2cpp_catalog(assets)
+            stage_unity_android.write_player_catalog(assets)
             self.assertEqual({p.parent.name: p.read_text() for p in assets.glob("*/il2cpp-sdk")},
-                             {**{name: name for name in releases}, **aliases})
+                             native)
+            self.assertEqual({p.parent.name: p.read_text() for p in assets.glob("*/mono")}, mono)
             self.assertFalse(any((assets / name / "pack-id").exists() for name in aliases))
             (assets / "2019.4.40f1/pack-id").unlink()
             with self.assertRaisesRegex(ValueError, "2019.4.40f1"):
-                stage_unity_android.write_il2cpp_catalog(assets)
+                stage_unity_android.write_player_catalog(assets)
 
     def test_mobile_il2cpp_stages_sljit_license_only_on_android(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(unity_mobile_il2cpp.subprocess, "run"):
@@ -127,13 +142,13 @@ class UnitySDKDownloadTests(unittest.TestCase):
                             "org.aether.unity.GameImportTest"], check=True)
 
     def test_android_unity6_mono_requires_player_debug_api(self):
-        version = "6000.3.12f1"
-        player = stage_unity_android.PLAYERS[version]
+        version = "6000.3.18f1"
+        player = (version, "revision", "checksum", "pkg")
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(stage_unity_android, "PLAYERS", {version: player}), \
                 mock.patch.object(stage_unity_android.subprocess, "check_output") as nm:
             libs = Path(tmp)
-            (libs / "libaetherunity6000_3_12unity.so").write_bytes(b"\0il2cpp_init\0il2cpp_debug_foreach_method\0")
+            (libs / "libaetherunity6000_3_18unity.so").write_bytes(b"\0il2cpp_init\0il2cpp_debug_foreach_method\0")
             nm.return_value = b"il2cpp_init\n"
             with self.assertRaisesRegex(ValueError, "il2cpp_debug_foreach_method"):
                 stage_unity_android.verify_scripting_exports(libs, "llvm-nm", mono=True)

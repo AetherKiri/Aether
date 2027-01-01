@@ -18,9 +18,12 @@ class MobilePlayer extends RefCounted:
     var buttons := []
     var button_positions: Array[Vector2] = []
     var keyboards := 0
+    var density := 3.5
+    var bounds := Vector2(2780, 1264) / density
 
     func get_overlay_metrics() -> Dictionary:
-        return {"width": 800.0, "height": 360.0, "safe_x": 24.0, "safe_w": 752.0, "safe_h": 360.0, "scale": 2.0}
+        return {"width": bounds.x, "height": bounds.y, "safe_x": 24.0,
+            "safe_w": bounds.x - 48.0, "safe_h": bounds.y, "scale": density}
 
     func poll_overlay_events() -> Array:
         var events := pending
@@ -70,7 +73,21 @@ func _check_controls() -> void:
     player._sync_overlay_metrics()
     var controls = player.controls
     controls.virtual_controls_requested.connect(func(): pad_requests += 1)
-    assert(is_equal_approx(controls.menu_button.get_global_rect().end.x, 776.0))
+    var overlay: SubViewport = player.controls_viewport
+    assert(overlay.size == Vector2i(2780, 1264))
+    assert(is_equal_approx(overlay.oversampling_override, 3.5))
+    var menu_rect: Rect2 = controls.menu_button.get_global_rect()
+    assert(is_equal_approx(menu_rect.end.x, native.bounds.x - 24.0))
+    assert(controls.pointer_regions().has(menu_rect))
+    # A density-only change must resize the texture without moving hit regions.
+    native.density = 2.0
+    player._sync_overlay_metrics()
+    assert(overlay.size == Vector2i(1589, 722))
+    assert(is_equal_approx(overlay.oversampling_override, 2.0))
+    assert(controls.menu_button.get_global_rect().is_equal_approx(menu_rect))
+    native.density = 3.5
+    player._sync_overlay_metrics()
+    assert(overlay.size == Vector2i(2780, 1264))
     _tap(controls.menu_button)
     assert(controls.is_menu_open())
     _tap(controls.keyboard_button)

@@ -25,6 +25,12 @@ static func paths(base: String, game_root: String, engine: String, previous_root
     var current := directory(base, root)
     if _safe_parents(base, current):
         result.append(current)
+    if OS.get_name() == "Android" and base == OS.get_user_data_dir():
+        # The Java player keeps its session lock in the original bank. Its
+        # disposable data lives in the system cache under the same identity.
+        var android := OS.get_cache_dir().path_join("aether-unity/games").path_join(current.get_file())
+        if _safe_parents(OS.get_cache_dir(), android):
+            result.append(android)
     var roots := PackedStringArray([root])
     for previous in previous_roots:
         if not previous.is_empty() and previous not in roots:
@@ -88,6 +94,8 @@ static func all_paths(base: String) -> PackedStringArray:
     # These roots contain only regenerable resources. Legacy save banks contain
     # both saves and cache: enumerate their cache child, never the bank itself.
     var result := PackedStringArray([base.path_join("cache"), base.path_join("tyrano_cache"), base.path_join("renpy_sessions"), base.path_join(".artemis-emote-cache")])
+    if OS.get_name() == "Android" and base == OS.get_user_data_dir():
+        result.append(OS.get_cache_dir().path_join("aether-unity"))
     for legacy in ["yuris", "systemc_games"]:
         var parent_path := base.path_join(legacy)
         if _is_link(parent_path):

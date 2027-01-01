@@ -14,9 +14,15 @@ def ios_prelink_targets(build: Path, export: Path) -> list[Path]:
         if path.resolve() != path or not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f"Expected a local iOS Debug export: {path}")
 
-    return [build / "bridge/godot_extension" / archive for archive in (
-        "libaether_kiri_godot.a", "libaether_kiri_godot_merged.a",
-    )]
+    # combine_ios_static_extension has also folded both Rust libraries into
+    # the exported archive. Free their Cargo outputs before Xcode and the IPA
+    # compressor share the remaining disk space on the runner.
+    return [
+        build / "bridge/godot_extension/libaether_kiri_godot.a",
+        build / "bridge/godot_extension/libaether_kiri_godot_merged.a",
+        build / "siglus-rs-target",
+        build / "bridge/rfvp_runtime/prepared/target",
+    ]
 
 
 def ios_object_dirs(build: Path) -> list[Path]:

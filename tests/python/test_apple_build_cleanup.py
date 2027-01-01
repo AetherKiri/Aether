@@ -124,6 +124,8 @@ class AppleBuildCleanupTests(unittest.TestCase):
             "out/ios/debug/CMakeCache.txt",
             "out/ios/debug/compile_commands.json",
             "out/ios/debug/bridge/rfvp_runtime/libaether_rfvp_runtime.a",
+            "out/ios/debug/bridge/rfvp_runtime/prepared/Cargo.toml",
+            "out/ios/release/siglus-rs-target/release/libgame_launcher.a",
             "out/ios/debug/vcpkg_installed/lib/CMakeFiles/thirdparty.dir/keep.o",
             "out/ios/release/bridge/CMakeFiles/runtime.dir/keep.o",
         )]
@@ -131,6 +133,8 @@ class AppleBuildCleanupTests(unittest.TestCase):
             "out/ios/debug/bridge/godot_extension/libaether_kiri_godot.a",
             "out/ios/debug/bridge/godot_extension/libaether_kiri_godot_merged.a",
             "out/ios/debug/bridge/runtime/CMakeFiles/runtime.dir/object.o",
+            "out/ios/debug/siglus-rs-target/aarch64-apple-ios/debug/libgame_launcher.a",
+            "out/ios/debug/bridge/rfvp_runtime/prepared/target/aarch64-apple-ios/debug/librfvp.a",
             "out/ios/debug/packages/engine/CMakeFiles/engine.dir/src/main.cpp.o",
         )]
         for _ in range(2):
@@ -140,6 +144,24 @@ class AppleBuildCleanupTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), b"fixture")
         for path in discarded:
             self.assertFalse(path.exists())
+
+    def test_ios_debug_cargo_cleanup_waits_for_export_and_rejects_redirects(self):
+        rust = self.write("out/ios/debug/siglus-rs-target/debug/libgame_launcher.a")
+        staged = self.write("apps/godot_app/bin/ios/debug/libaether_kiri_godot.a")
+        self.assertEqual(self.run_cleanup("ios-debug-preexport").returncode, 0)
+        self.assertTrue(rust.exists())
+        self.assertNotEqual(self.run_cleanup("ios-debug-prelink").returncode, 0)
+        self.assertTrue(rust.exists())
+
+        self.write("out/godot/ios/debug/Aether.xcodeproj/project.pbxproj")
+        self.write("out/godot/ios/debug/Aether/bin/ios/debug/libaether_kiri_godot.a")
+        protected = self.write("protected/librfvp.a")
+        target = self.root / "out/ios/debug/bridge/rfvp_runtime/prepared/target"
+        target.parent.mkdir(parents=True)
+        target.symlink_to(protected.parent, target_is_directory=True)
+        self.assertNotEqual(self.run_cleanup("ios-debug-prelink").returncode, 0)
+        for path in (rust, staged, protected):
+            self.assertEqual(path.read_bytes(), b"fixture")
 
     def test_ios_debug_prelink_requires_independent_export_and_safe_targets(self):
         self.write("out/godot/ios/debug/Aether.xcodeproj/project.pbxproj")

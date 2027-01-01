@@ -4262,8 +4262,11 @@ void main() {
     for (int tri = 0; tri < tri_count; ++tri) {
         int vertex_base = pc.color0.w + tri * 4;
         vec4 tri_bounds = vertices.vertex[vertex_base + 3];
-        if (any(lessThan(p, tri_bounds.xy)) ||
-            any(greaterThan(p, tri_bounds.zw))) {
+        // A quad only needs the coverage test below. Early per-triangle
+        // rejection loses pixels in partial workgroups on Adreno 750.
+        // Keep the bounds optimization for larger meshes.
+        if (tri_count > 2 && (any(lessThan(p, tri_bounds.xy)) ||
+                              any(greaterThan(p, tri_bounds.zw)))) {
             continue;
         }
         vec4 v0 = vertices.vertex[vertex_base + 0];
@@ -12798,6 +12801,38 @@ public:
             if(dst) BridgeReleaseTexture(dst);
             if(mask) BridgeReleaseTexture(mask);
             if(masked) BridgeReleaseTexture(masked);
+        }
+        {
+            // Offset the quad and clip from the 8x8 compute grid. The same
+            // texels must survive both partial and full workgroups.
+            constexpr int w = 41, h = 33;
+            const tTVPRect full(0,0,w,h), quad(5,9,34,26), partial(7,3,30,23);
+            const tTVPPointD vertices[]{{5,9},{34,9},{34,26},{5,9},{34,26},{5,26}};
+            const tTVPPointD uv[]{{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
+            const uint8_t white[4]{255,255,255,255};
+            const auto src = BridgeCreateRgba(1,1,white,4);
+            const auto dst = BridgeCreateRgba(w,h,nullptr,w*4);
+            std::array<uint8_t,w*h*4> pixels{};
+            bool valid = src && dst;
+            for (const auto &clip : {full,quad,partial}) {
+                valid = valid && BridgeClearRgba(dst,0xff000000,&full) &&
+                    BridgeDrawTriangles(dst,src,2,&clip,vertices,uv,1,
+                        TVP_GODOT_GPU_TRIANGLE_TVP_BLEND | TVP_GODOT_GPU_BLEND_ALPHA) &&
+                    BridgeReadRgba(dst,pixels.data(),pixels.size(),w*4);
+                for (int y=0;y<h && valid;++y) for (int x=0;x<w;++x) {
+                    const bool inside = x>=quad.left && x<quad.right && y>=quad.top && y<quad.bottom &&
+                                        x>=clip.left && x<clip.right && y>=clip.top && y<clip.bottom;
+                    const auto *pixel = pixels.data()+(y*w+x)*4;
+                    // TVP's two fixed-point multiplies map 255 over 0 to 253.
+                    const int expected = inside ? 253 : 0;
+                    valid = valid && pixel[0]==expected && pixel[1]==expected &&
+                            pixel[2]==expected && pixel[3]==255;
+                }
+            }
+            if (src) BridgeReleaseTexture(src);
+            if (dst) BridgeReleaseTexture(dst);
+            result["tvp_quad_clip"] = valid;
+            okay = okay && valid;
         }
         result["ok"] = okay;
         return result;

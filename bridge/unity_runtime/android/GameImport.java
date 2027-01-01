@@ -94,7 +94,7 @@ final class GameImport {
                     for (File asset : assets) {
                         if (asset.toPath().equals(marker)) continue;
                         if (!Files.isRegularFile(asset.toPath(), LinkOption.NOFOLLOW_LINKS) ||
-                                !asset.getName().matches("[0-9]+-[0-9]+[.]bundle([.]mobile-[0-9]+([.]part)?)?|capture-[0-9]+[.]png|[.]aether-copy-[0-9]+-[0-9]+")) {
+                                !asset.getName().matches("[0-9]+-[0-9]+[.]bundle([.]mobile-[0-9]+([.]part)?)?|memory-[a-zA-Z0-9]{6}|capture-[0-9]+[.]png|[.]aether-copy-[0-9]+-[0-9]+")) {
                             known = false;
                             break;
                         }
@@ -352,6 +352,7 @@ final class GameImport {
             @Override public void write(int ignored) {}
             @Override public void write(byte[] ignored, int start, int length) {}
         }, sha))) {
+            if (version.startsWith("6000.")) stamp.writeUTF("gles-requirements-1");
             stamp.writeBoolean(il2cpp);
             stamp.writeBoolean(astc);
             if (astc) stamp.writeUTF("mobile-textures-2");

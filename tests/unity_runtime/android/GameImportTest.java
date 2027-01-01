@@ -54,6 +54,7 @@ public final class GameImportTest {
         Path dir = Files.createDirectory(player.resolve("aether-assets-" + suffix));
         Files.createFile(dir.resolve(".aether-session"));
         Files.createFile(dir.resolve("5-12.bundle.mobile-0"));
+        Files.createFile(dir.resolve("memory-Vx3s2B"));
         return dir;
     }
 
@@ -71,6 +72,7 @@ public final class GameImportTest {
             Path unknown = Files.createDirectory(player.resolve("aether-assets-ZZZZZZ"));
             Files.createFile(unknown.resolve("5-12.bundle"));
             Files.createFile(mixed.resolve("unrelated.dat"));
+            Files.createFile(mixed.resolve("memory-not-owned"));
             Files.createSymbolicLink(linked.resolve("5-12.bundle"), original);
             Path alias = Files.createSymbolicLink(player.resolve("aether-assets-xyxyxy"), game);
             Files.createFile(game.resolve(".aether-session"));

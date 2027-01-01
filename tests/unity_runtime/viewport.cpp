@@ -70,3 +70,17 @@ TEST_CASE("Unity limits landscape phone drawable pixels independently of the inp
     REQUIRE(portrait.drawableScale(3, true) == 3);
     REQUIRE(empty.drawableScale(3, true) == 3);
 }
+
+TEST_CASE("Full HD uses more drawable pixels without moving the phone input region") {
+    const Viewport phone{0, 0, 852, 393};
+    const auto fit = phone.fitGame({59, 0, 734, 372}, 16.0 / 9, 3, true);
+    const auto scale = fit.drawableScale(3, true, true);
+    REQUIRE(std::round(fit.width * scale) == 1920);
+    REQUIRE(static_cast<int>(fit.height * static_cast<float>(scale)) == 1080);
+    REQUIRE(fit.drawableScale(2, true, true) == 2);
+    REQUIRE(fit.drawableScale(3, false, true) == 3);
+    double x = 426, y = 392;
+    REQUIRE(fit.normalize(x, y));
+    REQUIRE(std::round(x * fit.width * scale) == 960);
+    REQUIRE(std::round(y * fit.height * scale) == 1077);
+}

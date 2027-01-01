@@ -222,6 +222,7 @@ def importer_framework(build, directory):
     # private to avoid collisions with the other engines in the Aether binary.
     run("xcrun", "--sdk", "iphoneos", "clang++", "-target", "arm64-apple-ios16",
         "-isysroot", sdk, "-dynamiclib", "-Wl,-u,_EmuImportApple", "-Wl,-exported_symbol,_EmuImportApple",
+        "-Wl,-u,_EmuImportPackedTextures", "-Wl,-exported_symbol,_EmuImportPackedTextures",
         "-Wl,-u,_EmuImportLegacyMetal", "-Wl,-exported_symbol,_EmuImportLegacyMetal",
         "-Wl,-u,_EmuImportLegacyMetalBundle", "-Wl,-exported_symbol,_EmuImportLegacyMetalBundle",
         "-Wl,-u,_EmuImportMobileBundleFile", "-Wl,-exported_symbol,_EmuImportMobileBundleFile",

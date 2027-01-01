@@ -27,6 +27,15 @@ func _is_onscripter_game(path: String) -> bool:
             return true
     return false
 
+func _wait_for_video_frame(player) -> Dictionary:
+    var state := {}
+    for i in range(600):
+        state = player.media_get_state()
+        if bool(state.get("frame_ready", false)) or int(state.get("status", 0)) == 4:
+            break
+        await process_frame
+    return state
+
 func _smoke_media_bridge(player, media_path: String) -> bool:
     if media_path.is_empty():
         return true
@@ -38,14 +47,7 @@ func _smoke_media_bridge(player, media_path: String) -> bool:
         player.media_close()
         return false
 
-    var state := {}
-    for i in range(600):
-        state = player.media_get_state()
-        if bool(state.get("frame_ready", false)):
-            break
-        if int(state.get("status", 0)) == 4:
-            break
-        await process_frame
+    var state := await _wait_for_video_frame(player)
     if not bool(state.get("frame_ready", false)):
         printerr("media frame timed out: %s" % str(state))
         player.media_close()
@@ -76,6 +78,28 @@ func _smoke_media_bridge(player, media_path: String) -> bool:
         str(state.get("has_video", false)),
     ])
     player.media_close()
+    var closed: Dictionary = player.media_get_state()
+    if bool(closed.get("has_video", true)) or bool(closed.get("frame_ready", true)):
+        printerr("stale video after media_close")
+        return false
+    # Reopen and skip during playback, without the pause and explicit seek above.
+    if not bool(player.media_open(media_path)) or int(player.media_play()) != 0:
+        printerr("media reopen failed: %s" % player.get_last_error())
+        player.media_close()
+        return false
+    state = await _wait_for_video_frame(player)
+    var started := Time.get_ticks_usec()
+    player.media_close()
+    var close_ms := float(Time.get_ticks_usec() - started) / 1000.0
+    closed = player.media_get_state()
+    if (
+        not bool(state.get("frame_ready", false))
+        or bool(closed.get("has_video", true))
+        or int(closed.get("frame_serial", -1)) != 0
+    ):
+        printerr("media skip failed: %s" % str(closed))
+        return false
+    print("media skip ok close_ms=%.2f" % close_ms)
     return true
 
 func _initialize() -> void:
@@ -146,10 +170,12 @@ func _initialize() -> void:
     player.set_render_backend(PlaybackBackend.renderer(backend))
     if is_onscripter:
         player.set_engine_option("runtime", String(route.engine_option))
-        var runtime_font := ProjectSettings.globalize_path(
-            "res://assets/fonts/aetherkiri-runtime-cjk.otf"
-        )
-        player.set_engine_option("default_font", runtime_font)
+    # Match the application host. ADVHD also needs a default font at open.
+    var runtime_font := ProjectSettings.globalize_path(
+        "res://assets/fonts/aetherkiri-runtime-cjk.otf"
+    )
+    player.set_engine_option("default_font", runtime_font)
+    if is_onscripter:
         var onscripter_encoding := OS.get_environment("AETHERKIRI_ONS_ENCODING").strip_edges()
         if not onscripter_encoding.is_empty():
             player.set_engine_option("onscripter_encoding", onscripter_encoding)

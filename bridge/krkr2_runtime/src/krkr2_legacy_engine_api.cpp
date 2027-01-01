@@ -3484,10 +3484,10 @@ engine_result_t engine_media_destroy(engine_media_handle_t media) {
   auto* impl = reinterpret_cast<engine_media_handle_s*>(media);
   {
     std::lock_guard<std::recursive_mutex> guard(impl->mutex);
-    if (impl->player != nullptr) {
-      impl->player->Stop();
-      impl->player.reset();
-    }
+    // Stop() is a user-visible pause and rewind. Seeking to zero here can
+    // block the frame thread on a demuxer sync just before we discard it.
+    // StandaloneMediaPlayer shuts down the decoder and joins its workers.
+    impl->player.reset();
   }
   delete impl;
   SetThreadError(nullptr);

@@ -77,7 +77,7 @@ var archive_toggle: Button
 func setup(owner_node: Node) -> void:
     controller = owner_node
     host = controller.host
-    design = DESIGN.new(controller.draft_theme)
+    design = DESIGN.new(controller.effective_theme())
     sidebar_width = design.metric("rail_width")
     archive_import = host.archive_import
     if is_instance_valid(archive_import):
@@ -217,8 +217,9 @@ func rebuild(preserve_scroll: bool = false, settings_direction: int = 0) -> void
     phone = size.x < 700
     sidebar_width = SIDEBAR_EXPANDED_WIDTH if sidebar_expanded else design.metric("rail_width")
     last_size = size
-    if design == null or design.mode != controller.draft_theme:
-        design = DESIGN.new(controller.draft_theme)
+    var palette: String = controller.effective_theme()
+    if design == null or design.mode != palette:
+        design = DESIGN.new(palette)
     host._configure_mobile_window()
     theme = design.native
     var default_font_size := 16 if phone else 14
@@ -403,7 +404,7 @@ func _discard_library_cache() -> void:
 
 func _library_key() -> String:
     return str([host.known_games.hash(), archive_entries_hash, controller.library_revision, language,
-        controller.draft_theme, controller.library_display, size, sidebar_width, query, recent_only,
+        controller.effective_theme(), controller.library_display, size, sidebar_width, query, recent_only,
         host._game_library_is_loading()])
 
 func _restore_scroll(value: int) -> void:
@@ -1177,7 +1178,7 @@ func _setting_field(parent: Control, title: String, control: Control, descriptio
     elif control is HSlider:
         value = "%d%%" % control.value
     elif key == "theme":
-        value = controller.draft_theme.capitalize()
+        value = _theme_label(controller.draft_theme)
     if editable:
         var summary := _label(value, 14, true)
         summary.name = "AstryxSettingSummary_" + key
@@ -1332,6 +1333,9 @@ func _interface_settings() -> void:
         _toggle(controls, _t("settings.picture_in_picture"), _t("settings.picture_in_picture_desc"), "picture_in_picture_enabled")
         _toggle(controls, _t("settings.landscape"), _t("settings.landscape_desc"), "force_landscape")
 
+func _theme_label(mode: String) -> String:
+    return _t("language.system" if mode == "system" else "style." + mode)
+
 func _theme_segment() -> Control:
     var group := HBoxContainer.new()
     group.add_theme_constant_override("separation", 0)
@@ -1339,16 +1343,16 @@ func _theme_segment() -> Control:
     panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
     panel.add_theme_stylebox_override("panel", design.box("subtle", 10, "", 0, Vector2(4, 4)))
     panel.add_child(group)
-    for mode in ["light", "dark"]:
+    for mode in controller.THEMES:
         var selected: bool = controller.draft_theme == mode
-        var button := _button(mode.capitalize(), func():
+        var button := _button(_theme_label(mode), func():
             controller.draft_theme = mode
             rebuild(true)
         , "quiet", "AstryxTheme_" + mode)
         button.toggle_mode = true
         button.button_pressed = selected
-        button.custom_minimum_size = Vector2(60, 36 if phone else 28)
-        var fill: StyleBoxFlat = design.box("surface" if selected else "", 6, "", 0, Vector2(12, 4))
+        button.custom_minimum_size = Vector2(60, 44 if phone else 28)
+        var fill: StyleBoxFlat = design.box("surface" if selected else "", 6, "", 0, Vector2(8 if phone else 12, 4))
         for state in ["normal", "hover", "pressed", "hover_pressed"]:
             button.add_theme_stylebox_override(state, fill)
         group.add_child(button)

@@ -4,6 +4,7 @@ extends Node
 const VIEW := preload("res://scripts/ui/astryx/astryx_shell.gd")
 const PREFERENCES := "user://astryx_shell.cfg"
 const APP_ICON := preload("res://scripts/ui/app_icon.gd")
+const THEMES := ["light", "dark", "system"]
 var host
 var enabled := true
 var theme_mode := "light"
@@ -34,7 +35,7 @@ func load_preferences(path: String = PREFERENCES) -> void:
         theme_mode = String(config.get_value("shell", "theme", "light"))
         background_effects = bool(config.get_value("shell", "background_effects", true))
         library_display = String(config.get_value("shell", "library_display", "cards"))
-    if theme_mode not in ["light", "dark"]:
+    if theme_mode not in THEMES:
         theme_mode = "light"
     draft_theme = theme_mode
     draft_background_effects = background_effects
@@ -67,8 +68,20 @@ func _attach() -> void:
         _ensure_view()
     host._configure_mobile_window()
 
+func effective_theme() -> String:
+    if draft_theme == "system":
+        return "dark" if host.system_dark else "light"
+    return draft_theme
+
+func sync_system_theme() -> void:
+    if draft_theme != "system" or not is_instance_valid(view) or view.design.mode == effective_theme():
+        return
+    view.rebuild(true)
+    if theme_mode == "system" and _icon_platform() not in ["iOS", "Android"]:
+        _apply_app_icon()
+
 func system_bar_color() -> Color:
-    return Color(String(VIEW.DESIGN.TOKENS.VALUES[draft_theme]["surface"]))
+    return Color(String(VIEW.DESIGN.TOKENS.VALUES[effective_theme()]["surface"]))
 
 func _ensure_view() -> void:
     if not is_instance_valid(host.shell_root):
@@ -226,15 +239,31 @@ func set_enabled(value: bool, persist: bool = true) -> void:
             host._rebuild_settings_view()
         elif host.shell_route == "detail":
             host._show_detail(host.selected_game)
+        # The classic palette may have changed while Astryx was active.
+        if host.style_mode == host.STYLE_SYSTEM:
+            host._sync_system_theme.call_deferred()
     if persist:
         _apply_app_icon()
 
 func app_icon_texture() -> Texture2D:
     # Preview the draft in the UI; only saved choices update the system icon.
-    return APP_ICON.texture(enabled, draft_theme == "dark")
+    return APP_ICON.texture(enabled, effective_theme() == "dark")
+
+func _icon_platform() -> String:
+    return OS.get_name()
 
 func _apply_app_icon() -> void:
-    APP_ICON.apply(enabled, theme_mode == "dark")
+    var platform := _icon_platform()
+    var follows_system: bool = theme_mode == "system" if enabled else host.style_mode == host.STYLE_SYSTEM
+    # Even restoring the primary icon prompts on iOS. Leave the installed
+    # icon alone in System mode, including on save, launch and shell changes.
+    if platform == "iOS" and follows_system:
+        return
+    var system_icon := enabled and follows_system and platform != "Android"
+    _set_launcher_icon(enabled and (theme_mode == "dark" or (system_icon and host.system_dark)))
+
+func _set_launcher_icon(dark: bool) -> void:
+    APP_ICON.apply(enabled, dark)
 
 func is_dirty() -> bool:
     return bool(host.dirty_settings) or draft_theme != theme_mode or draft_background_effects != background_effects

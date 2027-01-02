@@ -34,6 +34,13 @@ def stage(platform, runtime, destination):
     shutil.copytree(source, native / "mac-universal", copy_function=clone, dirs_exist_ok=True)
     shutil.rmtree(source)
     source.symlink_to(os.path.relpath(native / "mac-universal", source.parent), target_is_directory=True)
+    for major in ("6", "7"):
+        folder = target / "legacy" / major / "lib/py2-mac-universal"
+        if folder.is_dir():
+            code = native / ("renpy" + major)
+            shutil.copytree(folder, code, copy_function=clone)
+            shutil.rmtree(folder)
+            folder.symlink_to(os.path.relpath(code, folder.parent), target_is_directory=True)
     for file in (target / "lib/python3.12/site-packages/greenlet").glob("*.so"):
         destination = native / file.name
         clone(file, destination); file.unlink()

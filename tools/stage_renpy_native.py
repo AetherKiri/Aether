@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare an isolated macOS Ren'Py 8.5.3 SDK without changing the supplied SDK.
+"""Prepare an isolated macOS Ren'Py 8.6.2 SDK without changing the supplied SDK.
 
 The SDK's SDL Objective-C classes need unique runtime names inside Aether,
 which already embeds another SDL. Equal-length metadata renaming preserves
@@ -14,6 +14,16 @@ import subprocess
 from renpy_copy import clone
 
 
+def isolate_sdl(library, prefix):
+    symbols = subprocess.run(["nm", str(library)], check=True, capture_output=True, text=True).stdout
+    names = sorted(set(re.findall(r"_OBJC_CLASS_\$_((?:SDL|Cocoa_)\w+)", symbols)))
+    data = library.read_bytes()
+    for name in names:
+        data = data.replace(name.encode() + b"\0", (prefix + name[3:]).encode() + b"\0")
+    library.write_bytes(data)
+    subprocess.run(["codesign", "--force", "--sign", "-", str(library)], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", type=Path, required=True)
@@ -24,8 +34,8 @@ def main():
     output = args.output.resolve()
     if output.exists():
         parser.error("Use a fresh output directory")
-    if not (sdk / "renpy/vc_version.py").is_file() or "8.5.3.26051504" not in (sdk / "renpy/vc_version.py").read_text():
-        parser.error("The prototype requires the matching Ren'Py 8.5.3 SDK")
+    if not (sdk / "renpy/vc_version.py").is_file() or "8.6.2.26112614" not in (sdk / "renpy/vc_version.py").read_text():
+        parser.error("The prototype requires the matching Ren'Py 8.6.2 SDK")
     output.mkdir(parents=True)
     for name in ("renpy", "lib/python3.12", "lib/py3-mac-universal"):
         shutil.copytree(sdk / name, output / name, copy_function=clone,
@@ -37,15 +47,9 @@ def main():
     for metadata in args.greenlet.glob("greenlet-*.dist-info"):
         shutil.copytree(metadata, output / "lib/python3.12/site-packages" / metadata.name, copy_function=clone)
     library = output / "lib/py3-mac-universal/librenpython.dylib"
-    symbols = subprocess.run(["nm", str(library)], check=True, capture_output=True, text=True).stdout
-    names = sorted(set(re.findall(r"_OBJC_CLASS_\$_((?:SDL|Cocoa_)\w+)", symbols)))
-    data = library.read_bytes()
-    for name in names:
-        data = data.replace(name.encode() + b"\0", ("RNP" + name[3:]).encode() + b"\0")
-    library.write_bytes(data)
-    subprocess.run(["codesign", "--force", "--sign", "-", str(library)], check=True)
+    isolate_sdl(library, "RNP")
     (output / "AETHER_NATIVE_SDK.txt").write_text(
-        "Ren'Py 8.5.3.26051504. SDL Objective-C class metadata renamed SDL to RNP for embedding.\n"
+        "Ren'Py 8.6.2.26112614. SDL Objective-C class metadata renamed SDL to RNP for embedding.\n"
         "Original source: https://github.com/renpy/renpy and https://github.com/renpy/renpy-build\n")
     print(f"AETHER_RENPY_SDK={output}")
 

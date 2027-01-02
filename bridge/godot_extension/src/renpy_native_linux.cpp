@@ -1,4 +1,5 @@
 #include "renpy_native.h"
+#include "renpy_interpreter.h"
 #include <dlfcn.h>
 #include <cstdlib>
 #include <cstring>
@@ -17,7 +18,8 @@ namespace {
     };
     static Session *active;
     static void *runtime;
-    static std::string runtime_path, runtime_error;
+    static RenpyInterpreter interpreters[3];
+    static bool (*select_adapter)(void *);
     static int (*python_run)(const char *);
     static void (*set_bounds)(int, int);
     static void (*activate_context)();
@@ -88,10 +90,19 @@ namespace {
             void *data[32];
         } info = { { 2, 0, 20 } };
         auto wm = sdk_symbol<int (*)(void *, void *)>("SDL_GetWindowWMInfo");
-        if(!wm || !wm(window, &info) || info.subsystem != 2)
-            return;
-        active->display = info.data[0];
-        active->child = reinterpret_cast<unsigned long>(info.data[1]);
+        if(wm && wm(window, &info) && info.subsystem == 2) {
+            active->display = info.data[0];
+            active->child = reinterpret_cast<unsigned long>(info.data[1]);
+        } else {
+            active->display = renpy_window_property(runtime, window, "SDL.window.x11.display");
+            auto properties = sdk_symbol<unsigned (*)(void *)>("SDL_GetWindowProperties");
+            auto number = sdk_symbol<int64_t (*)(unsigned, const char *, int64_t)>("SDL_GetNumberProperty");
+            if(!active->display || !properties || !number)
+                return;
+            active->child = number(properties(window), "SDL.window.x11.window", 0);
+            if(!active->child)
+                return;
+        }
         auto reparent =
             x_symbol<int (*)(void *, unsigned long, unsigned long, int, int)>(
                 "XReparentWindow");
@@ -119,8 +130,6 @@ extern "C" void *aether_renpy_native_open(uint64_t window, const char *sdk,
     auto fail = [&](const std::string &message) -> void * {
         if(out_error)
             *out_error = strdup(message.c_str());
-        if(runtime && runtime_path.empty())
-            runtime_error = message;
         delete active;
         active = nullptr;
         return nullptr;
@@ -132,10 +141,13 @@ extern "C" void *aether_renpy_native_open(uint64_t window, const char *sdk,
     }
     active = new Session();
     active->parent = window;
-    if(!runtime_error.empty())
-        return fail(runtime_error + "; restart Aether before retrying");
-    if(!runtime_path.empty() && runtime_path != sdk)
-        return fail("Restart Aether before selecting another Ren'Py runtime");
+    int major = renpy_major(sdk);
+    bool legacy = major < 8;
+    auto &vm = interpreters[major - 6];
+    if(vm.library && (!vm.ready || vm.path != sdk))
+        return fail("Restart Aether before replacing a loaded SDK");
+    runtime = vm.library;
+    python_run = vm.run;
     if(!runtime) {
 #if defined(__aarch64__)
         const std::string platform = "linux-aarch64";
@@ -143,24 +155,27 @@ extern "C" void *aether_renpy_native_open(uint64_t window, const char *sdk,
         const std::string platform = "linux-x86_64";
 #endif
         const std::string library =
-            std::string(sdk) + "/lib/py3-" + platform + "/librenpython.so";
+            std::string(sdk) + (legacy ? "/lib/py2-" : "/lib/py3-") + platform +
+            "/librenpython" + (legacy ? std::to_string(major) : "") + ".so";
         Dl_info own{};
         dladdr(reinterpret_cast<void *>(&aether_renpy_native_open), &own);
         const std::string owner = own.dli_fname ? own.dli_fname : "";
         const std::string hook = owner.substr(0, owner.find_last_of('/')) +
             "/libaether_renpy_sdl_hook.so";
+        const char *variable = legacy ? "SDL_DYNAMIC_API" : "SDL3_DYNAMIC_API";
         const std::string previous =
-            getenv("SDL_DYNAMIC_API") ? getenv("SDL_DYNAMIC_API") : "";
+            getenv(variable) ? getenv(variable) : "";
         struct RestoreEnvironment {
+            const char *variable;
             std::string value;
             ~RestoreEnvironment() {
                 if(value.empty())
-                    unsetenv("SDL_DYNAMIC_API");
+                    unsetenv(variable);
                 else
-                    setenv("SDL_DYNAMIC_API", value.c_str(), 1);
+                    setenv(variable, value.c_str(), 1);
             }
-        } restore{ previous };
-        setenv("SDL_DYNAMIC_API", hook.c_str(), 1);
+        } restore{ variable, previous };
+        setenv(variable, hook.c_str(), 1);
         setenv("SDL_VIDEODRIVER", "x11", 1);
         setenv("AETHER_RENPY_NATIVE_LIBRARY", library.c_str(), 1);
         setenv("AETHER_RENPY_NATIVE_ADOPT",
@@ -168,7 +183,7 @@ extern "C" void *aether_renpy_native_open(uint64_t window, const char *sdk,
         setenv("RENPY_PLATFORM", platform.c_str(), 1);
         setenv("PYTHONUTF8", "1", 1);
         setenv("PYTHONDONTWRITEBYTECODE", "1", 1);
-        int flags = RTLD_NOW | RTLD_GLOBAL;
+        int flags = RTLD_NOW | (legacy ? RTLD_LOCAL : RTLD_GLOBAL);
 #ifdef RTLD_DEEPBIND
         flags |= RTLD_DEEPBIND;
 #endif
@@ -176,12 +191,14 @@ extern "C" void *aether_renpy_native_open(uint64_t window, const char *sdk,
         if(!runtime) {
             const std::string error = dlerror();
             if(previous.empty())
-                unsetenv("SDL_DYNAMIC_API");
+                unsetenv(variable);
             else
-                setenv("SDL_DYNAMIC_API", previous.c_str(), 1);
+                setenv(variable, previous.c_str(), 1);
             return fail(error);
         }
-        auto version = sdk_symbol<void (*)(unsigned char *)>("SDL_GetVersion");
+        vm.library = runtime;
+        vm.path = sdk;
+        auto version = dlsym(runtime, "SDL_GetVersion");
         auto initialize = sdk_symbol<void (*)(int)>("Py_InitializeEx");
         auto init = sdk_symbol<void (*)()>("init_librenpy");
         auto set_path = sdk_symbol<void (*)(const wchar_t *)>("Py_SetPath");
@@ -189,15 +206,19 @@ extern "C" void *aether_renpy_native_open(uint64_t window, const char *sdk,
             sdk_symbol<wchar_t *(*)(const char *, size_t *)>("Py_DecodeLocale");
         auto release = sdk_symbol<void (*)(void *)>("PyMem_RawFree");
         python_run = sdk_symbol<int (*)(const char *)>("PyRun_SimpleString");
-        if(!version || !initialize || !init || !set_path || !decode ||
-           !release || !python_run)
+        if(!version || !initialize || !init || !python_run ||
+           (!legacy && (!set_path || !decode || !release)))
             return fail("The supplied runtime has an incompatible native API");
-        unsigned char sdl[3];
-        version(sdl);
-        if(previous.empty())
-            unsetenv("SDL_DYNAMIC_API");
+        unsigned char sdl[3] = {};
+        int release_version = 0;
+        if(legacy)
+            reinterpret_cast<void (*)(unsigned char *)>(version)(sdl);
         else
-            setenv("SDL_DYNAMIC_API", previous.c_str(), 1);
+            release_version = reinterpret_cast<int (*)()>(version)();
+        if(previous.empty())
+            unsetenv(variable);
+        else
+            setenv(variable, previous.c_str(), 1);
         void *adapter = dlopen(hook.c_str(), RTLD_NOW | RTLD_NOLOAD);
         auto installed = adapter
             ? reinterpret_cast<bool (*)()>(
@@ -209,21 +230,29 @@ extern "C" void *aether_renpy_native_open(uint64_t window, const char *sdk,
         activate_context = adapter ? reinterpret_cast<void (*)()>(dlsym(
                                          adapter, "aether_renpy_sdl_activate"))
                                    : nullptr;
-        if(!installed || !installed() || sdl[0] != 2 || sdl[1] != 0 ||
-           sdl[2] != 20)
-            return fail("The native adapter requires the Ren'Py 8.5.3 SDL "
-                        "2.0.20 runtime");
-        const std::string path = std::string(sdk) + "/lib/python3.12:" + sdk +
-            "/lib/py3-" + platform;
-        wchar_t *wide = decode(path.c_str(), nullptr);
-        if(!wide)
-            return fail("Could not decode the runtime path");
+        select_adapter = adapter ? reinterpret_cast<decltype(select_adapter)>(
+            dlsym(adapter, "aether_renpy_sdl_select")) : nullptr;
+        if(!installed || !installed() || !select_adapter || !select_adapter(runtime) ||
+           (legacy ? (sdl[0] != 2 || sdl[1] != 0 || sdl[2] != 20) : release_version != 3004018))
+            return fail("Incompatible Ren'Py SDL runtime");
         init();
-        set_path(wide);
-        release(wide);
-        initialize(0);
-        runtime_path = sdk;
+        if(legacy) {
+            if(!vm.initialize_legacy(library.substr(0, library.find_last_of('/')), false))
+                return fail("Cannot initialize the Python 2 runtime");
+        } else {
+            const std::string path = std::string(sdk) + "/lib/python3.12:" + sdk +
+                "/lib/py3-" + platform;
+            wchar_t *wide = decode(path.c_str(), nullptr);
+            if(!wide)
+                return fail("Could not decode the runtime path");
+            set_path(wide);
+            release(wide);
+            initialize(0);
+        }
+        vm.ready = true;
+        vm.run = python_run;
     }
+    select_adapter(runtime);
     const std::string bridge = bootstrap;
     const std::string script = "import sys;sys.path[:0]=[" + literal(sdk) +
         "," + literal(greenlet) + "," +

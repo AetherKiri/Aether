@@ -1,5 +1,6 @@
 extends "res://scripts/tyrano_player_view.gd"
 
+const Version = preload("res://scripts/renpy_version.gd")
 const SaveStorage := preload("res://scripts/renpy_save_storage.gd")
 
 var session_directory := ""
@@ -19,8 +20,10 @@ func setup(app) -> void:
     super.setup(app)
     name = "RenpyPlayerView"
 
-static func storage_path(root: String) -> String:
-    return SaveStorage.storage_path(root)
+static func storage_path(root: String, major: String = "8") -> String:
+    var base := SaveStorage.storage_path(root)
+    # Keep the original Python 3 bank in place. Python 2 cannot read its pickles.
+    return base.path_join("renpy-" + major) if major in ["6", "7"] else base
 
 static func runtime_root() -> String:
     var configured := OS.get_environment("AETHER_RENPY_SDK").strip_edges()
@@ -70,11 +73,14 @@ func open_entry(value: Dictionary, route: Dictionary = {}) -> String:
     var sdk := runtime_root()
     if sdk.is_empty():
         sdk = native.prepare_runtime()
+    var major := Version.select(root, relative)
+    if not sdk.is_empty() and major != "8":
+        sdk = sdk.path_join("legacy/" + major)
     var greenlet := OS.get_environment("AETHER_RENPY_GREENLET").strip_edges()
-    if greenlet.is_empty():
-        greenlet = sdk.path_join("lib/python3.12/site-packages")
+    if greenlet.is_empty() or major != "8":
+        greenlet = sdk.path_join("lib/python3.12/site-packages" if major == "8" else "lib/python2.7/site-packages")
     if sdk.is_empty() or not FileAccess.file_exists(sdk.path_join("renpy.py")) or not FileAccess.file_exists(greenlet.path_join("greenlet/__init__.py")):
-        return host._t("renpy.runtime_missing")
+        return host._t("renpy.runtime_missing", [Version.VERSIONS[major]])
     var prepared: Dictionary = host._prepare_game_cache(entry, "renpy")
     if int(prepared.error) != OK:
         return host._t("renpy.session_failed")
@@ -84,15 +90,16 @@ func open_entry(value: Dictionary, route: Dictionary = {}) -> String:
     for stale in ["state.json", "command.json", "command.tmp"]:
         if FileAccess.file_exists(session_directory.path_join(stale)):
             DirAccess.remove_absolute(session_directory.path_join(stale))
-    for file_name in ["host.py", "overlay.rpy", "embedded.py"]:
+    for file_name in ["host.py", "overlay.rpy", "embedded.py", "session.py", "renpy6.py"]:
+        var source: String = "legacy.py" if file_name == "host.py" and major != "8" else file_name
         var file := FileAccess.open(session_directory.path_join(file_name), FileAccess.WRITE)
         if file == null:
             return host._t("renpy.session_failed")
-        file.store_buffer(FileAccess.get_file_as_bytes("res://renpy_runtime/" + file_name))
+        file.store_buffer(FileAccess.get_file_as_bytes("res://renpy_runtime/" + source))
         file.close()
     if host.runtime_default_font_path.is_empty():
         host._stage_runtime_fonts()
-    var manifest := {"sdk": sdk, "root": root, "game": root.path_join(relative), "saves": storage_path(root), "ui_font": host.runtime_default_font_path,
+    var manifest := {"version": Version.VERSIONS[major], "sdk": sdk, "root": root, "game": root.path_join(relative), "saves": storage_path(root, major), "ui_font": host.runtime_default_font_path,
         "embedded": true, "forward_input": OS.get_name() in ["macOS", "iOS"], "parent_pid": OS.get_process_id(), "debug": _probe_enabled()}
     var path := session_directory.path_join("manifest.json")
     var file := FileAccess.open(path, FileAccess.WRITE)

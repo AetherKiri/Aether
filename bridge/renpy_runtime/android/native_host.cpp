@@ -10,8 +10,15 @@
 #include <cstdlib>
 
 extern "C" void init_librenpy();
+#if PY_MAJOR_VERSION == 2
+extern "C" void initandroidembed();
+extern "C" void init_greenlet();
+#define AETHER_SITE "/lib/python2.7/site-packages"
+#else
+#define AETHER_SITE "/lib/python3.12/site-packages"
 extern "C" PyObject *PyInit_androidembed();
 extern "C" PyObject *PyInit__greenlet();
+#endif
 extern "C" int SDL_SetHint(const char *, const char *);
 extern "C" void SDL_PumpEvents();
 
@@ -115,6 +122,14 @@ aether_renpy_android_main(int, char **) {
 #endif
             SDL_SetHint("SDL_ANDROID_BLOCK_ON_PAUSE", "0");
             init_librenpy();
+#if PY_MAJOR_VERSION == 2
+            Py_OptimizeFlag = 1;
+            Py_SetPythonHome(const_cast<char *>(sdk_root.c_str()));
+            PyImport_AppendInittab("androidembed", initandroidembed);
+            PyImport_AppendInittab("greenlet._greenlet", init_greenlet);
+            Py_InitializeEx(0);
+            PyEval_InitThreads();
+#else
             PyImport_AppendInittab("androidembed", PyInit_androidembed);
             PyImport_AppendInittab("greenlet._greenlet", PyInit__greenlet);
             PyConfig config;
@@ -141,13 +156,14 @@ aether_renpy_android_main(int, char **) {
                 requests.clear();
                 continue;
             }
+#endif
             initialized = true;
         }
         const std::string bridge =
             request.bootstrap.substr(0, request.bootstrap.find_last_of('/'));
         const std::string script = "import sys;sys.path[:0]=[" +
             literal(request.sdk) + "," +
-            literal(request.sdk + "/lib/python3.12/site-packages") + "," +
+            literal(request.sdk + AETHER_SITE) + "," +
             literal(bridge) + "];__import__('embedded').open_session(" +
             literal(request.manifest) + ")";
         bool success = evaluate(script);

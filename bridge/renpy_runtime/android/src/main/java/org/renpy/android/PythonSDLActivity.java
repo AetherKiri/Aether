@@ -91,7 +91,11 @@ public class PythonSDLActivity extends SDLActivity {
     }
     @Override public void setOrientationBis(int width, int height, boolean resizable, String hint) {}
     @Override public void onDestroy() {
-        if (!mBrokenLibraries && !isChangingConfigurations()) RenpyHost.nativeShutdown();
+        if (!isChangingConfigurations()) {
+            if (!mBrokenLibraries) RenpyHost.nativeShutdown();
+            if (!org.aether.s6l.SDLActivity.mBrokenLibraries) RenpyHost.nativeShutdown6();
+            if (!org.aether.s7l.SDLActivity.mBrokenLibraries) RenpyHost.nativeShutdown7();
+        }
         super.onDestroy();
         if (mActivity == this && !isChangingConfigurations()) mActivity = null;
     }

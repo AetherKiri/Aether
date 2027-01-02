@@ -10,7 +10,10 @@ init 999 python:
             image = aether_renpy_host._controls_image
             if image is None:
                 return renpy.Render(width, height)
-            child = renpy.display.transform.Transform(image, xysize=(width, height))
+            if renpy.version_tuple[0] == 6:
+                child = renpy.display.transform.Transform(image, size=(width, height))
+            else:
+                child = renpy.display.transform.Transform(image, xysize=(width, height))
             return renpy.render(child, width, height, st, at)
 
         def event(self, ev, x, y, st):

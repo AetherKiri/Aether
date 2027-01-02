@@ -81,6 +81,7 @@ def main():
     parser.add_argument("--runtime", type=Path, help="Prepared native runtime (defaults to --sdk)")
     parser.add_argument("--godot", type=Path)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--versions", action="store_true", help="Reopen the same fixture across all three SDKs")
     parser.add_argument("--packed", action="store_true", help="Compile then test a packed .rpa-only fixture")
     parser.add_argument("--reversed-index", action="store_true", help="Use the length/offset RPA-3.0 variant with --packed")
     parser.add_argument("--patch", action="store_true", help="Test an external translation patch overriding the packed original")
@@ -109,6 +110,20 @@ def main():
                AETHER_RENPY_TEST_RESULT=str(output / "player-result.json"))
     if os.uname().sysname == "Darwin":
         env["AETHER_RENPY_TEST_RESIZE"] = "1"
+    if args.versions:
+        if args.packed:
+            parser.error("--versions needs the editable fixture")
+        env["AETHER_RENPY_TEST_VERSIONS"] = "1"
+        for major in ("6", "7"):
+            old = output / major
+            shutil.copytree(game, old)
+            (old / "game/script_version.txt").write_text("(6, 99, 12, 4)" if major == "6" else "(7, 8, 7)")
+            screens = old / "game/screens.rpy"
+            text = screens.read_text().replace('add "probe.svg"', 'add Solid("#19274e")')
+            screens.write_text(re.sub(r"(?m)^ +default_focus .*\n", "", text))
+            script = old / "game/script.rpy"
+            script.write_text(script.read_text().replace("import probe_hooks", "assert xrange(3)[2] == 2")
+                              .replace("probe_hooks.install()", "True").replace("if aether_probe_resize:", "if False:"))
     if args.patch:
         patch_project = output / "patch-source"
         shutil.copytree(game, patch_project)
@@ -141,7 +156,7 @@ init python:
     project = output / "project"
     project.mkdir()
     source = repo / "apps/godot_app"
-    for name in ["scripts", "tests", "assets", "bin", "legal", "builtin_demos", "renpy_runtime", "aether_kiri.gdextension"]:
+    for name in ["scripts", "config", "tests", "assets", "bin", "legal", "builtin_demos", "renpy_runtime", "aether_kiri.gdextension"]:
         (project / name).symlink_to(source / name, target_is_directory=(source / name).is_dir())
     (project / "project.godot").write_text(f'''config_version=5
 [application]

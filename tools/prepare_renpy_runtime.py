@@ -9,21 +9,25 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import socket
 import subprocess
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.request
 import zipfile
 
+import renpy_legacy
+
 REPO = Path(__file__).resolve().parents[1]
-VERSION = "8.5.3"
-RELEASE_TAG = "8.5.3.26051504"
+VERSION = "8.6.2"
+RELEASE_TAG = "8.6.2.26112614"
 INPUTS = {
-    "sdk.zip": ("https://www.renpy.org/dl/8.5.3/renpy-8.5.3-sdk.zip", "ff57648f9c04f27e381c48af6d8e3ee3cdec296bed4d3831f47f09b0a71b505e"),
-    "sdkarm.tar.bz2": ("https://www.renpy.org/dl/8.5.3/renpy-8.5.3-sdkarm.tar.bz2", "0579782517f203ba3535dcc2dab54e34bfc318f2f2a7510a5130b6f809f901f6"),
-    "renios.zip": ("https://www.renpy.org/dl/8.5.3/renpy-8.5.3-renios.zip", "c4fae153e8276ed0faed5e84ea3e0b7c4bf337f0e3208e9130c6a41748a83b2b"),
-    "rapt.zip": ("https://www.renpy.org/dl/8.5.3/renpy-8.5.3-rapt.zip", "8a12be34a2f5238d125ff6dd76a56772fd8e44838af864f81bca82c1059b00e6"),
+    "sdk.zip": ("https://www.renpy.org/dl/8.6.2/renpy-8.6.2-sdk.zip", "a740bb9c3268ebf9d78ea5f121c63ea6bcdfd7bd4ff6e5b139b8a8dbc56b6e97"),
+    "sdkarm.tar.bz2": ("https://www.renpy.org/dl/8.6.2/renpy-8.6.2-sdkarm.tar.bz2", "cf715fcca66992c8dc5c2e2b485c39e60ea7c964b2fad19e8fe8cc3c5be4cffd"),
+    "renios.zip": ("https://www.renpy.org/dl/8.6.2/renpy-8.6.2-renios.zip", "e3213e86476bc33cc6766f9ff36e2679272ad210dac3e5cd80e409ef6c2cfe5c"),
+    "rapt.zip": ("https://www.renpy.org/dl/8.6.2/renpy-8.6.2-rapt.zip", "dfd304ef619bae81db348c2a183fa14c97ac66a7407f23f3f727ac5c526e88e2"),
     "python.tgz": ("https://www.python.org/ftp/python/3.12.8/Python-3.12.8.tgz", "5978435c479a376648cb02854df3b892ace9ed7d32b1fead652712bee9d03a45"),
     "greenlet.tar.gz": ("https://files.pythonhosted.org/packages/3e/6e/0091f175ccd02b02bc8811bbcbcc6ac2e980be116e3b2f7a736ca322bf84/greenlet-3.5.6.tar.gz", "8e67c43bdfc88d5fee6db0d3e40175b362fc95fb85f0412d233b9b203c53a575"),
 }
@@ -32,6 +36,16 @@ INPUTS = {
 def digest(file):
     with file.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def open_url(url, timeout):
+    for attempt in range(3):
+        try:
+            return urllib.request.urlopen(url, timeout=timeout)
+        except urllib.error.URLError as error:
+            if attempt == 2 or not isinstance(error.reason, socket.gaierror):
+                raise
+            time.sleep(2 ** attempt)
 
 
 def fetch(cache, name, url=None, checksum=None):
@@ -48,7 +62,7 @@ def fetch(cache, name, url=None, checksum=None):
         temporary = Path(directory) / "download"
         for source_url in sources:
             try:
-                with urllib.request.urlopen(source_url, timeout=60) as source, temporary.open("wb") as output:
+                with open_url(source_url, timeout=60) as source, temporary.open("wb") as output:
                     shutil.copyfileobj(source, output)
             except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead):
                 if source_url == sources[-1]:
@@ -70,7 +84,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform", choices=("macos", "linux", "ios", "ios-simulator", "android"))
     parser.add_argument("--arch", choices=("arm64", "x86_64"), default=platform.machine().replace("aarch64", "arm64"))
-    parser.add_argument("--cache", type=Path, default=REPO / ".devtools/renpy/8.5.3")
+    parser.add_argument("--cache", type=Path, default=REPO / ".devtools/renpy/8.6.2")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--ndk", type=Path)
     args = parser.parse_args()
@@ -104,7 +118,7 @@ def main():
         sdk.mkdir(exist_ok=True)
         # Extract only shared engine data and the requested desktop platform.
         with zipfile.ZipFile(fetch(cache, "sdk.zip")) as archive:
-            prefix = "renpy-8.5.3-sdk/"
+            prefix = "renpy-8.6.2-sdk/"
             for name in archive.namelist():
                 if not name.startswith(prefix) or name.endswith("/"): continue
                 relative = name[len(prefix):]
@@ -120,8 +134,11 @@ def main():
         tar_extract(fetch(cache, "sdkarm.tar.bz2"), arm)
         native = next(arm.glob("*/lib/py3-linux-aarch64"))
         shutil.copytree(native, sdk / "lib/py3-linux-aarch64", dirs_exist_ok=True)
+    legacy_cache = cache / "legacy"
+    legacy = renpy_legacy.sources(legacy_cache, fetch, tar_extract, args.platform, args.arch)
     if args.platform in ("macos", "linux"):
-        metadata = json.load(urllib.request.urlopen("https://pypi.org/pypi/greenlet/3.5.6/json", timeout=30))
+        with open_url("https://pypi.org/pypi/greenlet/3.5.6/json", timeout=30) as source:
+            metadata = json.load(source)
         architecture = "aarch64" if args.arch == "arm64" else "x86_64"
         wheel = next(item for item in metadata["urls"] if "cp312-cp312" in item["filename"] and
             ("macosx_11_0_universal2" in item["filename"] if args.platform == "macos" else "manylinux" in item["filename"] and architecture in item["filename"]))
@@ -138,6 +155,7 @@ def main():
             for name in ("renpy.py", "LICENSE.txt"):
                 shutil.copy2(sdk / name, output / name)
             shutil.copytree(package, output / "lib/python3.12/site-packages", dirs_exist_ok=True)
+        renpy_legacy.desktop(legacy_cache, output, legacy, args.platform, args.arch)
         ready.write_text(json.dumps({"identity":identity, "version":VERSION, "platform":args.platform, "arch":args.arch}))
         print(output)
         return
@@ -154,11 +172,18 @@ def main():
     if args.platform.startswith("ios"):
         extra = ["--device"] if args.platform == "ios" else []
         subprocess.run(["python3", str(REPO / "tools/build_renpy_ios.py"), "--renios", str(fetch(cache, "renios.zip")), "--arch", args.arch, *common, *extra], check=True)
+        include, config2, greenlet2, renios = legacy
+        for major, root in renpy_legacy.stage(legacy_cache, output / "renpy-runtime", greenlet2):
+            subprocess.run(["python3", str(REPO / "tools/build_renpy_ios.py"), "--renios", str(renios),
+                            "--arch", args.arch, "--sdk", root, "--output", str(output), "--legacy-major", major,
+                            "--greenlet-source", greenlet2, "--python-include", include, "--python-config", config2,
+                            *extra], check=True)
     else:
         ndk = args.ndk or os.environ.get("ANDROID_NDK_HOME") or os.environ.get("ANDROID_NDK")
         if not ndk: parser.error("--ndk or ANDROID_NDK_HOME is required")
         abi = "arm64-v8a" if args.arch == "arm64" else "x86_64"
-        subprocess.run(["python3", str(REPO / "tools/build_renpy_android.py"), "--rapt", str(fetch(cache, "rapt.zip")), "--ndk", str(ndk), "--abi", abi, *common], check=True)
+        subprocess.run(["python3", str(REPO / "tools/build_renpy_android.py"), "--rapt", str(fetch(cache, "rapt.zip")), "--ndk", str(ndk), "--abi", abi,
+                        "--legacy-cache", legacy_cache, "--legacy-rapt", legacy[3], *common], check=True)
     ready.write_text(json.dumps({"identity":identity, "version":VERSION, "platform":args.platform, "arch":args.arch}))
     print(output)
 

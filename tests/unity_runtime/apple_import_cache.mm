@@ -65,7 +65,33 @@ int main() {
         assert([fm createSymbolicLinkAtPath:linked withDestinationPath:current error:nil]);
         NSString *nested = create(@"2");
         assert([fm createDirectoryAtPath:[nested stringByAppendingPathComponent:@"Data/Saves"] withIntermediateDirectories:NO attributes:nil error:nil]);
+        // A killed ASTC import leaves a partial output next to the original
+        // stream. A prefix, a broken staging tree or a symlink is not proof.
+        auto staging = ^NSString *(NSString *kind) {
+            NSString *name = [@"preparing-" stringByAppendingString:
+                [kind isEqual:@"unknown"] ? @"other" : NSUUID.UUID.UUIDString];
+            NSString *dir = [bank stringByAppendingPathComponent:name];
+            NSString *data = [dir stringByAppendingPathComponent:@"Data"];
+            assert([fm createDirectoryAtPath:data withIntermediateDirectories:YES attributes:nil error:nil]);
+            auto touch = ^(NSString *path) {
+                assert([@"test" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+            };
+            touch([data stringByAppendingPathComponent:@"globalgamemanagers"]);
+            NSString *source = [data stringByAppendingPathComponent:@"sharedassets0.assets.resS"];
+            NSString *partial = [source stringByAppendingPathExtension:@"aether-astc"];
+            if (![kind isEqual:@"missing"]) touch(source);
+            if ([kind isEqual:@"link"]) assert([fm createSymbolicLinkAtPath:partial withDestinationPath:save error:nil]);
+            else if (![kind isEqual:@"no-partial"]) touch(partial);
+            if ([kind isEqual:@"save"]) touch([data stringByAppendingPathComponent:@"savedata"]);
+            if ([kind isEqual:@"interrupted"]) touch([dir stringByAppendingPathComponent:@"display.json"]);
+            if ([kind isEqual:@"extra"]) touch([dir stringByAppendingPathComponent:@"progress"]);
+            return dir;
+        };
+        NSString *interrupted = staging(@"interrupted");
+        NSArray *keep = @[staging(@"unknown"), staging(@"missing"), staging(@"link"), staging(@"no-partial"),
+                          staging(@"save"), staging(@"extra")];
         RemoveObsoleteUnityImports(bank, incomplete.lastPathComponent);
+        assert([fm fileExistsAtPath:interrupted]);
         assert([fm fileExistsAtPath:obsolete] && [fm fileExistsAtPath:failed]);
         assert([@"[]" writeToFile:[incomplete stringByAppendingPathComponent:@"complete.json"]
             atomically:YES encoding:NSUTF8StringEncoding error:nil]);
@@ -73,6 +99,8 @@ int main() {
         assert([fm fileExistsAtPath:obsolete] && [fm fileExistsAtPath:failed]);
         RemoveObsoleteUnityImports(bank, current.lastPathComponent);
         assert(![fm fileExistsAtPath:obsolete] && ![fm fileExistsAtPath:failed]);
+        assert(![fm fileExistsAtPath:interrupted]);
+        for (NSString *dir in keep) assert([fm fileExistsAtPath:dir]);
         for (NSString *path in @[current, older, other, unknown, linked, incomplete, nested, linkedError, errorDir, unidentified, save])
             assert([fm fileExistsAtPath:path]);
         assert([[NSString stringWithContentsOfFile:save encoding:NSUTF8StringEncoding error:nil] isEqual:@"progress"]);
@@ -92,8 +120,10 @@ int main() {
         NSString *macError = makeMac(@"f");
         assert([@"keep" writeToFile:[macError.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"script.error"]
             atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        NSString *preparingMac = staging(@"in-use");
         RemoveObsoleteUnityImports(bank, importName(@"3"), [NSSet setWithObject:running.stringByResolvingSymlinksInPath]);
         assert(![fm fileExistsAtPath:dead]);
+        assert([fm fileExistsAtPath:preparingMac]);
         for (NSString *path in @[mac, running, real, macError, save, current]) assert([fm fileExistsAtPath:path]);
         NSString *original = [base stringByAppendingPathComponent:@"original"];
         NSString *copy = [base stringByAppendingPathComponent:@"clone"];

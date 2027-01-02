@@ -40,6 +40,12 @@ def stage(build: Path):
     application = tree.find("application")
     if application is None:
         raise ValueError("Android template has no application")
+    # Godot's singleInstancePerTask clears the player above the library on
+    # launcher re-entry. Keep the task intact, including activity results.
+    for node in application.findall("activity"):
+        if (node.get(f"{{{android}}}name") in (".GodotApp", "com.godot.game.GodotApp")
+                and node.get(f"{{{android}}}launchMode") == "singleInstancePerTask"):
+            node.set(f"{{{android}}}launchMode", "singleTop")
     application.set(f"{{{android}}}name", "org.github.krkr2.aetherkiri.EngineBridge")
     authority = "${applicationId}.aether.saves"
     provider = next((item for item in application.findall("provider") if item.get(f"{{{android}}}authorities") == authority), None)

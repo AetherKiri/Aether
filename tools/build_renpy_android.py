@@ -82,7 +82,7 @@ def build_legacy(archive, major, root, output, jni, abi, compiler, cache, greenl
             moved = data.replace(b"org.libsdl.app.", (package + ".").encode()).replace(b"org/libsdl/app/", (package.replace(".", "/") + "/").encode())
             if moved != data:
                 file.write_bytes(moved)
-    base = [str(compiler), "-O2", "-fPIC", "-I" + str(cache / "Python-2.7.18/Include"), "-I" + str(cache / "python-config")]
+    base = [str(compiler), "-O2", "-fPIC", "-I" + str(cache / "Python-2.7.18/Include"), "-I" + str(output)]
     obj = output / "greenlet2.o"
     subprocess.run(base + ["-x", "c", "-c", greenlet / "src/greenlet/greenlet.c", "-o", obj], check=True)
     exports = ["Java_org_aether_renpy_RenpyHost_native" + n for n in ("Open", "Close", "Input", "Error", "Shutdown")]
@@ -201,6 +201,10 @@ def main():
         "-o", str(jni / "libaether_renpy_android.so")], check=True)
     cache = args.legacy_cache.resolve()
     greenlet2 = cache / "greenlet-1.1.3"
+    # Linux configure can detect crypt.h, which the Android NDK does not ship.
+    # Override only the Android copy shared by greenlet and the Python 2 host.
+    config = (cache / "python-config/pyconfig.h").read_bytes()
+    (output / "pyconfig.h").write_bytes(config + b"\n#undef HAVE_CRYPT_H\n")
     with zipfile.ZipFile(args.legacy_rapt) as archive:
         for major, root in renpy_legacy.stage(cache, runtime, greenlet2):
             build_legacy(archive, major, root, output, jni, args.abi, compiler, cache, greenlet2)

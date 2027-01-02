@@ -54,6 +54,9 @@ namespace godot { void RegisterAetherUnityPlayer(); }
 #include "rfvp_runtime_provider.h"
 #endif
 #include "engine_gpu_bridge.h"
+#if defined(AETHER_LUCA_GPU_TRANSITIONS)
+#include "luca/transition_device.h"
+#endif
 #include "GodotGpuBarrierShadowPlanner.h"
 #include "RuntimeTickPacer.h"
 #include "RuntimePcmWave.h"
@@ -8068,9 +8071,10 @@ bool ExecuteArtemisGpuShader(
     return success;
 }
 
-bool BridgeApplyFragment(uint64_t dst, const uint64_t *sources,
-                         uint32_t source_count, const char *fragment_utf8,
-                         const float *constants, uint32_t constant_count) {
+bool SubmitBridgeFragment(uint64_t dst, const uint64_t *sources,
+                          uint32_t source_count, const char *fragment_utf8,
+                          const float *constants, uint32_t constant_count,
+                          bool wait_for_encoding) {
     if (!sources || source_count < 1 || source_count > 8 ||
         !fragment_utf8 || !*fragment_utf8 || std::strlen(fragment_utf8) > 256*1024 ||
         constant_count > 32 || (constant_count && !constants)) return false;
@@ -8107,7 +8111,14 @@ bool BridgeApplyFragment(uint64_t dst, const uint64_t *sources,
     op->src = request->textures.front().image.resident_texture;
     op->dst = request->resident_output;
     op->artemis_shader = std::move(request);
-    return RunGodotGpuOpAsync(op);
+    return wait_for_encoding ? RunGodotGpuOpSync(op) : RunGodotGpuOpAsync(op);
+}
+
+bool BridgeApplyFragment(uint64_t dst, const uint64_t *sources,
+                         uint32_t source_count, const char *fragment_utf8,
+                         const float *constants, uint32_t constant_count) {
+    return SubmitBridgeFragment(dst, sources, source_count, fragment_utf8,
+                                constants, constant_count, false);
 }
 
 void WriteArtemisShaderError(const std::string &message, char *error_utf8,
@@ -10375,6 +10386,18 @@ public:
         callbacks.poll_read_rgba = BridgePollReadRgba;
         callbacks.discard_read_rgba = BridgeDiscardReadRgba;
         callbacks.flush = BridgeFlush;
+#if defined(AETHER_LUCA_GPU_TRANSITIONS)
+        static const luca_transition_device_v1 luca_device{
+            BridgeCreateRgba, BridgeReleaseTexture,
+            [](uint64_t id, const void *rgba, uint32_t stride) {
+                return BridgeUpdateRgba(id, rgba, stride, nullptr);
+            },
+            [](uint64_t target, const uint64_t *inputs, uint32_t count,
+               const char *source, const float *params, uint32_t length) {
+                return SubmitBridgeFragment(target, inputs, count, source, params, length, true);
+            }};
+        AetherLucaRegisterTransitionDevice(&luca_device);
+#endif
 #if defined(AETHERKIRI_WITH_KRKR2)
         // These ABI wrappers install callbacks in the KiriKiri renderer.
         // Independent providers receive their own bridge tables below.
@@ -11730,7 +11753,11 @@ public:
                     last_native_texture_height_ = 0;
                     last_native_texture_serial_ = UINT64_MAX;
                 }
-                if (normalized_backend == ENGINE_RENDERER_GPU_BRIDGE) {
+                // Luca publishes a completed bridge texture only while a
+                // transition is visible. Do not retain a delayed ring slot
+                // across the next CPU overlay, even in GPU Bridge mode.
+                const bool direct_transition = runtime_id_ == "luca";
+                if (normalized_backend == ENGINE_RENDERER_GPU_BRIDGE && !direct_transition) {
                     const auto present_started = std::chrono::steady_clock::now();
                     Ref<Texture2D> presented_texture =
                         update_presented_bridge_texture(
@@ -11767,7 +11794,7 @@ public:
                     // Artemis that extra slot is the previous E-mote pose and
                     // becomes a visible one-frame flash after a tap.
                     if (DirectPresentGodotNativeFrameEnabled() ||
-                        artemis_logical_frame_pacing_) {
+                        artemis_logical_frame_pacing_ || direct_transition) {
                         Ref<Texture2D> native_texture =
                             ResolveBridgeTexture(texture_id);
                         if (native_texture.is_valid()) {
@@ -15060,6 +15087,9 @@ void DeinitializeAetherRuntime(ModuleInitializationLevel level) {
 #endif
 #if defined(AETHERKIRI_WITH_RFVP)
     aetherkiri::rfvp::RegisterGpuBridge(nullptr, nullptr);
+#endif
+#if defined(AETHER_LUCA_GPU_TRANSITIONS)
+    AetherLucaRegisterTransitionDevice(nullptr);
 #endif
 #if defined(AETHERKIRI_INTERNAL_FRAME_EFFECTS)
     UnregisterAetherInternalFrameEffects();

@@ -16,7 +16,7 @@ dependencies = [
  "ruffle_render_wgpu",
  "ruffle_video_software",
  "sha2",
- "swf 0.3.0",
+ "swf 0.5.0",
 ]
 
 [[package]]
@@ -118,7 +118,7 @@ checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
 
 [[package]]
 name = "asc"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "anyhow",
 ]
@@ -187,6 +187,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "bitter"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2c0e47498147b8c7df046db864c63b6d39c9536e17492d74ec32465421feb38"
+
+[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -216,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "build_playerglobal"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "asc",
  "clap",
@@ -225,7 +231,7 @@ dependencies = [
  "quote",
  "rascal",
  "regex",
- "swf 0.3.0",
+ "swf 0.5.0",
  "walkdir",
 ]
 
@@ -291,9 +297,9 @@ checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
 name = "chardetng"
-version = "0.1.17"
+version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "14b8f0b65b7b08ae3c8187e8d77174de20cb6777864c6b832d8ad365999cf1ea"
+checksum = "13de944a44b5064ee5d3a5ceccc49a41bfec50f2580e66f82e87703acdb88b53"
 dependencies = [
  "cfg-if",
  "encoding_rs",
@@ -385,9 +391,9 @@ dependencies = [
 
 [[package]]
 name = "convert_case"
-version = "0.11.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "affbf0190ed2caf063e3def54ff444b449371d55c58e513a95ab98eca50adb49"
+checksum = "1af709f1f33454bf52eadfc8c78b3b9ef9cb26fb54d16dc9cd9a7299f899fd1b"
 dependencies = [
  "unicode-segmentation",
 ]
@@ -728,18 +734,18 @@ dependencies = [
 
 [[package]]
 name = "enumset"
-version = "1.1.13"
+version = "1.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "839c4174b41e75c8f7306110b2c51996a293b8d1d850edd529011841d9fede7d"
+checksum = "2e6bd2d7c76d078cd7a460fa169f778c42c026fe16d90e37d7a45d37181bdce5"
 dependencies = [
  "enumset_derive",
 ]
 
 [[package]]
 name = "enumset_derive"
-version = "0.15.0"
+version = "0.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4bd536557b58c682b217b8fb199afdff47cd3eff260623f19e77074eb073d63a"
+checksum = "f60587c2044cabd91c4d4c73e3912e9f1ea7d76905f31c7eec51869305dae044"
 dependencies = [
  "darling",
  "proc-macro2",
@@ -783,12 +789,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fax"
-version = "0.2.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "caf1079563223d5d59d83c85886a56e586cfd5c1a26292e971a0fa266531ac5a"
-
-[[package]]
 name = "fdeflate"
 version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -805,8 +805,8 @@ checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
 
 [[package]]
 name = "flash-lso"
-version = "0.6.0"
-source = "git+https://github.com/ruffle-rs/rust-flash-lso?rev=61b717248aae853a4f5d8a103eba704268d286c8#61b717248aae853a4f5d8a103eba704268d286c8"
+version = "0.7.0"
+source = "git+https://github.com/ruffle-rs/rust-flash-lso?rev=11a0836a52c4aacbca96d8299bffd12f9715eec2#11a0836a52c4aacbca96d8299bffd12f9715eec2"
 dependencies = [
  "enumset",
  "nom",
@@ -867,9 +867,9 @@ dependencies = [
 
 [[package]]
 name = "fluent-template-macros"
-version = "0.13.3"
+version = "0.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "748050b3fb6fd97b566aedff8e9e021389c963e73d5afbeb92752c2b8d686c6c"
+checksum = "3f17b7ed5b7108d57ca049e1fa7583d4fadbb71ef0e47a72dc847c1e704f37fb"
 dependencies = [
  "flume",
  "ignore",
@@ -881,9 +881,9 @@ dependencies = [
 
 [[package]]
 name = "fluent-templates"
-version = "0.13.3"
+version = "0.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "56264446a01f404469aef9cc5fd4a4d736f68a0f52482bf6d1a54d6e9bbd9476"
+checksum = "97fc3bfc211d9a9210bd7ccba798da57148e5b02c62b98b6cef09d7228f2f232"
 dependencies = [
  "fluent-bundle",
  "fluent-langneg",
@@ -908,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "flv-rs"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "bitflags 2.13.2",
  "thiserror",
@@ -928,9 +928,9 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "form_urlencoded"
-version = "1.2.2"
+version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
+checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
 ]
@@ -1152,7 +1152,7 @@ dependencies = [
 [[package]]
 name = "h263-rs"
 version = "0.1.0"
-source = "git+https://github.com/ruffle-rs/h263-rs?rev=27ee833ca97aadd2a14cf0b3b4ec8b53f31ff6bd#27ee833ca97aadd2a14cf0b3b4ec8b53f31ff6bd"
+source = "git+https://github.com/ruffle-rs/h263-rs?rev=8215bc7a716f0aa7e0a9bbe97af76c97ac0bfb82#8215bc7a716f0aa7e0a9bbe97af76c97ac0bfb82"
 dependencies = [
  "bitflags 2.13.2",
  "num-traits",
@@ -1162,16 +1162,16 @@ dependencies = [
 [[package]]
 name = "h263-rs-deblock"
 version = "0.1.0"
-source = "git+https://github.com/ruffle-rs/h263-rs?rev=27ee833ca97aadd2a14cf0b3b4ec8b53f31ff6bd#27ee833ca97aadd2a14cf0b3b4ec8b53f31ff6bd"
+source = "git+https://github.com/ruffle-rs/h263-rs?rev=8215bc7a716f0aa7e0a9bbe97af76c97ac0bfb82#8215bc7a716f0aa7e0a9bbe97af76c97ac0bfb82"
 dependencies = [
- "itertools 0.15.0",
+ "itertools",
  "wide",
 ]
 
 [[package]]
 name = "h263-rs-yuv"
 version = "0.1.0"
-source = "git+https://github.com/ruffle-rs/h263-rs?rev=27ee833ca97aadd2a14cf0b3b4ec8b53f31ff6bd#27ee833ca97aadd2a14cf0b3b4ec8b53f31ff6bd"
+source = "git+https://github.com/ruffle-rs/h263-rs?rev=8215bc7a716f0aa7e0a9bbe97af76c97ac0bfb82#8215bc7a716f0aa7e0a9bbe97af76c97ac0bfb82"
 dependencies = [
  "bytemuck",
  "wide",
@@ -1388,7 +1388,9 @@ dependencies = [
  "byteorder-lite",
  "moxcms",
  "num-traits",
- "tiff",
+ "png",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -1427,15 +1429,6 @@ name = "is_terminal_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
-
-[[package]]
-name = "itertools"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b192c782037fadd9cfa75548310488aabdbf3d2da73885b31bd0abd03351285"
-dependencies = [
- "either",
-]
 
 [[package]]
 name = "itertools"
@@ -1479,12 +1472,6 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
-
-[[package]]
-name = "jpeg-decoder"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
 
 [[package]]
 name = "js-sys"
@@ -1684,9 +1671,9 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "naga"
-version = "30.0.1"
+version = "30.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a616d2fb8c89516ac2723a581f69d6c18576046bed761bd6b305e5618e6ae130"
+checksum = "fd0dd362bf26c0ffdd143df6da66a25d287e196eff482f117771010b207ad163"
 dependencies = [
  "arrayvec",
  "bit-set",
@@ -1710,7 +1697,7 @@ dependencies = [
 
 [[package]]
 name = "naga-agal"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "bitflags 2.13.2",
  "naga",
@@ -1720,7 +1707,7 @@ dependencies = [
 
 [[package]]
 name = "naga-pixelbender"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "naga",
@@ -1751,7 +1738,7 @@ dependencies = [
 [[package]]
 name = "nihav_codec_support"
 version = "0.1.0"
-source = "git+https://github.com/ruffle-rs/nihav-vp6?rev=12d0bdf10a85641dc2de3d6900c747894431ed77#12d0bdf10a85641dc2de3d6900c747894431ed77"
+source = "git+https://github.com/ruffle-rs/nihav-vp6?rev=b412f20bb62d3e84a022e34a2cdb08f84584a58f#b412f20bb62d3e84a022e34a2cdb08f84584a58f"
 dependencies = [
  "nihav_core",
 ]
@@ -1759,12 +1746,12 @@ dependencies = [
 [[package]]
 name = "nihav_core"
 version = "0.1.0"
-source = "git+https://github.com/ruffle-rs/nihav-vp6?rev=12d0bdf10a85641dc2de3d6900c747894431ed77#12d0bdf10a85641dc2de3d6900c747894431ed77"
+source = "git+https://github.com/ruffle-rs/nihav-vp6?rev=b412f20bb62d3e84a022e34a2cdb08f84584a58f#b412f20bb62d3e84a022e34a2cdb08f84584a58f"
 
 [[package]]
 name = "nihav_duck"
 version = "0.1.0"
-source = "git+https://github.com/ruffle-rs/nihav-vp6?rev=12d0bdf10a85641dc2de3d6900c747894431ed77#12d0bdf10a85641dc2de3d6900c747894431ed77"
+source = "git+https://github.com/ruffle-rs/nihav-vp6?rev=b412f20bb62d3e84a022e34a2cdb08f84584a58f#b412f20bb62d3e84a022e34a2cdb08f84584a58f"
 dependencies = [
  "nihav_codec_support",
  "nihav_core",
@@ -1993,7 +1980,7 @@ checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
 
 [[package]]
 name = "pixel_bender"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "byteorder",
  "num-derive",
@@ -2093,16 +2080,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
-name = "quick-error"
-version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
-
-[[package]]
 name = "quick-xml"
-version = "0.37.5"
+version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "331e97a1af0bf59823e6eadffe373d7b27f485be8748f71471c662c1f269b7fb"
+checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
 dependencies = [
  "memchr",
 ]
@@ -2146,14 +2127,14 @@ checksum = "ca45419789ae5a7899559e9512e58ca889e41f04f1f2445e9f4b290ceccd1d08"
 
 [[package]]
 name = "rascal"
-version = "0.3.6"
+version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba78442f12cbfa28edad7c0f1e02c370cb2d985fb7de98962e2c6893e6bd4d85"
+checksum = "4a4e4f32ae7afcbe78a5ef73b1fea1adc452b6dca5a72a7c892ef2efcebe9950"
 dependencies = [
  "annotate-snippets",
  "indexmap",
  "serde",
- "swf 0.3.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "swf 0.5.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "winnow",
 ]
 
@@ -2224,10 +2205,9 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "regress"
-version = "0.10.3"
-source = "git+https://github.com/ruffle-rs/regras3?rev=6d48179d6bd448f2cc66b76352c9f048dde968d1#6d48179d6bd448f2cc66b76352c9f048dde968d1"
+version = "0.12.0"
+source = "git+https://github.com/ruffle-rs/regras3?rev=1500b967d66515c35bd79e35bf2ff3197a7cd4c4#1500b967d66515c35bd79e35bf2ff3197a7cd4c4"
 dependencies = [
- "hashbrown 0.16.1",
  "memchr",
 ]
 
@@ -2239,16 +2219,15 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "ruffle_common"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "fnv",
  "gc-arena",
  "hashbrown 0.17.1",
  "quick-xml",
- "regress",
  "ruffle_macros",
  "ruffle_wstr",
- "swf 0.3.0",
+ "swf 0.5.0",
  "thiserror",
  "tracing",
  "url",
@@ -2256,7 +2235,7 @@ dependencies = [
 
 [[package]]
 name = "ruffle_core"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "async-channel",
  "bitflags 2.13.2",
@@ -2282,8 +2261,9 @@ dependencies = [
  "id3",
  "image",
  "indexmap",
- "itertools 0.14.0",
+ "itertools",
  "lzma-rs",
+ "memchr",
  "naga-agal",
  "num-bigint",
  "num-derive",
@@ -2298,12 +2278,11 @@ dependencies = [
  "ruffle_render",
  "ruffle_video",
  "ruffle_wstr",
- "scopeguard",
  "serde",
  "serde_json",
  "slotmap",
  "smallvec",
- "swf 0.3.0",
+ "swf 0.5.0",
  "symphonia",
  "thiserror",
  "tracing",
@@ -2316,7 +2295,7 @@ dependencies = [
 
 [[package]]
 name = "ruffle_macros"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2325,7 +2304,7 @@ dependencies = [
 
 [[package]]
 name = "ruffle_render"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "byteorder",
  "enum-map",
@@ -2333,9 +2312,7 @@ dependencies = [
  "gif",
  "guillotiere",
  "h263-rs-yuv",
- "image",
  "indexmap",
- "jpeg-decoder",
  "lyon",
  "lyon_geom",
  "naga-agal",
@@ -2345,15 +2322,16 @@ dependencies = [
  "png",
  "ruffle_wstr",
  "smallvec",
- "swf 0.3.0",
+ "swf 0.5.0",
  "thiserror",
  "tracing",
  "wgpu",
+ "zune-jpeg",
 ]
 
 [[package]]
 name = "ruffle_render_wgpu"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "bytemuck",
  "enum-map",
@@ -2367,7 +2345,7 @@ dependencies = [
  "naga-pixelbender",
  "ruffle_render",
  "smallvec",
- "swf 0.3.0",
+ "swf 0.5.0",
  "tracing",
  "web-sys",
  "wgpu",
@@ -2376,17 +2354,17 @@ dependencies = [
 
 [[package]]
 name = "ruffle_video"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "ruffle_render",
  "slotmap",
- "swf 0.3.0",
+ "swf 0.5.0",
  "thiserror",
 ]
 
 [[package]]
 name = "ruffle_video_software"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "flate2",
  "h263-rs",
@@ -2398,13 +2376,13 @@ dependencies = [
  "ruffle_render",
  "ruffle_video",
  "slotmap",
- "swf 0.3.0",
+ "swf 0.5.0",
  "thiserror",
 ]
 
 [[package]]
 name = "ruffle_wstr"
-version = "0.7.1"
+version = "0.8.0"
 
 [[package]]
 name = "rustc-hash"
@@ -2619,10 +2597,10 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "swf"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "bitflags 2.13.2",
- "bitstream-io",
+ "bitter",
  "encoding_rs",
  "enum-map",
  "flate2",
@@ -2635,12 +2613,12 @@ dependencies = [
 
 [[package]]
 name = "swf"
-version = "0.3.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1840721af70281567fdcbbf16e81b297db77d695c7b4a64860b18da15bb401a"
+checksum = "367c65633c5f7e54042493c363bd0b36391acf69334599157c3071cb9cc56174"
 dependencies = [
  "bitflags 2.13.2",
- "bitstream-io",
+ "bitter",
  "encoding_rs",
  "enum-map",
  "flate2",
@@ -2767,36 +2745,22 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.18"
+version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4288b5bcbc7920c07a1149a35cf9590a2aa808e0bc1eafaade0b80947865fbc4"
+checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
 dependencies = [
  "thiserror-impl",
 ]
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.18"
+version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ebc4ee7f67670e9b64d05fa4253e753e016c6c95ff35b89b7941d6b856dec1d5"
+checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "tiff"
-version = "0.11.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b63feaf3343d35b6ca4d50483f94843803b0f51634937cc2ec519fc32232bc52"
-dependencies = [
- "fax",
- "flate2",
- "half",
- "quick-error",
- "weezl",
- "zune-jpeg",
+ "syn 3.0.9",
 ]
 
 [[package]]
@@ -2974,9 +2938,9 @@ checksum = "b4ac048d71ede7ee76d585517add45da530660ef4390e49b098733c6e897f254"
 
 [[package]]
 name = "url"
-version = "2.5.8"
+version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
+checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
 dependencies = [
  "form_urlencoded",
  "idna",
@@ -3108,9 +3072,9 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "wgpu"
-version = "30.0.1"
+version = "30.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "527ccdf43dd5b2e8676eed9984ce00e2bbb0a1b85b70c1969dcb6cd2eb55ab9e"
+checksum = "146fc3d654250e6207921a66c87534c621bc886c70df83dcf466c1d66813810e"
 dependencies = [
  "arrayvec",
  "bitflags 2.13.2",

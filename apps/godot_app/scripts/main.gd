@@ -114,7 +114,8 @@ const GameFramePacing = preload("res://scripts/game_frame_pacing.gd")
 var game_frame_pacing := GameFramePacing.new()
 var runtime_requested_vsync := -1
 var runtime_original_vsync := -1
-var active_poll_usec := OS.low_processor_usage_mode_sleep_usec
+var default_poll_usec := OS.low_processor_usage_mode_sleep_usec
+var active_poll_usec := default_poll_usec
 var last_layout_window_size := Vector2(-1, -1)
 var last_layout_safe_rect := Rect2()
 const VideoSubtitles = preload("res://scripts/video_subtitles.gd")
@@ -460,12 +461,12 @@ const UI_TEXT := {
         "settings.frame_enhancement_mode.chain_basic": "基础增强（最低负载）",
         "settings.perf": "性能监控",
         "settings.perf_desc": "显示帧率、进程内存、GPU 内存估算和图形 API 信息",
-        "settings.fps_limit": "帧率限制",
-        "settings.fps_limit_desc": "开启后使用下方目标帧率；关闭时交给显示刷新率",
+        "settings.ui_fps": "界面帧率",
+        "settings.match_display": "跟随屏幕",
         "settings.landscape": "锁定横屏",
         "settings.landscape_desc": "游戏运行时强制横屏显示（手机推荐开启）",
-        "settings.target_fps": "目标帧率",
-        "settings.target_fps_desc": "限制 C++ 引擎 tick/render 频率；可选 60–144 FPS",
+        "settings.game_fps": "游戏帧率上限",
+        "settings.game_fps_desc": "高帧率可能增加耗电和发热。实际帧率取决于游戏引擎和设备温度。",
         "settings.game_detection": "游戏识别方式",
         "settings.game_detection_desc": "自动模式在预发布版使用原生识别，在正式版使用旧版 Godot。下次识别时生效。",
         "settings.game_detection_auto": "自动",
@@ -973,12 +974,12 @@ const UI_TEXT := {
         "settings.frame_enhancement_mode.chain_basic": "基礎增強（最低負載）",
         "settings.perf": "效能監控",
         "settings.perf_desc": "顯示幀率、程序記憶體、GPU 記憶體估算和圖形 API 資訊",
-        "settings.fps_limit": "幀率限制",
-        "settings.fps_limit_desc": "開啟後使用下方目標幀率；關閉時交給顯示刷新率",
+        "settings.ui_fps": "介面幀率",
+        "settings.match_display": "跟隨螢幕",
         "settings.landscape": "鎖定橫向",
         "settings.landscape_desc": "遊戲執行時強制橫向顯示（手機建議開啟）",
-        "settings.target_fps": "目標幀率",
-        "settings.target_fps_desc": "限制 C++ 引擎 tick/render 頻率；可選 60–144 FPS",
+        "settings.game_fps": "遊戲幀率上限",
+        "settings.game_fps_desc": "高幀率可能增加耗電和發熱。實際幀率取決於遊戲引擎和裝置溫度。",
         "settings.game_detection": "遊戲識別方式",
         "settings.game_detection_desc": "自動模式在預發行版使用原生識別，在正式版使用舊版 Godot。下次識別時生效。",
         "settings.game_detection_auto": "自動",
@@ -1484,12 +1485,12 @@ You can find it any time under Settings → QQ Group.",
         "settings.frame_enhancement_mode.chain_basic": "Basic Enhancement (Lowest Load)",
         "settings.perf": "Performance Monitor",
         "settings.perf_desc": "Show FPS, process memory, estimated GPU memory, and graphics API information",
-        "settings.fps_limit": "FPS Limit",
-        "settings.fps_limit_desc": "When enabled, use the target FPS below; otherwise follow the display refresh rate",
+        "settings.ui_fps": "Interface frame rate",
+        "settings.match_display": "Match display",
         "settings.landscape": "Lock Landscape",
         "settings.landscape_desc": "Force landscape while a game is running (recommended on phones)",
-        "settings.target_fps": "Target FPS",
-        "settings.target_fps_desc": "Limit the C++ engine tick/render rate; choose 60–144 FPS",
+        "settings.game_fps": "Game frame rate limit",
+        "settings.game_fps_desc": "Higher rates can increase heat and power use. The game engine and device temperature may limit the actual rate.",
         "settings.game_detection": "Game Detection",
         "settings.game_detection_desc": "Automatic uses native detection in prerelease builds and legacy Godot detection in stable builds. Applies on the next game detection.",
         "settings.game_detection_auto": "Automatic",
@@ -1964,12 +1965,12 @@ You can find it any time under Settings → QQ Group.",
         "settings.frame_enhancement_mode.chain_basic": "基本強化（最低負荷）",
         "settings.perf": "パフォーマンス監視",
         "settings.perf_desc": "FPS、プロセスメモリ、GPU メモリ推定値、グラフィックス API 情報を表示します",
-        "settings.fps_limit": "FPS 制限",
-        "settings.fps_limit_desc": "有効時は下の目標 FPS を使用します。無効時はディスプレイのリフレッシュレートに従います",
+        "settings.ui_fps": "UI フレームレート",
+        "settings.match_display": "画面に合わせる",
         "settings.landscape": "横向き固定",
         "settings.landscape_desc": "ゲーム実行中に横向き表示を強制します（スマートフォン推奨）",
-        "settings.target_fps": "目標 FPS",
-        "settings.target_fps_desc": "C++ エンジンの tick/render 頻度を 60～144 FPS から選択します",
+        "settings.game_fps": "ゲームの上限 FPS",
+        "settings.game_fps_desc": "高い設定では消費電力と発熱が増えます。実際の FPS はゲームエンジンや端末の温度によって異なります。",
         "settings.game_detection": "ゲームの識別方法",
         "settings.game_detection_desc": "自動モードではプレリリース版でネイティブ識別、正式版で従来の Godot 識別を使います。次回の識別時から適用されます。",
         "settings.game_detection_auto": "自動",
@@ -2442,12 +2443,12 @@ You can find it any time under Settings → QQ Group.",
         "settings.frame_enhancement_mode.chain_basic": "기본 향상(최저 부하)",
         "settings.perf": "성능 모니터",
         "settings.perf_desc": "FPS, 프로세스 메모리, GPU 메모리 추정치와 그래픽 API 정보를 표시합니다",
-        "settings.fps_limit": "FPS 제한",
-        "settings.fps_limit_desc": "켜면 아래 목표 FPS를 사용하고, 끄면 디스플레이 주사율을 따릅니다",
+        "settings.ui_fps": "화면 UI 프레임 속도",
+        "settings.match_display": "화면 주사율에 맞춤",
         "settings.landscape": "가로 방향 고정",
         "settings.landscape_desc": "게임 실행 중 가로 표시를 강제합니다(휴대폰 권장)",
-        "settings.target_fps": "목표 FPS",
-        "settings.target_fps_desc": "C++ 엔진 tick/render 빈도를 60–144 FPS에서 선택합니다",
+        "settings.game_fps": "게임 프레임 속도 제한",
+        "settings.game_fps_desc": "높은 설정에서는 전력 소모와 발열이 늘 수 있습니다. 실제 프레임 속도는 게임 엔진과 기기 온도에 따라 달라집니다.",
         "settings.game_detection": "게임 인식 방식",
         "settings.game_detection_desc": "자동 모드는 시험판에서 네이티브 감지를, 정식판에서 기존 Godot 감지를 사용합니다. 다음 게임 감지부터 적용됩니다.",
         "settings.game_detection_auto": "자동",
@@ -2951,12 +2952,12 @@ You can find it any time under Settings → QQ Group.",
         "settings.frame_enhancement_mode.chain_basic": "Mejora básica (carga mínima)",
         "settings.perf": "Monitor de rendimiento",
         "settings.perf_desc": "Muestra los FPS, la memoria del proceso, la memoria de GPU estimada y la información de la API gráfica",
-        "settings.fps_limit": "Límite de FPS",
-        "settings.fps_limit_desc": "Si se activa, usa los FPS objetivo de abajo; si no, sigue la frecuencia de actualización de la pantalla",
+        "settings.ui_fps": "FPS de la interfaz",
+        "settings.match_display": "Según pantalla",
         "settings.landscape": "Bloquear en horizontal",
         "settings.landscape_desc": "Fuerza la orientación horizontal mientras se ejecuta un juego (recomendado en móviles)",
-        "settings.target_fps": "FPS objetivo",
-        "settings.target_fps_desc": "Limita la frecuencia de tick y renderizado del motor C++; elige entre 60 y 144 FPS",
+        "settings.game_fps": "Límite de FPS del juego",
+        "settings.game_fps_desc": "Una tasa alta puede aumentar el consumo y el calor. Los FPS dependen del motor y de la temperatura del dispositivo.",
         "settings.game_detection": "Detección de juegos",
         "settings.game_detection_desc": "El modo automático usa la detección nativa en versiones preliminares y la de Godot anterior en versiones estables. Se aplica en la próxima detección.",
         "settings.game_detection_auto": "Automático",
@@ -3299,8 +3300,8 @@ const SETTINGS_DRAFT_KEYS := [
     "frame_enhancement_custom_chain",
     "diagnostic_profile",
     "debug_overlay_mode",
-    "fps_limit_enabled",
-    "target_fps",
+    "ui_fps",
+    "game_fps",
     "force_landscape",
     "game_detection_override",
     "mock_enabled",
@@ -3461,8 +3462,9 @@ var lock_landscape := false
 var game_runtime_shell_orientation := DisplayServer.SCREEN_SENSOR
 var game_runtime_shell_screen_size := Vector2i.ZERO
 var game_runtime_shell_orientation_captured := false
-var frame_limit_enabled := false
-var target_fps := 80
+var ui_fps := 0
+var game_fps := 60
+var probe_host_fps := -1
 var plugin_trace := false
 var game_detection_override := "auto"
 var mock_enabled := true
@@ -4254,6 +4256,7 @@ func _build_ui() -> void:
         _on_game_virtual_controls_requested
     )
     game_virtual_controls.modifier_requested.connect(_open_xsystem_modifier)
+    game_virtual_controls.menu_open_changed.connect(_on_game_menu_frame_rate)
     game_virtual_controls.input_mode_changed.connect(
         _on_game_virtual_input_mode_changed
     )
@@ -5390,8 +5393,8 @@ func _load_shell_settings() -> void:
     diagnostic_profile = String(cfg.get_value("diagnostics", "profile", DiagnosticSession.DEFAULT_PROFILE))
     if not diagnostic_profile in DIAGNOSTIC_PROFILES:
         diagnostic_profile = DiagnosticSession.DEFAULT_PROFILE
-    frame_limit_enabled = bool(cfg.get_value("rendering", "fps_limit_enabled", frame_limit_enabled))
-    target_fps = int(cfg.get_value("rendering", "target_fps", target_fps))
+    ui_fps = 60 if cfg.get_value("interface", "ui_fps", 0) == 60 else 0
+    game_fps = GameFramePacing.read_game_fps(cfg)
     lock_landscape = bool(cfg.get_value("rendering", "force_landscape", lock_landscape))
     var orientation_schema := int(cfg.get_value("rendering", "orientation_schema", 0))
     if _mobile_runtime() and orientation_schema < MOBILE_ORIENTATION_SCHEMA_VERSION:
@@ -5488,8 +5491,8 @@ func _save_shell_settings() -> void:
     )
     cfg.set_value("diagnostics", "profile", diagnostic_profile)
     cfg.set_value("diagnostics", "overlay_mode", debug_overlay_mode)
-    cfg.set_value("rendering", "fps_limit_enabled", frame_limit_enabled)
-    cfg.set_value("rendering", "target_fps", target_fps)
+    cfg.set_value("interface", "ui_fps", ui_fps)
+    cfg.set_value("rendering", "game_fps", game_fps)
     cfg.set_value("rendering", "force_landscape", lock_landscape)
     cfg.set_value("rendering", "orientation_schema", MOBILE_ORIENTATION_SCHEMA_VERSION)
     cfg.set_value("mobile", "picture_in_picture_enabled", picture_in_picture_enabled)
@@ -5552,8 +5555,8 @@ func _current_settings_snapshot() -> Dictionary:
         "frame_enhancement_custom_chain": frame_enhancement_custom_chain.duplicate(),
         "diagnostic_profile": diagnostic_profile,
         "debug_overlay_mode": debug_overlay_mode,
-        "fps_limit_enabled": frame_limit_enabled,
-        "target_fps": target_fps,
+        "ui_fps": ui_fps,
+        "game_fps": game_fps,
         "force_landscape": lock_landscape,
         "game_detection_override": game_detection_override,
         "mock_enabled": mock_enabled,
@@ -5744,8 +5747,8 @@ func _apply_settings_snapshot(snapshot: Dictionary) -> void:
         debug_overlay_mode = "off"
     show_perf_monitor = debug_overlay_mode != "off"
     _set_perf_visible(game_running and show_perf_monitor)
-    frame_limit_enabled = bool(snapshot.get("fps_limit_enabled", frame_limit_enabled))
-    target_fps = int(snapshot.get("target_fps", target_fps))
+    ui_fps = int(snapshot.get("ui_fps", ui_fps))
+    game_fps = int(snapshot.get("game_fps", game_fps))
     lock_landscape = bool(snapshot.get("force_landscape", lock_landscape))
     mock_enabled = bool(snapshot.get("mock_enabled", mock_enabled))
     game_detection_override = String(snapshot.get("game_detection_override", game_detection_override))
@@ -5768,6 +5771,7 @@ func _save_settings_draft() -> void:
     var snapshot := settings_draft.duplicate()
 
     _apply_settings_snapshot(snapshot)
+    _apply_host_frame_rate_limit(game_frame_pacing.active)
     _save_shell_settings()
     settings_draft.clear()
 
@@ -5816,11 +5820,10 @@ func _apply_engine_options() -> void:
     var effective_plugin_trace := plugin_trace or effective_diagnostic_profile in ["plugin", "full"] or _runtime_flag("AETHERKIRI_PLUGIN_TRACE", false)
     var effective_trace_log := trace_log or effective_diagnostic_profile == "full" or _runtime_flag("AETHERKIRI_TRACE_LOG", false)
     var effective_input_trace := input_trace_enabled or effective_diagnostic_profile in ["input", "full"]
-    var runtime_limit := target_fps if frame_limit_enabled else 0
-    player.set_engine_option("fps_limit", str(runtime_limit))
-    if active_runtime_kind == "advhd" and not game_frame_pacing.saved.is_empty():
-        Engine.max_fps = game_frame_pacing.frame_limit(active_runtime_kind,
-            DisplayServer.screen_get_refresh_rate(), runtime_limit)
+    # Only the independent System workers need a producer limit. A second
+    # wall-clock deadline on synchronous runtimes can drop an on-time tick.
+    var worker := current_player_runtime_kind in [RUNTIME_SYSTEM3, RUNTIME_XSYSTEM35, RUNTIME_XSYSTEM4]
+    player.set_engine_option("fps_limit", str(game_fps if worker else 0))
     player.set_engine_option("plugin_trace", "1" if effective_plugin_trace else "0")
     player.set_engine_option("mock_enabled", "1" if mock_enabled else "0")
     # Preserve the VM's complete effect pass on normal GUI launches. An
@@ -6118,13 +6121,45 @@ func _poll_game_imports(delta: float) -> void:
                 safe.end.y - game_import_notice.size.y - 24.0)
 
 func _apply_host_frame_rate_limit(runtime_active: bool = false) -> void:
-    # Let VSync pace the shell at the display's refresh rate. Keep the existing
-    # mobile runtime cap while playing; the engine's own fps_limit is separate.
+    if runtime_active != game_frame_pacing.active:
+        game_frame_pacing.active = runtime_active
+        game_frame_pacing.menu_open = false
+        game_frame_pacing.reset_tick()
+    var fixed_clock := game_running and not GameFramePacing.independent_clock(active_runtime_kind)
+    var cap := game_frame_pacing.host_limit(ui_fps, game_fps, fixed_clock)
+    var refresh_hz := DisplayServer.screen_get_refresh_rate()
+    if not game_frame_pacing.saved.is_empty():
+        cap = game_frame_pacing.frame_limit(refresh_hz, cap)
     var override := OS.get_environment("AETHERKIRI_HOST_MAX_FPS").strip_edges()
     if not override.is_empty():
-        Engine.max_fps = maxi(0, int(override))
-    elif _is_touch_platform():
-        Engine.max_fps = 60 if runtime_active else 0
+        cap = maxi(0, int(override))
+    if probe_host_fps >= 0:
+        cap = probe_host_fps
+    Engine.max_fps = cap
+    # Godot's default 6900 µs active delay also caps 165/240 Hz displays.
+    # Idle polling remains independent of this shorter active interval.
+    var hz := cap if cap > 0 else roundi(refresh_hz)
+    active_poll_usec = mini(default_poll_usec, floori(1000000.0 / hz)) if hz > 0 else default_poll_usec
+    if OS.get_name() == "Android":
+        _request_android_frame_rate(cap)
+
+func _android_max_refresh_rate() -> float:
+    var runtime := Engine.get_singleton("AndroidRuntime")
+    var api = JavaClassWrapper.wrap("org.aether.mobile.MobileWindow")
+    if runtime == null or api == null:
+        return 0.0
+    return float(api.supportedRefreshRate(runtime.getActivity(), 0))
+
+func _request_android_frame_rate(cap: int) -> void:
+    var runtime := Engine.get_singleton("AndroidRuntime")
+    var api = JavaClassWrapper.wrap("org.aether.mobile.MobileWindow")
+    if runtime != null and api != null:
+        api.requestFrameRate(runtime.getActivity(), cap)
+
+func _on_game_menu_frame_rate(open: bool) -> void:
+    if game_frame_pacing.active and game_frame_pacing.menu_open != open:
+        game_frame_pacing.menu_open = open
+        _apply_host_frame_rate_limit(true)
 
 func _game_runtime_restore_orientation(previous_screen_size: Vector2i, fallback: int) -> int:
     if lock_landscape:
@@ -6136,28 +6171,25 @@ func _game_runtime_restore_orientation(previous_screen_size: Vector2i, fallback:
     return fallback
 
 func _set_game_runtime_frame_pacing(active: bool) -> void:
-    if _is_touch_platform():
-        _apply_host_frame_rate_limit(active)
-        return
-    if not active:
-        if runtime_original_vsync >= 0:
-            DisplayServer.window_set_vsync_mode(runtime_original_vsync as DisplayServer.VSyncMode)
-        runtime_original_vsync = -1
-        runtime_requested_vsync = -1
-    var policy: Dictionary
-    if active:
-        policy = game_frame_pacing.enter(active_runtime_kind, OS.get_name(),
-            RenderingServer.get_current_rendering_driver_name(),
-            DisplayServer.window_get_vsync_mode(), Engine.max_fps,
-            DisplayServer.screen_get_refresh_rate(), target_fps if frame_limit_enabled else 0)
-    else:
-        policy = game_frame_pacing.leave()
-    if not policy.is_empty():
-        DisplayServer.window_set_vsync_mode(policy.vsync)
-        Engine.max_fps = policy.max_fps
-
-    if active and runtime_requested_vsync >= 0:
-        _apply_runtime_vsync()
+    if not _is_touch_platform():
+        if not active:
+            if runtime_original_vsync >= 0:
+                DisplayServer.window_set_vsync_mode(runtime_original_vsync as DisplayServer.VSyncMode)
+            runtime_original_vsync = -1
+            runtime_requested_vsync = -1
+        var policy: Dictionary
+        if active:
+            policy = game_frame_pacing.enter(active_runtime_kind, OS.get_name(),
+                RenderingServer.get_current_rendering_driver_name(),
+                DisplayServer.window_get_vsync_mode(), 0,
+                DisplayServer.screen_get_refresh_rate(), game_fps)
+        else:
+            policy = game_frame_pacing.leave()
+        if not policy.is_empty():
+            DisplayServer.window_set_vsync_mode(policy.vsync)
+        if active and runtime_requested_vsync >= 0:
+            _apply_runtime_vsync()
+    _apply_host_frame_rate_limit(active)
 
 func _apply_runtime_vsync() -> void:
     if runtime_original_vsync < 0:
@@ -7188,9 +7220,8 @@ func _rebuild_settings_view() -> void:
         _add_settings_row(render_rows, _settings_row(_t("settings.frame_enhancement_mode"), _t("settings.frame_enhancement_mode_desc"), _frame_enhancement_mode_select(), stack_settings_controls))
     elif enhancement_kind == "custom":
         _add_settings_row(render_rows, _settings_row(_t("settings.frame_enhancement_mode"), _t("settings.frame_enhancement_custom_desc"), _frame_enhancement_custom_editor(), true))
-    _add_settings_row(render_rows, _settings_toggle_row(_t("settings.fps_limit"), _t("settings.fps_limit_desc"), _settings_draft_bool("fps_limit_enabled", frame_limit_enabled), "fps_limit"))
-    if _settings_draft_bool("fps_limit_enabled", frame_limit_enabled):
-        _add_settings_row(render_rows, _settings_fps_row())
+    _add_settings_row(render_rows, _settings_fps_row("ui_fps", stack_settings_controls))
+    _add_settings_row(render_rows, _settings_fps_row("game_fps", stack_settings_controls))
     if OS.get_name() == "iOS" or OS.get_name() == "Android":
         _add_settings_row(render_rows, _settings_toggle_row(_t("settings.landscape"), _t("settings.landscape_desc"), _settings_draft_bool("force_landscape", lock_landscape), "landscape"))
 
@@ -9203,21 +9234,30 @@ func _keyboard_controls_opacity_control() -> Control:
 func _opacity_percentage_text(value: float) -> String:
     return "%d%%" % int(round(clampf(value, 0.0, 1.0) * 100.0))
 
-func _settings_fps_row() -> Control:
-    var fps_select = _apple_select(150)
-    var options := [60, 80, 90, 120, 144]
-    var selected_index := 0
-    var draft_target_fps := _settings_draft_int("target_fps", target_fps)
+func _fps_options(key: String) -> Array:
+    if key == "ui_fps":
+        return GameFramePacing.UI_RATES
+    var hz := DisplayServer.screen_get_refresh_rate()
+    if OS.get_name() == "Android":
+        hz = _android_max_refresh_rate()
+    return GameFramePacing.game_options(hz, _settings_draft_int(key, game_fps))
+
+func _fps_label(rate: int) -> String:
+    return _t("settings.match_display") if rate == 0 else "%d FPS" % rate
+
+func _settings_fps_row(key: String = "game_fps", stacked: bool = false) -> Control:
+    var select = _apple_select()
+    var options := _fps_options(key)
+    var current := _settings_draft_int(key, ui_fps if key == "ui_fps" else game_fps)
     for i in range(options.size()):
-        fps_select.add_item("%d FPS" % options[i])
-        fps_select.set_item_metadata(i, options[i])
-        if options[i] == draft_target_fps:
-            selected_index = i
-    fps_select.select(selected_index)
-    fps_select.item_selected.connect(func(index: int):
-        _set_settings_draft_value("target_fps", int(fps_select.get_item_metadata(index)))
+        select.add_item(_fps_label(options[i]))
+        select.set_item_metadata(i, options[i])
+    select.select(options.find(current))
+    select.item_selected.connect(func(index: int):
+        _set_settings_draft_value(key, int(select.get_item_metadata(index)))
     )
-    return _settings_row(_t("settings.target_fps"), _t("settings.target_fps_desc"), fps_select, false)
+    var description := _t("settings.game_fps_desc") if key == "game_fps" else ""
+    return _settings_row(_t("settings." + key), description, select, stacked)
 
 func _language_select() -> Control:
     var select = _apple_select()
@@ -9512,9 +9552,7 @@ func _backend_segment() -> Control:
     return segment
 
 func _on_setting_toggle(key: String, value: bool) -> void:
-    if key == "fps_limit":
-        _set_settings_draft_value("fps_limit_enabled", value)
-    elif key == "game_virtual_menu":
+    if key == "game_virtual_menu":
         _set_settings_draft_value("game_virtual_menu_enabled", value)
     elif key == "picture_in_picture":
         _set_settings_draft_value("picture_in_picture_enabled", value)
@@ -9541,8 +9579,6 @@ func _on_setting_toggle(key: String, value: bool) -> void:
         }.get(key, ""))
         if not option.is_empty():
             _set_advanced_tool(option, value)
-    if key == "fps_limit":
-        call_deferred("_rebuild_settings_view")
 
 func _select_backend(value: String) -> void:
     var index := BACKENDS.find(value)
@@ -17575,7 +17611,8 @@ func _run_cli_script_probe() -> void:
 
 func _prepare_cli_probe_view(config: Dictionary) -> void:
     if config.has("host_max_fps"):
-        Engine.max_fps = maxi(0, int(config["host_max_fps"]))
+        probe_host_fps = maxi(0, int(config["host_max_fps"]))
+        Engine.max_fps = probe_host_fps
     var window_size := ProbeConfig.window_size(config, Vector2i(1280, 720))
     if window_size.x > 0 and window_size.y > 0:
         DisplayServer.window_set_size(window_size)
@@ -18920,6 +18957,13 @@ func _process(delta: float) -> void:
                 )
             else:
                 _set_perf_visible(show_perf_monitor)
+            var tick_delta := game_frame_pacing.tick_delta(delta, active_runtime_kind, game_fps, Engine.max_fps)
+            if tick_delta <= 0.0:
+                # The shell and menu have already processed this frame. Keep
+                # performance counters on host time, not on the logic clock.
+                perf_accum += delta
+                state_log_accum += delta
+                return
             _flush_delayed_touch_releases()
             _flush_pending_touch_press_if_ready()
             tick_trace_serial += 1
@@ -18927,13 +18971,13 @@ func _process(delta: float) -> void:
             if _should_log_tick_trace():
                 _log_tick_trace("tick_begin serial=%d delta_ms=%.2f pending_touch=%d suppressed=%d busy_left_ms=%d" % [
                     tick_trace_serial,
-                    delta * 1000.0,
+                    tick_delta * 1000.0,
                     active_touch_points.size(),
                     suppressed_touch_points.size(),
                     maxi(0, touch_input_busy_until_msec - Time.get_ticks_msec()),
                 ])
             var tick_start := Time.get_ticks_usec()
-            var tick_result: int = int(player.tick(delta))
+            var tick_result: int = int(player.tick(tick_delta))
             # Capture the failing call immediately. Follow-up bridge calls such
             # as text-input synchronization can succeed and overwrite the
             # player's shared last-result/last-error fields.
@@ -18994,12 +19038,13 @@ func _process(delta: float) -> void:
                         player.get_renderer_info(),
                     ])
                 if active_runtime_kind == RUNTIME_WA2 and is_instance_valid(wa2_audio_host):
-                    wa2_audio_host.poll(delta)
+                    wa2_audio_host.poll(tick_delta)
                 var update_start := Time.get_ticks_usec()
                 var frame_rendered_this_tick := true
                 if player.has_method("frame_rendered_this_tick"):
                     frame_rendered_this_tick = bool(player.frame_rendered_this_tick())
-                if frame_rendered_this_tick:
+                var half_rate := game_fps == 30 and not GameFramePacing.independent_clock(active_runtime_kind)
+                if game_frame_pacing.should_present(frame_rendered_this_tick, tick_delta, half_rate):
                     _update_frame()
                 elif present_hold_frames > 0:
                     # Count presentation holds in host frames even when the
@@ -19707,6 +19752,7 @@ func _pause_game_for_lifecycle(reason: String) -> void:
             player.get_last_error(),
         ])
         return
+    game_frame_pacing.reset_tick()
     app_lifecycle_paused = true
     if is_instance_valid(wa2_audio_host):
         wa2_audio_host.set_paused(true)

@@ -72,7 +72,7 @@ func _run() -> void:
             await _frames()
             var expected := {
                 "interface": ["外觀", "主題", "介面語言", "介面版本", "遊戲控制"],
-                "render": ["畫面與渲染", "幀率"],
+                "render": ["畫面與渲染", "幀率", "介面幀率", "跟隨螢幕", "遊戲幀率上限", "60 FPS"],
                 "compatibility": ["執行階段相容性"],
                 "diagnostics": ["診斷與日誌"],
                 "about": ["目前安裝的應用程式版本"],

@@ -224,7 +224,7 @@ const UI_TEXT := {
         "renpy.window_hint": "游戏在 Aether 窗口内运行。点击返回即可回到游戏库。",
         "renpy.unavailable": "此构建未包含当前平台的 Ren’Py 原生宿主。Linux 请使用 X11 或 XWayland。",
         "renpy.invalid_project": "未找到有效的 Ren’Py 游戏目录。",
-        "renpy.runtime_missing": "当前构建未配置 Ren’Py 8 运行时。",
+        "renpy.runtime_missing": "当前构建未配置 Ren’Py %s 运行时。",
         "renpy.session_failed": "无法创建 Ren’Py 游戏会话。",
         "renpy.startup_timeout": "Ren’Py 启动超时。",
         "renpy.failed": "Ren’Py 启动失败：%s\n日志：%s",
@@ -737,7 +737,7 @@ const UI_TEXT := {
         "renpy.window_hint": "遊戲在 Aether 視窗內執行。點擊返回即可回到遊戲庫。",
         "renpy.unavailable": "此組建未包含目前平台的 Ren’Py 原生宿主。Linux 請使用 X11 或 XWayland。",
         "renpy.invalid_project": "找不到有效的 Ren’Py 遊戲目錄。",
-        "renpy.runtime_missing": "目前版本未設定 Ren’Py 8 執行環境。",
+        "renpy.runtime_missing": "目前版本未設定 Ren’Py %s 執行環境。",
         "renpy.session_failed": "無法建立 Ren’Py 遊戲工作階段。",
         "renpy.startup_timeout": "Ren’Py 啟動逾時。",
         "renpy.failed": "Ren’Py 啟動失敗：%s\n日誌：%s",
@@ -1248,7 +1248,7 @@ const UI_TEXT := {
         "renpy.window_hint": "The game runs inside Aether. Use Back to return to the library.",
         "renpy.unavailable": "This build has no native Ren’Py host for this platform. On Linux, use X11 or XWayland.",
         "renpy.invalid_project": "No valid Ren’Py game directory was found.",
-        "renpy.runtime_missing": "This build has no configured Ren’Py 8 runtime.",
+        "renpy.runtime_missing": "This build has no configured Ren’Py %s runtime.",
         "renpy.session_failed": "Could not create a Ren’Py game session.",
         "renpy.startup_timeout": "Ren’Py startup timed out.",
         "renpy.failed": "Ren’Py could not start: %s\nLog: %s",
@@ -1761,7 +1761,7 @@ You can find it any time under Settings → QQ Group.",
         "renpy.window_hint": "ゲームは Aether 内で実行されます。戻るボタンでライブラリに戻ります。",
         "renpy.unavailable": "このビルドには現在のプラットフォーム用の Ren’Py 原生ホストがありません。Linux では X11 または XWayland を使用してください。",
         "renpy.invalid_project": "有効な Ren’Py ゲームフォルダーが見つかりません。",
-        "renpy.runtime_missing": "このビルドには Ren’Py 8 ランタイムが設定されていません。",
+        "renpy.runtime_missing": "このビルドには Ren’Py %s ランタイムが設定されていません。",
         "renpy.session_failed": "Ren’Py のゲームセッションを作成できませんでした。",
         "renpy.startup_timeout": "Ren’Py の起動がタイムアウトしました。",
         "renpy.failed": "Ren’Py を起動できませんでした：%s\nログ：%s",
@@ -2239,7 +2239,7 @@ You can find it any time under Settings → QQ Group.",
         "renpy.window_hint": "게임은 Aether 창 안에서 실행됩니다. 뒤로 가기를 눌러 라이브러리로 돌아갑니다.",
         "renpy.unavailable": "이 빌드에는 현재 플랫폼의 Ren’Py 네이티브 호스트가 없습니다. Linux에서는 X11 또는 XWayland를 사용하세요.",
         "renpy.invalid_project": "유효한 Ren’Py 게임 폴더를 찾을 수 없습니다.",
-        "renpy.runtime_missing": "이 빌드에는 Ren’Py 8 런타임이 설정되어 있지 않습니다.",
+        "renpy.runtime_missing": "이 빌드에는 Ren’Py %s 런타임이 설정되어 있지 않습니다.",
         "renpy.session_failed": "Ren’Py 게임 세션을 만들 수 없습니다.",
         "renpy.startup_timeout": "Ren’Py 시작 시간이 초과되었습니다.",
         "renpy.failed": "Ren’Py를 시작할 수 없습니다: %s\n로그: %s",
@@ -2717,7 +2717,7 @@ You can find it any time under Settings → QQ Group.",
         "renpy.window_hint": "El juego se ejecuta dentro de Aether. Usa Atrás para volver a la biblioteca.",
         "renpy.unavailable": "Esta compilación no incluye un host nativo de Ren’Py para esta plataforma. En Linux, usa X11 o XWayland.",
         "renpy.invalid_project": "No se ha encontrado ninguna carpeta de juego de Ren’Py válida.",
-        "renpy.runtime_missing": "Esta compilación no tiene configurado ningún entorno de ejecución de Ren’Py 8.",
+        "renpy.runtime_missing": "Esta compilación no tiene configurado ningún entorno de ejecución de Ren’Py %s.",
         "renpy.session_failed": "No se ha podido crear una sesión de juego de Ren’Py.",
         "renpy.startup_timeout": "Se ha agotado el tiempo de inicio de Ren’Py.",
         "renpy.failed": "No se ha podido iniciar Ren’Py: %s\nRegistro: %s",
@@ -3219,6 +3219,7 @@ const RUNTIME_CATSYSTEM2 := "catsystem2"
 const RUNTIME_SIGLUS := "siglus"
 const RUNTIME_RFVP := "rfvp"
 const RUNTIME_RENPY := "renpy"
+const RenpyVersion = preload("res://scripts/renpy_version.gd")
 const RUNTIME_XSYSTEM4 := "xsystem4"
 const RUNTIME_XSYSTEM35 := "xsystem35"
 const RUNTIME_SYSTEM3 := "system3"
@@ -10331,6 +10332,20 @@ func _detail_tools(game: Dictionary) -> FlowContainer:
     if XSystemTools.supports(detail_runtime):
         tools.add_child(_secondary_dialog_button(XSystemTools.text(self, "MOD 管理", "MOD manager")))
         tools.get_child(-1).pressed.connect(_show_xsystem_mod_manager.bind(game))
+    if detail_runtime == RUNTIME_RENPY:
+        var root := _game_runtime_root(String(game.get("path", "")))
+        var version := OptionButton.new()
+        version.custom_minimum_size = Vector2(190, 44)
+        version.add_item("Ren’Py · " + _t("settings.game_detection_auto"))
+        for major in RenpyVersion.CHOICES.slice(1):
+            version.add_item("Ren’Py " + RenpyVersion.VERSIONS[major])
+        version.select(RenpyVersion.CHOICES.find(RenpyVersion.preference(root)))
+        version.item_selected.connect(func(index: int):
+            if RenpyVersion.save(root, RenpyVersion.CHOICES[index]) != OK:
+                version.select(RenpyVersion.CHOICES.find(RenpyVersion.preference(root)))
+                _show_system_alert(_t("message.game_data_save_failed"), _t("alert.warning_title"))
+        )
+        tools.add_child(version)
     var encodings := GameTextConfig.encodings(detail_runtime)
     if encodings.size() > 1 and detail_runtime != "rfvp":
         var encoding := OptionButton.new()

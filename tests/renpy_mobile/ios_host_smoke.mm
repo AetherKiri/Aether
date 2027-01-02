@@ -26,7 +26,7 @@
     NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
     self.session = [documents stringByAppendingPathComponent:[NSString stringWithFormat:@"session-%ld-%llu", (long)self.phase, (unsigned long long)(CACurrentMediaTime() * 1000000)]];
     [NSFileManager.defaultManager createDirectoryAtPath:self.session withIntermediateDirectories:YES attributes:nil error:nil];
-    for (NSString *name in @[@"host.py", @"overlay.rpy", @"embedded.py"]) {
+    for (NSString *name in @[@"host.py", @"overlay.rpy", @"embedded.py", @"session.py"]) {
         [NSFileManager.defaultManager copyItemAtPath:[bundle stringByAppendingPathComponent:name] toPath:[self.session stringByAppendingPathComponent:name] error:nil];
     }
     NSDictionary *manifest = @{@"sdk":self.sdk, @"game":[bundle stringByAppendingPathComponent:@"fixture/game"],
@@ -136,14 +136,17 @@
 }
 @end
 @interface RenpySmokeApp : UIResponder <UIApplicationDelegate>
-@property(nonatomic, strong) UIWindow *window;
 @end
 @implementation RenpySmokeApp
-- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
-    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+@end
+@interface RenpySmokeScene : UIResponder <UIWindowSceneDelegate>
+@property(nonatomic, strong) UIWindow *window;
+@end
+@implementation RenpySmokeScene
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+    self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     self.window.rootViewController = [RenpySmokeView new];
     [self.window makeKeyAndVisible];
-    return YES;
 }
 @end
 int main(int argc, char **argv) {

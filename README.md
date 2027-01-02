@@ -103,12 +103,13 @@ and **Debug CPU** is a diagnostic fallback only.
   directory import, Chinese/Japanese text, audio, movies and optional virtual keys.
   See the [native host and validation](bridge/xsystem4_runtime/README.md).
 - Runtime-selectable render backend with persisted settings.
-- Native Ren’Py 8 playback on macOS, iOS/iPadOS, Android and Linux, inside the
+- Native Ren’Py 6, 7 and 8 playback on macOS, iOS/iPadOS, Android and Linux, inside the
   existing Aether window, with game-local `savedata/` and optional virtual keys.
   Older Aether saves are imported automatically; read-only game directories
   retain isolated application storage. See the
   [native host and validation](bridge/renpy_runtime/README.md).
-  Translation directories declared by `LCHH_RENPY_PATCH_SEARCHPATH` in the
+  The game detail page lets you override automatic SDK detection. With Ren’Py 8,
+  translation directories declared by `LCHH_RENPY_PATCH_SEARCHPATH` in the
   game's `environment.txt`, including their RPA archives, load before original data.
 - Bundled multilingual KAG3 demo, playable from the library and deletable by
   the player.

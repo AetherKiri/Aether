@@ -1,12 +1,17 @@
 """Cooperative native loop; all entry points stay on one Python owner thread."""
-import importlib.util
-import json
+
 import os
-from pathlib import Path
 import sys
 import time
 from greenlet import greenlet, getcurrent
-import renpy.pygame as pygame
+if sys.version_info[0] == 2:
+    import imp
+    import pygame_sdl2 as pygame
+else:
+    import importlib.util
+    import renpy.pygame as pygame
+
+clock = getattr(time, "monotonic", time.time)
 
 _root = getcurrent()
 _runner = None
@@ -22,7 +27,7 @@ def input_events(events):
 def _drain_input():
     host = sys.modules.get("aether_renpy_host")
     if host is None or not host._ready:
-        _input.clear()
+        del _input[:]
         return
     events, _input[:] = _input[:], []
     for event in events:
@@ -34,13 +39,13 @@ def _yield():
 
 
 def _poll_event():
-    if time.monotonic() >= _deadline:
+    if clock() >= _deadline:
         _yield()
     _drain_input()
     return _poll()
 
 
-def _wait_event():
+def _wait_event(*args, **kwargs):
     while True:
         _drain_input()
         event = _poll()
@@ -53,20 +58,57 @@ pygame.event.poll = _poll_event
 pygame.event.wait = _wait_event
 
 
+def _load(name, path):
+    if sys.version_info[0] == 2:
+        # Python 2 clears module globals on collection. Refresh the existing
+        # dictionary so SDK log references retain a live SessionLog.
+        return imp.load_source(name, path)
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def checkpoint():
+    # Yield at SDK file/statement boundaries, never inside arbitrary C calls.
+    if _runner is getcurrent() and clock() >= _deadline:
+        _yield()
+
+
+def pace_startup(renpy):
+    session = sys.modules["aether_renpy_host"]
+
+    def wrap(target, name):
+        original = vars(target)[name]
+
+        def run(*args, **kwargs):
+            checkpoint()
+            return original(*args, **kwargs)
+
+        session.startup_hooks.append((target, name, original, run))
+        setattr(target, name, run)
+
+    wrap(renpy.script.Script, "load_appropriate_file")
+    wrap(renpy.python, "py_compile")
+    wrap(renpy.execution.Context, "run")
+
+
 def open_session(manifest):
     global _runner
-    _input.clear()
+    del _input[:]
     if _runner is not None and not _runner.dead:
         raise RuntimeError("A Ren'Py game is already running")
     import renpy
     if _runner is not None and hasattr(renpy.backup, "objects_pickle"):
         # bootstrap's finally block already released the renderer on exit.
-        renpy.session["_keep_renderer"] = True
+        state = getattr(renpy, "session", {})
+        state["_keep_renderer"] = True
         renpy.display.draw = None
         try:
             renpy.reload_all()
         finally:
-            renpy.session.pop("_keep_renderer", None)
+            state.pop("_keep_renderer", None)
         # import_all establishes the module backup once per interpreter.
         # Bootstrap calls it again; keep the restored baseline instead of
         # copying late-loaded third-party module objects into a new backup.
@@ -74,19 +116,24 @@ def open_session(manifest):
         def imported():
             renpy.import_all = original_import
         renpy.import_all = imported
-    path = Path(manifest).parent / "host.py"
-    spec = importlib.util.spec_from_file_location("aether_renpy_host", path)
-    host = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = host
-    spec.loader.exec_module(host)
-    sys.argv = [str(path), "--manifest", manifest]
-    _runner = greenlet(host.main)
+    directory = os.path.dirname(manifest)
+    session = _load("aether_renpy_host", os.path.join(directory, "session.py"))
+    path = os.path.join(directory, "host.py")
+    host = _load("_aether_player", path)
+    sys.argv = [path, "--manifest", manifest]
+    def launch():
+        try:
+            return host.main()
+        finally:
+            session.finish_startup()
+
+    _runner = greenlet(launch)
 
 
 def step():
     global _deadline
     if _runner is not None and not _runner.dead:
-        _deadline = time.monotonic() + 0.006
+        _deadline = clock() + 0.006
         _runner.switch()
 
 
@@ -98,7 +145,10 @@ def close_session():
             # A not-yet-started greenlet has not entered host.main's handler.
             # Never let SystemExit reach the embedding CPython entry point.
             pass
-    pygame.display.destroy()
+    if hasattr(pygame.display, "destroy"):
+        pygame.display.destroy()
+    else:
+        pygame.display.quit()
 
 
 def pause(value):

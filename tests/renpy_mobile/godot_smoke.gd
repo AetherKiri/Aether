@@ -23,6 +23,12 @@ func _ui_safe_rect(value: Vector2) -> Rect2:
     return Rect2(Vector2.ZERO, value)
 func _game_runtime_root(value: String) -> String:
     return value
+func _resolve_launch(game: Dictionary) -> Dictionary:
+    return {"host":"dedicated", "player":"renpy", "root":game.path, "entry":"game"}
+func _prepare_game_cache(_game: Dictionary, _runtime: String) -> Dictionary:
+    return {"error":OK, "path":ProjectSettings.globalize_path("user://probe-cache")}
+func _virtual_button_layouts(_path: String) -> Dictionary:
+    return {"profiles":[], "active":""}
 func _t(key: String, values: Array = []) -> String:
     return key + (": " + str(values) if not values.is_empty() else "")
 func _stage_runtime_fonts() -> void:
@@ -75,7 +81,7 @@ func _key(key: String) -> void:
 func _step() -> int:
     return int(view.state.get("variables", {}).get("aether_probe_step", 0))
 func _has_save() -> bool:
-    for file in DirAccess.get_files_at(Player.storage_path(original)):
+    for file in DirAccess.get_files_at(Player.storage_path(original, Player.Version.select(original, "game"))):
         if file.ends_with(".save"):
             return true
     return false
@@ -89,7 +95,7 @@ func _launch() -> void:
         failure = message
         _report(false)
         return
-    await _wait(func(): return view.ready_received and bool(view.state.get("main_menu", false)), "Native main menu did not start")
+    await _wait(func(): return is_instance_valid(view) and view.ready_received and bool(view.state.get("main_menu", false)), "Native main menu did not start")
     if not failure.is_empty():
         return
     if not view.native.is_embedded() or int(view.state.get("pid", 0)) != OS.get_process_id() or view.controls_visible:
@@ -163,9 +169,9 @@ func _ready() -> void:
         return
     view.native.set_paused(true)
     view.native.set_paused(false)
-    var before: String = view.session_directory
+    var before: int = view.native.get_instance_id()
     view._restart()
-    await _wait(func(): return view.session_directory != before and view.ready_received and bool(view.state.get("main_menu", false)), "Refresh failed")
+    await _wait(func(): return view.native != null and view.native.get_instance_id() != before and view.ready_received and bool(view.state.get("main_menu", false)), "Refresh failed")
     if not failure.is_empty():
         return
     await _command("inspect", {"names":["aether_probe_step", "aether_probe_route"]})

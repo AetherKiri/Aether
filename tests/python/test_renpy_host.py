@@ -14,6 +14,9 @@ REPO = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("renpy_host_tests", REPO / "apps/godot_app/renpy_runtime/host.py")
 HOST = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(HOST)
+SPEC = importlib.util.spec_from_file_location("renpy_session_tests", REPO / "apps/godot_app/renpy_runtime/session.py")
+SESSION = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(SESSION)
 
 
 def rpa_fixture(resources, reversed_index=False):
@@ -75,6 +78,14 @@ class RenpyArchiveTests(unittest.TestCase):
                 self.assertEqual(decoded, {"背景.png": [(34, 500, prefix)], "unicode.rpyc": [(1000, 20)]})
         modern = {"背景.png": [(34, 500, b"\x89PNG")], "legacy-unicode.png": [(50, 100, "\xff")]}
         self.assertEqual(HOST.load_archive_index(pickle.dumps(modern, protocol=2)), modern)
+
+    def test_split_prefix_does_not_read_into_the_next_resource(self):
+        index = {"module.py": [(b"def ",), (34, 8), (b"x",), (38, 1)], "next": [(38, 13)]}
+        HOST.split_inline_lengths(index)
+        self.assertEqual(index["module.py"], [(b"def ",), (34, 4), (b"x",), (38, 0)])
+        self.assertEqual(index["next"], [(38, 13)])
+        with self.assertRaises(ValueError):
+            HOST.split_inline_lengths({"bad": [(b"header",), (34, 1)]})
 
     def test_standard_archive_keeps_its_index_and_file_position(self):
         stream, index = rpa_fixture(self.resources)
@@ -242,8 +253,8 @@ class RenpyHostTests(unittest.TestCase):
         for savedir, expected in [(None, "session/saves"), ("explicit", "explicit")]:
             config = SimpleNamespace(savedir=savedir, periodic_callbacks=[], display_start_callbacks=[], always_shown_screens=[])
             with patch.dict(sys.modules, {"renpy": SimpleNamespace(config=config)}), \
-                    patch.object(HOST, "_manifest", {"saves": "session/saves"}):
-                HOST.install()
+                    patch.object(SESSION, "_manifest", {"saves": "session/saves"}):
+                SESSION.install()
             self.assertEqual(config.savedir, expected)
 
     def test_declared_patch_paths_are_literal_ordered_and_game_local(self):
@@ -341,22 +352,22 @@ def main():
         pygame = SimpleNamespace(**{name:index + 1 for index,name in enumerate(names)},
             KMOD_CTRL=192, KMOD_ALT=768, KMOD_GUI=3072,
             event=SimpleNamespace(post=events.append, Event=lambda kind, **fields: {"type":kind, **fields}))
-        HOST._keys_down.clear(); HOST._raw_keys_down.clear()
-        with patch.object(HOST, "_pygame", return_value=pygame):
-            HOST.input_event({"type":"key", "key":"space", "pressed":True, "mod":3, "repeat":True, "text":" "})
+        SESSION._keys_down.clear(); SESSION._raw_keys_down.clear()
+        with patch.object(SESSION, "_pygame", return_value=pygame):
+            SESSION.input_event({"type":"key", "key":"space", "pressed":True, "mod":3, "repeat":True, "text":" "})
             self.assertEqual(events[0]["mod"], 3)
             self.assertTrue(events[0]["repeat"])
             self.assertEqual(events[1], {"type":pygame.TEXTINPUT, "text":" "})
             events.clear()
-            HOST.input_event({"type":"key", "key":"a", "pressed":True, "mod":192, "text":"a"})
+            SESSION.input_event({"type":"key", "key":"a", "pressed":True, "mod":192, "text":"a"})
             self.assertEqual(len(events), 1, "Ctrl shortcuts must not insert text")
-            HOST.release_keys()
+            SESSION.release_keys()
             self.assertTrue(any(event["type"] == pygame.KEYUP and event["key"] == ord("a") for event in events))
-            self.assertFalse(HOST._raw_keys_down)
+            self.assertFalse(SESSION._raw_keys_down)
             events.clear()
-            HOST.input_event({"type":"key", "key":"", "pressed":True, "text":"汉"})
+            SESSION.input_event({"type":"key", "key":"", "pressed":True, "text":"汉"})
             self.assertEqual(events, [{"type":pygame.TEXTINPUT, "text":"汉"}])
-            HOST.input_event({"type":"composition", "text":"汉字", "start":1, "length":1})
+            SESSION.input_event({"type":"composition", "text":"汉字", "start":1, "length":1})
             self.assertEqual(events[-1], {"type":pygame.TEXTEDITING, "text":"汉字", "start":1, "length":1})
 
     def test_writable_copy_does_not_modify_original_or_import_saves(self):
@@ -437,17 +448,44 @@ def main():
             HOST.restore_compiled(second, cache)
             self.assertEqual((second / "story.rpyc").read_bytes(), b"author's newer compilation")
 
+    def test_marker_writes_and_deletions_survive_mirror_recreation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, saves = root / "game", root / "savedata"
+            source.mkdir()
+            (saves / "_engine").mkdir(parents=True)
+            (source / "first").touch()
+            (source / "gone").write_bytes(b"old")
+            (source / "game.rpa").write_bytes(b"data")
+            for n in range(3):
+                mirror = root / str(n)
+                HOST.mirror_game(source, mirror)
+                state = SESSION.GameMarkers(str(source), str(mirror), str(saves))
+                if n == 0:
+                    (mirror / "first").write_bytes(b"1")
+                    (mirror / "gone").unlink()
+                    (mirror / "game.rpa").write_bytes(b"changed")
+                elif n == 1:
+                    self.assertEqual((mirror / "first").read_bytes(), b"1")
+                    self.assertFalse((mirror / "gone").exists())
+                    self.assertEqual((mirror / "game.rpa").read_bytes(), b"data")
+                    self.assertEqual((source / "first").read_bytes(), b"")
+                    (source / "first").write_bytes(b"reset")
+                else:
+                    self.assertEqual((mirror / "first").read_bytes(), b"reset")
+                state.sync(True)
+
     def test_atomic_status_replaces_the_previous_document(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "state.json"
-            HOST.atomic_json(path, {"phase": "starting"})
-            HOST.atomic_json(path, {"phase": "ready", "title": "中文"})
+            SESSION.atomic_json(path, {"phase": "starting"})
+            SESSION.atomic_json(path, {"phase": "ready", "title": "中文"})
             self.assertIn("中文", path.read_text())
             self.assertFalse(path.with_suffix(".tmp").exists())
 
     def test_inspecting_objects_or_nonfinite_numbers_remains_valid_json(self):
         import json
-        result = HOST.inspect_value({"actor": object(), "nan": float("nan"), "items": list(range(100))})
+        result = SESSION.inspect_value({"actor": object(), "nan": float("nan"), "items": list(range(100))})
         json.dumps(result, allow_nan=False)
         self.assertEqual(result["actor"], {"type": "object"})
         self.assertEqual(len(result["items"]), 16)

@@ -28,11 +28,35 @@ public final class RenpyHost {
     private final double[] rect = {0, 0, 1, 1};
     private final View.OnLayoutChangeListener layout = (v,l,t,r,b,ol,ot,or,ob) -> applyRect();
     private static volatile String preparationError = "";
+    private final int major;
     private static native String nativeOpen(String sdk, String manifest, String bootstrap);
     private static native void nativeClose();
     private static native void nativeInput(String event);
     private static native String nativeError();
     public static native void nativeShutdown();
+
+    private static native String nativeOpen6(String sdk, String manifest, String bootstrap);
+    private static native void nativeClose6();
+    private static native void nativeInput6(String event);
+    private static native String nativeError6();
+    public static native void nativeShutdown6();
+
+    private static native String nativeOpen7(String sdk, String manifest, String bootstrap);
+    private static native void nativeClose7();
+    private static native void nativeInput7(String event);
+    private static native String nativeError7();
+    public static native void nativeShutdown7();
+
+    private void closeNative() {
+        if (major == 6) nativeClose6();
+        else if (major == 7) nativeClose7();
+        else nativeClose();
+    }
+    private void pauseNative(boolean paused) {
+        if (major == 6) activity.pauseRenpy6(paused);
+        else if (major == 7) activity.pauseRenpy7(paused);
+        else activity.pauseRenpy(paused);
+    }
 
     public static boolean isSupported(Activity activity) { return activity instanceof PythonSDLActivity; }
     public static synchronized String prepareRuntime(Activity activity) {
@@ -43,7 +67,7 @@ public final class RenpyHost {
                 digest = input.readLine();
             }
             if (digest == null || !digest.matches("[a-f0-9]{64}")) throw new IOException("Invalid packaged runtime identity");
-            File runtime = new File(activity.getFilesDir(), "aether-renpy/runtime-8.5.3-" + digest.substring(0,16));
+            File runtime = new File(activity.getFilesDir(), "aether-renpy/runtime-8.6.2-" + digest.substring(0,16));
             if (new File(runtime, ".complete").isFile()) return runtime.getCanonicalPath();
             File pending = new File(runtime.getParentFile(), runtime.getName() + ".pending");
             remove(pending);
@@ -92,10 +116,12 @@ public final class RenpyHost {
         activity.runOnUiThread(host::attach);
     }
     private RenpyHost(Activity value, String sdk, String manifest, String bootstrap) {
+        major = sdk.endsWith("/legacy/6") ? 6 : sdk.endsWith("/legacy/7") ? 7 : 8;
         if (!(value instanceof PythonSDLActivity)) { activity = null; error = "The native Ren'Py Activity was not packaged"; return; }
         activity = (PythonSDLActivity)value;
         active = this;
-        error = nativeOpen(sdk, manifest, bootstrap);
+        error = major == 6 ? nativeOpen6(sdk, manifest, bootstrap)
+                : major == 7 ? nativeOpen7(sdk, manifest, bootstrap) : nativeOpen(sdk, manifest, bootstrap);
         if (error.isEmpty()) activity.runOnUiThread(this::attach);
     }
     private static View surface(View view) {
@@ -114,15 +140,16 @@ public final class RenpyHost {
         try {
             root = activity.findViewById(android.R.id.content);
             godot = surface(root);
-            content = activity.getRenpyContent();
+            content = major == 6 ? activity.getRenpyContent6()
+                    : major == 7 ? activity.getRenpyContent7() : activity.getRenpyContent();
             if (content == null) throw new IOException("The native SDL Surface is unavailable");
             if (content.getParent() instanceof ViewGroup) ((ViewGroup)content.getParent()).removeView(content);
             root.addView(content, new FrameLayout.LayoutParams(1, 1));
             root.addOnLayoutChangeListener(layout);
             if (godot != null) godot.addOnLayoutChangeListener(layout);
             applyRect(); content.requestFocus();
-            activity.pauseRenpy(false);
-        } catch (Exception failure) { error = failure.toString(); nativeClose(); }
+            pauseNative(false);
+        } catch (Exception failure) { error = failure.toString(); closeNative(); }
     }
     private void applyRect() {
         if (closed || content == null || root == null) return;
@@ -148,13 +175,18 @@ public final class RenpyHost {
         }
         if (activity != null) activity.runOnUiThread(this::applyRect);
     }
-    public String getError() { String engine = nativeError(); return error.isEmpty() ? engine : error; }
+    public String getError() { String engine = major == 6 ? nativeError6() : major == 7 ? nativeError7() : nativeError(); return error.isEmpty() ? engine : error; }
     public boolean isEmbedded() { return embedded && !closed; }
-    public void sendInput(String event) { if (!closed) nativeInput(event); }
-    public void setPaused(boolean value) { if (activity != null) activity.runOnUiThread(() -> { if (!closed) activity.pauseRenpy(value); }); }
+    public void sendInput(String event) {
+        if (closed) return;
+        if (major == 6) nativeInput6(event);
+        else if (major == 7) nativeInput7(event);
+        else nativeInput(event);
+    }
+    public void setPaused(boolean value) { if (activity != null) activity.runOnUiThread(() -> { if (!closed) pauseNative(value); }); }
     public void close() {
         if (closed) return;
-        closed = true; embedded = false; nativeClose();
+        closed = true; embedded = false; closeNative();
         if (active == this) active = null;
         if (activity != null) activity.runOnUiThread(() -> {
             if (root != null) root.removeOnLayoutChangeListener(layout);

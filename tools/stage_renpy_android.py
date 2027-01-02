@@ -24,6 +24,8 @@ def stage(build, runtime):
     (build / "aether_renpy.pro").write_text(
         "-keep class org.aether.renpy.** { *; }\n"
         "-keep class org.aether.sdl.** { *; }\n"
+        "-keep class org.aether.s6l.** { *; }\n"
+        "-keep class org.aether.s7l.** { *; }\n"
         "-keep class org.renpy.android.** { *; }\n")
     (build / "aether_renpy.gradle").write_text(
         "android.sourceSets.main.java.srcDir file('aether_renpy_java')\n"

@@ -1,4 +1,5 @@
 #include "renpy_native.h"
+#include "renpy_interpreter.h"
 #import <UIKit/UIKit.h>
 #include <dlfcn.h>
 #include <cstdlib>
@@ -7,8 +8,7 @@
 static void *runtime;
 static int (*python_run)(const char *);
 static void (*configure_adapter)(void (*)(void *), int, int);
-static NSString *runtime_path;
-static NSString *runtime_error;
+static RenpyInterpreter interpreters[3];
 static void OnUI(dispatch_block_t block) {
     if (NSThread.isMainThread) block(); else dispatch_sync(dispatch_get_main_queue(), block);
 }
@@ -36,8 +36,10 @@ static void Adopt(void *window) {
     if (!active) return;
     struct WMInfo { unsigned char version[3]; unsigned char padding; int subsystem; void *data[32]; } info = {{2, 0, 20}};
     auto wm = reinterpret_cast<int (*)(void *, void *)>(dlsym(runtime, "SDL_GetWindowWMInfo"));
-    if (!wm || !wm(window, &info) || info.subsystem != 5) return; // SDL_SYSWM_UIKIT
-    UIWindow *helper = (__bridge UIWindow *)info.data[0];
+    void *native = wm && wm(window, &info) ? info.data[0] :
+        renpy_window_property(runtime, window, "SDL.window.uikit.window");
+    if (!native) return;
+    UIWindow *helper = (__bridge UIWindow *)native;
     UIViewController *controller = helper.rootViewController;
     UIView *view = controller.view;
     if (!view) return;
@@ -64,12 +66,15 @@ extern "C" void *aether_renpy_native_open(uint64_t native, const char *sdkPath, 
         if (outError) *outError = nullptr;
         auto fail = [&](NSString *message) {
             if (outError) *outError = strdup(message.UTF8String);
-            if (runtime && !runtime_path) runtime_error = message;
         };
         if (active) { fail(@"A Ren'Py session is already open"); return; }
-        if (runtime_error) { fail([runtime_error stringByAppendingString:@"; restart Aether before retrying"]); return; }
         NSString *sdk = @(sdkPath);
-        if (runtime_path && ![runtime_path isEqualToString:sdk]) { fail(@"Restart Aether before selecting another Ren'Py runtime"); return; }
+        int major = renpy_major(sdkPath);
+        bool legacy = major < 8;
+        auto &vm = interpreters[major - 6];
+        if (vm.library && (!vm.ready || vm.path != sdkPath)) { fail(@"Restart Aether before replacing a loaded SDK"); return; }
+        runtime = vm.library;
+        python_run = vm.run;
         UIView *godot = (__bridge UIView *)(reinterpret_cast<void *>(native));
         if (!godot.window) { fail(@"The Aether view is unavailable"); return; }
         AetherRenpyNativeHost *host = [AetherRenpyNativeHost new];
@@ -80,15 +85,21 @@ extern "C" void *aether_renpy_native_open(uint64_t native, const char *sdkPath, 
         [godot addSubview:host.parent];
         active = host;
         if (!runtime) {
-            NSString *library = [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"AetherRenpy.framework/AetherRenpy"];
+            NSString *library = [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:legacy ? [NSString stringWithFormat:@"AetherRenpy%d.framework/AetherRenpy%d", major, major] : @"AetherRenpy.framework/AetherRenpy"];
             runtime = dlopen(library.UTF8String, RTLD_NOW | RTLD_LOCAL);
             if (!runtime) { fail(@(dlerror())); active = nil; [host.parent removeFromSuperview]; return; }
+            vm.library = runtime;
+            vm.path = sdkPath;
+            // The embedded SDK can ignore environment variables during preinit.
+            if (!legacy) {
+                if (auto utf8 = vm.symbol<int *>("Py_UTF8Mode")) *utf8 = 1;
+            }
             auto init = reinterpret_cast<void (*)()>(dlsym(runtime, "aether_renpy_runtime_init"));
             configure_adapter = reinterpret_cast<void (*)(void (*)(void *), int, int)>(dlsym(runtime, "aether_renpy_ios_adapter"));
             auto set_path = reinterpret_cast<void (*)(const wchar_t *)>(dlsym(runtime, "Py_SetPath"));
             auto initialize = reinterpret_cast<void (*)(int)>(dlsym(runtime, "Py_InitializeEx"));
             python_run = reinterpret_cast<int (*)(const char *)>(dlsym(runtime, "PyRun_SimpleString"));
-            if (!init || !configure_adapter || !set_path || !initialize || !python_run) {
+            if (!init || !configure_adapter || (!legacy && !set_path) || !initialize || !python_run) {
                 fail(@"The packaged Ren'Py framework has an incompatible native API"); active = nil; [host.parent removeFromSuperview]; return;
             }
             configure_adapter(Adopt, godot.bounds.size.width, godot.bounds.size.height);
@@ -98,14 +109,25 @@ extern "C" void *aether_renpy_native_open(uint64_t native, const char *sdkPath, 
             setenv("RENPY_PLATFORM", "ios-arm64", 1);
 #endif
             setenv("RENPY_GL_VSYNC", "0", 1);
+            setenv("PYTHONUTF8", "1", 1);
             setenv("PYTHONDONTWRITEBYTECODE", "1", 1);
-            NSString *path = [sdk stringByAppendingPathComponent:@"lib/python3.12"];
-            NSUInteger length = [path lengthOfBytesUsingEncoding:NSUTF32LittleEndianStringEncoding] / sizeof(wchar_t);
-            std::vector<wchar_t> wide(length + 1);
-            [path getBytes:wide.data() maxLength:length * sizeof(wchar_t) usedLength:nil encoding:NSUTF32LittleEndianStringEncoding options:0 range:NSMakeRange(0, path.length) remainingRange:nil];
-            init(); set_path(wide.data()); initialize(0);
-            runtime_path = sdk;
+            init();
+            if (legacy) {
+                if (major == 6) setenv("RENPY_IOS", "1", 1);
+                if (!vm.initialize_legacy("", true)) {
+                    fail(@"Cannot initialize the Python 2 runtime"); active = nil; [host.parent removeFromSuperview]; return;
+                }
+            } else {
+                NSString *path = [sdk stringByAppendingPathComponent:@"lib/python3.12"];
+                NSUInteger length = [path lengthOfBytesUsingEncoding:NSUTF32LittleEndianStringEncoding] / sizeof(wchar_t);
+                std::vector<wchar_t> wide(length + 1);
+                [path getBytes:wide.data() maxLength:length * sizeof(wchar_t) usedLength:nil encoding:NSUTF32LittleEndianStringEncoding options:0 range:NSMakeRange(0, path.length) remainingRange:nil];
+                set_path(wide.data()); initialize(0);
+            }
+            vm.run = python_run;
+            vm.ready = true;
         }
+        configure_adapter = vm.symbol<decltype(configure_adapter)>("aether_renpy_ios_adapter");
         configure_adapter(Adopt, godot.bounds.size.width, godot.bounds.size.height);
         NSString *script = [NSString stringWithFormat:@"import sys;sys.path[:0]=%@;__import__('embedded').open_session(%@[0])",
             Literal(@[sdk, @(greenletPath), [@(bootstrapPath) stringByDeletingLastPathComponent]]), Literal(@[@(manifestPath)])];

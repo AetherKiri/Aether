@@ -62,8 +62,14 @@ compatibility_minimum="4.6"
 [libraries]
 ''' + libraries)
     scripts = project / "scripts"; scripts.mkdir(exist_ok=True)
-    for name in ("game_metadata.gd", "tyrano_asar.gd", "tyrano_player_view.gd", "renpy_player_view.gd", "game_virtual_controls.gd", "native_game_controls.gd"):
+    for name in ("unity_game.gd", "game_save_storage.gd", "game_save_locations.gd", "game_cache.gd", "game_library_storage.gd",
+                 "game_text_config.gd", "game_render_config.gd", "game_launch_entry.gd", "virtual_button_layout.gd",
+                 "renpy_save_storage.gd", "renpy_version.gd", "game_metadata.gd", "tyrano_asar.gd", "tyrano_player_view.gd", "renpy_player_view.gd", "game_virtual_controls.gd", "native_game_controls.gd"):
         shutil.copy2(REPO / "apps/godot_app/scripts" / name, scripts)
+    for name in ("config/virtual_button_catalog.json", "assets/fonts/aetherkiri-runtime-cjk.otf",
+                 "assets/ui/virtual_controls/mouse_left.svg", "assets/ui/virtual_controls/mouse_right.svg"):
+        (project / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REPO / "apps/godot_app" / name, project / name)
     (scripts / "ui").mkdir(exist_ok=True)
     for name in ("aether_design_tokens.gd",):
         shutil.copy2(REPO / "apps/godot_app/scripts/ui" / name, scripts / "ui")

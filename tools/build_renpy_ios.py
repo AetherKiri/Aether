@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the native Ren'Py iOS framework and its optional UIKit integration test.
 
-Inputs are the unmodified official 8.5.3 SDK/Renios ZIP, greenlet 3.5.6 source,
+Inputs are the unmodified official 8.6.2 SDK/Renios ZIP, greenlet 3.5.6 source,
 and matching CPython 3.12.8 headers/config. All modifications happen in output.
 """
 import argparse
@@ -27,7 +27,7 @@ SDL_ADAPTER_SYMBOLS = ("CreateWindow", "GL_CreateContext", "DestroyWindow", "Get
                        "SetWindowSize", "SetWindowFullscreen", "GL_GetProcAddress")
 FRAMEWORKS = ("MetalANGLE", "UIKit", "Foundation", "CoreMotion", "GameController",
               "AVFoundation", "AudioToolbox", "CoreAudio", "CoreGraphics", "CoreVideo",
-              "OpenGLES", "QuartzCore", "Security", "SystemConfiguration", "Metal", "StoreKit")
+              "OpenGLES", "QuartzCore", "Security", "SystemConfiguration", "Metal", "StoreKit", "MobileCoreServices", "CoreHaptics", "CoreBluetooth")
 
 
 def run(command):
@@ -37,6 +37,11 @@ def run(command):
 def adapt_review_request(source):
     # Adapt the pinned Renios prototype in the build output, not the SDK ZIP.
     old = '    [SKStoreReviewController requestReview];'
+    if "requestReviewInScene:" in source:
+        old = """    UIWindow *window = RenpyUIKitGetWindow();
+    if (window) {
+        [SKStoreReviewController requestReviewInScene:window.windowScene];
+    }"""
     if source.count(old) != 1:
         raise ValueError("Unexpected Renios StoreKit review implementation")
     return 'extern void AetherRenpyRequestReview(void);\n' + source.replace(
@@ -54,19 +59,31 @@ def main():
     parser.add_argument("--device", action="store_true")
     parser.add_argument("--arch", choices=("arm64", "x86_64"), default="arm64")
     parser.add_argument("--smoke-app", action="store_true")
+    parser.add_argument("--legacy-major", choices=("6", "7"))
     args = parser.parse_args()
+    major = args.legacy_major
+    framework_name = "AetherRenpy" + (major or "")
+    sdk_version = {"6": "6.99.14", "7": "7.8.7", None: "8.6.2"}[major]
+    prefix = ("RP" + (major or "8")).encode()
+    if major:
+        libs = tuple("python2.7" if lib == "python3.12" else lib for lib in LIBRARIES if lib != "assimp")
+    else:
+        libs = tuple(lib.replace("SDL2", "SDL3") for lib in LIBRARIES) + ("webpmux", "webpdemux")
     if args.device and args.arch != "arm64":
         parser.error("iOS devices require arm64")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     sdk = args.sdk.resolve()
-    if "8.5.3.26051504" not in (sdk / "renpy/vc_version.py").read_text():
-        parser.error("Use the matching Ren'Py 8.5.3 SDK")
+    if not major and "8.6.2.26112614" not in (sdk / "renpy/vc_version.py").read_text():
+        parser.error("Use the matching Ren'Py 8.6.2 SDK")
+    base = output
+    if major:
+        output = output / ("build-" + major)
     libraries = output / "link-inputs"
-    libraries.mkdir(exist_ok=True)
+    libraries.mkdir(parents=True, exist_ok=True)
     platform = "release" if args.device else "debug"
     with zipfile.ZipFile(args.renios) as archive:
-        for name in LIBRARIES:
+        for name in libs:
             original = output / ("lib" + name + ".fat.a")
             original.write_bytes(archive.read(f"renios/prototype/prebuilt/{platform}/lib{name}.a"))
             target = libraries / ("lib" + name + ".a")
@@ -79,11 +96,11 @@ def main():
             else:
                 run(["xcrun", "lipo", "-thin", args.arch, original, "-output", target])
                 original.unlink()
-            if name == "SDL2":
+            if name in ("SDL2", "SDL3"):
                 data = target.read_bytes()
                 for symbol in set(re.findall(rb"_OBJC_CLASS_\$_(SDL\w+)", data)):
-                    data = data.replace(symbol + b"\0", b"RNP" + symbol[3:] + b"\0")
-                for symbol in SDL_ADAPTER_SYMBOLS:
+                    data = data.replace(symbol + b"\0", prefix + symbol[3:] + b"\0")
+                for symbol in SDL_ADAPTER_SYMBOLS + (() if major else ("CreateWindowWithProperties",)):
                     data = data.replace(("_SDL_" + symbol).encode() + b"\0", ("_RNP_" + symbol).encode() + b"\0")
                 target.write_bytes(data)
                 run(["xcrun", "ranlib", target])
@@ -107,6 +124,8 @@ def main():
             run(["xcrun", "lipo", "-thin", args.arch, angle_binary, "-output", thinned])
             thinned.replace(angle_binary)
         prototype_sources = {}
+        if not major:
+            (output / "RenpyUIKit.h").write_bytes(archive.read("renios/prototype/RenpyUIKit.h"))
         for name in ("Log.m", "VideoPlayer.m", "IAPHelper.m"):
             source = output / name
             contents = archive.read("renios/prototype/" + name)
@@ -119,29 +138,34 @@ def main():
     sdkroot = subprocess.check_output(["xcrun", "--sdk", apple_sdk, "--show-sdk-path"], text=True).strip()
     compiler = ["xcrun", "clang++", "-target", target, "-isysroot", sdkroot, "-O2"]
     greenlet = args.greenlet_source.resolve()
-    run(compiler + ["-std=c++11", "-fvisibility=hidden", "-I" + str(args.python_include.resolve()),
-        "-I" + str(args.python_config.resolve()), "-c", greenlet / "src/greenlet/greenlet.cpp", "-o", output / "greenlet.o"])
+    options = ["-x", "c"] if major else ["-std=c++11"]
+    src = "greenlet.c" if major else "greenlet.cpp"
+    run(compiler + options + ["-fvisibility=hidden", "-I" + str(args.python_include.resolve()),
+        "-I" + str(args.python_config.resolve()), "-c", greenlet / "src/greenlet" / src, "-o", output / "greenlet.o"])
     objects = [output / "greenlet.o"]
     for name, source in {"adapter": REPO / "bridge/renpy_runtime/ios_sdl_adapter.mm", **prototype_sources}.items():
         obj = output / (name + ".o")
-        run(compiler + ["-fobjc-arc", "-fmodules", "-fmodules-cache-path=" + str(output / "modules"), "-c", source, "-o", obj])
+        defines = ["-DAETHER_RENPY_LEGACY"] if major else []
+        run(compiler + defines + ["-fobjc-arc", "-fmodules", "-fmodules-cache-path=" + str(output / "modules"), "-c", source, "-o", obj])
         objects.append(obj)
-    framework = output / "Frameworks/AetherRenpy.framework"
+    framework = base / "Frameworks" / (framework_name + ".framework")
     framework.mkdir(parents=True, exist_ok=True)
-    (framework / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier":"org.aether.renpy.runtime",
-        "CFBundleName":"AetherRenpy", "CFBundleExecutable":"AetherRenpy", "CFBundlePackageType":"FMWK",
-        "CFBundleVersion":"8.5.3", "CFBundleShortVersionString":"8.5.3", "MinimumOSVersion": IOS_MIN_VERSION,
+    (framework / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier":"org.aether.renpy.runtime" + (major or ""),
+        "CFBundleName":framework_name, "CFBundleExecutable":framework_name, "CFBundlePackageType":"FMWK",
+        "CFBundleVersion":sdk_version, "CFBundleShortVersionString":sdk_version, "MinimumOSVersion": IOS_MIN_VERSION,
         "CFBundleSupportedPlatforms":["iPhoneOS" if args.device else "iPhoneSimulator"]}))
     link = ["xcrun", "--sdk", apple_sdk, "swiftc", "-target", target, "-sdk", sdkroot,
-        "-swift-version", "6", "-O", "-parse-as-library", "-emit-library", "-module-name", "AetherRenpy",
+        "-swift-version", "6", "-O", "-parse-as-library", "-emit-library", "-module-name", framework_name,
         REPO / "bridge/renpy_runtime/ios_review.swift",
-        "-Xlinker", "-install_name", "-Xlinker", "@rpath/AetherRenpy.framework/AetherRenpy",
+        "-Xlinker", "-install_name", "-Xlinker", f"@rpath/{framework_name}.framework/{framework_name}",
         "-Xlinker", "-rpath", "-Xlinker", "@loader_path/..",
-        "-o", framework / "AetherRenpy", *objects, "-L" + str(libraries), "-F" + str(output / "Frameworks")]
-    link += ["-l" + name for name in LIBRARIES]
+        "-o", framework / framework_name, *objects, "-L" + str(libraries), "-F" + str(output / "Frameworks")]
+    link += ["-l" + name for name in libs]
     for name in FRAMEWORKS:
         link += ["-framework", name]
     run(link + ["-lc++", "-liconv", "-lresolv"])
+    if major:
+        return
     runtime = output / "renpy-runtime"
     for name in ("renpy", "lib/python3.12"):
         shutil.copytree(sdk / name, runtime / name, copy_function=clone, dirs_exist_ok=True,
@@ -157,7 +181,7 @@ def main():
     for name in ("LICENSE", "LICENSE.PSF"):
         shutil.copy2(greenlet / name, notices / name)
     (runtime / "AETHER_NATIVE_SDK.txt").write_text(
-        "Ren'Py 8.5.3.26051504, Python 3.12.8, greenlet 3.5.6. Native iOS embedding.\n"
+        "Ren'Py 8.6.2.26112614, Python 3.12.8, greenlet 3.5.6. Native iOS embedding.\n"
         "SDK SDL Objective-C names isolated; selected SDL window entry points adapted.\n"
         "Sources: https://github.com/renpy/renpy https://github.com/renpy/renpy-build https://github.com/python-greenlet/greenlet\n"
         "Rebuild and relink with tools/build_renpy_ios.py and bridge/renpy_runtime/ios_sdl_adapter.mm.\n")
@@ -166,7 +190,7 @@ def main():
         app.mkdir(exist_ok=True)
         for name in ("Frameworks", "renpy-runtime"):
             shutil.copytree(output / name, app / name, copy_function=clone, dirs_exist_ok=True)
-        for name in ("host.py", "overlay.rpy", "embedded.py"):
+        for name in ("host.py", "overlay.rpy", "embedded.py", "session.py"):
             shutil.copy2(REPO / "apps/godot_app/renpy_runtime" / name, app / name)
         shutil.copytree(REPO / "tests/fixtures/renpy_host", app / "fixture", copy_function=clone, dirs_exist_ok=True)
         shutil.copy2(sdk / "sdk-fonts/SourceHanSansLite.ttf", app / "fixture/game/probe.ttf")
@@ -174,9 +198,12 @@ def main():
         (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier":"org.aether.tests.renpy.ios",
             "CFBundleName":"Aether Renpy Native Test", "CFBundleExecutable":"RenpyNativeSmoke", "CFBundlePackageType":"APPL",
             "CFBundleVersion":"1", "CFBundleShortVersionString":"1.0", "MinimumOSVersion": IOS_MIN_VERSION, "UIDeviceFamily":[1, 2],
+            "UIApplicationSceneManifest":{"UIApplicationSupportsMultipleScenes":False,
+                "UISceneConfigurations":{"UIWindowSceneSessionRoleApplication":[{"UISceneDelegateClassName":"RenpySmokeScene"}]}},
             "UIRequiresFullScreen":True, "UIApplicationSupportsIndirectInputEvents":True,
             "UISupportedInterfaceOrientations":["UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"]}))
-        run(compiler + ["-fobjc-arc", "-std=c++17", "-I" + str(REPO / "bridge/godot_extension/src"),
+        defines = ["-DAETHER_RENPY_LEGACY"] if major else []
+        run(compiler + defines + ["-fobjc-arc", "-std=c++17", "-I" + str(REPO / "bridge/godot_extension/src"),
             REPO / "tests/renpy_mobile/ios_host_smoke.mm", REPO / "bridge/godot_extension/src/renpy_native_ios.mm",
             "-o", app / "RenpyNativeSmoke", "-framework", "UIKit", "-framework", "Foundation", "-framework", "QuartzCore", "-framework", "CoreGraphics",
             "-Wl,-rpath,@executable_path/Frameworks"])

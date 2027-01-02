@@ -10,6 +10,7 @@ class RenpyApp:
         add_child(ui_motion)
         _apply_ui_font()
         _build_ui()
+        _create_runtime_player()
     func _process(_delta: float) -> void:
         pass
     func _refresh_games(_inspect_imports: bool = false) -> void:
@@ -37,6 +38,14 @@ func _expect(value: bool, message: String) -> void:
 
 func _wait(condition: Callable, message: String) -> bool:
     for _attempt in range(400):
+        # An automated desktop run can lose focus to another test window.
+        if OS.get_environment("AETHER_RENPY_TEST_BACKGROUND") == "1" and app._is_renpy_active():
+            var view = app.renpy_view
+            if view.lifecycle_paused and view.native != null:
+                view.lifecycle_paused = false
+                view.native.set_paused(false)
+                if view.ready_received:
+                    view._controls_ready()
         if condition.call():
             return true
         if not app.messages.is_empty():
@@ -136,6 +145,25 @@ func _launch() -> bool:
     await _check_title_texture()
     return true
 
+func _check_versions() -> void:
+    for major in ["7", "6", "7", "6", "8"]:
+        var path := original if major == "8" else original.get_base_dir().path_join(major)
+        app.selected_game = app._game_info_from_path(path)
+        app._start_selected_game_after_iap()
+        if not await _wait(func(): return app._is_renpy_active() and app.renpy_view.ready_received and app.renpy_view.state.get("main_menu", false), "SDK " + major + " main menu"):
+            return
+        var state: Dictionary = app.renpy_view.state
+        _expect(int(state.pid) == OS.get_process_id(), "Switch keeps the host process")
+        _expect(String(state.version).begins_with(app.RenpyVersion.VERSIONS[major] + "."), "Expected SDK " + major)
+        if major != "8":
+            await _start_scenario()
+            if not await _wait(func(): return _dialogue().contains("第一句"), "SDK " + major + " dialogue"):
+                return
+        app._handle_go_back_request()
+        if not await _wait(func(): return not app._is_renpy_active(), "Close SDK " + major):
+            return
+        print("RENPY_VERSION_OK ", state.version)
+
 func _run() -> void:
     original = OS.get_environment("AETHER_RENPY_TEST_GAME")
     if original.is_empty() or OS.get_environment("AETHER_RENPY_SDK").is_empty():
@@ -210,9 +238,9 @@ func _run() -> void:
     app.renpy_view.set_virtual_controls(true)
     await _wait(func(): return bool(app.renpy_view.state.get("controls", false)), "Controls can be enabled before refresh")
     var played_since := app.active_game_started_msec
-    var before_refresh: String = app.renpy_view.session_directory
+    var before_refresh: int = app.renpy_view.native.get_instance_id()
     app.renpy_view._restart()
-    await _wait(func(): return app._is_renpy_active() and app.renpy_view.session_directory != before_refresh and app.renpy_view.ready_received and bool(app.renpy_view.state.get("main_menu", false)), "Refresh restarts inside the same window")
+    await _wait(func(): return app._is_renpy_active() and app.renpy_view.native != null and app.renpy_view.native.get_instance_id() != before_refresh and app.renpy_view.ready_received and bool(app.renpy_view.state.get("main_menu", false)), "Refresh restarts inside the same window")
     await _command("inspect", {"names": ["aether_probe_hooks_fresh"]})
     _expect(bool(_variables().get("aether_probe_hooks_fresh", false)), "Refresh restores module functions and class methods before reinstalling game hooks")
     await _check_title_texture()
@@ -234,6 +262,8 @@ func _run() -> void:
     _expect(app.marked.size() == 2, "Each successful launch creates one play session")
     app.renpy_view.send_command("quit")
     await _wait(func(): return not app._is_renpy_active(), "Quitting inside Ren'Py also returns to the library")
+    if OS.get_environment("AETHER_RENPY_TEST_VERSIONS") == "1":
+        await _check_versions()
     _expect(app.messages.is_empty(), "No runtime error was reported: " + str(app.messages))
     var result := {"passed": failures == 0, "screenshot": session.path_join("screenshot.png"), "saves": saves}
     var report := OS.get_environment("AETHER_RENPY_TEST_RESULT")

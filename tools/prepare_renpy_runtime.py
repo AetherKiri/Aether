@@ -9,9 +9,11 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import socket
 import subprocess
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -36,6 +38,16 @@ def digest(file):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def open_url(url, timeout):
+    for attempt in range(3):
+        try:
+            return urllib.request.urlopen(url, timeout=timeout)
+        except urllib.error.URLError as error:
+            if attempt == 2 or not isinstance(error.reason, socket.gaierror):
+                raise
+            time.sleep(2 ** attempt)
+
+
 def fetch(cache, name, url=None, checksum=None):
     if url is None:
         url, checksum = INPUTS[name]
@@ -50,7 +62,7 @@ def fetch(cache, name, url=None, checksum=None):
         temporary = Path(directory) / "download"
         for source_url in sources:
             try:
-                with urllib.request.urlopen(source_url, timeout=60) as source, temporary.open("wb") as output:
+                with open_url(source_url, timeout=60) as source, temporary.open("wb") as output:
                     shutil.copyfileobj(source, output)
             except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead):
                 if source_url == sources[-1]:
@@ -125,7 +137,8 @@ def main():
     legacy_cache = cache / "legacy"
     legacy = renpy_legacy.sources(legacy_cache, fetch, tar_extract, args.platform, args.arch)
     if args.platform in ("macos", "linux"):
-        metadata = json.load(urllib.request.urlopen("https://pypi.org/pypi/greenlet/3.5.6/json", timeout=30))
+        with open_url("https://pypi.org/pypi/greenlet/3.5.6/json", timeout=30) as source:
+            metadata = json.load(source)
         architecture = "aarch64" if args.arch == "arm64" else "x86_64"
         wheel = next(item for item in metadata["urls"] if "cp312-cp312" in item["filename"] and
             ("macosx_11_0_universal2" in item["filename"] if args.platform == "macos" else "manylinux" in item["filename"] and architecture in item["filename"]))

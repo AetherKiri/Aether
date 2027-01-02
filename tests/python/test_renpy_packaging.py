@@ -1,11 +1,15 @@
 import importlib.util
+import io
 import json
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+import urllib.error
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "tools"))
@@ -21,6 +25,25 @@ def module(name):
 
 
 class RenpyPackagingTests(unittest.TestCase):
+    def test_download_retries_dns_failures_only_and_still_checks_the_digest(self):
+        runtime = module("prepare_renpy_runtime")
+        url = "https://example.invalid/greenlet.tar.gz"
+        dns = urllib.error.URLError(socket.gaierror(8, "nodename nor servname provided, or not known"))
+        with tempfile.TemporaryDirectory() as directory, patch("time.sleep"):
+            cache = Path(directory)
+            with patch("urllib.request.urlopen", side_effect=[dns, dns, io.BytesIO(b"bad")]) as request:
+                with self.assertRaisesRegex(RuntimeError, "checksum mismatch"):
+                    runtime.fetch(cache, "greenlet.tar.gz", url, "0" * 64)
+                self.assertEqual(request.call_count, 3)
+                self.assertFalse((cache / "greenlet.tar.gz").exists())
+            missing = urllib.error.HTTPError(url, 404, "missing", {}, io.BytesIO())
+            self.addCleanup(missing.close)
+            for failure, attempts in [(dns, 3), (missing, 1)]:
+                with patch("urllib.request.urlopen", side_effect=failure) as request:
+                    with self.assertRaises(urllib.error.URLError):
+                        runtime.fetch(cache, "greenlet.tar.gz", url, "0" * 64)
+                    self.assertEqual(request.call_count, attempts)
+
     def test_packagers_copy_independent_writable_files_without_a_game_host(self):
         for script in ("build_renpy_android", "build_renpy_ios", "stage_renpy_bundle", "stage_renpy_native"):
             with self.subTest(script=script):

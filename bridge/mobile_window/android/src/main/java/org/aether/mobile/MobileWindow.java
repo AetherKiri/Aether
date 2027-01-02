@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.util.Log;
+import android.view.Display;
 import android.view.Window;
 import android.view.WindowManager;
 import androidx.core.view.WindowCompat;
@@ -22,6 +23,41 @@ public final class MobileWindow {
 
     public static boolean isInPictureInPicture(Activity activity) {
         return Build.VERSION.SDK_INT >= 26 && activity != null && activity.isInPictureInPictureMode();
+    }
+
+    // The active mode can be 60 Hz even when the panel supports 120 Hz.
+    // Only consider modes that keep the current resolution.
+    public static float supportedRefreshRate(Activity activity, int fps) {
+        if (Build.VERSION.SDK_INT < 23 || activity == null) return 0;
+        Display display = activity.getWindowManager().getDefaultDisplay();
+        Display.Mode current = display.getMode();
+        float highest = current.getRefreshRate();
+        float preferred = Float.POSITIVE_INFINITY;
+        for (Display.Mode mode : display.getSupportedModes()) {
+            if (mode.getPhysicalWidth() == current.getPhysicalWidth()
+                    && mode.getPhysicalHeight() == current.getPhysicalHeight()) {
+                float rate = mode.getRefreshRate();
+                highest = Math.max(highest, rate);
+                if (Math.round(rate) >= fps) preferred = Math.min(preferred, rate);
+            }
+        }
+        return fps > 0 ? Math.min(preferred, highest) : highest;
+    }
+
+    public static void requestFrameRate(Activity activity, int fps) {
+        if (Build.VERSION.SDK_INT < 23 || activity == null) return;
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) return;
+            Window window = activity.getWindow();
+            WindowManager.LayoutParams params = window.getAttributes();
+            // Only hint for an explicit high rate. Release the hint in the
+            // library or on automatic mode so Android can manage idle power.
+            float preferred = fps > 60 ? supportedRefreshRate(activity, fps) : 0;
+            if (params.preferredRefreshRate != preferred) {
+                params.preferredRefreshRate = preferred;
+                window.setAttributes(params);
+            }
+        });
     }
 
     public static void configure(Activity activity, boolean gameActive, boolean enabled, String background) {

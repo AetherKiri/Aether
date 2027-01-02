@@ -1213,9 +1213,8 @@ func _set_value(key: String, value) -> void:
     host._set_settings_draft_value(key, value)
     if key == "frame_enhancement_kind":
         host._set_settings_draft_value("frame_enhancement_enabled", value != "off")
-    sync_dirty_state()
-    if key in ["frame_enhancement_kind", "fps_limit_enabled"]:
         refresh_content.call_deferred(true)
+    sync_dirty_state()
 
 func _select(key: String, options: Array, labels: Array = []) -> OptionButton:
     return _option("AstryxSetting_" + key, options, labels, _value(key), func(value): _set_value(key, value))
@@ -1411,13 +1410,10 @@ func _render_settings() -> void:
     elif _value("frame_enhancement_kind") == "custom":
         _custom_chain(enhancement)
     var fps := _section(_text("帧率", "Frame rate", "フレームレート", "幀率", "Frecuencia de fotogramas"), _text("在流畅度和功耗之间找到适合你的设置。", "Balance smooth playback and power use.", "滑らかさと消費電力を調整します。", "在流暢度與耗電量之間找到適合你的設定。", "Equilibra la fluidez y el consumo de energía."))
-    _toggle(fps, _t("settings.fps_limit"), _t("settings.fps_limit_desc"), "fps_limit_enabled")
-    if bool(_value("fps_limit_enabled")):
-        var limits: Array = [30, 60, 90, 120, 144, 240]
-        if _value("target_fps") not in limits:
-            limits.append(_value("target_fps"))
-            limits.sort()
-        _field(fps, _text("帧率上限", "Frame rate limit", "上限 FPS", "幀率上限", "Límite de FPS"), _select("target_fps", limits))
+    for key in ["ui_fps", "game_fps"]:
+        var rates: Array = host._fps_options(key)
+        var description := _t("settings.game_fps_desc") if key == "game_fps" else ""
+        _field(fps, _t("settings." + key), _select(key, rates, rates.map(host._fps_label)), description)
 
 func _custom_chain(parent: Control, game_override: bool = false) -> void:
     var chain: PackedStringArray = PackedStringArray(detail_edit_draft.frame_enhancement_custom_chain) if game_override else host._settings_draft_custom_chain()
